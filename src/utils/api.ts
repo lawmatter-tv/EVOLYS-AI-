@@ -1,0 +1,661 @@
+import {
+  AppLanguage,
+  CandidateApplication,
+  CompanyCompatibilityResult,
+  CoverLetterResult,
+  CvAnalysisResult,
+  CvTemplateStyle,
+  InterviewPrepResult,
+  JobMatchResult,
+  JobSearchResult,
+  LineFeedbackItem,
+  ParsedExternalOfferResult,
+  RecreatedCvResult,
+  SavedCvHistoryItem,
+  StructuredCvData,
+  SubscriptionPlan,
+  SubscriptionStatus,
+  UserAccountProfile,
+} from '../types';
+
+import {
+  formatStructuredCvAsText,
+  normalizeAnalysisResult,
+  normalizeInterviewPrepResult,
+  normalizeJobMatchResult,
+  normalizeStructuredCv,
+} from './cvFormat';
+
+const DEFAULT_TIMEOUT_MS = 30000;
+const AI_HEAVY_TIMEOUT_MS = 45000;
+
+async function requestJson<T>(
+  url: string,
+  options: {
+    method?: 'GET' | 'POST';
+    body?: unknown;
+    bearerToken?: string | null;
+    timeoutMs?: number;
+  } = {}
+): Promise<T> {
+  const controller = new AbortController();
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (options.bearerToken) {
+      headers.Authorization = `Bearer ${options.bearerToken}`;
+    }
+
+    let serializedBody: string | undefined;
+    if (options.body !== undefined) {
+      try {
+        serializedBody = JSON.stringify(options.body);
+      } catch {
+        throw new Error('Impossible de sérialiser les données envoyées au serveur.');
+      }
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: options.method || 'POST',
+        headers,
+        body: serializedBody,
+        signal: controller.signal,
+      });
+    } catch (fetchErr) {
+      if (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') {
+        throw new Error(
+          'La requête a expiré (délai dépassé). Veuillez réessayer dans un instant.'
+        );
+      }
+      throw new Error(
+        fetchErr instanceof Error && fetchErr.message
+          ? `Connexion au serveur impossible : ${fetchErr.message}`
+          : 'Erreur réseau lors de la communication avec le serveur.'
+      );
+    }
+
+    const rawBody = await res.text().catch(() => '');
+    let data: Record<string, unknown> = {};
+    if (rawBody) {
+      try {
+        data = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+    }
+
+    if (!res.ok) {
+      let serverMsg =
+        typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : `Erreur serveur (${res.status})`;
+      if (res.status === 413) {
+        serverMsg =
+          'Le fichier dépasse la taille maximale du serveur cloud (~3 Mo). Compressez votre PDF ou utilisez « Coller le texte ».';
+      } else if (res.status === 404 && !data.error) {
+        serverMsg =
+          'Route API introuvable (404). Vérifiez que le backend Vercel (/api/index.ts) est bien déployé.';
+      }
+      const err = new Error(serverMsg) as Error & {
+        data?: Record<string, unknown>;
+        status?: number;
+      };
+      err.data = data;
+      err.status = res.status;
+      throw err;
+    }
+
+    return data as T;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export async function analyzeCvRequest(payload: {
+  fileName?: string;
+  mimeType?: string;
+  fileBase64?: string;
+  rawText?: string;
+  targetRole?: string;
+  language: AppLanguage;
+}): Promise<CvAnalysisResult> {
+  try {
+    const fileName = (payload.fileName || 'CV_importe.pdf').trim() || 'CV_importe.pdf';
+    const rawText = typeof payload.rawText === 'string' ? payload.rawText.trim() : '';
+    const fileBase64 = typeof payload.fileBase64 === 'string' ? payload.fileBase64.trim() : '';
+
+    if (!rawText && !fileBase64) {
+      throw new Error('Aucun fichier ou texte de CV valide n’a été fourni.');
+    }
+
+    if (rawText && !fileBase64 && rawText.length < 20) {
+      throw new Error(
+        'Le texte saisi est trop court pour être analysé. Veuillez coller le contenu complet du CV.'
+      );
+    }
+
+    if (fileBase64 && fileBase64.length > 18 * 1024 * 1024) {
+      throw new Error(
+        'Le fichier est trop volumineux (limite maximale : 12 Mo). Compressez votre PDF ou collez le texte.'
+      );
+    }
+
+    const rawResponse = await requestJson<Record<string, unknown>>('/api/cv/analyze', {
+      body: {
+        fileName,
+        mimeType: payload.mimeType || '',
+        fileBase64: fileBase64 || undefined,
+        rawText: rawText || undefined,
+        targetRole: (payload.targetRole || '').trim(),
+        language: payload.language,
+      },
+      timeoutMs: AI_HEAVY_TIMEOUT_MS,
+    });
+
+    return normalizeAnalysisResult(rawResponse, fileName);
+  } catch (err) {
+    if (err instanceof Error) throw err;
+    throw new Error('Une erreur inattendue est survenue lors de l’analyse du CV.');
+  }
+}
+
+export async function recreateCvRequest(payload: {
+  extractedText: string;
+  structuredCv: StructuredCvData;
+  acceptedLineRewrites?: LineFeedbackItem[];
+  targetRole?: string;
+  tone?: CvTemplateStyle;
+  customInstructions?: string;
+  language: AppLanguage;
+}): Promise<RecreatedCvResult> {
+  const cleanCv = normalizeStructuredCv(payload.structuredCv);
+  const effectiveText =
+    (payload.extractedText || '').trim() || formatStructuredCvAsText(cleanCv);
+
+  const raw = await requestJson<RecreatedCvResult>('/api/cv/recreate', {
+    body: {
+      ...payload,
+      extractedText: effectiveText,
+      structuredCv: cleanCv,
+    },
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+
+  return {
+    ...raw,
+    cv: normalizeStructuredCv(raw.cv),
+    improvementsSummary: Array.isArray(raw.improvementsSummary) ? raw.improvementsSummary : [],
+  };
+}
+
+export async function tailorCvToOfferRequest(payload: {
+  extractedText: string;
+  structuredCv: StructuredCvData;
+  jobOfferText: string;
+  jobTitle?: string;
+  company?: string;
+  tone?: CvTemplateStyle;
+  language: AppLanguage;
+}): Promise<RecreatedCvResult> {
+  const cleanCv = normalizeStructuredCv(payload.structuredCv);
+  const effectiveText =
+    (payload.extractedText || '').trim() || formatStructuredCvAsText(cleanCv);
+
+  const raw = await requestJson<RecreatedCvResult>('/api/cv/tailor-to-offer', {
+    body: {
+      ...payload,
+      extractedText: effectiveText,
+      structuredCv: cleanCv,
+    },
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+
+  return {
+    ...raw,
+    cv: normalizeStructuredCv(raw.cv),
+    improvementsSummary: Array.isArray(raw.improvementsSummary) ? raw.improvementsSummary : [],
+  };
+}
+
+export async function compareOfferRequest(payload: {
+  cvText: string;
+  structuredCv?: StructuredCvData;
+  jobOfferText: string;
+  jobTitle?: string;
+  company?: string;
+  language: AppLanguage;
+}): Promise<JobMatchResult> {
+  const cleanCv = payload.structuredCv ? normalizeStructuredCv(payload.structuredCv) : undefined;
+  const effectiveCvText =
+    (payload.cvText || '').trim() || (cleanCv ? formatStructuredCvAsText(cleanCv) : '');
+
+  if (!effectiveCvText) {
+    throw new Error('Les informations du CV analysé sont manquantes pour la comparaison.');
+  }
+
+  const raw = await requestJson<Record<string, unknown>>('/api/cv/compare-offer', {
+    body: {
+      ...payload,
+      cvText: effectiveCvText,
+      structuredCv: cleanCv,
+    },
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+  return normalizeJobMatchResult(raw);
+}
+
+export function companyCompatibilityRequest(payload: {
+  cvText: string;
+  structuredCv?: StructuredCvData;
+  targetRole?: string;
+  companies?: string[];
+  language: AppLanguage;
+}): Promise<CompanyCompatibilityResult> {
+  const cleanCv = payload.structuredCv ? normalizeStructuredCv(payload.structuredCv) : undefined;
+  const effectiveCvText =
+    (payload.cvText || '').trim() || (cleanCv ? formatStructuredCvAsText(cleanCv) : '');
+
+  return requestJson<CompanyCompatibilityResult>('/api/cv/company-compatibility', {
+    body: {
+      ...payload,
+      cvText: effectiveCvText,
+      structuredCv: cleanCv,
+    },
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function generateCoverLetterRequest(payload: {
+  cvText: string;
+  structuredCv?: StructuredCvData;
+  jobOfferText?: string;
+  companyName: string;
+  jobTitle: string;
+  tone?: 'professionnel' | 'dynamique' | 'sobre';
+  language: AppLanguage;
+}): Promise<CoverLetterResult> {
+  const cleanCv = payload.structuredCv ? normalizeStructuredCv(payload.structuredCv) : undefined;
+  const effectiveCvText =
+    (payload.cvText || '').trim() || (cleanCv ? formatStructuredCvAsText(cleanCv) : '');
+
+  return requestJson<CoverLetterResult>('/api/cv/cover-letter', {
+    body: {
+      ...payload,
+      cvText: effectiveCvText,
+      structuredCv: cleanCv,
+    },
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export async function generateInterviewPrepRequest(payload: {
+  cvText: string;
+  structuredCv?: StructuredCvData;
+  targetRole?: string;
+  jobOfferText?: string;
+  language: AppLanguage;
+}): Promise<InterviewPrepResult> {
+  const cleanCv = payload.structuredCv ? normalizeStructuredCv(payload.structuredCv) : undefined;
+  const effectiveCvText =
+    (payload.cvText || '').trim() || (cleanCv ? formatStructuredCvAsText(cleanCv) : '');
+
+  if (!effectiveCvText) {
+    throw new Error('Les informations du CV analysé sont manquantes pour préparer l’entretien.');
+  }
+
+  const raw = await requestJson<Record<string, unknown>>('/api/cv/interview-prep', {
+    body: {
+      ...payload,
+      cvText: effectiveCvText,
+      structuredCv: cleanCv,
+    },
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+  return normalizeInterviewPrepResult(raw);
+}
+
+export function searchLocalizedJobsRequest(payload: {
+  query: string;
+  locality: string;
+  language: AppLanguage;
+}): Promise<JobSearchResult> {
+  return requestJson<JobSearchResult>('/api/jobs/search', {
+    body: payload,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function parseExternalOfferUrlRequest(payload: {
+  url: string;
+  language: AppLanguage;
+}): Promise<ParsedExternalOfferResult> {
+  return requestJson<ParsedExternalOfferResult>('/api/jobs/parse-url', {
+    body: payload,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+// --- Instant Account & Workspace Sync ---
+export function registerAccountRequest(payload: {
+  firstName: string;
+  lastName: string;
+  identifier: string;
+  password: string;
+  locality: string;
+}): Promise<{
+  verified: boolean;
+  token: string;
+  user: UserAccountProfile;
+  pendingUid?: string;
+  devOtpPreview?: string;
+}> {
+  return requestJson('/api/auth/register', { body: payload });
+}
+
+export function verifyOtpRequest(payload: {
+  pendingUid: string;
+  otpCode: string;
+}): Promise<{ token: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/verify-otp', { body: payload });
+}
+
+export function resendOtpRequest(payload: {
+  pendingUid: string;
+}): Promise<{ ok: boolean; devOtpPreview?: string }> {
+  return requestJson('/api/auth/resend-otp', { body: payload });
+}
+
+export function loginAccountRequest(payload: {
+  identifier: string;
+  password: string;
+}): Promise<{ token: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/login', { body: payload });
+}
+
+export function getMeRequest(bearerToken: string): Promise<{ user: UserAccountProfile }> {
+  return requestJson('/api/auth/me', { method: 'GET', bearerToken });
+}
+
+export function fetchWorkspaceDataRequest(
+  bearerToken: string
+): Promise<{ cvs: SavedCvHistoryItem[]; applications: CandidateApplication[] }> {
+  return requestJson('/api/workspace/data', { method: 'GET', bearerToken });
+}
+
+export function syncWorkspaceDataRequest(
+  bearerToken: string,
+  payload: {
+    cvs?: SavedCvHistoryItem[];
+    applications?: CandidateApplication[];
+    locality?: string;
+  }
+): Promise<{ ok: boolean }> {
+  return requestJson('/api/workspace/sync', { body: payload, bearerToken });
+}
+
+// --- Subscription Billing (FedaPay: Mobile Money & Card) ---
+export interface BillingProviderStatus {
+  provider: 'fedapay';
+  configured: boolean;
+  publicKeyConfigured: boolean;
+  environment: 'sandbox' | 'live';
+  apiBaseUrl: string;
+  plans: {
+    standard: { usd: string; xof: number };
+    premium: { usd: string; xof: number };
+  };
+  endpoints: {
+    createCheckout: string;
+    confirmSession: string;
+    webhook: string;
+  };
+}
+
+export function getBillingProviderStatusRequest(): Promise<BillingProviderStatus> {
+  return requestJson('/api/billing/provider-status', { method: 'GET' });
+}
+
+export function createCheckoutSessionRequest(payload: {
+  plan: Exclude<SubscriptionPlan, 'trial'>;
+  paymentMethod?: 'fedapay_hosted' | 'card' | 'mobile_money';
+  email?: string;
+  phone?: string;
+  firstName?: string;
+  lastName?: string;
+  uid?: string;
+  successUrl?: string;
+  cancelUrl?: string;
+}): Promise<{
+  mode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
+  provider: 'fedapay';
+  sessionId: string;
+  transactionId?: string;
+  checkoutUrl?: string;
+  plan: 'standard' | 'premium';
+  paymentMethod?: string;
+  amountUsd: string;
+  amountXof: number;
+}> {
+  return requestJson('/api/billing/create-checkout-session', { body: payload });
+}
+
+export function confirmCheckoutSessionRequest(payload: {
+  sessionId?: string;
+  transactionId?: string;
+  uid?: string;
+}): Promise<{
+  ok: boolean;
+  plan: 'standard' | 'premium';
+  subscriptionStatus: SubscriptionStatus;
+  transactionId?: string;
+  stripeCustomerId?: string;
+}> {
+  return requestJson('/api/billing/confirm-session', { body: payload });
+}
+
+// --- LinkedIn OAuth 2.0 / OpenID Connect Profile Fetch ---
+export interface LinkedInProfilePayload {
+  sub: string;
+  fullName: string;
+  givenName?: string;
+  familyName?: string;
+  email?: string;
+  picture?: string;
+  locale?: string;
+}
+
+export interface LinkedInUrlImportResult {
+  found: boolean;
+  fullName: string;
+  headline: string;
+  location: string;
+  summary: string;
+  skills: string[];
+  experiencesText: string;
+  rawText: string;
+}
+
+export function importLinkedInUrlRequest(payload: {
+  profileUrl: string;
+  language: AppLanguage;
+}): Promise<LinkedInUrlImportResult> {
+  return requestJson('/api/linkedin/import-url', {
+    body: payload,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function getLinkedInStatusRequest(): Promise<{
+  configured: boolean;
+  clientIdConfigured?: boolean;
+  secretConfigured?: boolean;
+  clientId?: string;
+  scopes: string[];
+  redirectUri: string;
+}> {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return requestJson(`/api/linkedin/status?origin=${encodeURIComponent(origin)}`, {
+    method: 'GET',
+  });
+}
+
+// --- Temporary Public ATS Share Links ---
+export interface SharedAtsReport {
+  fileName: string;
+  candidateLabel: string;
+  targetRole: string;
+  analyzedAt: string;
+  language: AppLanguage;
+  formatScore: number;
+  contentScore: number;
+  formatVerdict: string;
+  contentVerdict: string;
+  summaryBanner: string;
+  potentialGainPoints: number;
+  radarData: { axis: string; score: number; target: number }[];
+  atsChecks: {
+    id: string;
+    label: string;
+    status: 'passed' | 'warning' | 'failed';
+    pointsEarned: number;
+    maxPoints: number;
+  }[];
+  missingKeywords: string[];
+  quickWins: { title: string; pointsGain: number }[];
+}
+
+export function createAtsShareLinkRequest(
+  payload: SharedAtsReport & { ttlDays?: number }
+): Promise<{ shareToken: string; expiresAt: string }> {
+  return requestJson('/api/share/ats', { body: payload });
+}
+
+export function fetchSharedAtsRequest(
+  token: string
+): Promise<{ share: SharedAtsReport; expiresAt: string }> {
+  return requestJson(`/api/share/ats/${encodeURIComponent(token)}`, { method: 'GET' });
+}
+
+// --- Firebase-Free Auth Alternatives (Supabase Bridge & Resend Email OTP) ---
+export interface AuthProvidersStatus {
+  instantBackend: boolean;
+  supabaseConfigured: boolean;
+  emailOtpConfigured: boolean;
+}
+
+export function getAuthProvidersStatusRequest(): Promise<AuthProvidersStatus> {
+  return requestJson('/api/auth/providers-status', { method: 'GET' });
+}
+
+export function bridgeSupabaseSessionRequest(payload: {
+  accessToken: string;
+  locality?: string;
+}): Promise<{ token: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/supabase-bridge', { body: payload });
+}
+
+export function sendResendEmailOtpRequest(payload: {
+  email: string;
+  firstName?: string;
+}): Promise<{ ok: boolean; otpToken: string; maskedEmail: string }> {
+  return requestJson('/api/auth/email-otp/send', { body: payload });
+}
+
+export function verifyResendEmailOtpRequest(payload: {
+  otpToken: string;
+  otpCode: string;
+  firstName?: string;
+  lastName?: string;
+  locality?: string;
+}): Promise<{ token: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/email-otp/verify', { body: payload });
+}
+
+export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePayload> {
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const authRes = await requestJson<{
+    configured: boolean;
+    url?: string;
+    redirectUri?: string;
+    error?: string;
+  }>(`/api/linkedin/auth-url?origin=${encodeURIComponent(origin)}`, {
+    method: 'GET',
+  });
+
+  if (!authRes.configured || !authRes.url) {
+    throw new Error(
+      authRes.error ||
+        'L’API LinkedIn n’est pas encore configurée (LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET).'
+    );
+  }
+
+  const popup = window.open(
+    authRes.url,
+    'evolys_linkedin_oauth',
+    'width=600,height=700,menubar=no,toolbar=no'
+  );
+  if (!popup) {
+    throw new Error(
+      'La fenêtre pop-up LinkedIn a été bloquée par votre navigateur. Autorisez les pop-ups pour ce site.'
+    );
+  }
+
+  return new Promise<LinkedInProfilePayload>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      clearInterval(closeTimer);
+      clearTimeout(timeoutTimer);
+    };
+
+    const onMessage = (event: MessageEvent) => {
+      if (
+        event.origin !== window.location.origin &&
+        !event.origin.endsWith('.run.app') &&
+        !event.origin.endsWith('.vercel.app') &&
+        !event.origin.startsWith('http://localhost')
+      ) {
+        return;
+      }
+      const data = event.data as
+        | { type?: string; profile?: LinkedInProfilePayload; error?: string }
+        | undefined;
+      if (!data || typeof data.type !== 'string') return;
+
+      if (data.type === 'LINKEDIN_OAUTH_SUCCESS' && data.profile) {
+        settled = true;
+        cleanup();
+        resolve(data.profile);
+      } else if (data.type === 'LINKEDIN_OAUTH_ERROR') {
+        settled = true;
+        cleanup();
+        reject(new Error(data.error || 'Connexion LinkedIn annulée ou échouée.'));
+      }
+    };
+
+    const closeTimer = setInterval(() => {
+      if (popup.closed && !settled) {
+        settled = true;
+        cleanup();
+        reject(new Error('Fenêtre LinkedIn fermée avant la fin de l’autorisation.'));
+      }
+    }, 500);
+
+    const timeoutTimer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        cleanup();
+        reject(new Error('Délai d’authentification LinkedIn dépassé.'));
+      }
+    }, 120000);
+
+    window.addEventListener('message', onMessage);
+  });
+}
+

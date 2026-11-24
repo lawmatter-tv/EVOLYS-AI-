@@ -1,0 +1,505 @@
+import { jsPDF } from 'jspdf';
+import { AppLanguage, CvAccentColor, CvTemplateStyle, StructuredCvData } from '../types';
+
+export type { CvAccentColor, CvTemplateStyle };
+
+export interface CvColorPreset {
+  id: CvAccentColor;
+  labelFr: string;
+  labelEn: string;
+  hex: string;
+  borderHex: string;
+  rgb: [number, number, number];
+}
+
+export const CV_ATS_COLOR_PRESETS: CvColorPreset[] = [
+  {
+    id: 'black',
+    labelFr: 'Noir (par défaut)',
+    labelEn: 'Black (Default)',
+    hex: '#111827',
+    borderHex: '#9CA3AF',
+    rgb: [17, 24, 39],
+  },
+  {
+    id: 'sky-blue',
+    labelFr: 'Bleu ciel',
+    labelEn: 'Sky Blue',
+    hex: '#0284C7',
+    borderHex: '#7DD3FC',
+    rgb: [2, 132, 199],
+  },
+  {
+    id: 'navy',
+    labelFr: 'Bleu marine',
+    labelEn: 'Navy Blue',
+    hex: '#1E3A8A',
+    borderHex: '#93C5FD',
+    rgb: [30, 58, 138],
+  },
+  {
+    id: 'charcoal',
+    labelFr: 'Gris ardoise',
+    labelEn: 'Slate Gray',
+    hex: '#334155',
+    borderHex: '#CBD5E1',
+    rgb: [51, 65, 85],
+  },
+  {
+    id: 'burgundy',
+    labelFr: 'Bordeaux',
+    labelEn: 'Burgundy',
+    hex: '#7F1D1D',
+    borderHex: '#FCA5A5',
+    rgb: [127, 29, 29],
+  },
+];
+
+export function resolveCvColorPreset(colorId?: CvAccentColor): CvColorPreset {
+  return (
+    CV_ATS_COLOR_PRESETS.find((c) => c.id === colorId) || CV_ATS_COLOR_PRESETS[0]
+  );
+}
+
+function triggerPdfFileDownload(doc: jsPDF, fileName: string) {
+  try {
+    const blob = doc.output('blob');
+    const pdfBlob = new Blob([blob], { type: 'application/pdf' });
+    const url = URL.createObjectURL(pdfBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    link.rel = 'noopener';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  } catch {
+    doc.save(fileName);
+  }
+}
+
+/**
+ * Generates an ATS-friendly PDF resume file with strict dynamic page-break protection:
+ * - Default accent color is crisp ATS Black (#111827), customizable via accentColor.
+ * - Section headers never orphan at the bottom of a page.
+ * - Skills, Summary, Languages, Certifications, and Education sections stay atomic on a single page.
+ * - Professional Experience keeps the whole section together when it fits on one page,
+ *   and otherwise guarantees every individual experience entry (role + company + all bullets)
+ *   never splits across a page break.
+ */
+export function exportCvToPdf(
+  cv: StructuredCvData,
+  template: CvTemplateStyle = 'evolys-modern',
+  language: AppLanguage = 'fr',
+  options?: { returnDocOnly?: boolean; accentColor?: CvAccentColor }
+): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  doc.setProperties({
+    title: `${cv.fullName || 'CV'} — EVOLYS ATS CV`,
+    subject: cv.headline || 'Curriculum Vitae',
+    creator: 'EVOLYS',
+  });
+
+  const pageWidth = 210;
+  const pageHeight = 297;
+  const marginX = template === 'minimalist' ? 18 : 16;
+  const topMargin = template === 'minimalist' ? 20 : 18;
+  const bottomMargin = 16;
+  const maxPageY = pageHeight - bottomMargin;
+  const maxPrintableHeight = maxPageY - topMargin;
+  const contentWidth = pageWidth - marginX * 2;
+  let y = topMargin;
+
+  const isClassic = template === 'ats-classic';
+  const isModern = template === 'evolys-modern';
+  const isMinimalist = template === 'minimalist';
+  const fontFamily = isClassic ? 'times' : 'helvetica';
+
+  const colorPreset = resolveCvColorPreset(options?.accentColor || 'black');
+  const accentColor: [number, number, number] = colorPreset.rgb;
+
+  const mutedColor: [number, number, number] = [82, 88, 96];
+  const bodyColor: [number, number, number] = [17, 24, 39];
+
+  const sectionTopPad = isMinimalist ? 4 : 3;
+  const sectionAfterPad = isMinimalist ? 5.5 : 5;
+  const sectionHeaderHeight = sectionTopPad + 2 + sectionAfterPad;
+
+  const startNewPageIfNeeded = (blockHeight: number) => {
+    if (blockHeight <= maxPrintableHeight && y + blockHeight > maxPageY) {
+      doc.addPage();
+      y = topMargin;
+    }
+  };
+
+  const measureLines = (
+    text: string,
+    width: number,
+    fontSize: number,
+    fontStyle: 'normal' | 'bold' = 'normal'
+  ): string[] => {
+    doc.setFont(fontFamily, fontStyle);
+    doc.setFontSize(fontSize);
+    return doc.splitTextToSize(text, width) as string[];
+  };
+
+  const labels =
+    language === 'en'
+      ? {
+          summary: 'PROFESSIONAL SUMMARY',
+          experience: 'WORK EXPERIENCE',
+          education: 'EDUCATION',
+          skills: 'SKILLS',
+          languages: 'LANGUAGES',
+          certifications: 'CERTIFICATIONS',
+        }
+      : {
+          summary: 'PROFIL PROFESSIONNEL',
+          experience: 'EXPÉRIENCE PROFESSIONNELLE',
+          education: 'FORMATION',
+          skills: 'COMPÉTENCES',
+          languages: 'LANGUES',
+          certifications: 'CERTIFICATIONS',
+        };
+
+  const drawSectionHeader = (title: string) => {
+    y += sectionTopPad;
+    doc.setFont(fontFamily, 'bold');
+    doc.setFontSize(isMinimalist ? 9.5 : 10.5);
+    doc.setTextColor(...accentColor);
+    doc.text(title, marginX, y);
+    y += 2;
+    const lineColor: [number, number, number] = isClassic
+      ? [160, 165, 172]
+      : isMinimalist
+        ? [208, 214, 220]
+        : accentColor;
+    doc.setDrawColor(lineColor[0], lineColor[1], lineColor[2]);
+    doc.setLineWidth(isModern ? 0.5 : 0.25);
+    doc.line(marginX, y, pageWidth - marginX, y);
+    y += sectionAfterPad;
+  };
+
+  // --- Candidate Header ---
+  if (isModern) {
+    doc.setFillColor(...accentColor);
+    doc.rect(marginX, 12, contentWidth, 1.5, 'F');
+    y = 20;
+  }
+
+  doc.setFont(fontFamily, 'bold');
+  doc.setFontSize(isMinimalist ? 18 : 19);
+  doc.setTextColor(...accentColor);
+  const nameLines = measureLines(
+    cv.fullName || 'Candidat',
+    contentWidth,
+    isMinimalist ? 18 : 19,
+    'bold'
+  );
+  doc.text(nameLines, marginX, y);
+  y += nameLines.length * 6.5;
+
+  if (cv.headline) {
+    const headlineLines = measureLines(cv.headline, contentWidth, 11.5, 'normal');
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(11.5);
+    doc.setTextColor(...bodyColor);
+    doc.text(headlineLines, marginX, y);
+    y += headlineLines.length * 5;
+  }
+
+  const contactParts = [cv.email, cv.phone, cv.location, ...(cv.links || [])].filter(Boolean);
+  if (contactParts.length > 0) {
+    const contactText = contactParts.join('  •  ');
+    const contactLines = measureLines(contactText, contentWidth, 9.2, 'normal');
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.2);
+    doc.setTextColor(...mutedColor);
+    doc.text(contactLines, marginX, y);
+    y += contactLines.length * 4.2 + 2;
+  }
+
+  // --- 1. Summary (Atomic Section) ---
+  if (cv.summary?.trim()) {
+    const sumLines = measureLines(cv.summary.trim(), contentWidth, 9.8, 'normal');
+    const summaryHeight = sectionHeaderHeight + sumLines.length * 4.6 + 2;
+    startNewPageIfNeeded(summaryHeight);
+
+    drawSectionHeader(labels.summary);
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.8);
+    doc.setTextColor(...bodyColor);
+    doc.text(sumLines, marginX, y);
+    y += sumLines.length * 4.6 + 2;
+  }
+
+  // --- 2. Professional Experience (Section-Atomic if <= 1 page, Entry-Atomic always) ---
+  const validExperiences = (cv.experiences || []).filter(
+    (exp) => exp.role?.trim() || exp.company?.trim() || (exp.bullets && exp.bullets.length > 0)
+  );
+  if (validExperiences.length > 0) {
+    const measuredExps = validExperiences.map((exp) => {
+      const roleMaxWidth = exp.period ? contentWidth - 44 : contentWidth;
+      const roleLines = measureLines(exp.role || '', roleMaxWidth, 10.5, 'bold');
+      const subLine = [exp.company, exp.location].filter(Boolean).join(' — ');
+      const subLines = subLine ? measureLines(subLine, contentWidth, 9.5, 'bold') : [];
+      const bulletBlocks = (exp.bullets || [])
+        .map((b) => b.trim())
+        .filter(Boolean)
+        .map((b) => measureLines(b, contentWidth - 5, 9.5, 'normal'));
+
+      const roleHeight = Math.max(1, roleLines.length) * 4.5;
+      const subHeight = subLines.length > 0 ? subLines.length * 4.6 + 0.4 : 0;
+      const bulletsHeight = bulletBlocks.reduce((acc, lines) => acc + lines.length * 4.4 + 1, 0);
+      const totalHeight = roleHeight + subHeight + bulletsHeight + 2.5;
+
+      return {
+        exp,
+        roleLines,
+        subLines,
+        bulletBlocks,
+        totalHeight,
+      };
+    });
+
+    const entireExpSectionHeight =
+      sectionHeaderHeight + measuredExps.reduce((sum, item) => sum + item.totalHeight, 0);
+
+    if (entireExpSectionHeight <= maxPrintableHeight) {
+      startNewPageIfNeeded(entireExpSectionHeight);
+    } else {
+      startNewPageIfNeeded(sectionHeaderHeight + measuredExps[0].totalHeight);
+    }
+
+    drawSectionHeader(labels.experience);
+
+    for (const item of measuredExps) {
+      startNewPageIfNeeded(item.totalHeight);
+
+      doc.setFont(fontFamily, 'bold');
+      doc.setFontSize(10.5);
+      doc.setTextColor(...bodyColor);
+      doc.text(item.roleLines, marginX, y);
+
+      if (item.exp.period) {
+        doc.setFont(fontFamily, 'normal');
+        doc.setFontSize(9.2);
+        doc.setTextColor(...mutedColor);
+        doc.text(item.exp.period, pageWidth - marginX, y, { align: 'right' });
+      }
+      y += Math.max(1, item.roleLines.length) * 4.5;
+
+      if (item.subLines.length > 0) {
+        doc.setFont(fontFamily, 'bold');
+        doc.setFontSize(9.5);
+        doc.setTextColor(...accentColor);
+        doc.text(item.subLines, marginX, y);
+        y += item.subLines.length * 4.6 + 0.4;
+      }
+
+      doc.setFont(fontFamily, 'normal');
+      doc.setFontSize(9.5);
+      doc.setTextColor(...bodyColor);
+      for (const bulletLines of item.bulletBlocks) {
+        if (item.totalHeight > maxPrintableHeight) {
+          startNewPageIfNeeded(bulletLines.length * 4.4 + 2);
+        }
+        doc.text('•', marginX + 1, y);
+        doc.text(bulletLines, marginX + 5, y);
+        y += bulletLines.length * 4.4 + 1;
+      }
+      y += 2.5;
+    }
+  }
+
+  // --- 3. Education (Section-Atomic & Entry-Atomic) ---
+  const validEducation = (cv.education || []).filter(
+    (edu) => edu.degree?.trim() || edu.school?.trim()
+  );
+  if (validEducation.length > 0) {
+    const measuredEdus = validEducation.map((edu) => {
+      const degMaxWidth = edu.period ? contentWidth - 42 : contentWidth;
+      const degLines = measureLines(edu.degree || '', degMaxWidth, 10, 'bold');
+      const schoolLines = edu.school ? measureLines(edu.school, contentWidth, 9.4, 'normal') : [];
+      const detLines = edu.details ? measureLines(edu.details, contentWidth, 9.2, 'normal') : [];
+      const totalHeight =
+        Math.max(1, degLines.length) * 4.5 +
+        (schoolLines.length > 0 ? schoolLines.length * 4.4 : 0) +
+        (detLines.length > 0 ? detLines.length * 4.2 : 0) +
+        2;
+      return { edu, degLines, schoolLines, detLines, totalHeight };
+    });
+
+    const entireEduHeight =
+      sectionHeaderHeight + measuredEdus.reduce((sum, item) => sum + item.totalHeight, 0);
+
+    if (entireEduHeight <= maxPrintableHeight) {
+      startNewPageIfNeeded(entireEduHeight);
+    } else {
+      startNewPageIfNeeded(sectionHeaderHeight + measuredEdus[0].totalHeight);
+    }
+
+    drawSectionHeader(labels.education);
+
+    for (const item of measuredEdus) {
+      startNewPageIfNeeded(item.totalHeight);
+
+      doc.setFont(fontFamily, 'bold');
+      doc.setFontSize(10);
+      doc.setTextColor(...bodyColor);
+      doc.text(item.degLines, marginX, y);
+
+      if (item.edu.period) {
+        doc.setFont(fontFamily, 'normal');
+        doc.setFontSize(9);
+        doc.setTextColor(...mutedColor);
+        doc.text(item.edu.period, pageWidth - marginX, y, { align: 'right' });
+      }
+      y += Math.max(1, item.degLines.length) * 4.5;
+
+      if (item.schoolLines.length > 0) {
+        doc.setFont(fontFamily, 'normal');
+        doc.setFontSize(9.4);
+        doc.setTextColor(...mutedColor);
+        doc.text(item.schoolLines, marginX, y);
+        y += item.schoolLines.length * 4.4;
+      }
+
+      if (item.detLines.length > 0) {
+        doc.setFont(fontFamily, 'normal');
+        doc.setFontSize(9.2);
+        doc.setTextColor(...bodyColor);
+        doc.text(item.detLines, marginX, y);
+        y += item.detLines.length * 4.2;
+      }
+      y += 2;
+    }
+  }
+
+  // --- 4. Skills (Strictly Atomic Section) ---
+  const validSkills = (cv.skills || []).map((s) => s.trim()).filter(Boolean);
+  if (validSkills.length > 0) {
+    const skillsText = validSkills.join('  •  ');
+    const skillLines = measureLines(skillsText, contentWidth, 9.5, 'normal');
+    const skillsSectionHeight = sectionHeaderHeight + skillLines.length * 4.5 + 2;
+
+    startNewPageIfNeeded(skillsSectionHeight);
+
+    drawSectionHeader(labels.skills);
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...bodyColor);
+    doc.text(skillLines, marginX, y);
+    y += skillLines.length * 4.5 + 2;
+  }
+
+  // --- 5. Languages (Strictly Atomic Section) ---
+  const validLangs = (cv.languages || []).map((l) => l.trim()).filter(Boolean);
+  if (validLangs.length > 0) {
+    const langLines = measureLines(validLangs.join('  •  '), contentWidth, 9.5, 'normal');
+    const langSectionHeight = sectionHeaderHeight + langLines.length * 4.5 + 2;
+
+    startNewPageIfNeeded(langSectionHeight);
+
+    drawSectionHeader(labels.languages);
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...bodyColor);
+    doc.text(langLines, marginX, y);
+    y += langLines.length * 4.5 + 2;
+  }
+
+  // --- 6. Certifications (Strictly Atomic Section when <= 1 page) ---
+  const validCerts = (cv.certifications || []).map((c) => c.trim()).filter(Boolean);
+  if (validCerts.length > 0) {
+    const certBlocks = validCerts.map((cert) =>
+      measureLines(`•  ${cert}`, contentWidth, 9.5, 'normal')
+    );
+    const totalCertHeight =
+      sectionHeaderHeight + certBlocks.reduce((acc, lines) => acc + lines.length * 4.4 + 1, 0);
+
+    if (totalCertHeight <= maxPrintableHeight) {
+      startNewPageIfNeeded(totalCertHeight);
+    } else {
+      startNewPageIfNeeded(sectionHeaderHeight + certBlocks[0].length * 4.4 + 2);
+    }
+
+    drawSectionHeader(labels.certifications);
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...bodyColor);
+    for (const cLines of certBlocks) {
+      if (totalCertHeight > maxPrintableHeight) {
+        startNewPageIfNeeded(cLines.length * 4.4 + 1);
+      }
+      doc.text(cLines, marginX, y);
+      y += cLines.length * 4.4 + 1;
+    }
+  }
+
+  // Subtle ATS page indicator on multi-page resumes
+  const totalPages = doc.getNumberOfPages();
+  if (totalPages > 1) {
+    for (let pageIdx = 1; pageIdx <= totalPages; pageIdx++) {
+      doc.setPage(pageIdx);
+      doc.setFont(fontFamily, 'normal');
+      doc.setFontSize(8.2);
+      doc.setTextColor(...mutedColor);
+      doc.text(`${cv.fullName || 'CV'} — ${pageIdx} / ${totalPages}`, pageWidth - marginX, 290, {
+        align: 'right',
+      });
+    }
+  }
+
+  if (!options?.returnDocOnly) {
+    const safeFileName = (cv.fullName || 'CV_EVOLYS')
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_');
+    triggerPdfFileDownload(doc, `${safeFileName}_ATS_EVOLYS.pdf`);
+  }
+
+  return doc;
+}
+
+export function exportCoverLetterToPdf(
+  fullText: string,
+  candidateName: string,
+  companyName: string
+) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+  const marginX = 20;
+  const contentWidth = 170;
+  let y = 24;
+
+  doc.setFillColor(17, 24, 39);
+  doc.rect(marginX, 14, contentWidth, 1.2, 'F');
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10.5);
+  doc.setTextColor(17, 24, 39);
+
+  const lines = doc.splitTextToSize(fullText, contentWidth);
+  for (const line of lines) {
+    if (y > 278) {
+      doc.addPage();
+      y = 22;
+    }
+    doc.text(line, marginX, y);
+    y += 5.2;
+  }
+
+  const safeName = `${candidateName || 'Candidat'}_${companyName || 'Entreprise'}`
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_');
+  triggerPdfFileDownload(doc, `Lettre_Motivation_${safeName}.pdf`);
+}
