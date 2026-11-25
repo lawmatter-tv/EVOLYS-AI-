@@ -78,8 +78,8 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
   });
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">
             {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
@@ -216,72 +216,126 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--text-secondary)]">
-                  <th className="py-3 px-4">{isEn ? 'Candidate' : 'Candidat'}</th>
-                  <th className="py-3 px-4">{isEn ? 'Company' : 'Entreprise'}</th>
-                  <th className="py-3 px-4">{isEn ? 'Position' : 'Poste'}</th>
-                  <th className="py-3 px-4">{isEn ? 'Date' : 'Date'}</th>
-                  <th className="py-3 px-4 text-right">ATS</th>
-                  <th className="py-3 px-4">{isEn ? 'Status' : 'Statut'}</th>
-                  <th className="py-3 px-4 text-right">{isEn ? 'Action' : 'Action'}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-hairline)] text-xs">
-                {filtered.map((app) => (
-                  <tr key={app.id} className="hover:bg-[var(--bg-grouped)]">
-                    <td className="py-3.5 px-4 font-medium text-[var(--text-primary)]">
-                      {app.candidateName}
-                    </td>
-                    <td className="py-3.5 px-4 font-semibold text-[var(--text-primary)]">
-                      {app.company}
-                    </td>
-                    <td className="py-3.5 px-4 text-[var(--text-secondary)]">
-                      <p className="text-[var(--text-primary)]">{app.jobTitle}</p>
-                      {app.notes && (
-                        <p className="text-xs text-[var(--text-secondary)] truncate max-w-xs">
-                          {app.notes}
-                        </p>
-                      )}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono-tabular text-[var(--text-secondary)]">
-                      {app.appliedDate}
-                    </td>
-                    <td className="py-3.5 px-4 font-mono-tabular text-right font-semibold text-[var(--accent-text)]">
-                      {app.atsScoreSnapshot > 0 ? `${app.atsScoreSnapshot}` : '—'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <select
-                        value={app.status}
-                        onChange={(e) =>
-                          onUpdateStatus(app.id, e.target.value as ApplicationStatus)
-                        }
-                        className="min-h-[36px] px-2.5 py-1 text-xs font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-lg"
-                      >
-                        {Object.entries(statusLabels).map(([val, label]) => (
-                          <option key={val} value={val}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td className="py-3.5 px-4 text-right">
-                      <button
-                        type="button"
-                        onClick={() => onDeleteApplication(app.id)}
-                        aria-label="Supprimer"
-                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </td>
+          <>
+            {/* Mobile Cards View */}
+            <div className="md:hidden divide-y divide-[var(--border-hairline)]">
+              {filtered.map((app) => (
+                <div key={app.id} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-[var(--text-primary)] truncate">
+                        {app.jobTitle}
+                      </p>
+                      <p className="text-xs font-semibold text-[var(--accent-text)] truncate">
+                        {app.company}
+                      </p>
+                      <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+                        {app.candidateName} · <span className="font-mono-tabular">{app.appliedDate}</span>
+                        {app.atsScoreSnapshot > 0 ? ` · ATS ${app.atsScoreSnapshot}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteApplication(app.id)}
+                      aria-label="Supprimer"
+                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer shrink-0"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                  {app.notes && (
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{app.notes}</p>
+                  )}
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                      {isEn ? 'Status' : 'Statut'}
+                    </span>
+                    <select
+                      value={app.status}
+                      onChange={(e) =>
+                        onUpdateStatus(app.id, e.target.value as ApplicationStatus)
+                      }
+                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                    >
+                      {Object.entries(statusLabels).map(([val, label]) => (
+                        <option key={val} value={val}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop Table View */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--text-secondary)]">
+                    <th className="py-3 px-4">{isEn ? 'Candidate' : 'Candidat'}</th>
+                    <th className="py-3 px-4">{isEn ? 'Company' : 'Entreprise'}</th>
+                    <th className="py-3 px-4">{isEn ? 'Position' : 'Poste'}</th>
+                    <th className="py-3 px-4">{isEn ? 'Date' : 'Date'}</th>
+                    <th className="py-3 px-4 text-right">ATS</th>
+                    <th className="py-3 px-4">{isEn ? 'Status' : 'Statut'}</th>
+                    <th className="py-3 px-4 text-right">{isEn ? 'Action' : 'Action'}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)] text-xs">
+                  {filtered.map((app) => (
+                    <tr key={app.id} className="hover:bg-[var(--bg-grouped)]">
+                      <td className="py-3.5 px-4 font-medium text-[var(--text-primary)]">
+                        {app.candidateName}
+                      </td>
+                      <td className="py-3.5 px-4 font-semibold text-[var(--text-primary)]">
+                        {app.company}
+                      </td>
+                      <td className="py-3.5 px-4 text-[var(--text-secondary)]">
+                        <p className="text-[var(--text-primary)]">{app.jobTitle}</p>
+                        {app.notes && (
+                          <p className="text-xs text-[var(--text-secondary)] truncate max-w-xs">
+                            {app.notes}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono-tabular text-[var(--text-secondary)]">
+                        {app.appliedDate}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono-tabular text-right font-semibold text-[var(--accent-text)]">
+                        {app.atsScoreSnapshot > 0 ? `${app.atsScoreSnapshot}` : '—'}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <select
+                          value={app.status}
+                          onChange={(e) =>
+                            onUpdateStatus(app.id, e.target.value as ApplicationStatus)
+                          }
+                          className="min-h-[36px] px-2.5 py-1 text-xs font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-lg"
+                        >
+                          {Object.entries(statusLabels).map(([val, label]) => (
+                            <option key={val} value={val}>
+                              {label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-3.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => onDeleteApplication(app.id)}
+                          aria-label="Supprimer"
+                          className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

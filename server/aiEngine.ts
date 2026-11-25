@@ -1903,9 +1903,10 @@ function isSpecificJobOfferUrl(rawUrl: string): boolean {
     if (host.includes('vertexaisearch.cloud.google.com')) return false;
 
     // Reject bare root homepages unless carrying an explicit job posting ID parameter
-    const hasSpecificJobIdParam = /([?&](?:vjk|jk|jobid|job_id|offer_id|offre|id|gh_jid|ashby_jid)=[^&]{2,})/i.test(
-      search
-    );
+    const hasSpecificJobIdParam =
+      /([?&](?:vjk|jk|jobid|job_id|offer_id|offre|id|gh_jid|ashby_jid)=[^&]{2,}|[?&]post_type=job_listing(?:&|&amp;)p=\d+|[?&]p=\d+.*post_type=job_listing)/i.test(
+        search
+      );
     if (path === '/' && !hasSpecificJobIdParam) {
       return false;
     }
@@ -2001,57 +2002,481 @@ async function resolveFinalJobUrl(rawUrl: string): Promise<string> {
   }
 }
 
+interface LocalityPortalProfile {
+  key: string;
+  label: string;
+  matchTokens: string[];
+  localDomains: string[];
+  siteQuery: string;
+  emploiBase?: {
+    portalBase: string;
+    searchPath: string;
+    offerSeg: string;
+    sourceLabel: string;
+  };
+}
+
+const LOCALITY_PORTALS: LocalityPortalProfile[] = [
+  {
+    key: 'ml',
+    label: 'Mali',
+    matchTokens: ['mali', 'bamako', 'sikasso', 'segou', 'ségou', 'mopti', 'kayes', 'koutiala', 'gao'],
+    localDomains: ['malipages.com', 'anpe-mali.org', 'emploi.ml', 'koulouba.com', 'malijet.com', 'reliefweb.int'],
+    siteQuery:
+      '(site:malipages.com/emploi OR site:emploi.ml OR site:anpe-mali.org OR site:koulouba.com OR site:reliefweb.int/job)',
+  },
+  {
+    key: 'ci',
+    label: "Côte d'Ivoire",
+    matchTokens: ['ivoire', 'abidjan', 'bouake', 'bouaké', 'yamoussoukro', 'san-pedro', 'daloa', 'korhogo'],
+    localDomains: [
+      'emploi.ci',
+      'emploi.educarriere.ci',
+      'educarriere.ci',
+      'jobivoire.ci',
+      'emploirapide.net',
+      'agenceemploijeunes.ci',
+    ],
+    siteQuery:
+      '(site:emploi.ci OR site:emploi.educarriere.ci OR site:jobivoire.ci OR site:emploirapide.net OR site:agenceemploijeunes.ci)',
+    emploiBase: {
+      portalBase: 'https://www.emploi.ci',
+      searchPath: '/recherche-jobs-cote-ivoire/',
+      offerSeg: '/offre-emploi-cote-ivoire/',
+      sourceLabel: 'Emploi.ci',
+    },
+  },
+  {
+    key: 'sn',
+    label: 'Sénégal',
+    matchTokens: ['senegal', 'sénégal', 'dakar', 'thies', 'thiès', 'saint-louis', 'touba'],
+    localDomains: ['emploisenegal.com', 'senjob.com', 'offres-emploi.sn', 'emploi.sn'],
+    siteQuery: '(site:emploisenegal.com OR site:senjob.com OR site:offres-emploi.sn)',
+    emploiBase: {
+      portalBase: 'https://www.emploisenegal.com',
+      searchPath: '/recherche-jobs-senegal/',
+      offerSeg: '/offre-emploi-senegal/',
+      sourceLabel: 'EmploiSénégal',
+    },
+  },
+  {
+    key: 'bf',
+    label: 'Burkina Faso',
+    matchTokens: ['burkina', 'ouagadougou', 'bobo-dioulasso', 'bobo'],
+    localDomains: ['emploi.bf', 'burkina24.com', 'lefaso.net', 'anpe.bf', 'emploiburkina.com'],
+    siteQuery: '(site:emploi.bf OR site:emploiburkina.com OR site:burkina24.com OR site:lefaso.net)',
+    emploiBase: {
+      portalBase: 'https://www.emploiburkina.com',
+      searchPath: '/recherche-jobs-burkina-faso/',
+      offerSeg: '/offre-emploi-burkina-faso/',
+      sourceLabel: 'EmploiBurkina',
+    },
+  },
+  {
+    key: 'cm',
+    label: 'Cameroun',
+    matchTokens: ['cameroun', 'cameroon', 'douala', 'yaounde', 'yaoundé', 'bafoussam'],
+    localDomains: ['emploi.cm', 'cameroun-emploi.com', 'emploicm.com', 'jobincamer.com'],
+    siteQuery: '(site:emploi.cm OR site:cameroun-emploi.com OR site:jobincamer.com)',
+    emploiBase: {
+      portalBase: 'https://www.emploi.cm',
+      searchPath: '/recherche-jobs-cameroun/',
+      offerSeg: '/offre-emploi-cameroun/',
+      sourceLabel: 'Emploi.cm',
+    },
+  },
+  {
+    key: 'bj',
+    label: 'Bénin',
+    matchTokens: ['benin', 'bénin', 'cotonou', 'porto-novo', 'parakou'],
+    localDomains: ['emploibenin.com', 'anpe.bj', 'benin-emploi.com', 'emploi.bj'],
+    siteQuery: '(site:emploibenin.com OR site:anpe.bj OR site:emploi.bj)',
+    emploiBase: {
+      portalBase: 'https://www.emploibenin.com',
+      searchPath: '/recherche-jobs-benin/',
+      offerSeg: '/offre-emploi-benin/',
+      sourceLabel: 'EmploiBénin',
+    },
+  },
+  {
+    key: 'tg',
+    label: 'Togo',
+    matchTokens: ['togo', 'lome', 'lomé', 'kara'],
+    localDomains: ['emploitogo.info', 'anpetogo.org', 'emploi.tg'],
+    siteQuery: '(site:emploitogo.info OR site:anpetogo.org OR site:emploi.tg)',
+    emploiBase: {
+      portalBase: 'https://www.emploitogo.info',
+      searchPath: '/recherche-jobs-togo/',
+      offerSeg: '/offre-emploi-togo/',
+      sourceLabel: 'EmploiTogo',
+    },
+  },
+  {
+    key: 'ne',
+    label: 'Niger',
+    matchTokens: ['niger', 'niamey', 'zinder', 'maradi'],
+    localDomains: ['nigeremploi.com', 'emploi.ne', 'anpe-niger.ne'],
+    siteQuery: '(site:nigeremploi.com OR site:emploi.ne)',
+  },
+  {
+    key: 'gn',
+    label: 'Guinée',
+    matchTokens: ['guinee', 'guinée', 'conakry', 'kankan'],
+    localDomains: ['emploiguinee.com', 'guinee-emploi.com'],
+    siteQuery: '(site:emploiguinee.com OR site:guinee-emploi.com)',
+    emploiBase: {
+      portalBase: 'https://www.emploiguinee.com',
+      searchPath: '/recherche-jobs-guinee/',
+      offerSeg: '/offre-emploi-guinee/',
+      sourceLabel: 'EmploiGuinée',
+    },
+  },
+  {
+    key: 'ma',
+    label: 'Maroc',
+    matchTokens: ['maroc', 'morocco', 'casablanca', 'rabat', 'tanger', 'marrakech'],
+    localDomains: ['rekrute.com', 'emploi.ma', 'marocannonces.com'],
+    siteQuery: '(site:rekrute.com OR site:emploi.ma)',
+    emploiBase: {
+      portalBase: 'https://www.emploi.ma',
+      searchPath: '/recherche-jobs-maroc/',
+      offerSeg: '/offre-emploi-maroc/',
+      sourceLabel: 'Emploi.ma',
+    },
+  },
+  {
+    key: 'tn',
+    label: 'Tunisie',
+    matchTokens: ['tunisie', 'tunisia', 'tunis', 'sfax', 'sousse'],
+    localDomains: ['tanitjobs.com', 'keejob.com', 'emploitunisie.com'],
+    siteQuery: '(site:tanitjobs.com OR site:keejob.com)',
+  },
+  {
+    key: 'fr',
+    label: 'France',
+    matchTokens: ['france', 'paris', 'lyon', 'marseille', 'toulouse', 'bordeaux', 'lille', 'nantes'],
+    localDomains: ['hellowork.com', 'francetravail.fr', 'welcometothejungle.com', 'apec.fr', 'fr.indeed.com'],
+    siteQuery:
+      '(site:hellowork.com OR site:welcometothejungle.com OR site:candidat.francetravail.fr OR site:fr.indeed.com/viewjob)',
+  },
+  {
+    key: 'ca',
+    label: 'Canada',
+    matchTokens: ['canada', 'montreal', 'montréal', 'quebec', 'québec', 'toronto', 'ottawa'],
+    localDomains: ['jobbank.gc.ca', 'guichetemplois.gc.ca', 'ca.indeed.com', 'jobboom.com'],
+    siteQuery: '(site:jobbank.gc.ca OR site:guichetemplois.gc.ca OR site:ca.indeed.com/viewjob OR site:jobboom.com)',
+  },
+];
+
+function normalizeAsciiLower(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function resolveLocalityProfile(locality: string): LocalityPortalProfile | null {
+  const norm = normalizeAsciiLower(locality);
+  if (norm === 'ci' || norm.includes('cote d\'ivoire') || norm.includes('cote divoire')) {
+    return LOCALITY_PORTALS.find((p) => p.key === 'ci') || null;
+  }
+  for (const profile of LOCALITY_PORTALS) {
+    if (profile.matchTokens.some((tok) => norm.includes(normalizeAsciiLower(tok)))) {
+      return profile;
+    }
+  }
+  return null;
+}
+
+export interface JobSearchProfileContext {
+  targetRole?: string;
+  cvHeadline?: string;
+  skills?: string[];
+}
+
+const ROLE_SYNONYM_GROUPS: Array<{
+  trigger: RegExp;
+  englishBoardQuery: string;
+  remotiveCategory?: string;
+  synonyms: string[];
+}> = [
+  {
+    trigger: /(develop|dev\b|software|programmeur|coder|fullstack|full-stack|frontend|backend|ingenieur logiciel|web\/mobile|web et mobile|web developer)/,
+    englishBoardQuery: 'developer',
+    remotiveCategory: 'software-development',
+    synonyms: [
+      'developpeur',
+      'developpeuse',
+      'developpeur(se)',
+      'developer',
+      'developpement',
+      'development',
+      'fullstack',
+      'full-stack',
+      'full stack',
+      'frontend',
+      'front-end',
+      'backend',
+      'back-end',
+      'software',
+      'logiciel',
+      'programmeur',
+      'web',
+      'mobile',
+      'ios',
+      'android',
+      'flutter',
+      'react',
+      'next.js',
+      'nextjs',
+      'node.js',
+      'nodejs',
+      'typescript',
+      'javascript',
+      'python',
+      'django',
+      'laravel',
+      'php',
+      'java',
+      'devops',
+      'informatique',
+      'applications',
+      'progiciels',
+    ],
+  },
+  {
+    trigger: /(data|analyste|bi\b|intelligence|scientist|statist)/,
+    englishBoardQuery: 'data analyst',
+    remotiveCategory: 'data',
+    synonyms: ['data', 'analyste', 'analyst', 'bi', 'power bi', 'sql', 'python', 'tableau', 'etl', 'statistique'],
+  },
+  {
+    trigger: /(comptab|financ|audit|tresor|fiscal|syscohada|controle de gestion)/,
+    englishBoardQuery: 'finance accountant',
+    remotiveCategory: 'finance-legal',
+    synonyms: ['comptable', 'comptabilite', 'finance', 'financier', 'audit', 'tresorerie', 'fiscal', 'syscohada', 'sage', 'controleur'],
+  },
+  {
+    trigger: /(commerc|vente|sales|marketing|business develop|growth|account)/,
+    englishBoardQuery: 'sales marketing',
+    remotiveCategory: 'sales-business',
+    synonyms: ['commercial', 'vente', 'sales', 'marketing', 'business developer', 'prospection', 'crm', 'communication'],
+  },
+  {
+    trigger: /(\brh\b|ressources humaines|recrut|paie|talent|human resources)/,
+    englishBoardQuery: 'human resources',
+    remotiveCategory: 'hr',
+    synonyms: ['rh', 'ressources humaines', 'recrutement', 'paie', 'talent', 'sirh', 'human resources'],
+  },
+  {
+    trigger: /(logist|supply|achat|transit|douane|stock|transport|procurement)/,
+    englishBoardQuery: 'supply chain logistics',
+    synonyms: ['logistique', 'supply chain', 'achat', 'approvisionnement', 'transit', 'douane', 'stock', 'transport'],
+  },
+  {
+    trigger: /(chef de projet|project manager|product manager|scrum|coordinat)/,
+    englishBoardQuery: 'project manager',
+    remotiveCategory: 'product',
+    synonyms: ['chef de projet', 'project manager', 'product manager', 'scrum', 'coordinateur', 'gestion de projet'],
+  },
+  {
+    trigger: /(sante|medic|infirm|pharmac|cliniqu|nurse|doctor)/,
+    englishBoardQuery: 'healthcare',
+    synonyms: ['infirmier', 'infirmiere', 'sante', 'medical', 'pharmacien', 'clinique', 'hopital', 'soins'],
+  },
+];
+
+function containsWholeTerm(normHaystack: string, term: string): boolean {
+  if (!term || term.length < 2) return false;
+  const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const rx = new RegExp(`(?:^|[^a-z0-9])${escaped}(?:$|[^a-z0-9])`, 'i');
+  return rx.test(normHaystack);
+}
+
+function buildProfileMatchTerms(
+  queryText: string,
+  profileContext?: JobSearchProfileContext
+): {
+  effectiveQuery: string;
+  englishBoardQuery: string;
+  remotiveCategory: string;
+  primaryTerms: string[];
+  skillTerms: string[];
+} {
+  const combinedRole = [
+    queryText && queryText.toLowerCase() !== 'emploi' ? queryText : '',
+    profileContext?.targetRole || '',
+    profileContext?.cvHeadline || '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  const effectiveQuery =
+    (queryText && queryText.toLowerCase() !== 'emploi' ? queryText : '') ||
+    profileContext?.targetRole?.trim() ||
+    profileContext?.cvHeadline?.trim() ||
+    (profileContext?.skills?.slice(0, 2).join(' ') || 'emploi');
+
+  const normRole = normalizeAsciiLower(combinedRole || effectiveQuery);
+  const rawTokens = normRole
+    .split(/[\s/,;|()]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !DEFAULT_STOPWORDS.has(t));
+
+  const expanded = new Set<string>(rawTokens);
+  let englishBoardQuery = effectiveQuery;
+  let remotiveCategory = '';
+
+  for (const group of ROLE_SYNONYM_GROUPS) {
+    if (group.trigger.test(normRole)) {
+      if (!remotiveCategory && group.remotiveCategory) {
+        remotiveCategory = group.remotiveCategory;
+        englishBoardQuery = group.englishBoardQuery;
+      }
+      for (const syn of group.synonyms) {
+        expanded.add(syn);
+      }
+    }
+  }
+
+  const skillTerms = (profileContext?.skills || [])
+    .slice(0, 8)
+    .map((s) => normalizeAsciiLower(s).trim())
+    .filter((s) => s.length >= 2 && !DEFAULT_STOPWORDS.has(s));
+
+  return {
+    effectiveQuery,
+    englishBoardQuery,
+    remotiveCategory,
+    primaryTerms: Array.from(expanded),
+    skillTerms,
+  };
+}
+
 function detectJobBoardSource(urlStr: string): string {
   try {
     const host = new URL(urlStr).hostname.toLowerCase();
+    if (host.includes('malipages')) return 'MaliPages';
+    if (host.includes('anpe-mali')) return 'ANPE Mali';
+    if (host.includes('emploi.ml')) return 'Emploi.ml';
+    if (host.includes('koulouba')) return 'Koulouba';
+    if (host.includes('reliefweb')) return 'ReliefWeb';
     if (host.includes('jobivoire')) return 'Jobivoire';
     if (host.includes('educarriere')) return 'Educarriere';
     if (host.includes('emploijeunes')) return 'Emploi Jeunes CI';
     if (host.includes('emploirapide')) return 'Emploi Rapide Net';
     if (host.includes('emploi.ci')) return 'Emploi.ci';
     if (host.includes('emploisenegal')) return 'EmploiSénégal';
+    if (host.includes('senjob')) return 'SenJob';
+    if (host.includes('emploiburkina')) return 'EmploiBurkina';
+    if (host.includes('emploi.cm') || host.includes('cameroun')) return 'Emploi Cameroun';
+    if (host.includes('emploibenin')) return 'EmploiBénin';
+    if (host.includes('emploitogo')) return 'EmploiTogo';
+    if (host.includes('emploiguinee')) return 'EmploiGuinée';
+    if (host.includes('nigeremploi')) return 'NigerEmploi';
+    if (host.includes('rekrute')) return 'ReKrute';
+    if (host.includes('emploi.ma')) return 'Emploi.ma';
+    if (host.includes('tanitjobs')) return 'TanitJobs';
+    if (host.includes('keejob')) return 'Keejob';
+    if (host.includes('remotive')) return 'Remotive';
+    if (host.includes('arbeitnow')) return 'Arbeitnow';
     if (host.includes('indeed')) return 'Indeed';
     if (host.includes('linkedin')) return 'LinkedIn';
     if (host.includes('welcometothejungle')) return 'Welcome to the Jungle';
     if (host.includes('hellowork')) return 'HelloWork';
     if (host.includes('glassdoor')) return 'Glassdoor';
     if (host.includes('francetravail')) return 'France Travail';
+    if (host.includes('jobbank.gc.ca') || host.includes('guichetemplois')) return 'Guichet-Emplois CA';
     return host.replace(/^www\./, '');
   } catch {
     return 'Offre en ligne';
   }
 }
 
+function classifyJobScope(
+  urlStr: string,
+  locationText: string,
+  locality: string,
+  locProfile: LocalityPortalProfile | null
+): 'local' | 'international' {
+  const normLoc = normalizeAsciiLower(locationText);
+  const normUserLoc = normalizeAsciiLower(locality);
+  let host = '';
+  try {
+    host = new URL(urlStr).hostname.toLowerCase();
+  } catch {
+    host = '';
+  }
+
+  if (locProfile) {
+    if (locProfile.localDomains.some((dom) => host.includes(dom))) {
+      return 'local';
+    }
+    if (locProfile.matchTokens.some((tok) => normLoc.includes(normalizeAsciiLower(tok)))) {
+      return 'local';
+    }
+  } else if (normUserLoc.length >= 3 && normLoc.includes(normUserLoc)) {
+    return 'local';
+  }
+  return 'international';
+}
+
+function scoreProfileRelevance(
+  title: string,
+  summary: string,
+  description: string,
+  url: string,
+  terms: { primaryTerms: string[]; skillTerms: string[] }
+): number {
+  const titleNorm = normalizeAsciiLower(`${title} ${url}`);
+  const bodyNorm = normalizeAsciiLower(`${summary} ${description}`);
+  let score = 0;
+
+  for (const term of terms.primaryTerms) {
+    if (containsWholeTerm(titleNorm, term)) score += 8;
+    else if (containsWholeTerm(bodyNorm, term)) score += 2;
+  }
+  for (const sk of terms.skillTerms) {
+    if (containsWholeTerm(titleNorm, sk)) score += 5;
+    else if (containsWholeTerm(bodyNorm, sk)) score += 1;
+  }
+  return score;
+}
+
 function isJobRelevantToQuery(
-  haystack: string,
+  titleOrHaystack: string,
   queryText: string,
-  locality: string
+  locality: string,
+  profileContext?: JobSearchProfileContext,
+  bodyText = ''
 ): boolean {
-  const norm = (s: string) =>
-    s
-      .toLowerCase()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
+  const titleNorm = normalizeAsciiLower(titleOrHaystack);
+  const bodyNorm = normalizeAsciiLower(bodyText);
+  const terms = buildProfileMatchTerms(queryText, profileContext);
 
-  const target = norm(haystack);
-  const queryTokens = norm(queryText)
-    .split(/[\s/,;|]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 3 && !DEFAULT_STOPWORDS.has(t));
+  const titlePrimaryHits = terms.primaryTerms.filter((tok) => containsWholeTerm(titleNorm, tok));
+  const titleSkillHits = terms.skillTerms.filter((tok) => containsWholeTerm(titleNorm, tok));
 
-  if (queryTokens.length === 0) return true;
-  const hasQueryMatch = queryTokens.some((tok) => target.includes(tok));
-  if (hasQueryMatch) return true;
+  // Strong match when the job title or URL slug explicitly matches the role or a core skill
+  if (titlePrimaryHits.length > 0 || titleSkillHits.length > 0) {
+    return true;
+  }
 
-  const locTokens = norm(locality)
-    .split(/[\s/,;|]+/)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 3);
-  const hasLoc = locTokens.some((tok) => target.includes(tok));
-  const hasJobWord = /(emploi|offre|recrutement|job|career|poste|candidat|cdi|cdd|stage|hiring)/i.test(
-    target
-  );
-  return hasLoc && hasJobWord;
+  // Only allow unexpanded fallback when query was literally generic ("emploi") with no role set
+  if (queryText.trim().toLowerCase() === 'emploi' && !profileContext?.targetRole && !profileContext?.cvHeadline) {
+    const target = `${titleNorm} ${bodyNorm}`;
+    const locTokens = normalizeAsciiLower(locality)
+      .split(/[\s/,;|]+/)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 3);
+    const hasLoc = locTokens.some((tok) => containsWholeTerm(target, tok));
+    const hasJobWord = /(emploi|offre|recrutement|job|career|poste|candidat|cdi|cdd|stage|hiring)/i.test(
+      target
+    );
+    return hasLoc && hasJobWord;
+  }
+  return false;
 }
 
 export async function extractExternalOfferWithUrlContext(
@@ -2102,41 +2527,42 @@ Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
   }
 }
 
+export interface GroundedJobRecord {
+  id: string;
+  title: string;
+  company: string;
+  location: string;
+  source: string;
+  scope: 'local' | 'international';
+  contractType: string;
+  publishedAt: string;
+  summary: string;
+  description: string;
+  url: string;
+}
+
 export async function searchJobsWithGoogleGrounding(
   queryText: string,
   locality: string,
-  lang: 'fr' | 'en'
+  lang: 'fr' | 'en',
+  profileContext?: JobSearchProfileContext
 ): Promise<{
   sourcesUsed: string[];
-  jobs: Array<{
-    id: string;
-    title: string;
-    company: string;
-    location: string;
-    source: string;
-    contractType: string;
-    publishedAt: string;
-    summary: string;
-    description: string;
-    url: string;
-  }>;
+  jobs: GroundedJobRecord[];
   groundingLinks: Array<{ title: string; url: string }>;
 } | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
 
   const isEn = lang === 'en';
-  const locLower = locality.toLowerCase();
-  const isIvoryCoast =
-    locLower.includes('ivoire') ||
-    locLower.includes('abidjan') ||
-    locLower.includes('ci') ||
-    locLower.includes('bouak') ||
-    locLower.includes('yamoussoukro');
+  const locProfile = resolveLocalityProfile(locality);
+  const terms = buildProfileMatchTerms(queryText, profileContext);
+  const effectiveQuery = terms.effectiveQuery;
+  const topSkillsHint = (profileContext?.skills || []).slice(0, 4).join(', ');
 
-  const siteFocus = isIvoryCoast
-    ? '(site:emploi.educarriere.ci OR site:jobivoire.ci OR site:emploirapide.net OR site:agenceemploijeunes.ci OR site:linkedin.com/jobs/view OR site:emploi.ci)'
-    : '(site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:fr.indeed.com/viewjob OR site:welcometothejungle.com OR site:hellowork.com)';
+  const localSitesPrompt = locProfile
+    ? locProfile.siteQuery
+    : `(site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:reliefweb.int/job)`;
 
   try {
     const ai = new GoogleGenAI({
@@ -2146,14 +2572,19 @@ export async function searchJobsWithGoogleGrounding(
 
     const prompt = `${
       isEn
-        ? `Use Google Search to find 6 to 8 SPECIFIC, INDIVIDUAL, currently open job posting pages for "${queryText}" in "${locality}". Suggested search pattern: "${queryText}" "${locality}" ${siteFocus}`
-        : `Utilise Google Search pour trouver 6 à 8 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et ACTIVES correspondant à "${queryText}" à "${locality}". Requête conseillée : "${queryText}" "${locality}" ${siteFocus}`
+        ? `Use Google Search to find 8 SPECIFIC, INDIVIDUAL, currently open job posting pages strictly matching the user's profile: "${effectiveQuery}"${topSkillsHint ? ` (Skills: ${topSkillsHint})` : ''} in "${locality}".
+PRIORITY 1 (LOCAL): First search local job boards for "${locality}" using ${localSitesPrompt}.
+PRIORITY 2 (INTERNATIONAL/REMOTE): Only after local offers, include regional/remote offers matching "${effectiveQuery}" on LinkedIn/Indeed/Remotive.`
+        : `Utilise Google Search pour trouver 8 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et ACTIVES correspondant STRICTEMENT au profil candidat : "${effectiveQuery}"${topSkillsHint ? ` (Compétences clés : ${topSkillsHint})` : ''} à "${locality}".
+PRIORITÉ 1 (OFFRES LOCALES ${locality.toUpperCase()}) : Cherche d'abord en priorité sur les sites d'emploi locaux du pays : ${localSitesPrompt}.
+PRIORITÉ 2 (AUTRES / INTERNATIONAL) : Ensuite seulement si pertinent pour compléter, cherche des offres correspondantes au même métier sur LinkedIn / Indeed / télétravail.`
     }
 RÈGLES IMPÉRATIVES :
-1. Chaque champ "url" DOIT pointer DIRECTEMENT vers l'annonce de poste précise (ex: .../offre-..., .../jobs/view/..., .../viewjob?jk=...).
-2. INTERDIT : ne retourne JAMAIS l'URL d'une page d'accueil (ex: https://www.jobivoire.ci/) ni une page de recherche générique (/?s=, /nos-offres?q=, /jobs/search).
-3. N'invente aucune offre ni aucune URL. Retourne uniquement des annonces vérifiées dans les résultats Google Search.
-4. Retourne UNIQUEMENT un objet JSON valide :
+1. Chaque offre DOIT correspondre au métier exact "${effectiveQuery}" (ex : si Développeur, uniquement des postes développeur web/mobile/app/logiciel/IT — JAMAIS des postes hors-sujet comme commercial, chauffeur ou comptable).
+2. Chaque champ "url" DOIT pointer DIRECTEMENT vers l'annonce de poste précise (ex: .../offre-..., .../emploi/..., .../jobs/view/..., .../viewjob?jk=...).
+3. INTERDIT : ne retourne JAMAIS l'URL d'une page d'accueil (ex: https://www.malipages.com/ ou https://www.jobivoire.ci/) ni une page de recherche générique (/?s=, /nos-offres?q=, /jobs/search).
+4. N'invente aucune offre ni aucune URL. Retourne uniquement des annonces vérifiées dans les résultats Google Search.
+5. Retourne UNIQUEMENT un objet JSON valide :
 {
   "jobs": [
     {
@@ -2181,13 +2612,12 @@ RÈGLES IMPÉRATIVES :
     const groundingChunks =
       response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
 
-    // Resolve Google Search grounding redirect URLs to their true direct offer URLs
     const rawChunks = groundingChunks
       .map((chunk) => (chunk as { web?: { uri?: string; title?: string } }).web)
       .filter((web): web is { uri: string; title?: string } => Boolean(web?.uri));
 
     const resolvedChunkResults = await Promise.allSettled(
-      rawChunks.slice(0, 12).map(async (web) => {
+      rawChunks.slice(0, 14).map(async (web) => {
         const finalUrl = await resolveFinalJobUrl(web.uri);
         return {
           title: String(web.title || '').trim(),
@@ -2222,27 +2652,16 @@ RÈGLES IMPÉRATIVES :
     }
 
     const resolvedItemUrls = await Promise.allSettled(
-      parsedJobs.slice(0, 10).map((item) => {
+      parsedJobs.slice(0, 12).map((item) => {
         const raw = String(item.url || '').trim();
         return raw ? resolveFinalJobUrl(raw) : Promise.resolve('');
       })
     );
 
     const usedUrls = new Set<string>();
-    const verifiedJobs: Array<{
-      id: string;
-      title: string;
-      company: string;
-      location: string;
-      source: string;
-      contractType: string;
-      publishedAt: string;
-      summary: string;
-      description: string;
-      url: string;
-    }> = [];
+    const verifiedJobs: Array<GroundedJobRecord & { _rank: number }> = [];
 
-    for (let i = 0; i < Math.min(parsedJobs.length, 10); i++) {
+    for (let i = 0; i < Math.min(parsedJobs.length, 12); i++) {
       const item = parsedJobs[i];
       const title = String(item.title || '').trim();
       const company = String(item.company || '').trim();
@@ -2253,7 +2672,6 @@ RÈGLES IMPÉRATIVES :
       let candidateUrl =
         settledUrl && settledUrl.status === 'fulfilled' ? settledUrl.value : '';
       if (!isSpecificJobOfferUrl(candidateUrl)) {
-        // Match against an unused verified direct chunk URL sharing keywords with title/company
         const normTitle = `${title} ${company}`.toLowerCase();
         const matchingChunk = verifiedChunkLinks.find(
           (ch) =>
@@ -2265,32 +2683,44 @@ RÈGLES IMPÉRATIVES :
       }
 
       if (!isSpecificJobOfferUrl(candidateUrl) || usedUrls.has(candidateUrl)) continue;
-      if (!isJobRelevantToQuery(`${title} ${summary} ${description} ${candidateUrl}`, queryText, locality)) {
+      if (
+        !isJobRelevantToQuery(
+          `${title} ${candidateUrl}`,
+          effectiveQuery,
+          locality,
+          profileContext,
+          `${summary} ${description}`
+        )
+      ) {
         continue;
       }
 
       usedUrls.add(candidateUrl);
       const source = String(item.source || '').trim() || detectJobBoardSource(candidateUrl);
+      const itemLoc = String(item.location || locality);
+      const scope = classifyJobScope(candidateUrl, itemLoc, locality, locProfile);
+      const relevance = scoreProfileRelevance(title, summary, description, candidateUrl, terms);
 
       verifiedJobs.push({
         id: `gs_job_${verifiedJobs.length + 1}`,
         title: title.slice(0, 120),
         company: company || source,
-        location: String(item.location || locality),
+        location: itemLoc,
         source,
+        scope,
         contractType: String(item.contractType || (isEn ? 'Full-time / Contract' : 'CDI / CDD')),
         publishedAt: isEn ? 'Direct Google Result' : 'Offre directe Google',
         summary: summary || title,
-        description: description || `${title} — ${company} (${locality})`,
+        description: description || `${title} — ${company} (${itemLoc})`,
         url: candidateUrl,
+        _rank: (scope === 'local' ? 1000 : 0) + relevance,
       });
     }
 
-    // Build genuine direct job cards directly from remaining verified Google grounding chunks
     const remainingChunks = verifiedChunkLinks.filter((ch) => !usedUrls.has(ch.url));
-    if (verifiedJobs.length < 6 && remainingChunks.length > 0) {
+    if (verifiedJobs.length < 8 && remainingChunks.length > 0) {
       const scrapedChunks = await Promise.allSettled(
-        remainingChunks.slice(0, 6 - verifiedJobs.length).map(async (chunk) => {
+        remainingChunks.slice(0, 8 - verifiedJobs.length).map(async (chunk) => {
           const scraped = await scrapeExternalOfferHtml(chunk.url).catch(() => ({
             title: '',
             company: '',
@@ -2306,33 +2736,55 @@ RÈGLES IMPÉRATIVES :
         const { chunk, scraped } = res.value;
         const bestTitle = (scraped.title || chunk.title || '').trim();
         if (!bestTitle) continue;
-        if (!isJobRelevantToQuery(`${bestTitle} ${scraped.description} ${chunk.url}`, queryText, locality)) {
+        if (
+          !isJobRelevantToQuery(
+            `${bestTitle} ${chunk.url}`,
+            effectiveQuery,
+            locality,
+            profileContext,
+            scraped.description
+          )
+        ) {
           continue;
         }
         const source = detectJobBoardSource(chunk.url);
+        const itemLoc = scraped.location || locality;
+        const scope = classifyJobScope(chunk.url, itemLoc, locality, locProfile);
+        const relevance = scoreProfileRelevance(
+          bestTitle,
+          scraped.description,
+          scraped.description,
+          chunk.url,
+          terms
+        );
         usedUrls.add(chunk.url);
         verifiedJobs.push({
           id: `gs_chunk_${verifiedJobs.length + 1}`,
           title: bestTitle.slice(0, 120),
           company: scraped.company || source,
-          location: scraped.location || locality,
+          location: itemLoc,
           source,
+          scope,
           contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD',
           publishedAt: isEn ? 'Direct Google Result' : 'Offre directe Google',
           summary: (scraped.description || bestTitle).slice(0, 240),
-          description: scraped.description || `${bestTitle} (${locality}) — Source : ${source}`,
+          description: scraped.description || `${bestTitle} (${itemLoc}) — Source : ${source}`,
           url: chunk.url,
+          _rank: (scope === 'local' ? 1000 : 0) + relevance,
         });
       }
     }
 
     if (verifiedJobs.length === 0) return null;
 
-    const sourcesUsed = Array.from(new Set(verifiedJobs.map((j) => j.source)));
+    verifiedJobs.sort((a, b) => b._rank - a._rank);
+    const cleanedJobs: GroundedJobRecord[] = verifiedJobs.map(({ _rank: _ignored, ...rest }) => rest);
+
+    const sourcesUsed = Array.from(new Set(cleanedJobs.map((j) => j.source)));
     return {
       sourcesUsed,
-      jobs: verifiedJobs,
-      groundingLinks: verifiedJobs.map((j) => ({ title: `${j.source} — ${j.title}`, url: j.url })),
+      jobs: cleanedJobs,
+      groundingLinks: cleanedJobs.map((j) => ({ title: `${j.source} — ${j.title}`, url: j.url })),
     };
   } catch {
     return null;
@@ -2342,45 +2794,19 @@ RÈGLES IMPÉRATIVES :
 export async function searchWebJobsFallback(
   queryText: string,
   locality: string,
-  lang: 'fr' | 'en'
+  lang: 'fr' | 'en',
+  profileContext?: JobSearchProfileContext
 ): Promise<{
   sourcesUsed: string[];
-  jobs: Array<{
-    id: string;
-    title: string;
-    company: string;
-    location: string;
-    source: string;
-    contractType: string;
-    publishedAt: string;
-    summary: string;
-    description: string;
-    url: string;
-  }>;
+  jobs: GroundedJobRecord[];
   groundingLinks: Array<{ title: string; url: string }>;
 }> {
   const isEn = lang === 'en';
-  const locLower = locality.toLowerCase();
-  const isIvoryCoast =
-    locLower.includes('ivoire') ||
-    locLower.includes('abidjan') ||
-    locLower.includes('ci') ||
-    locLower.includes('bouak') ||
-    locLower.includes('yamoussoukro');
-  const isSenegal = locLower.includes('senegal') || locLower.includes('sénégal') || locLower.includes('dakar');
+  const locProfile = resolveLocalityProfile(locality);
+  const terms = buildProfileMatchTerms(queryText, profileContext);
+  const effectiveQuery = terms.effectiveQuery;
 
-  const scrapedJobs: Array<{
-    id: string;
-    title: string;
-    company: string;
-    location: string;
-    source: string;
-    contractType: string;
-    publishedAt: string;
-    summary: string;
-    description: string;
-    url: string;
-  }> = [];
+  const scrapedJobs: Array<GroundedJobRecord & { _rank: number }> = [];
   const seenUrls = new Set<string>();
 
   const headers = {
@@ -2389,17 +2815,13 @@ export async function searchWebJobsFallback(
     Accept: 'text/html,application/xhtml+xml,application/json,*/*;q=0.8',
   };
 
-  // 1. Live direct offers from Emploi.ci / EmploiSenegal.com (exact job URLs)
-  if (isIvoryCoast || isSenegal) {
-    const portalBase = isSenegal ? 'https://www.emploisenegal.com' : 'https://www.emploi.ci';
-    const searchPath = isSenegal ? '/recherche-jobs-senegal/' : '/recherche-jobs-cote-ivoire/';
-    const offerSeg = isSenegal ? '/offre-emploi-senegal/' : '/offre-emploi-cote-ivoire/';
-    const sourceLabel = isSenegal ? 'EmploiSénégal' : 'Emploi.ci';
-
+  // 1. Live direct offers from regional Emploi.* network (CI, Senegal, Burkina, Cameroun, Benin, Togo, Guinea, Maroc)
+  if (locProfile?.emploiBase) {
+    const { portalBase, searchPath, offerSeg, sourceLabel } = locProfile.emploiBase;
     try {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 5500);
-      const r = await fetch(`${portalBase}${searchPath}${encodeURIComponent(queryText)}`, {
+      const r = await fetch(`${portalBase}${searchPath}${encodeURIComponent(effectiveQuery)}`, {
         signal: controller.signal,
         headers,
       });
@@ -2418,6 +2840,9 @@ export async function searchWebJobsFallback(
           if (!title || title.length < 4 || seenUrls.has(fullUrl) || !isSpecificJobOfferUrl(fullUrl)) {
             continue;
           }
+          if (!isJobRelevantToQuery(`${title} ${fullUrl}`, effectiveQuery, locality, profileContext)) {
+            continue;
+          }
           seenUrls.add(fullUrl);
           scrapedJobs.push({
             id: `direct_em_${scrapedJobs.length + 1}`,
@@ -2425,22 +2850,128 @@ export async function searchWebJobsFallback(
             company: sourceLabel,
             location: locality,
             source: sourceLabel,
+            scope: 'local',
             contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD',
-            publishedAt: isEn ? 'Direct active offer' : 'Offre active directe',
+            publishedAt: isEn ? 'Direct local offer' : 'Offre locale directe',
             summary: `${title} — ${locality}`,
             description: `${title} (${locality}) — Source : ${sourceLabel}`,
             url: fullUrl,
+            _rank: 1000 + scoreProfileRelevance(title, '', '', fullUrl, terms),
           });
           if (scrapedJobs.length >= 6) break;
         }
       }
     } catch {
-      // Continue to Educarriere below
+      // Continue
     }
   }
 
-  // 2. Live direct offers from Educarriere CI (exact /offre-...html URLs)
-  if (isIvoryCoast && scrapedJobs.length < 8) {
+  // 2. Live direct offers for Mali (MaliPages RSS + ANPE Mali RSS)
+  if (locProfile?.key === 'ml') {
+    const firstRoleWord =
+      terms.effectiveQuery
+        .split(/\s+/)
+        .find((w) => w.length >= 4 && !DEFAULT_STOPWORDS.has(normalizeAsciiLower(w))) ||
+      terms.effectiveQuery;
+
+    const maliRssSources = [
+      {
+        feedUrl: `https://www.malipages.com/feed/?post_type=job_listing&s=${encodeURIComponent(firstRoleWord)}`,
+        sourceLabel: 'MaliPages',
+        defaultCompany: 'MaliPages Emploi',
+      },
+      {
+        feedUrl: `https://anpe-mali.org/feed/?post_type=job_listing&s=${encodeURIComponent(firstRoleWord)}`,
+        sourceLabel: 'ANPE Mali',
+        defaultCompany: 'ANPE Mali',
+      },
+      {
+        feedUrl: 'https://www.malipages.com/feed/?post_type=job_listing',
+        sourceLabel: 'MaliPages',
+        defaultCompany: 'MaliPages Emploi',
+      },
+      {
+        feedUrl: 'https://anpe-mali.org/feed/?post_type=job_listing',
+        sourceLabel: 'ANPE Mali',
+        defaultCompany: 'ANPE Mali',
+      },
+    ];
+
+    const maliFeedResults = await Promise.allSettled(
+      maliRssSources.map(async (src) => {
+        const controller = new AbortController();
+        const t = setTimeout(() => controller.abort(), 5500);
+        try {
+          const r = await fetch(src.feedUrl, { signal: controller.signal, headers });
+          if (!r.ok) return { src, xml: '' };
+          const xml = await r.text();
+          return { src, xml };
+        } finally {
+          clearTimeout(t);
+        }
+      })
+    );
+
+    for (const res of maliFeedResults) {
+      if (res.status !== 'fulfilled' || !res.value.xml) continue;
+      const { src, xml } = res.value;
+      const items = [...xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)];
+      let perSourceAdded = 0;
+      for (const m of items) {
+        const block = m[1];
+        const title = decodeHtmlEntities(
+          decodeHtmlEntities(
+            (block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '')
+              .replace(/<!\[CDATA\[|\]\]>/g, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+          )
+        );
+        const fullUrl = decodeHtmlEntities(
+          (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim()
+        );
+        const pubDateRaw = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
+        const cleanDesc = decodeHtmlEntities(
+          decodeHtmlEntities(
+            (block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || '')
+              .replace(/<!\[CDATA\[|\]\]>/g, '')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+          )
+        );
+
+        if (!title || title.length < 4 || !fullUrl || seenUrls.has(fullUrl) || !isSpecificJobOfferUrl(fullUrl)) {
+          continue;
+        }
+        if (!isJobRelevantToQuery(`${title} ${fullUrl}`, effectiveQuery, locality, profileContext, cleanDesc)) {
+          continue;
+        }
+
+        seenUrls.add(fullUrl);
+        scrapedJobs.push({
+          id: `direct_ml_${scrapedJobs.length + 1}`,
+          title: title.slice(0, 120),
+          company: src.defaultCompany,
+          location: 'Mali',
+          source: src.sourceLabel,
+          scope: 'local',
+          contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD / Stage',
+          publishedAt: pubDateRaw ? pubDateRaw.slice(0, 16) : isEn ? 'Direct Mali offer' : 'Offre locale Mali',
+          summary: cleanDesc.slice(0, 240) || `${title} — Mali`,
+          description: cleanDesc.slice(0, 2000) || `${title} (Mali) — Source : ${src.sourceLabel}`,
+          url: fullUrl,
+          _rank: 1000 + scoreProfileRelevance(title, cleanDesc, '', fullUrl, terms),
+        });
+        perSourceAdded += 1;
+        if (perSourceAdded >= 4 || scrapedJobs.length >= 9) break;
+      }
+      if (scrapedJobs.length >= 9) break;
+    }
+  }
+
+  // 3. Live direct offers from Educarriere CI (exact /offre-...html URLs)
+  if (locProfile?.key === 'ci' && scrapedJobs.length < 8) {
     try {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 5500);
@@ -2463,19 +2994,7 @@ export async function searchWebJobsFallback(
             m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
           );
           if (!rawText || seenUrls.has(fullUrl) || !isSpecificJobOfferUrl(fullUrl)) continue;
-          if (!isJobRelevantToQuery(`${rawText} ${fullUrl}`, queryText, locality)) continue;
-          // Exclude pure fallback loc-only hits here unless query words match
-          const normQuery = queryText
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '')
-            .split(/[\s/,;|]+/)
-            .filter((w) => w.length >= 3 && !DEFAULT_STOPWORDS.has(w));
-          const normText = `${rawText} ${fullUrl}`
-            .toLowerCase()
-            .normalize('NFD')
-            .replace(/[\u0300-\u036f]/g, '');
-          if (normQuery.length > 0 && !normQuery.some((tok) => normText.includes(tok))) {
+          if (!isJobRelevantToQuery(`${rawText} ${fullUrl}`, effectiveQuery, locality, profileContext)) {
             continue;
           }
 
@@ -2486,11 +3005,13 @@ export async function searchWebJobsFallback(
             company: 'Educarriere CI',
             location: locality,
             source: 'Educarriere',
+            scope: 'local',
             contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD',
             publishedAt: isEn ? 'Direct active offer' : 'Offre active directe',
             summary: `${rawText} — ${locality}`,
             description: `${rawText} (${locality}) — Source : Educarriere`,
             url: fullUrl,
+            _rank: 1000 + scoreProfileRelevance(rawText, '', '', fullUrl, terms),
           });
           if (scrapedJobs.length >= 8) break;
         }
@@ -2500,15 +3021,21 @@ export async function searchWebJobsFallback(
     }
   }
 
-  // 3. International / Remote JSON boards (Remotive + Arbeitnow) when query needs broader/global matches
-  if (scrapedJobs.length < 4) {
+  // 4. International / Remote JSON board (Remotive) strictly filtered to match user's role/skills
+  if (scrapedJobs.length < 10) {
     try {
       const controller = new AbortController();
       const t = setTimeout(() => controller.abort(), 5000);
-      const r = await fetch(
-        `https://remotive.com/api/remote-jobs?search=${encodeURIComponent(queryText)}&limit=6`,
-        { signal: controller.signal, headers }
-      );
+      const remotiveParams = new URLSearchParams({ limit: '25' });
+      if (terms.remotiveCategory) {
+        remotiveParams.set('category', terms.remotiveCategory);
+      } else {
+        remotiveParams.set('search', terms.englishBoardQuery || effectiveQuery);
+      }
+      const r = await fetch(`https://remotive.com/api/remote-jobs?${remotiveParams.toString()}`, {
+        signal: controller.signal,
+        headers,
+      });
       clearTimeout(t);
       if (r.ok) {
         const data = (await r.json()) as {
@@ -2526,23 +3053,30 @@ export async function searchWebJobsFallback(
           const url = String(job.url || '').trim();
           const title = String(job.title || '').trim();
           if (!url || !title || seenUrls.has(url) || !isSpecificJobOfferUrl(url)) continue;
-          seenUrls.add(url);
           const cleanDesc = decodeHtmlEntities(
             String(job.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
           );
+          if (!isJobRelevantToQuery(`${title} ${url}`, effectiveQuery, locality, profileContext, cleanDesc)) {
+            continue;
+          }
+          seenUrls.add(url);
+          const itemLoc = String(job.candidate_required_location || 'Remote / International');
+          const scope = classifyJobScope(url, itemLoc, locality, locProfile);
           scrapedJobs.push({
             id: `direct_rem_${scrapedJobs.length + 1}`,
             title: title.slice(0, 120),
             company: String(job.company_name || 'Remotive'),
-            location: String(job.candidate_required_location || locality),
+            location: itemLoc,
             source: 'Remotive',
+            scope,
             contractType: String(job.job_type || 'Remote / Full-time'),
             publishedAt: String(job.publication_date || '').slice(0, 10) || 'Offre directe',
             summary: cleanDesc.slice(0, 240) || title,
             description: cleanDesc.slice(0, 2000) || title,
             url,
+            _rank: (scope === 'local' ? 1000 : 0) + scoreProfileRelevance(title, cleanDesc, '', url, terms),
           });
-          if (scrapedJobs.length >= 8) break;
+          if (scrapedJobs.length >= 10) break;
         }
       }
     } catch {
@@ -2570,11 +3104,14 @@ export async function searchWebJobsFallback(
     });
   }
 
-  const sourcesUsed = Array.from(new Set(scrapedJobs.map((j) => j.source)));
+  scrapedJobs.sort((a, b) => b._rank - a._rank);
+  const finalJobs: GroundedJobRecord[] = scrapedJobs.map(({ _rank: _ignored, ...rest }) => rest);
+
+  const sourcesUsed = Array.from(new Set(finalJobs.map((j) => j.source)));
   return {
     sourcesUsed: sourcesUsed.length > 0 ? sourcesUsed : ['Google Search'],
-    jobs: scrapedJobs,
-    groundingLinks: scrapedJobs.map((j) => ({ title: `${j.source} — ${j.title}`, url: j.url })),
+    jobs: finalJobs,
+    groundingLinks: finalJobs.map((j) => ({ title: `${j.source} — ${j.title}`, url: j.url })),
   };
 }
 

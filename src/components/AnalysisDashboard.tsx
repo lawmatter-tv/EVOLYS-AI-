@@ -748,7 +748,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
           <div className="lg:col-span-5 flex flex-col items-center gap-5">
-            <div className="flex items-center justify-center gap-6 sm:gap-12">
+            <div className="flex items-center justify-center gap-4 sm:gap-12">
               <ScoreGauge
                 score={analysis.formatScore}
                 label="FORMAT ATS"
@@ -762,7 +762,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             </div>
 
             {/* Dual-Series 6-Criteria Radar Chart (Current CV vs Target Role Requirements) */}
-            <div className="w-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-4">
+            <div className="w-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-3 sm:p-4">
               <div className="flex items-center justify-between gap-2 mb-1">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                   {isEn
@@ -773,9 +773,9 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                   0 — 100
                 </span>
               </div>
-              <div className="h-[270px] w-full">
+              <div className="h-[235px] sm:h-[270px] w-full">
                 <ResponsiveContainer width="100%" height="100%">
-                  <RadarChart cx="50%" cy="48%" outerRadius="68%" data={radarData}>
+                  <RadarChart cx="50%" cy="48%" outerRadius="60%" data={radarData}>
                     <PolarGrid stroke="var(--border-strong)" />
                     <PolarAngleAxis
                       dataKey="axis"

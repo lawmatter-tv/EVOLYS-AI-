@@ -17,20 +17,20 @@ import {
   fetchSharedAtsRequest,
   fetchWorkspaceDataRequest,
   getMeRequest,
+  LinkedInProfilePayload,
+  logoutAccountRequest,
+  redeemLinkedInTokenRequest,
   SharedAtsReport,
   syncWorkspaceDataRequest,
 } from './utils/api';
 import {
   getActiveSupabaseSession,
   isSupabaseConfigured,
-  signInWithSupabaseApple,
-  signInWithSupabaseGoogle,
   signOutSupabase,
   subscribeSupabaseAuth,
 } from './lib/supabaseAuth';
 import { buildCvTextForTools } from './utils/cvFormat';
 import {
-  buildFallbackUserProfile,
   connectGmailComposeAccount,
   consumeFirebaseRedirectResult,
   deleteApplicationFromFirestore,
@@ -40,8 +40,6 @@ import {
   listCvsFromFirestore,
   saveApplicationToFirestore,
   saveCvToFirestore,
-  signInWithAppleAccount,
-  signInWithGoogleAccount,
   subscribeFirebaseAuth,
   updateApplicationStatusInFirestore,
   updateFirestoreUserLocality,
@@ -54,6 +52,7 @@ import { OfferAndToolsStudio, OfferToolTab } from './components/OfferAndToolsStu
 import { ApplicationsTracker } from './components/ApplicationsTracker';
 import { SettingsView } from './components/SettingsView';
 import { AuthBillingModal } from './components/AuthBillingModal';
+import { OnboardingGuideModal } from './components/OnboardingGuideModal';
 import { SharedAtsView } from './components/SharedAtsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -62,6 +61,7 @@ import {
   FileCheck2,
   FilePlus2,
   Gauge,
+  Loader2,
   Moon,
   Settings,
   SlidersHorizontal,
@@ -136,12 +136,16 @@ export default function App() {
   const [recreateTab, setRecreateTab] = useState<'line-feedback' | 'recreate'>('recreate');
   const [offerToolTab, setOfferToolTab] = useState<OfferToolTab>('job-feed');
 
-  // Account, Trial & Gmail Auth State (tokens held strictly in memory)
+  // Account, Trial & Gmail Auth State (HttpOnly cookie persisted + in-memory token)
   const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [gmailAccessToken, setGmailAccessToken] = useState<string | null>(null);
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'account' | 'billing'>('account');
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [linkedInRedirectProfile, setLinkedInRedirectProfile] =
+    useState<LinkedInProfilePayload | null>(null);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
@@ -196,7 +200,7 @@ export default function App() {
     }
   }, [applications]);
 
-  // Sync Firebase Auth & Load Firestore Data (including mobile/popup-blocked redirect returns)
+  // Restore persistent HttpOnly cookie session, Gmail redirect, LinkedIn OAuth redirect & shared ATS reports
   useEffect(() => {
     consumeFirebaseRedirectResult().then((redir) => {
       if (redir?.gmailAccessToken) {
@@ -207,7 +211,7 @@ export default function App() {
     const unsubscribe = subscribeFirebaseAuth(async (fbUser, token) => {
       if (!fbUser) {
         setGmailAccessToken(null);
-        setCurrentUser((prev) => (prev?.authMethod === 'email_otp' ? prev : null));
+        // Do not clear HttpOnly-cookie authenticated users on Firebase empty state
         return;
       }
 
@@ -218,8 +222,7 @@ export default function App() {
 
       try {
         const profile = await getOrCreateFirestoreUserProfile(fbUser, method, userLocality);
-        setCurrentUser(profile);
-        if (profile.locality) setUserLocality(profile.locality);
+        setCurrentUser((prev) => prev || profile);
 
         const [remoteCvs, remoteApps] = await Promise.all([
           listCvsFromFirestore(fbUser.uid),
@@ -229,11 +232,12 @@ export default function App() {
         if (remoteApps.length > 0) setApplications(remoteApps);
       } catch (err) {
         console.warn('Firebase sync fallback:', err);
-        setCurrentUser((prev) => prev || buildFallbackUserProfile(fbUser, method, userLocality));
       }
     });
-    // Load shared public ATS report if ?share= is present in URL
+
     const params = new URLSearchParams(window.location.search);
+
+    // Load shared public ATS report if ?share= is present in URL
     const shareToken = params.get('share');
     if (shareToken) {
       setSharedLoading(true);
@@ -251,7 +255,42 @@ export default function App() {
         });
     }
 
-    // Bridge Supabase Auth sessions (Firebase-free Google, Apple, and Email OTP)
+    // Redeem LinkedIn mobile/PWA redirect profile token if returning from LinkedIn OAuth
+    const liProfileToken = params.get('linkedin_profile_token');
+    const liOAuthError = params.get('linkedin_oauth_error');
+    if (liProfileToken) {
+      redeemLinkedInTokenRequest(liProfileToken)
+        .then((res) => {
+          if (res?.profile) {
+            setLinkedInRedirectProfile(res.profile);
+          }
+        })
+        .catch((err) => {
+          setAnalyzeError(
+            err instanceof Error ? err.message : 'Impossible de récupérer le profil LinkedIn.'
+          );
+        })
+        .finally(() => {
+          params.delete('linkedin_profile_token');
+          const nextSearch = params.toString();
+          window.history.replaceState(
+            {},
+            document.title,
+            nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname
+          );
+        });
+    } else if (liOAuthError) {
+      setAnalyzeError(liOAuthError);
+      params.delete('linkedin_oauth_error');
+      const nextSearch = params.toString();
+      window.history.replaceState(
+        {},
+        document.title,
+        nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname
+      );
+    }
+
+    // Bridge Supabase Auth sessions
     const syncSupabaseSession = async (accessToken: string) => {
       try {
         const bridged = await bridgeSupabaseSessionRequest({
@@ -260,11 +299,6 @@ export default function App() {
         });
         setCurrentUser(bridged.user);
         setOtpBearerToken(bridged.token);
-        try {
-          sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, bridged.token);
-        } catch {
-          // Ignore storage restriction
-        }
         const ws = await fetchWorkspaceDataRequest(bridged.token).catch(() => null);
         if (ws?.cvs?.length) setHistory(ws.cvs);
         if (ws?.applications?.length) setApplications(ws.applications);
@@ -287,24 +321,29 @@ export default function App() {
       }
     });
 
-    // Restore 1-click EVOLYS app session (strictly app auth token, never Gmail token)
+    // Always restore persistent HttpOnly cookie session across browser/PWA restarts
     const savedSessionToken = sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
-    if (savedSessionToken) {
-      getMeRequest(savedSessionToken)
-        .then(async (res) => {
-          if (res?.user) {
-            setCurrentUser(res.user);
-            setOtpBearerToken(savedSessionToken);
-            if (res.user.locality) setUserLocality(res.user.locality);
-            const ws = await fetchWorkspaceDataRequest(savedSessionToken).catch(() => null);
-            if (ws?.cvs?.length) setHistory(ws.cvs);
-            if (ws?.applications?.length) setApplications(ws.applications);
-          }
-        })
-        .catch(() => {
+    getMeRequest(savedSessionToken)
+      .then(async (res) => {
+        if (res?.user) {
+          setCurrentUser(res.user);
+          if (savedSessionToken) setOtpBearerToken(savedSessionToken);
+          if (res.user.locality) setUserLocality(res.user.locality);
+          const ws = await fetchWorkspaceDataRequest(savedSessionToken).catch(() => null);
+          if (ws?.cvs?.length) setHistory(ws.cvs);
+          if (ws?.applications?.length) setApplications(ws.applications);
+        }
+      })
+      .catch(() => {
+        try {
           sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-        });
-    }
+        } catch {
+          // Ignore storage restrictions
+        }
+      })
+      .finally(() => {
+        setAuthChecking(false);
+      });
 
     return () => {
       unsubscribe();
@@ -340,87 +379,33 @@ export default function App() {
     }
   }, [currentUser?.uid]);
 
-  // Sync OTP user workspace to server whenever history/apps change
+  // Sync workspace to server whenever history/apps/locality change (via cookie or bearer)
   useEffect(() => {
-    if (otpBearerToken && currentUser?.authMethod === 'email_otp') {
+    if (currentUser && currentUser.authMethod === 'email_otp') {
       syncWorkspaceDataRequest(otpBearerToken, {
         cvs: history,
         applications,
         locality: userLocality,
       }).catch(() => {});
     }
-  }, [history, applications, userLocality, otpBearerToken, currentUser?.authMethod]);
-
-  const handleGoogleLogin = async () => {
-    if (isSupabaseConfigured()) {
-      await signInWithSupabaseGoogle();
-      return;
-    }
-    const { user, gmailAccessToken: token } = await signInWithGoogleAccount();
-    if (token) setGmailAccessToken(token);
-    try {
-      const profile = await getOrCreateFirestoreUserProfile(user, 'google', userLocality);
-      setCurrentUser(profile);
-      setOtpBearerToken(null);
-      const [remoteCvs, remoteApps] = await Promise.all([
-        listCvsFromFirestore(user.uid),
-        listApplicationsFromFirestore(user.uid),
-      ]);
-      if (remoteCvs.length > 0) {
-        setHistory(remoteCvs);
-      } else if (history.length > 0) {
-        await Promise.all(history.slice(0, 6).map((item) => saveCvToFirestore(user.uid, item)));
-      }
-      if (remoteApps.length > 0) {
-        setApplications(remoteApps);
-      } else if (applications.length > 0) {
-        await Promise.all(applications.slice(0, 20).map((a) => saveApplicationToFirestore(user.uid, a)));
-      }
-    } catch (syncErr) {
-      console.warn('Firestore profile sync warning after Google login:', syncErr);
-      setCurrentUser(buildFallbackUserProfile(user, 'google', userLocality));
-      setOtpBearerToken(null);
-    }
-  };
+  }, [history, applications, userLocality, otpBearerToken, currentUser]);
 
   const handleConnectGmail = async () => {
     const { user, gmailAccessToken: token } = await connectGmailComposeAccount();
     if (token) setGmailAccessToken(token);
-    try {
+    if (!currentUser) {
       const profile = await getOrCreateFirestoreUserProfile(user, 'google', userLocality);
       setCurrentUser(profile);
-      setOtpBearerToken(null);
-    } catch {
-      setCurrentUser(buildFallbackUserProfile(user, 'google', userLocality));
-      setOtpBearerToken(null);
     }
   };
 
-  const handleAppleLogin = async () => {
-    if (isSupabaseConfigured()) {
-      await signInWithSupabaseApple();
-      return;
-    }
-    const { user } = await signInWithAppleAccount();
-    try {
-      const profile = await getOrCreateFirestoreUserProfile(user, 'apple', userLocality);
-      setCurrentUser(profile);
-      setOtpBearerToken(null);
-    } catch (syncErr) {
-      console.warn('Firestore profile sync warning after Apple login:', syncErr);
-      setCurrentUser(buildFallbackUserProfile(user, 'apple', userLocality));
-      setOtpBearerToken(null);
-    }
-  };
-
-  const handleOtpLoginSuccess = async (user: UserAccountProfile, token: string) => {
+  const handleOtpLoginSuccess = async (
+    user: UserAccountProfile,
+    token: string,
+    isNewAccount = false
+  ) => {
     setCurrentUser(user);
     setOtpBearerToken(token);
-    try {
-      sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
-    } catch {
-      // Ignore storage restriction
-    }
     if (user.locality) setUserLocality(user.locality);
     try {
       const ws = await fetchWorkspaceDataRequest(token);
@@ -428,6 +413,12 @@ export default function App() {
       if (ws.applications?.length > 0) setApplications(ws.applications);
     } catch {
       // Ignore empty workspace
+    }
+
+    setAuthModalOpen(false);
+    const seenKey = `evolys_onboarding_seen_${user.uid}`;
+    if (isNewAccount || !localStorage.getItem(seenKey)) {
+      setOnboardingOpen(true);
     }
   };
 
@@ -452,6 +443,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
+    await logoutAccountRequest().catch(() => {});
     await firebaseSignOut().catch(() => {});
     await signOutSupabase().catch(() => {});
     try {
@@ -462,6 +454,7 @@ export default function App() {
     setCurrentUser(null);
     setGmailAccessToken(null);
     setOtpBearerToken(null);
+    setAuthModalOpen(false);
   };
 
   const saveSessionToHistory = (analysis: CvAnalysisResult, recreated?: RecreatedCvResult) => {
@@ -743,10 +736,14 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] pb-20 md:pb-0">
+    <div
+      className={`min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+        currentUser ? 'pb-24 md:pb-0' : ''
+      }`}
+    >
       {/* Executive SaaS 3-Zone Header / Mobile App Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-4 sm:gap-8">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: EVOLYS Brand Mark */}
           <button
             type="button"
@@ -774,87 +771,99 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Desktop Single-Line Navigation */}
-          <nav
-            aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
-            className="hidden md:flex items-center gap-5 text-sm font-medium text-[var(--text-secondary)]"
-          >
-            <button
-              type="button"
-              onClick={() => setActiveView(currentAnalysis ? 'analysis' : 'import')}
-              className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'analysis' || activeView === 'import'
-                  ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                  : ''
-              }`}
+          {/* Zone 2: Desktop Single-Line Navigation (shown when signed in) */}
+          {currentUser && (
+            <nav
+              aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
+              className="hidden md:flex items-center gap-5 text-sm font-medium text-[var(--text-secondary)]"
             >
-              {isEn ? 'Audit' : 'Analyse ATS'}
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveView(currentAnalysis ? 'analysis' : 'import')}
+                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'analysis' || activeView === 'import'
+                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                    : ''
+                }`}
+              >
+                {isEn ? 'Audit' : 'Analyse ATS'}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (currentAnalysis) {
-                  setRecreateTab('recreate');
-                  setActiveView('recreate');
-                } else {
-                  setActiveView('import');
-                }
-              }}
-              className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'recreate'
-                  ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                  : ''
-              }`}
-            >
-              {isEn ? 'Recreate CV' : 'Recréer CV'}
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (currentAnalysis) {
+                    setRecreateTab('recreate');
+                    setActiveView('recreate');
+                  } else {
+                    setActiveView('import');
+                  }
+                }}
+                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'recreate'
+                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                    : ''
+                }`}
+              >
+                {isEn ? 'Recreate CV' : 'Recréer CV'}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (currentAnalysis) {
-                  setActiveView('tools');
-                } else {
-                  setActiveView('import');
-                }
-              }}
-              className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'tools'
-                  ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                  : ''
-              }`}
-            >
-              {isEn ? 'Jobs & Prep' : 'Offres & Entretien'}
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (currentAnalysis) {
+                    setActiveView('tools');
+                  } else {
+                    setActiveView('import');
+                  }
+                }}
+                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'tools'
+                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                    : ''
+                }`}
+              >
+                {isEn ? 'Jobs & Prep' : 'Offres & Entretien'}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveView('applications')}
-              className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'applications'
-                  ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                  : ''
-              }`}
-            >
-              {isEn ? 'Tracker' : 'Candidatures'}
-            </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('applications')}
+                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'applications'
+                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                    : ''
+                }`}
+              >
+                {isEn ? 'Tracker' : 'Candidatures'}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => setActiveView('settings')}
-              className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeView === 'settings'
-                  ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                  : ''
-              }`}
-            >
-              {isEn ? 'Settings' : 'Réglages'}
-            </button>
-          </nav>
+              <button
+                type="button"
+                onClick={() => setActiveView('settings')}
+                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'settings'
+                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                    : ''
+                }`}
+              >
+                {isEn ? 'Settings' : 'Réglages'}
+              </button>
+            </nav>
+          )}
 
-          {/* Zone 3: Theme Mode (Clair / Sombre) + Account + Primary Action */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Zone 3: Language (when guest) + Theme Mode + Account + Primary Action */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {!currentUser && (
+              <button
+                type="button"
+                onClick={() => setLanguage(isEn ? 'fr' : 'en')}
+                className="min-h-[34px] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-lg cursor-pointer"
+              >
+                {isEn ? 'FR' : 'EN'}
+              </button>
+            )}
+
             <div
               role="group"
               aria-label={isEn ? 'Theme appearance' : 'Thème d’affichage'}
@@ -889,39 +898,39 @@ export default function App() {
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={() => openAccountModal(currentUser ? 'billing' : 'account')}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-lg transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">
-                {currentUser
-                  ? `${currentUser.firstName} · ${
-                      currentUser.plan === 'premium'
-                        ? 'Premium'
-                        : currentUser.plan === 'standard'
-                          ? 'Standard'
-                          : isEn
-                            ? '7d Trial'
-                            : 'Essai 7j'
-                    }`
-                  : isEn
-                    ? 'Account · 7d'
-                    : 'Compte · 7j'}
-              </span>
-            </button>
+            {currentUser && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => openAccountModal('billing')}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-lg transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">
+                    {`${currentUser.firstName} · ${
+                      currentUser.plan === 'standard' || currentUser.plan === 'premium'
+                        ? isEn
+                          ? 'Active'
+                          : 'Forfait'
+                        : isEn
+                          ? '3d Trial'
+                          : 'Essai 3j'
+                    }`}
+                  </span>
+                </button>
 
-            <PWAInstallButton variant="header" language={language} />
+                <PWAInstallButton variant="header" language={language} />
 
-            <button
-              type="button"
-              onClick={() => setActiveView('import')}
-              className="min-h-[38px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <FilePlus2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isEn ? 'Import CV' : 'Nouveau CV'}</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveView('import')}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline">{isEn ? 'Import CV' : 'Nouveau CV'}</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -930,7 +939,7 @@ export default function App() {
 
       {/* Main Content Layer */}
       <main className="flex-1">
-        {(sharedLoading || sharedError || sharedReport) ? (
+        {sharedLoading || sharedError || sharedReport ? (
           sharedLoading ? (
             <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-3">
               <p className="text-sm font-semibold text-[var(--text-secondary)]">
@@ -972,168 +981,214 @@ export default function App() {
               }}
             />
           ) : null
+        ) : authChecking ? (
+          <div className="max-w-md mx-auto px-4 py-20 flex flex-col items-center justify-center gap-3 text-center">
+            <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)]" />
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">
+              {isEn ? 'Restoring your EVOLYS session...' : 'Restauration de votre session EVOLYS...'}
+            </p>
+          </div>
+        ) : !currentUser ? (
+          <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12 space-y-6">
+            <div className="text-center max-w-2xl mx-auto space-y-2">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                {isEn
+                  ? 'EVOLYS · 3-Day Free Trial · $0.99/mo'
+                  : 'EVOLYS · 3 jours d’essai gratuit · Forfait unique 0,99 $/mois'}
+              </p>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
+                {isEn
+                  ? 'Sign in or create your account to access EVOLYS'
+                  : 'Créez votre compte pour accéder à l’application EVOLYS'}
+              </h1>
+              <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                {isEn
+                  ? 'Your CVs, ATS audits, and tailored local applications stay saved safely on your device and account.'
+                  : 'Vos CV, audits ATS, exports PDF et offres locales ciblées restent enregistrés sur votre compte même après fermeture de l’app.'}
+              </p>
+            </div>
+
+            <AuthBillingModal
+              isOpen
+              embedded
+              initialTab="account"
+              language={language}
+              currentUser={null}
+              defaultLocality={userLocality}
+              onClose={() => {}}
+              onOtpLoginSuccess={handleOtpLoginSuccess}
+              onPlanActivated={handlePlanActivated}
+              onLogout={handleLogout}
+            />
+          </div>
         ) : (
           <>
-        {activeView === 'import' && (
-          <ImportLanding
-            language={language}
-            targetRole={targetRole}
-            onTargetRoleChange={setTargetRole}
-            isAnalyzing={isAnalyzing}
-            error={analyzeError}
-            onAnalyzeFile={handleAnalyzeFile}
-            onAnalyzeText={handleAnalyzeText}
-            history={history}
-            onSelectHistory={handleSelectHistory}
-          />
-        )}
+            {activeView === 'import' && (
+              <ImportLanding
+                language={language}
+                targetRole={targetRole}
+                onTargetRoleChange={setTargetRole}
+                isAnalyzing={isAnalyzing}
+                error={analyzeError}
+                onAnalyzeFile={handleAnalyzeFile}
+                onAnalyzeText={handleAnalyzeText}
+                history={history}
+                onSelectHistory={handleSelectHistory}
+                currentUser={currentUser}
+                redeemedLinkedInProfile={linkedInRedirectProfile}
+              />
+            )}
 
-        {activeView === 'analysis' && currentAnalysis && (
-          <AnalysisDashboard
-            analysis={currentAnalysis}
-            targetRole={targetRole}
-            onUpdateTargetRole={setTargetRole}
-            onReanalyzeWithRole={handleReanalyzeWithRole}
-            onInsertKeywordToCv={handleInsertKeywordToCv}
-            onReplaceCv={() => setActiveView('import')}
-            onOpenTool={handleOpenTool}
-            language={language}
-            isReanalyzing={isAnalyzing}
-          />
-        )}
+            {activeView === 'analysis' && currentAnalysis && (
+              <AnalysisDashboard
+                analysis={currentAnalysis}
+                targetRole={targetRole}
+                onUpdateTargetRole={setTargetRole}
+                onReanalyzeWithRole={handleReanalyzeWithRole}
+                onInsertKeywordToCv={handleInsertKeywordToCv}
+                onReplaceCv={() => setActiveView('import')}
+                onOpenTool={handleOpenTool}
+                language={language}
+                isReanalyzing={isAnalyzing}
+              />
+            )}
 
-        {activeView === 'recreate' && currentAnalysis && (
-          <CvRecreatorStudio
-            analysis={currentAnalysis}
-            recreatedResult={currentRecreated}
-            onRecreatedSaved={handleRecreatedSaved}
-            targetRole={targetRole}
-            language={language}
-            initialTab={recreateTab}
-            onBackToAnalysis={() => setActiveView('analysis')}
-          />
-        )}
+            {activeView === 'recreate' && currentAnalysis && (
+              <CvRecreatorStudio
+                analysis={currentAnalysis}
+                recreatedResult={currentRecreated}
+                onRecreatedSaved={handleRecreatedSaved}
+                targetRole={targetRole}
+                language={language}
+                initialTab={recreateTab}
+                onBackToAnalysis={() => setActiveView('analysis')}
+                redeemedLinkedInProfile={linkedInRedirectProfile}
+              />
+            )}
 
-        {activeView === 'tools' && currentAnalysis && (
-          <OfferAndToolsStudio
-            analysis={currentAnalysis}
-            activeStructuredCv={activeStructuredCv || currentAnalysis.structuredCv}
-            cvTextForTools={cvTextForTools}
-            targetRole={targetRole}
-            userLocality={userLocality}
-            onUserLocalityChange={setUserLocality}
-            language={language}
-            initialTab={offerToolTab}
-            gmailAccessToken={gmailAccessToken}
-            connectedEmail={currentUser?.email}
-            onConnectGmail={handleConnectGmail}
-            onApplyTailoredCv={handleApplyTailoredCv}
-            onBackToAnalysis={() => setActiveView('analysis')}
-            onSaveApplication={handleAddApplication}
-          />
-        )}
+            {activeView === 'tools' && currentAnalysis && (
+              <OfferAndToolsStudio
+                analysis={currentAnalysis}
+                activeStructuredCv={activeStructuredCv || currentAnalysis.structuredCv}
+                cvTextForTools={cvTextForTools}
+                targetRole={targetRole}
+                userLocality={userLocality}
+                onUserLocalityChange={setUserLocality}
+                language={language}
+                initialTab={offerToolTab}
+                gmailAccessToken={gmailAccessToken}
+                connectedEmail={currentUser?.email}
+                onConnectGmail={handleConnectGmail}
+                onApplyTailoredCv={handleApplyTailoredCv}
+                onBackToAnalysis={() => setActiveView('analysis')}
+                onSaveApplication={handleAddApplication}
+              />
+            )}
 
-        {activeView === 'applications' && (
-          <ApplicationsTracker
-            applications={applications}
-            onAddApplication={handleAddApplication}
-            onUpdateStatus={handleUpdateApplicationStatus}
-            onDeleteApplication={handleDeleteApplication}
-            defaultCandidateName={currentAnalysis?.structuredCv.fullName || ''}
-            defaultJobTitle={targetRole}
-            defaultAtsScore={currentAnalysis?.formatScore || 0}
-            language={language}
-          />
-        )}
+            {activeView === 'applications' && (
+              <ApplicationsTracker
+                applications={applications}
+                onAddApplication={handleAddApplication}
+                onUpdateStatus={handleUpdateApplicationStatus}
+                onDeleteApplication={handleDeleteApplication}
+                defaultCandidateName={currentAnalysis?.structuredCv.fullName || ''}
+                defaultJobTitle={targetRole}
+                defaultAtsScore={currentAnalysis?.formatScore || 0}
+                language={language}
+              />
+            )}
 
-        {activeView === 'settings' && (
-          <SettingsView
-            language={language}
-            onLanguageChange={setLanguage}
-            themeMode={themeMode}
-            onThemeModeChange={setThemeMode}
-            targetRole={targetRole}
-            onTargetRoleChange={setTargetRole}
-            userLocality={userLocality}
-            onUserLocalityChange={setUserLocality}
-            currentUser={currentUser}
-            gmailConnected={Boolean(gmailAccessToken)}
-            onOpenAccountModal={openAccountModal}
-            onOpenApplications={() => setActiveView('applications')}
-            applicationsCount={applications.length}
-            historyCount={history.length}
-            onClearLocalData={handleClearLocalData}
-          />
-        )}
+            {activeView === 'settings' && (
+              <SettingsView
+                language={language}
+                onLanguageChange={setLanguage}
+                themeMode={themeMode}
+                onThemeModeChange={setThemeMode}
+                targetRole={targetRole}
+                onTargetRoleChange={setTargetRole}
+                userLocality={userLocality}
+                onUserLocalityChange={setUserLocality}
+                currentUser={currentUser}
+                gmailConnected={Boolean(gmailAccessToken)}
+                onOpenAccountModal={openAccountModal}
+                onOpenApplications={() => setActiveView('applications')}
+                onOpenGuide={() => setOnboardingOpen(true)}
+                applicationsCount={applications.length}
+                historyCount={history.length}
+                onClearLocalData={handleClearLocalData}
+              />
+            )}
           </>
         )}
       </main>
 
-      {/* Mobile App Bottom Tab Bar */}
-      <nav
-        aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-        className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
-      >
-        {[
-          {
-            id: 'analysis',
-            label: isEn ? 'Audit' : 'Analyse',
-            icon: Gauge,
-            active: activeView === 'analysis' || activeView === 'import',
-            onClick: () => setActiveView(currentAnalysis ? 'analysis' : 'import'),
-          },
-          {
-            id: 'recreate',
-            label: isEn ? 'Rebuild' : 'Recréer',
-            icon: FileCheck2,
-            active: activeView === 'recreate',
-            onClick: () => {
-              if (currentAnalysis) {
-                setRecreateTab('recreate');
-                setActiveView('recreate');
-              } else {
-                setActiveView('import');
-              }
+      {/* Mobile App Bottom Tab Bar (shown when signed in) */}
+      {currentUser && !sharedReport && !sharedLoading && !sharedError && (
+        <nav
+          aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-1 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
+        >
+          {[
+            {
+              id: 'analysis',
+              label: isEn ? 'Audit' : 'Analyse',
+              icon: Gauge,
+              active: activeView === 'analysis' || activeView === 'import',
+              onClick: () => setActiveView(currentAnalysis ? 'analysis' : 'import'),
             },
-          },
-          {
-            id: 'tools',
-            label: isEn ? 'Jobs' : 'Offres',
-            icon: SlidersHorizontal,
-            active: activeView === 'tools',
-            onClick: () => setActiveView(currentAnalysis ? 'tools' : 'import'),
-          },
-          {
-            id: 'applications',
-            label: isEn ? 'Tracker' : 'Suivi',
-            icon: Briefcase,
-            active: activeView === 'applications',
-            onClick: () => setActiveView('applications'),
-          },
-          {
-            id: 'settings',
-            label: isEn ? 'Settings' : 'Réglages',
-            icon: Settings,
-            active: activeView === 'settings',
-            onClick: () => setActiveView('settings'),
-          },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={tab.onClick}
-              className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </nav>
+            {
+              id: 'recreate',
+              label: isEn ? 'Rebuild' : 'Recréer',
+              icon: FileCheck2,
+              active: activeView === 'recreate',
+              onClick: () => {
+                if (currentAnalysis) {
+                  setRecreateTab('recreate');
+                  setActiveView('recreate');
+                } else {
+                  setActiveView('import');
+                }
+              },
+            },
+            {
+              id: 'tools',
+              label: isEn ? 'Jobs' : 'Offres',
+              icon: SlidersHorizontal,
+              active: activeView === 'tools',
+              onClick: () => setActiveView(currentAnalysis ? 'tools' : 'import'),
+            },
+            {
+              id: 'applications',
+              label: isEn ? 'Tracker' : 'Suivi',
+              icon: Briefcase,
+              active: activeView === 'applications',
+              onClick: () => setActiveView('applications'),
+            },
+            {
+              id: 'settings',
+              label: isEn ? 'Settings' : 'Réglages',
+              icon: Settings,
+              active: activeView === 'settings',
+              onClick: () => setActiveView('settings'),
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={tab.onClick}
+                className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Account, Trial & Payment Modal */}
       <AuthBillingModal
@@ -1148,6 +1203,23 @@ export default function App() {
         onLogout={handleLogout}
       />
 
+      {/* Interactive Post-Signup Tutorial Modal */}
+      <OnboardingGuideModal
+        isOpen={onboardingOpen}
+        language={language}
+        userName={currentUser?.firstName}
+        onClose={() => {
+          setOnboardingOpen(false);
+          if (currentUser) {
+            try {
+              localStorage.setItem(`evolys_onboarding_seen_${currentUser.uid}`, '1');
+            } catch {
+              // Ignore storage limits
+            }
+          }
+        }}
+      />
+
       {/* Desktop Footer (hidden on mobile app view) */}
       <footer className="hidden md:block border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] py-5 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
@@ -1159,8 +1231,8 @@ export default function App() {
           </p>
           <p>
             {isEn
-              ? 'EVOLYS Employability Suite — 7-day free trial, then $0.99/mo or $2.99/mo'
-              : 'EVOLYS Employabilité — 7j d’essai gratuit puis 0,99 $/mois ou 2,99 $/mois'}
+              ? 'EVOLYS Employability Suite — 3-day free trial, then $0.99/mo'
+              : 'EVOLYS Employabilité — 3j d’essai gratuit puis 0,99 $/mois'}
           </p>
         </div>
       </footer>

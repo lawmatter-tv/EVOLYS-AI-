@@ -73,6 +73,11 @@
     }
   }
 
+  html,
+  body {
+    overflow-x: hidden;
+  }
+
   body {
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
@@ -86,6 +91,14 @@
   textarea,
   select {
     color: var(--text-primary);
+  }
+
+  @media (max-width: 639px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 
   input::placeholder,

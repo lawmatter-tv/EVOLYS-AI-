@@ -182,6 +182,7 @@ export interface JobListingItem {
   summary: string;
   description: string;
   url: string;
+  scope?: 'local' | 'international';
 }
 
 export interface JobSearchResult {

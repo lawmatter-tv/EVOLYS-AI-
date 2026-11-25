@@ -33,7 +33,9 @@ const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
 const SESSION_SECRET =
   process.env.AUTH_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
-const TRIAL_DAYS = 7;
+const TRIAL_DAYS = 3;
+const SESSION_COOKIE_NAME = 'evolys_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 interface ServerUserRecord {
   uid: string;
@@ -200,13 +202,106 @@ interface AuthenticatedRequest extends Request {
   authProfile?: ReturnType<typeof sanitizeUserResponse>;
 }
 
+function parseCookiesHeader(cookieHeader: string | undefined): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!cookieHeader) return result;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      result[key] = decodeURIComponent(val);
+    } catch {
+      result[key] = val;
+    }
+  }
+  return result;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  const proto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (proto === 'https') return true;
+  if (req.secure) return true;
+  const origin = String(req.headers.origin || '');
+  return origin.startsWith('https://');
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const secure = isHttpsRequest(req);
+  res.cookie(SESSION_COOKIE_NAME, token, {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    partitioned: secure,
+    maxAge: SESSION_TTL_MS,
+    path: '/',
+  });
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const secure = isHttpsRequest(req);
+  res.clearCookie(SESSION_COOKIE_NAME, {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? 'none' : 'lax',
+    partitioned: secure,
+    path: '/',
+  });
+}
+
+function isSameOriginMutation(req: Request): boolean {
+  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest') {
+    return true;
+  }
+  const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const origin = String(req.headers.origin || '').trim();
+  if (origin && reqHost) {
+    try {
+      return new URL(origin).host.toLowerCase() === reqHost;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
-  if (!header.startsWith('Bearer ')) {
+  let token = '';
+  let usedCookieAuth = false;
+
+  if (header.startsWith('Bearer ')) {
+    token = header.slice(7).trim();
+  } else {
+    const cookies = parseCookiesHeader(req.headers.cookie);
+    if (cookies[SESSION_COOKIE_NAME]) {
+      token = cookies[SESSION_COOKIE_NAME];
+      usedCookieAuth = true;
+    }
+  }
+
+  if (!token) {
     res.status(401).json({ error: 'Authentification requise.' });
     return;
   }
-  const token = header.slice(7).trim();
+
+  if (
+    usedCookieAuth &&
+    req.method !== 'GET' &&
+    req.method !== 'HEAD' &&
+    !isSameOriginMutation(req)
+  ) {
+    res.status(403).json({ error: 'Requête cross-origin non autorisée.' });
+    return;
+  }
+
   const decoded = verifyAuthToken(token);
   if (!decoded) {
     res.status(401).json({ error: 'Session expirée ou invalide.' });
@@ -499,16 +594,24 @@ function resolveAppOrigin(req: Request, explicitOrigin?: string): string {
   return `http://localhost:${process.env.PORT || 3000}`;
 }
 
-function signLinkedInState(payloadObj: { origin: string; redirectUri: string; nonce: string }): string {
+function signLinkedInState(payloadObj: {
+  origin: string;
+  redirectUri: string;
+  nonce: string;
+  mode?: 'popup' | 'redirect';
+}): string {
   const exp = Date.now() + 10 * 60 * 1000;
   const payload = Buffer.from(JSON.stringify({ ...payloadObj, exp })).toString('base64url');
   const sig = crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-function verifyLinkedInState(
-  stateToken: string
-): { origin: string; redirectUri: string; nonce: string } | null {
+function verifyLinkedInState(stateToken: string): {
+  origin: string;
+  redirectUri: string;
+  nonce: string;
+  mode?: 'popup' | 'redirect';
+} | null {
   const parts = stateToken.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -526,6 +629,7 @@ function verifyLinkedInState(
       origin?: string;
       redirectUri?: string;
       nonce?: string;
+      mode?: 'popup' | 'redirect';
       exp?: number;
     };
     if (!parsed.origin || !parsed.redirectUri || !parsed.exp || Date.now() > parsed.exp) {
@@ -535,7 +639,45 @@ function verifyLinkedInState(
       origin: parsed.origin,
       redirectUri: parsed.redirectUri,
       nonce: String(parsed.nonce || ''),
+      mode: parsed.mode === 'redirect' ? 'redirect' : 'popup',
     };
+  } catch {
+    return null;
+  }
+}
+
+function signLinkedInProfileToken(profile: Record<string, unknown>): string {
+  const exp = Date.now() + 5 * 60 * 1000;
+  const payload = Buffer.from(JSON.stringify({ profile, exp })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`li-prof:${payload}`)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyLinkedInProfileToken(token: string): Record<string, unknown> | null {
+  const parts = token.trim().split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`li-prof:${payload}`)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expectedSig);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      profile?: Record<string, unknown>;
+      exp?: number;
+    };
+    if (!parsed.profile || !parsed.exp || Date.now() > parsed.exp) {
+      return null;
+    }
+    return parsed.profile;
   } catch {
     return null;
   }
@@ -545,10 +687,12 @@ function renderOAuthPopupHtml(
   messagePayload: Record<string, unknown>,
   targetOrigin: string,
   title: string,
-  subtitle: string
+  subtitle: string,
+  fallbackRedirectUrl?: string
 ): string {
   const safeJson = JSON.stringify(messagePayload).replace(/</g, '\\u003c');
   const safeOrigin = JSON.stringify(targetOrigin || '*').replace(/</g, '\\u003c');
+  const safeFallbackUrl = JSON.stringify(fallbackRedirectUrl || '').replace(/</g, '\\u003c');
   const safeTitle = title.replace(/[<>&]/g, '');
   const safeSubtitle = subtitle.replace(/[<>&]/g, '');
   return `<!DOCTYPE html>
@@ -575,13 +719,20 @@ function renderOAuthPopupHtml(
       (function() {
         var payload = ${safeJson};
         var targetOrigin = ${safeOrigin};
+        var fallbackUrl = ${safeFallbackUrl};
+        var sentToOpener = false;
         try {
-          if (window.opener) {
+          if (window.opener && !window.opener.closed) {
             window.opener.postMessage(payload, targetOrigin);
             window.opener.postMessage(payload, '*');
+            sentToOpener = true;
           }
         } catch (e) {}
-        setTimeout(function() { window.close(); }, 350);
+        if (sentToOpener) {
+          setTimeout(function() { window.close(); }, 350);
+        } else if (fallbackUrl) {
+          window.location.replace(fallbackUrl);
+        }
       })();
     </script>
   </body>
@@ -676,6 +827,7 @@ export function createApiApp() {
       writeStore(store);
 
       const token = signAuthToken(newUser);
+      setSessionCookie(req, res, token);
       res.json({
         verified: true,
         token,
@@ -705,6 +857,7 @@ export function createApiApp() {
       writeStore(store);
 
       const token = signAuthToken(user);
+      setSessionCookie(req, res, token);
       res.json({
         token,
         user: sanitizeUserResponse(user),
@@ -754,6 +907,7 @@ export function createApiApp() {
       }
 
       const token = signAuthToken(user);
+      setSessionCookie(req, res, token);
       res.json({
         token,
         user: sanitizeUserResponse(user),
@@ -761,6 +915,11 @@ export function createApiApp() {
     } catch (err) {
       handleApiError(res, err);
     }
+  });
+
+  app.post('/api/auth/logout', (req: Request, res: Response) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   app.get('/api/auth/providers-status', (_req: Request, res: Response) => {
@@ -852,6 +1011,7 @@ export function createApiApp() {
         authMethod: resolvedMethod,
       };
       const token = signAuthToken(userRecord);
+      setSessionCookie(req, res, token);
       res.json({ token, user: userPayload });
     } catch (err) {
       handleApiError(res, err);
@@ -998,6 +1158,7 @@ export function createApiApp() {
       }
 
       const token = signAuthToken(user);
+      setSessionCookie(req, res, token);
       res.json({ token, user: sanitizeUserResponse(user) });
     } catch (err) {
       handleApiError(res, err);
@@ -1039,7 +1200,7 @@ export function createApiApp() {
     res.json({ ok: true });
   });
 
-  // --- BILLING & SUBSCRIPTIONS VIA FEDAPAY ($0.99 / 600 FCFA & $2.99 / 1800 FCFA after 7-day Trial) ---
+  // --- BILLING & SUBSCRIPTIONS VIA FEDAPAY (Single $0.99 / 600 FCFA plan after 3-day Trial) ---
   app.get('/api/billing/provider-status', (_req: Request, res: Response) => {
     const fp = getFedaPayConfig();
     res.json({
@@ -1048,9 +1209,9 @@ export function createApiApp() {
       publicKeyConfigured: Boolean(fp.publicKey && !fp.publicKey.startsWith('MY_')),
       environment: fp.environment,
       apiBaseUrl: fp.apiBaseUrl,
+      trialDays: TRIAL_DAYS,
       plans: {
         standard: { usd: '0.99', xof: 600 },
-        premium: { usd: '2.99', xof: 1800 },
       },
       endpoints: {
         createCheckout: '/api/billing/create-checkout-session',
@@ -1063,7 +1224,7 @@ export function createApiApp() {
   app.post('/api/billing/create-checkout-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
-        plan,
+        plan: _requestedPlan = 'standard',
         paymentMethod = 'fedapay_hosted',
         email = '',
         phone = '',
@@ -1073,18 +1234,12 @@ export function createApiApp() {
         successUrl,
       } = req.body || {};
 
-      if (plan !== 'standard' && plan !== 'premium') {
-        res.status(400).json({ error: 'Forfait invalide (standard ou premium requis).' });
-        return;
-      }
-
-      const amountCents = plan === 'premium' ? 299 : 99;
-      const amountXof = plan === 'premium' ? 1800 : 600;
+      // Single unified $0.99 / 600 FCFA subscription plan
+      const plan: 'standard' = 'standard';
+      const amountCents = 99;
+      const amountXof = 600;
       const amountUsd = (amountCents / 100).toFixed(2);
-      const planTitle =
-        plan === 'premium'
-          ? 'EVOLYS CV Studio — Abonnement Premium (2,99 $/mois)'
-          : 'EVOLYS CV Studio — Abonnement Standard (0,99 $/mois)';
+      const planTitle = 'EVOLYS — Forfait Unique Illimité (0,99 $/mois · 600 FCFA)';
 
       const fp = getFedaPayConfig();
       const sessionId = `fp_chk_${crypto.randomBytes(12).toString('hex')}`;
@@ -1287,7 +1442,7 @@ export function createApiApp() {
           : undefined);
 
       const resolvedTxId = pending?.fedapayTransactionId || cleanTxIdInput;
-      let verifiedPlan: 'standard' | 'premium' | null = pending?.plan || null;
+      let verifiedPlan: 'standard' = 'standard';
 
       if (fp.configured && resolvedTxId) {
         const txCheck = await fetch(
@@ -1317,17 +1472,13 @@ export function createApiApp() {
           });
           return;
         }
-
-        const meta = (txObj.custom_metadata || {}) as Record<string, unknown>;
-        if (!verifiedPlan) {
-          verifiedPlan = meta.plan === 'premium' ? 'premium' : 'standard';
-        }
+        verifiedPlan = 'standard';
       } else if (!pending) {
         res.status(404).json({ error: 'Session de paiement FedaPay introuvable ou expirée.' });
         return;
       }
 
-      const finalPlan: 'standard' | 'premium' = verifiedPlan === 'premium' ? 'premium' : 'standard';
+      const finalPlan: 'standard' = verifiedPlan;
       if (pending) {
         delete store.pendingCheckouts[pending.sessionId];
       }
@@ -1413,8 +1564,7 @@ export function createApiApp() {
           (item) => item.fedapayTransactionId === txId
         );
         const targetUid = String(meta.uid || matchingPending?.uid || '').trim();
-        const plan: 'standard' | 'premium' =
-          meta.plan === 'premium' || matchingPending?.plan === 'premium' ? 'premium' : 'standard';
+        const plan: 'standard' = 'standard';
 
         if (targetUid && store.users[targetUid]) {
           store.users[targetUid].plan = plan;
@@ -1871,28 +2021,59 @@ Retourne UNIQUEMENT un objet JSON :
     }
   });
 
-  // --- 7. Localized Live Job Feed with Verified Google Search Grounding (gemini-4-hydrogen) ---
+  // --- 7. Localized Live Job Feed Prioritizing User Profile & Local Portals ---
   app.post('/api/jobs/search', async (req: Request, res: Response) => {
     try {
-      const { query = 'emploi', locality = "Côte d'Ivoire", language = 'fr' } = req.body || {};
-      const cleanQuery = String(query).trim() || 'emploi';
-      const cleanLocality = String(locality).trim() || "Côte d'Ivoire";
+      const {
+        query = 'emploi',
+        locality = "Côte d'Ivoire",
+        targetRole = '',
+        cvHeadline = '',
+        skills = [],
+        language = 'fr',
+      } = req.body || {};
+
+      const cleanTargetRole = String(targetRole || '').trim();
+      const cleanHeadline = String(cvHeadline || '').trim();
+      const cleanSkills = Array.isArray(skills)
+        ? skills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
+        : [];
+      const cleanQuery =
+        String(query || '').trim() || cleanTargetRole || cleanHeadline || 'emploi';
+      const cleanLocality = String(locality || '').trim() || "Côte d'Ivoire";
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
 
-      const groundedFeed = await searchJobsWithGoogleGrounding(cleanQuery, cleanLocality, lang);
+      const profileContext = {
+        targetRole: cleanTargetRole,
+        cvHeadline: cleanHeadline,
+        skills: cleanSkills,
+      };
+
+      const groundedFeed = await searchJobsWithGoogleGrounding(
+        cleanQuery,
+        cleanLocality,
+        lang,
+        profileContext
+      );
       const fallbackFeed =
-        !groundedFeed || groundedFeed.jobs.length < 4
-          ? await searchWebJobsFallback(cleanQuery, cleanLocality, lang)
+        !groundedFeed || groundedFeed.jobs.length < 5
+          ? await searchWebJobsFallback(cleanQuery, cleanLocality, lang, profileContext)
           : { sourcesUsed: [], jobs: [], groundingLinks: [] };
 
-      const mergedJobs = groundedFeed
+      const combinedRaw = groundedFeed
         ? [
             ...groundedFeed.jobs,
             ...fallbackFeed.jobs.filter(
               (fb) => !groundedFeed.jobs.some((g) => g.url === fb.url)
             ),
-          ].slice(0, 10)
-        : fallbackFeed.jobs.slice(0, 10);
+          ]
+        : fallbackFeed.jobs;
+
+      // Always keep local-country jobs prioritized BEFORE international/remote jobs
+      const mergedJobs = [
+        ...combinedRaw.filter((j) => j.scope === 'local'),
+        ...combinedRaw.filter((j) => j.scope !== 'local'),
+      ].slice(0, 10);
 
       const mergedSources = Array.from(
         new Set([...(groundedFeed?.sourcesUsed || []), ...fallbackFeed.sourcesUsed])
@@ -2097,15 +2278,19 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
       const li = getLinkedInConfig();
       const clientOrigin =
         typeof req.query.origin === 'string' ? req.query.origin : undefined;
+      const mode: 'popup' | 'redirect' =
+        req.query.mode === 'redirect' ? 'redirect' : 'popup';
       const appOrigin = resolveAppOrigin(req, clientOrigin);
       const redirectUri = `${appOrigin}/api/linkedin/callback`;
 
       if (!li.configured) {
-        res.status(503).json({
+        res.status(200).json({
           configured: false,
+          clientIdConfigured: Boolean(li.clientId),
+          secretConfigured: Boolean(li.clientSecret),
           redirectUri,
           error:
-            'Clés API LinkedIn non configurées (LINKEDIN_CLIENT_ID et LINKEDIN_CLIENT_SECRET requises sur le serveur).',
+            'Utilisez l’importation directe par lien LinkedIn (linkedin.com/in/...) ou votre PDF LinkedIn (Plus → Enregistrer au format PDF). Pour activer OAuth, ajoutez LINKEDIN_CLIENT_SECRET sur le serveur.',
         });
         return;
       }
@@ -2114,6 +2299,7 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
         origin: appOrigin,
         redirectUri,
         nonce: crypto.randomBytes(12).toString('hex'),
+        mode,
       });
 
       const params = new URLSearchParams({
@@ -2134,6 +2320,20 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
     }
   });
 
+  app.post('/api/linkedin/redeem-token', (req: Request, res: Response) => {
+    try {
+      const { token = '' } = req.body || {};
+      const profile = verifyLinkedInProfileToken(String(token));
+      if (!profile) {
+        res.status(400).json({ error: 'Jeton de profil LinkedIn expiré ou invalide.' });
+        return;
+      }
+      res.json({ profile });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   app.get(
     [
       '/api/linkedin/callback',
@@ -2145,11 +2345,20 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
       const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
       const parsedState = stateRaw ? verifyLinkedInState(stateRaw) : null;
       const targetOrigin = parsedState?.origin || resolveAppOrigin(req);
+      const isRedirectMode = parsedState?.mode === 'redirect';
 
       const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
       const oauthDesc =
         typeof req.query.error_description === 'string' ? req.query.error_description : '';
       if (oauthError) {
+        if (isRedirectMode) {
+          res.redirect(
+            `${targetOrigin}/?linkedin_oauth_error=${encodeURIComponent(
+              oauthDesc || oauthError || 'Connexion LinkedIn annulée.'
+            )}`
+          );
+          return;
+        }
         res
           .status(400)
           .send(
@@ -2160,7 +2369,10 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
               },
               targetOrigin,
               'Connexion LinkedIn interrompue',
-              oauthDesc || 'L’autorisation LinkedIn n’a pas abouti.'
+              oauthDesc || 'L’autorisation LinkedIn n’a pas abouti.',
+              `${targetOrigin}/?linkedin_oauth_error=${encodeURIComponent(
+                oauthDesc || oauthError || 'Connexion LinkedIn annulée.'
+              )}`
             )
           );
         return;
@@ -2168,6 +2380,14 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
 
       const code = typeof req.query.code === 'string' ? req.query.code : '';
       if (!code || !parsedState) {
+        if (isRedirectMode) {
+          res.redirect(
+            `${targetOrigin}/?linkedin_oauth_error=${encodeURIComponent(
+              'Paramètres OAuth LinkedIn invalides ou expirés.'
+            )}`
+          );
+          return;
+        }
         res
           .status(400)
           .send(
@@ -2178,7 +2398,10 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
               },
               targetOrigin,
               'Session OAuth invalide',
-              'Le jeton de sécurité LinkedIn a expiré. Fermez et relancez la connexion.'
+              'Le jeton de sécurité LinkedIn a expiré. Fermez et relancez la connexion.',
+              `${targetOrigin}/?linkedin_oauth_error=${encodeURIComponent(
+                'Paramètres OAuth LinkedIn invalides ou expirés.'
+              )}`
             )
           );
         return;
@@ -2272,6 +2495,16 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
           locale: localeCountry,
         };
 
+        const profileToken = signLinkedInProfileToken(profile);
+        const redirectTarget = `${parsedState.origin}/?linkedin_profile_token=${encodeURIComponent(
+          profileToken
+        )}`;
+
+        if (isRedirectMode) {
+          res.redirect(redirectTarget);
+          return;
+        }
+
         res
           .status(200)
           .send(
@@ -2279,7 +2512,8 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
               { type: 'LINKEDIN_OAUTH_SUCCESS', profile },
               parsedState.origin,
               'Profil LinkedIn connecté',
-              `Bienvenue ${profile.fullName}. Vos données sont importées dans EVOLYS.`
+              `Bienvenue ${profile.fullName}. Vos données sont importées dans EVOLYS.`,
+              redirectTarget
             )
           );
       } catch (err) {
@@ -2287,6 +2521,10 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
           err instanceof Error
             ? err.message
             : 'Erreur lors de la récupération du profil LinkedIn.';
+        if (isRedirectMode) {
+          res.redirect(`${parsedState.origin}/?linkedin_oauth_error=${encodeURIComponent(msg)}`);
+          return;
+        }
         res
           .status(500)
           .send(
@@ -2294,7 +2532,8 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
               { type: 'LINKEDIN_OAUTH_ERROR', error: msg },
               parsedState.origin,
               'Erreur LinkedIn',
-              msg
+              msg,
+              `${parsedState.origin}/?linkedin_oauth_error=${encodeURIComponent(msg)}`
             )
           );
       }

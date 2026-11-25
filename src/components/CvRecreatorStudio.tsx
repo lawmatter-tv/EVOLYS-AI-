@@ -29,6 +29,7 @@ import {
   connectLinkedInViaOAuthPopup,
   getLinkedInStatusRequest,
   importLinkedInUrlRequest,
+  LinkedInProfilePayload,
   recreateCvRequest,
 } from '../utils/api';
 import { buildLinkedInProfileJson, buildLinkedInProfileText } from '../utils/cvFormat';
@@ -43,6 +44,7 @@ interface CvRecreatorStudioProps {
   language: AppLanguage;
   initialTab?: 'line-feedback' | 'recreate';
   onBackToAnalysis: () => void;
+  redeemedLinkedInProfile?: LinkedInProfilePayload | null;
 }
 
 type EditorSectionKey = 'identity' | 'summary' | 'experiences' | 'education' | 'skills';
@@ -55,6 +57,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
   language,
   initialTab = 'recreate',
   onBackToAnalysis,
+  redeemedLinkedInProfile,
 }) => {
   const isEn = language === 'en';
   const [activeTab, setActiveTab] = useState<'line-feedback' | 'recreate'>(initialTab);
@@ -89,6 +92,17 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
       setEditableCv(analysis.structuredCv);
     }
   }, [recreatedResult, analysis]);
+
+  useEffect(() => {
+    if (redeemedLinkedInProfile) {
+      setEditableCv((prev) => ({
+        ...prev,
+        fullName: redeemedLinkedInProfile.fullName || prev.fullName,
+        email: redeemedLinkedInProfile.email || prev.email,
+        location: prev.location || redeemedLinkedInProfile.locale || '',
+      }));
+    }
+  }, [redeemedLinkedInProfile]);
 
   useEffect(() => {
     if (!isGenerating) {
@@ -268,6 +282,9 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
       }
 
       const profile = await connectLinkedInViaOAuthPopup();
+      if (!profile) {
+        return;
+      }
       setEditableCv((prev) => ({
         ...prev,
         fullName: profile.fullName || prev.fullName,
@@ -1135,10 +1152,10 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
               <div
                 className={`bg-white border border-[#D4DBD7] rounded-xl text-[#141C18] shadow-sm ${
                   templateStyle === 'minimalist'
-                    ? 'p-7 sm:p-10 space-y-6 font-sans'
+                    ? 'p-4 sm:p-10 space-y-5 sm:space-y-6 font-sans'
                     : templateStyle === 'ats-classic'
-                      ? 'p-7 sm:p-9 space-y-5 font-serif'
-                      : 'p-7 sm:p-9 space-y-5 font-sans'
+                      ? 'p-4 sm:p-9 space-y-4 sm:space-y-5 font-serif'
+                      : 'p-4 sm:p-9 space-y-4 sm:space-y-5 font-sans'
                 }`}
               >
                 {templateStyle === 'evolys-modern' && (

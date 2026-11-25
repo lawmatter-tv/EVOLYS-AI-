@@ -11,7 +11,7 @@ import {
   Target,
   Upload,
 } from 'lucide-react';
-import { AppLanguage, SavedCvHistoryItem } from '../types';
+import { AppLanguage, SavedCvHistoryItem, UserAccountProfile } from '../types';
 import { SAMPLE_CVS } from '../data/sampleCv';
 import {
   connectLinkedInViaOAuthPopup,
@@ -30,6 +30,8 @@ interface ImportLandingProps {
   onAnalyzeText: (text: string, fileName: string) => void;
   history: SavedCvHistoryItem[];
   onSelectHistory: (item: SavedCvHistoryItem) => void;
+  currentUser?: UserAccountProfile | null;
+  redeemedLinkedInProfile?: LinkedInProfilePayload | null;
 }
 
 export const ImportLanding: React.FC<ImportLandingProps> = ({
@@ -42,6 +44,8 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   onAnalyzeText,
   history,
   onSelectHistory,
+  currentUser,
+  redeemedLinkedInProfile,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liUrlInputRef = useRef<HTMLInputElement | null>(null);
@@ -113,6 +117,34 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (redeemedLinkedInProfile) {
+      setInputMode('linkedin');
+      setLiProfile(redeemedLinkedInProfile);
+      setLiName((prev) => prev || redeemedLinkedInProfile.fullName || '');
+      setLiEmail((prev) => prev || redeemedLinkedInProfile.email || '');
+      if (redeemedLinkedInProfile.locale) {
+        setLiLocation((prev) => prev || redeemedLinkedInProfile.locale || '');
+      }
+      if (targetRole.trim()) {
+        setLiHeadline((prev) => prev || targetRole.trim());
+      }
+      setLiNotice(
+        isEn
+          ? `LinkedIn profile connected for ${redeemedLinkedInProfile.fullName}. Add your experiences or import your LinkedIn PDF below to analyze.`
+          : `Profil LinkedIn récupéré pour ${redeemedLinkedInProfile.fullName}. Complétez ou importez votre PDF LinkedIn ci-dessous puis analysez.`
+      );
+    }
+  }, [redeemedLinkedInProfile, isEn, targetRole]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    const full = `${currentUser.firstName} ${currentUser.lastName}`.trim();
+    if (full) setLiName((prev) => prev || full);
+    if (currentUser.email) setLiEmail((prev) => prev || currentUser.email);
+    if (currentUser.locality) setLiLocation((prev) => prev || currentUser.locality);
+  }, [currentUser]);
+
   const handleConnectLinkedIn = async () => {
     setInputMode('linkedin');
     setLiError(null);
@@ -122,8 +154,8 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
       setTimeout(() => liUrlInputRef.current?.focus(), 80);
       setLiNotice(
         isEn
-          ? 'Paste your LinkedIn profile URL below or upload your LinkedIn PDF in 1 click.'
-          : 'Collez le lien de votre profil LinkedIn ci-dessous ou importez votre PDF LinkedIn en 1 clic.'
+          ? 'Direct 1-click import: paste your LinkedIn profile link below (e.g. linkedin.com/in/your-name) or upload your LinkedIn PDF (More → Save to PDF).'
+          : 'Import direct en 1 clic : collez votre lien LinkedIn ci-dessous (ex : linkedin.com/in/votre-nom) ou importez votre PDF LinkedIn (Plus → Enregistrer au format PDF).'
       );
       return;
     }
@@ -131,6 +163,10 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
     setLiLoading(true);
     try {
       const profile = await connectLinkedInViaOAuthPopup();
+      if (!profile) {
+        // Mobile redirect flow initiated cleanly
+        return;
+      }
       setLiProfile(profile);
       setLiName(profile.fullName || '');
       setLiEmail(profile.email || '');
@@ -140,6 +176,11 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
       if (!liHeadline && targetRole.trim()) {
         setLiHeadline(targetRole.trim());
       }
+      setLiNotice(
+        isEn
+          ? `LinkedIn identity retrieved for ${profile.fullName}. Complete with your profile URL or LinkedIn PDF.`
+          : `Compte LinkedIn récupéré pour ${profile.fullName}. Vous pouvez aussi extraire votre URL LinkedIn ci-dessous.`
+      );
     } catch (err) {
       setLiError(err instanceof Error ? err.message : 'Erreur de connexion LinkedIn.');
     } finally {
@@ -243,19 +284,19 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 lg:py-12 space-y-6 sm:space-y-8">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Primary Action Column */}
-        <section className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-8 space-y-5 sm:space-y-6">
+        <section className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
           <div className="space-y-2.5">
             <p className="text-xs font-semibold tracking-wider text-[var(--accent-text)] uppercase">
               {isEn
                 ? 'EVOLYS · Training · Employability · Digital Solutions'
                 : 'EVOLYS · Formation · Employabilité · Solutions Numériques'}
             </p>
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] text-balance leading-[1.14]">
+            <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-[var(--text-primary)] text-balance leading-[1.15]">
               {isEn
                 ? 'See your CV through the eyes of an ATS'
                 : 'Voyez votre CV avec les yeux d’un ATS'}
             </h1>
-            <p className="text-base text-[var(--text-secondary)] max-w-2xl leading-relaxed">
+            <p className="text-sm sm:text-base text-[var(--text-secondary)] max-w-2xl leading-relaxed">
               {isEn
                 ? 'Inspect how recruiter software reads your CV, fix weak phrasing without fabricating facts, and recreate a clean ATS-ready PDF.'
                 : 'Découvrez comment les logiciels de recrutement lisent votre CV, corrigez-le sans rien inventer et recréez un PDF propre prêt pour l’ATS.'}
@@ -333,7 +374,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               disabled={liLoading}
               onClick={handleConnectLinkedIn}
               aria-label="Fetch LinkedIn Profile"
-              className="min-h-[40px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {liLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

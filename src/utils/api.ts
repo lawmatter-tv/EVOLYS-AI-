@@ -45,6 +45,7 @@ async function requestJson<T>(
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
+      'X-Requested-With': 'XMLHttpRequest',
     };
     if (options.bearerToken) {
       headers.Authorization = `Bearer ${options.bearerToken}`;
@@ -63,6 +64,7 @@ async function requestJson<T>(
     try {
       res = await fetch(url, {
         method: options.method || 'POST',
+        credentials: 'include',
         headers,
         body: serializedBody,
         signal: controller.signal,
@@ -323,6 +325,9 @@ export async function generateInterviewPrepRequest(payload: {
 export function searchLocalizedJobsRequest(payload: {
   query: string;
   locality: string;
+  targetRole?: string;
+  cvHeadline?: string;
+  skills?: string[];
   language: AppLanguage;
 }): Promise<JobSearchResult> {
   return requestJson<JobSearchResult>('/api/jobs/search', {
@@ -378,18 +383,22 @@ export function loginAccountRequest(payload: {
   return requestJson('/api/auth/login', { body: payload });
 }
 
-export function getMeRequest(bearerToken: string): Promise<{ user: UserAccountProfile }> {
+export function logoutAccountRequest(): Promise<{ ok: boolean }> {
+  return requestJson('/api/auth/logout', { method: 'POST', body: {} });
+}
+
+export function getMeRequest(bearerToken?: string | null): Promise<{ user: UserAccountProfile }> {
   return requestJson('/api/auth/me', { method: 'GET', bearerToken });
 }
 
 export function fetchWorkspaceDataRequest(
-  bearerToken: string
+  bearerToken?: string | null
 ): Promise<{ cvs: SavedCvHistoryItem[]; applications: CandidateApplication[] }> {
   return requestJson('/api/workspace/data', { method: 'GET', bearerToken });
 }
 
 export function syncWorkspaceDataRequest(
-  bearerToken: string,
+  bearerToken: string | null | undefined,
   payload: {
     cvs?: SavedCvHistoryItem[];
     applications?: CandidateApplication[];
@@ -399,16 +408,17 @@ export function syncWorkspaceDataRequest(
   return requestJson('/api/workspace/sync', { body: payload, bearerToken });
 }
 
-// --- Subscription Billing (FedaPay: Mobile Money & Card) ---
+// --- Subscription Billing (FedaPay: Unified $0.99/mo Plan & 3-Day Free Trial) ---
 export interface BillingProviderStatus {
   provider: 'fedapay';
   configured: boolean;
   publicKeyConfigured: boolean;
   environment: 'sandbox' | 'live';
   apiBaseUrl: string;
+  trialDays?: number;
   plans: {
     standard: { usd: string; xof: number };
-    premium: { usd: string; xof: number };
+    premium?: { usd: string; xof: number };
   };
   endpoints: {
     createCheckout: string;
@@ -422,7 +432,7 @@ export function getBillingProviderStatusRequest(): Promise<BillingProviderStatus
 }
 
 export function createCheckoutSessionRequest(payload: {
-  plan: Exclude<SubscriptionPlan, 'trial'>;
+  plan?: Exclude<SubscriptionPlan, 'trial'>;
   paymentMethod?: 'fedapay_hosted' | 'card' | 'mobile_money';
   email?: string;
   phone?: string;
@@ -577,21 +587,30 @@ export function verifyResendEmailOtpRequest(payload: {
   return requestJson('/api/auth/email-otp/verify', { body: payload });
 }
 
-export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePayload> {
+export function redeemLinkedInTokenRequest(
+  token: string
+): Promise<{ profile: LinkedInProfilePayload }> {
+  return requestJson('/api/linkedin/redeem-token', {
+    method: 'POST',
+    body: { token },
+  });
+}
+
+export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePayload | null> {
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const authRes = await requestJson<{
     configured: boolean;
     url?: string;
     redirectUri?: string;
     error?: string;
-  }>(`/api/linkedin/auth-url?origin=${encodeURIComponent(origin)}`, {
+  }>(`/api/linkedin/auth-url?origin=${encodeURIComponent(origin)}&mode=popup`, {
     method: 'GET',
   });
 
   if (!authRes.configured || !authRes.url) {
     throw new Error(
       authRes.error ||
-        'L’API LinkedIn n’est pas encore configurée (LINKEDIN_CLIENT_ID / LINKEDIN_CLIENT_SECRET).'
+        'L’API OAuth LinkedIn nécessite LINKEDIN_CLIENT_SECRET sur le serveur. Utilisez l’import par lien LinkedIn ou PDF ci-dessous.'
     );
   }
 
@@ -600,13 +619,26 @@ export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePay
     'evolys_linkedin_oauth',
     'width=600,height=700,menubar=no,toolbar=no'
   );
+
+  // Mobile / PWA fallback: redirect current window cleanly instead of failing on blocked popups
   if (!popup) {
+    const redirRes = await requestJson<{
+      configured: boolean;
+      url?: string;
+      error?: string;
+    }>(`/api/linkedin/auth-url?origin=${encodeURIComponent(origin)}&mode=redirect`, {
+      method: 'GET',
+    });
+    if (redirRes.configured && redirRes.url) {
+      window.location.assign(redirRes.url);
+      return null;
+    }
     throw new Error(
-      'La fenêtre pop-up LinkedIn a été bloquée par votre navigateur. Autorisez les pop-ups pour ce site.'
+      'La fenêtre pop-up LinkedIn a été bloquée par votre navigateur. Autorisez les pop-ups ou utilisez l’import par lien.'
     );
   }
 
-  return new Promise<LinkedInProfilePayload>((resolve, reject) => {
+  return new Promise<LinkedInProfilePayload | null>((resolve, reject) => {
     let settled = false;
     const cleanup = () => {
       window.removeEventListener('message', onMessage);

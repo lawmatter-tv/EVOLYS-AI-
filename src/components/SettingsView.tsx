@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CreditCard,
   Globe,
+  HelpCircle,
   MapPin,
   Moon,
   Palette,
@@ -29,6 +30,7 @@ interface SettingsViewProps {
   gmailConnected: boolean;
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
   onOpenApplications: () => void;
+  onOpenGuide?: () => void;
   applicationsCount: number;
   historyCount: number;
   onClearLocalData: () => void;
@@ -47,6 +49,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   gmailConnected,
   onOpenAccountModal,
   onOpenApplications,
+  onOpenGuide,
   applicationsCount,
   historyCount,
   onClearLocalData,
@@ -56,13 +59,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
 
   const planLabel = currentUser
-    ? currentUser.plan === 'premium'
-      ? 'Premium ($2.99/mois)'
-      : currentUser.plan === 'standard'
-        ? 'Standard ($0.99/mois)'
-        : isEn
-          ? '7-Day Free Trial'
-          : 'Essai gratuit 7 jours'
+    ? currentUser.plan === 'standard' || currentUser.plan === 'premium'
+      ? isEn
+        ? 'EVOLYS Pass ($0.99/mo)'
+        : 'Forfait EVOLYS (0,99 $/mois)'
+      : isEn
+        ? '3-Day Free Trial'
+        : 'Essai gratuit 3 jours'
     : isEn
       ? 'Guest (Sign in to save)'
       : 'Invité (Connectez-vous pour sauvegarder)';
@@ -163,6 +166,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <PWAInstallButton variant="card" language={language} />
+
+        {onOpenGuide && (
+          <button
+            type="button"
+            onClick={onOpenGuide}
+            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <HelpCircle className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'EVOLYS Interactive Guide' : 'Tutoriel / Guide EVOLYS'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'Review how to audit, recreate & apply step by step'
+                    : 'Revoir pas à pas comment analyser, recréer et postuler'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+          </button>
+        )}
       </section>
 
       {/* Role, Locality & Language */}
@@ -206,13 +234,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             type="text"
             value={userLocality}
             onChange={(e) => onUserLocalityChange(e.target.value)}
-            placeholder="Côte d'Ivoire, Abidjan, Sénégal, France..."
+            placeholder="Mali, Côte d'Ivoire, Sénégal, Burkina Faso, France..."
             className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
           />
           <p className="text-[11px] text-[var(--text-secondary)]">
             {isEn
-              ? 'Adapts job search portals automatically (e.g. Emploi Jeunes CI, Jobivoire, Educarriere, Emploi Rapide Net + LinkedIn & Indeed).'
-              : 'Adapte automatiquement les portails locaux (ex. en Côte d’Ivoire : Emploi Jeunes CI, Jobivoire, Educarriere, Emploi Rapide Net + LinkedIn & Indeed).'}
+              ? 'Prioritizes local job portals in your country first (e.g. MaliPages, ANPE Mali, Jobivoire, Educarriere, Emploi.sn) alongside global offers.'
+              : 'Priorise d’abord les sites d’emploi de votre pays (ex. Mali : MaliPages, ANPE Mali, Emploi.ml ; CI : Jobivoire, Educarriere) selon votre profil.'}
           </p>
         </div>
 

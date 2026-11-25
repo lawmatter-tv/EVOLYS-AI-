@@ -158,6 +158,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     const nextRole = targetRole || resolvedStructuredCv.headline || '';
     setJobTitle(nextRole);
     if (nextRole) setFeedQuery(nextRole);
+    setFeedResult(null);
     setMatchResult(null);
     setCompanyResult(null);
     setCoverLetter(null);
@@ -226,14 +227,19 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     }
   };
 
-  const handleSearchJobs = async (e?: React.FormEvent) => {
+  const handleSearchJobs = async (e?: React.FormEvent, localityOverride?: string) => {
     if (e) e.preventDefault();
+    const targetLocality = (localityOverride ?? userLocality).trim() || "Côte d'Ivoire";
     setLoadingFeed(true);
     setError(null);
     try {
       const res = await searchLocalizedJobsRequest({
-        query: feedQuery.trim() || targetRole || 'emploi',
-        locality: userLocality.trim() || "Côte d'Ivoire",
+        query:
+          feedQuery.trim() || targetRole || resolvedStructuredCv.headline || 'emploi',
+        locality: targetLocality,
+        targetRole: (targetRole || jobTitle || '').trim(),
+        cvHeadline: resolvedStructuredCv.headline || '',
+        skills: resolvedStructuredCv.skills || [],
         language,
       });
       setFeedResult(res);
@@ -243,6 +249,12 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       setLoadingFeed(false);
     }
   };
+
+  useEffect(() => {
+    if (activeTab === 'job-feed' && feedResult === null && !loadingFeed) {
+      void handleSearchJobs();
+    }
+  }, [activeTab, feedResult]);
 
   const selectJobIntoContext = (job: JobListingItem) => {
     const offerText = `${job.title} — ${job.company} (${job.location})\nSource : ${job.source}\n\n${job.description || job.summary}`;
@@ -594,26 +606,29 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {/* TAB 1: Localized Live Job Feed + External Offer Importer */}
       {activeTab === 'job-feed' && (
         <div className="space-y-6">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-5">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
                   {isEn
-                    ? 'Localized Job Feed (LinkedIn, Indeed & Local Portals)'
-                    : 'Flux d’offres d’emploi localisé (LinkedIn, Indeed & Portails locaux)'}
+                    ? 'Profile-Matched Job Feed (Local Portals First)'
+                    : 'Offres ciblées selon votre profil (Sites locaux prioritaires)'}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                   {isEn
-                    ? 'Automatically prioritizes local job boards (e.g. Emploi Jeunes CI, Jobivoire, Educarriere, Emploi Rapide Net) alongside LinkedIn & Indeed.'
-                    : 'Priorise les sites locaux selon votre pays (ex. Côte d’Ivoire : Emploi Jeunes CI, Jobivoire, Educarriere, Emploi Rapide Net) + LinkedIn & Indeed.'}
+                    ? 'Prioritizes local job boards in your country (Mali, Côte d’Ivoire, Sénégal...) matched to your CV skills, followed by international roles.'
+                    : 'Priorise d’abord les sites d’emploi de votre pays (Mali, Côte d’Ivoire, Sénégal...) adaptés à votre métier et vos compétences, puis les offres internationales.'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
-                {["Côte d'Ivoire", 'Abidjan', 'Sénégal', 'France', 'Canada'].map((loc) => (
+                {['Mali', "Côte d'Ivoire", 'Sénégal', 'Burkina Faso', 'Cameroun', 'France', 'Canada'].map((loc) => (
                   <button
                     key={loc}
                     type="button"
-                    onClick={() => onUserLocalityChange(loc)}
+                    onClick={() => {
+                      onUserLocalityChange(loc);
+                      void handleSearchJobs(undefined, loc);
+                    }}
                     className={`min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer transition-colors ${
                       userLocality.toLowerCase() === loc.toLowerCase()
                         ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent)]'
@@ -627,7 +642,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
             </div>
 
             <form
-              onSubmit={handleSearchJobs}
+              onSubmit={(e) => handleSearchJobs(e)}
               className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
             >
               <div className="md:col-span-5 relative">
@@ -637,7 +652,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   value={feedQuery}
                   onChange={(e) => setFeedQuery(e.target.value)}
                   placeholder={
-                    isEn ? 'Job title or keywords...' : 'Métier ou mots-clés (ex : Comptable, Développeur)...'
+                    isEn ? 'Job title or keywords...' : 'Métier ou mots-clés (ex : Développeur Web, Comptable)...'
                   }
                   className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
@@ -648,7 +663,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   type="text"
                   value={userLocality}
                   onChange={(e) => onUserLocalityChange(e.target.value)}
-                  placeholder="Côte d'Ivoire, Abidjan, Dakar..."
+                  placeholder="Mali, Bamako, Côte d'Ivoire, Dakar..."
                   className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
               </div>
@@ -836,10 +851,27 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                         <div className="space-y-2.5">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                                {job.source} {job.contractType ? `· ${job.contractType}` : ''}
-                              </p>
-                              <h3 className="text-base font-bold text-[var(--text-primary)] mt-0.5 leading-snug">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded ${
+                                    job.scope === 'local'
+                                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                      : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  {job.scope === 'local'
+                                    ? isEn
+                                      ? `Local · ${feedResult.locality}`
+                                      : `Priorité locale · ${feedResult.locality}`
+                                    : isEn
+                                      ? 'International / Remote'
+                                      : 'International / Remote'}
+                                </span>
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                                  {job.source} {job.contractType ? `· ${job.contractType}` : ''}
+                                </span>
+                              </div>
+                              <h3 className="text-base font-bold text-[var(--text-primary)] mt-1 leading-snug">
                                 {job.url ? (
                                   <a
                                     href={job.url}
