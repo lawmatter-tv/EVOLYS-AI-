@@ -103,7 +103,6 @@ const STORAGE_LANG_KEY = 'evolys_cv_language_v1';
 const STORAGE_ROLE_KEY = 'evolys_cv_target_role_v1';
 const STORAGE_LOCALITY_KEY = 'evolys_cv_locality_v1';
 const STORAGE_THEME_KEY = 'evolys_theme_mode_v1';
-const STORAGE_SESSION_TOKEN_KEY = 'evolys_app_session_v1';
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -344,11 +343,6 @@ export default function App() {
         setCurrentUser(bridged.user);
         setActiveApiBearerToken(bridged.token);
         setOtpBearerToken(bridged.token);
-        try {
-          sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, bridged.token);
-        } catch {
-          // Ignore storage restrictions
-        }
         const ws = await fetchWorkspaceDataRequest(bridged.token).catch(() => null);
         if (ws?.cvs?.length) setHistory(ws.cvs);
         if (ws?.applications?.length) setApplications(ws.applications);
@@ -371,20 +365,14 @@ export default function App() {
       }
     });
 
-    // Always restore persistent HttpOnly cookie session across browser/PWA restarts
-    const savedSessionToken = sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
-    if (savedSessionToken) setActiveApiBearerToken(savedSessionToken);
-    getMeRequest(savedSessionToken)
+    // Restore persistent HttpOnly cookie session across browser/PWA restarts
+    getMeRequest(null)
       .then(async (res) => {
         if (res?.user) {
           setCurrentUser(res.user);
-          if (savedSessionToken) {
-            setActiveApiBearerToken(savedSessionToken);
-            setOtpBearerToken(savedSessionToken);
-          }
           if (res.user.locality) setUserLocality(res.user.locality);
           if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
-          const ws = await fetchWorkspaceDataRequest(savedSessionToken).catch(() => null);
+          const ws = await fetchWorkspaceDataRequest(null).catch(() => null);
           if (ws?.cvs?.length) setHistory(ws.cvs);
           if (ws?.applications?.length) setApplications(ws.applications);
         }
@@ -398,11 +386,6 @@ export default function App() {
           );
         }
         setActiveApiBearerToken(null);
-        try {
-          sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-        } catch {
-          // Ignore storage restrictions
-        }
       })
       .finally(() => {
         setAuthChecking(false);
@@ -571,13 +554,6 @@ export default function App() {
     setActiveApiBearerToken(token);
     setCurrentUser(user);
     setOtpBearerToken(token);
-    if (token) {
-      try {
-        sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
-      } catch {
-        // Ignore storage restrictions
-      }
-    }
     if (user.locality) setUserLocality(user.locality);
     if (user.targetRole && !targetRole) setTargetRole(user.targetRole);
     try {
@@ -602,11 +578,6 @@ export default function App() {
     if (newToken) {
       setActiveApiBearerToken(newToken);
       setOtpBearerToken(newToken);
-      try {
-        sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
-      } catch {
-        // Ignore storage restrictions
-      }
     }
   };
 
@@ -637,11 +608,6 @@ export default function App() {
     await firebaseSignOut().catch(() => {});
     await signOutSupabase().catch(() => {});
     setActiveApiBearerToken(null);
-    try {
-      sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-    } catch {
-      // Ignore storage restriction
-    }
     setCurrentUser(null);
     setGmailAccessToken(null);
     setOtpBearerToken(null);

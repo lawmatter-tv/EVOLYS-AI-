@@ -16,7 +16,9 @@ import {
   extractLinkedInPublicProfile,
   extractTextFromUpload,
   formatStructuredCvTextServer,
+  HttpError,
   interviewPrepLocally,
+  isPrivateOrLocalIpOrHost,
   parseCvLocally,
   recreateCvLocally,
   runResilientJsonAi,
@@ -34,8 +36,38 @@ const DEFAULT_DATA_DIR = process.env.VERCEL
   : path.resolve(__dirname, '..', '.data');
 const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
-const SESSION_SECRET =
-  process.env.AUTH_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+let activeDataDir = DEFAULT_DATA_DIR;
+
+function resolvePersistentSessionSecret(): string {
+  const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
+  if (envSecret && envSecret.length >= 16) return envSecret;
+
+  const tryDirs = [DEFAULT_DATA_DIR, FALLBACK_TMP_DIR];
+  for (const dir of tryDirs) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const secretFile = path.join(dir, '.session-secret');
+      if (fs.existsSync(secretFile)) {
+        const existing = fs.readFileSync(secretFile, 'utf8').trim();
+        if (existing.length >= 32) {
+          activeDataDir = dir;
+          return existing;
+        }
+      }
+      const generated = crypto.randomBytes(32).toString('hex');
+      fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
+      activeDataDir = dir;
+      return generated;
+    } catch {
+      // Try next writable directory
+    }
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SECRET = resolvePersistentSessionSecret();
 const TRIAL_DAYS = 3;
 const SESSION_COOKIE_NAME = 'evolys_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -230,6 +262,12 @@ interface PendingCheckoutRecord {
   createdAt: number;
 }
 
+interface RedeemedTransactionRecord {
+  uid: string;
+  plan: 'standard' | 'business';
+  redeemedAt: string;
+}
+
 interface StoreShape {
   users: Record<string, ServerUserRecord>;
   workspaces: Record<
@@ -240,6 +278,7 @@ interface StoreShape {
     }
   >;
   pendingCheckouts: Record<string, PendingCheckoutRecord>;
+  redeemedTransactions: Record<string, RedeemedTransactionRecord>;
   relayApplications: Record<string, RelayApplicationRecordServer>;
   notifications: Record<string, SmartNotificationServer[]>;
   companyContacts: Record<string, CompanyContactServer>;
@@ -249,28 +288,31 @@ interface StoreShape {
   businessClients: Record<string, BusinessClientServer[]>;
 }
 
-let activeDataDir = DEFAULT_DATA_DIR;
-
 function getStorePath(): string {
   return path.join(activeDataDir, 'evolys-store.json');
+}
+
+function createEmptyStore(): StoreShape {
+  return {
+    users: {},
+    workspaces: {},
+    pendingCheckouts: {},
+    redeemedTransactions: {},
+    relayApplications: {},
+    notifications: {},
+    companyContacts: {},
+    newsletters: [],
+    abuseIncidents: [],
+    bannedIdentifiers: {},
+    businessClients: {},
+  };
 }
 
 function readStore(): StoreShape {
   try {
     const storePath = getStorePath();
     if (!fs.existsSync(storePath)) {
-      return {
-        users: {},
-        workspaces: {},
-        pendingCheckouts: {},
-        relayApplications: {},
-        notifications: {},
-        companyContacts: {},
-        newsletters: [],
-        abuseIncidents: [],
-        bannedIdentifiers: {},
-        businessClients: {},
-      };
+      return createEmptyStore();
     }
     const raw = fs.readFileSync(storePath, 'utf8');
     const parsed = JSON.parse(raw);
@@ -278,6 +320,7 @@ function readStore(): StoreShape {
       users: parsed.users || {},
       workspaces: parsed.workspaces || {},
       pendingCheckouts: parsed.pendingCheckouts || {},
+      redeemedTransactions: parsed.redeemedTransactions || {},
       relayApplications: parsed.relayApplications || {},
       notifications: parsed.notifications || {},
       companyContacts: parsed.companyContacts || {},
@@ -287,18 +330,7 @@ function readStore(): StoreShape {
       businessClients: parsed.businessClients || {},
     };
   } catch {
-    return {
-      users: {},
-      workspaces: {},
-      pendingCheckouts: {},
-      relayApplications: {},
-      notifications: {},
-      companyContacts: {},
-      newsletters: [],
-      abuseIncidents: [],
-      bannedIdentifiers: {},
-      businessClients: {},
-    };
+    return createEmptyStore();
   }
 }
 
@@ -308,9 +340,18 @@ function writeStore(store: StoreShape): void {
       fs.mkdirSync(dir, { recursive: true });
     }
     const target = path.join(dir, 'evolys-store.json');
-    const tmpPath = `${target}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
-    fs.renameSync(tmpPath, target);
+    const tmpPath = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    try {
+      fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+      fs.renameSync(tmpPath, target);
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // Ignore cleanup failure
+      }
+      throw err;
+    }
   };
 
   try {
@@ -612,15 +653,27 @@ function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFu
   next();
 }
 
+function isValidEmailAddress(raw: unknown): boolean {
+  const clean = String(raw || '').trim();
+  if (!clean || clean.length > 200 || /[\r\n\0]/.test(clean)) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean);
+}
+
+function sanitizeEmailHeader(raw: unknown): string {
+  return String(raw || '')
+    .replace(/[\r\n\0]+/g, ' ')
+    .trim();
+}
+
 function validatePhotoDataUrl(raw: unknown): string | undefined {
   if (raw === undefined || raw === null) return undefined;
   const str = String(raw).trim();
   if (!str) return '';
   if (str.length > 260000) {
-    throw new Error('La photo de profil est trop lourde (200 Ko max).');
+    throw new HttpError(400, 'La photo de profil est trop lourde (200 Ko max).');
   }
   if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(str)) {
-    throw new Error('Format de photo non valide (PNG, JPG ou WEBP uniquement).');
+    throw new HttpError(400, 'Format de photo non valide (PNG, JPG ou WEBP uniquement).');
   }
   return str;
 }
@@ -632,10 +685,10 @@ function validateOptionalHttpLink(raw: unknown): string {
   try {
     parsed = new URL(val);
   } catch {
-    throw new Error('Lien invalide (doit commencer par https:// ou http://).');
+    throw new HttpError(400, 'Lien invalide (doit commencer par https:// ou http://).');
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('Seuls les liens https:// ou http:// sont acceptés.');
+    throw new HttpError(400, 'Seuls les liens https:// ou http:// sont acceptés.');
   }
   return parsed.toString();
 }
@@ -920,25 +973,36 @@ async function sendRelayEmailViaResend(params: {
 }): Promise<boolean> {
   const resendKey = (process.env.RESEND_API_KEY || '').trim();
   const fromEmail = (process.env.RESEND_FROM_EMAIL || 'EVOLYS Recrutement <onboarding@resend.dev>').trim();
-  if (!resendKey || resendKey.startsWith('MY_') || params.to.length === 0) {
+  const safeRecipients = (params.to || [])
+    .map((addr) => sanitizeEmailHeader(addr))
+    .filter((addr) => isValidEmailAddress(addr));
+  const safeSubject = sanitizeEmailHeader(params.subject).slice(0, 220);
+  if (!resendKey || resendKey.startsWith('MY_') || safeRecipients.length === 0 || !safeSubject) {
     return false;
   }
   try {
-    const resp = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${resendKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromEmail,
-        reply_to: SUPPORT_EMAIL,
-        to: params.to,
-        subject: params.subject,
-        html: params.html,
-      }),
-    });
-    return resp.ok;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          reply_to: SUPPORT_EMAIL,
+          to: safeRecipients,
+          subject: safeSubject,
+          html: params.html,
+        }),
+      });
+      return resp.ok;
+    } finally {
+      clearTimeout(timer);
+    }
   } catch {
     return false;
   }
@@ -1042,33 +1106,7 @@ async function processDueQueuedApplications(appOrigin = process.env.APP_URL || '
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (
-    lower === 'localhost' ||
-    lower === '::1' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
-  ) {
-    return true;
-  }
-  if (net.isIPv4(lower)) {
-    const octets = lower.split('.').map(Number);
-    if (octets[0] === 127 || octets[0] === 10 || octets[0] === 0) return true;
-    if (octets[0] === 169 && octets[1] === 254) return true;
-    if (octets[0] === 192 && octets[1] === 168) return true;
-    if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true;
-  }
-  if (net.isIPv6(lower)) {
-    if (
-      lower === '::1' ||
-      lower.startsWith('fc') ||
-      lower.startsWith('fd') ||
-      lower.startsWith('fe80')
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return isPrivateOrLocalIpOrHost(hostname);
 }
 
 function validateSafeExternalUrl(rawUrl: string): string {
@@ -1076,13 +1114,13 @@ function validateSafeExternalUrl(rawUrl: string): string {
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    throw new Error('Lien URL invalide. Veuillez coller une adresse commençant par https://');
+    throw new HttpError(400, 'Lien URL invalide. Veuillez coller une adresse commençant par https://');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Seuls les liens HTTP/HTTPS sont autorisés.');
+    throw new HttpError(400, 'Seuls les liens HTTP/HTTPS sont autorisés.');
   }
   if (isPrivateOrLocalHostname(parsed.hostname)) {
-    throw new Error('Adresse réseau privée ou locale non autorisée.');
+    throw new HttpError(400, 'Adresse réseau privée ou locale non autorisée.');
   }
   return parsed.toString();
 }
@@ -1094,6 +1132,30 @@ function getLanguageDirective(language: 'fr' | 'en'): string {
 }
 
 function handleApiError(res: Response, err: unknown) {
+  if (err instanceof HttpError) {
+    res.status(err.status).json({ error: err.message });
+    return;
+  }
+
+  const errObj = err as { type?: string; status?: number; statusCode?: number; message?: string } | null;
+  if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
+    res.status(413).json({
+      error: 'Le fichier envoyé dépasse la taille maximale autorisée (10 Mo). Veuillez compresser votre CV ou coller son texte.',
+    });
+    return;
+  }
+  if (errObj?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: 'Requête JSON invalide.' });
+    return;
+  }
+  const explicitStatus = errObj?.status || errObj?.statusCode;
+  if (typeof explicitStatus === 'number' && explicitStatus >= 400 && explicitStatus < 500) {
+    res.status(explicitStatus).json({
+      error: err instanceof Error ? err.message : errObj?.message || 'Requête invalide.',
+    });
+    return;
+  }
+
   console.error('[EVOLYS API Error]', err);
   const message =
     err instanceof Error ? err.message : 'Une erreur inattendue est survenue lors du traitement.';
@@ -1420,8 +1482,11 @@ function renderOAuthPopupHtml(
   fallbackRedirectUrl?: string
 ): string {
   const safeJson = JSON.stringify(messagePayload).replace(/</g, '\\u003c');
-  const safeOrigin = JSON.stringify(targetOrigin || '*').replace(/</g, '\\u003c');
-  const safeFallbackUrl = JSON.stringify(fallbackRedirectUrl || '').replace(/</g, '\\u003c');
+  const validatedOrigin = isAllowedClientOrigin(targetOrigin) ? new URL(targetOrigin).origin : 'null';
+  const safeOrigin = JSON.stringify(validatedOrigin).replace(/</g, '\\u003c');
+  const validatedFallback =
+    fallbackRedirectUrl && isAllowedClientOrigin(fallbackRedirectUrl) ? fallbackRedirectUrl : '';
+  const safeFallbackUrl = JSON.stringify(validatedFallback).replace(/</g, '\\u003c');
   const safeTitle = title.replace(/[<>&]/g, '');
   const safeSubtitle = subtitle.replace(/[<>&]/g, '');
   return `<!DOCTYPE html>
@@ -1451,9 +1516,8 @@ function renderOAuthPopupHtml(
         var fallbackUrl = ${safeFallbackUrl};
         var sentToOpener = false;
         try {
-          if (window.opener && !window.opener.closed) {
+          if (window.opener && !window.opener.closed && targetOrigin && targetOrigin !== 'null') {
             window.opener.postMessage(payload, targetOrigin);
-            window.opener.postMessage(payload, '*');
             sentToOpener = true;
           }
         } catch (e) {}
@@ -1878,13 +1942,46 @@ export function createApiApp() {
 
   app.post('/api/auth/verify-otp', (req: Request, res: Response) => {
     try {
-      const { pendingUid } = req.body || {};
+      const { pendingUid, code = '' } = req.body || {};
+      const cleanCode = String(code || '').trim();
       const store = readStore();
-      const user = store.users[String(pendingUid || '')];
+      const user = store.users[String(pendingUid || '').trim()];
       if (!user) {
         res.status(404).json({ error: 'Demande de vérification introuvable.' });
         return;
       }
+      if (user.accountStatus === 'deleted' || user.accountStatus === 'suspended') {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+      if (!user.otpCode || !user.otpExpiresAt || Date.now() > user.otpExpiresAt) {
+        res.status(400).json({ error: 'Aucun code OTP actif ou code expiré. Demandez un nouveau code.' });
+        return;
+      }
+      if ((user.otpAttempts || 0) >= 5) {
+        delete user.otpCode;
+        delete user.otpExpiresAt;
+        writeStore(store);
+        res.status(429).json({ error: 'Trop de tentatives erronées. Veuillez redemander un code.' });
+        return;
+      }
+      const expectedBuf = Buffer.from(user.otpCode, 'utf8');
+      const providedBuf = Buffer.from(cleanCode, 'utf8');
+      if (
+        expectedBuf.length === 0 ||
+        expectedBuf.length !== providedBuf.length ||
+        !crypto.timingSafeEqual(expectedBuf, providedBuf)
+      ) {
+        user.otpAttempts = (user.otpAttempts || 0) + 1;
+        store.users[user.uid] = user;
+        writeStore(store);
+        res.status(401).json({ error: 'Code OTP incorrect.' });
+        return;
+      }
+
       user.verified = true;
       delete user.otpCode;
       delete user.otpExpiresAt;
@@ -1909,13 +2006,17 @@ export function createApiApp() {
     try {
       const { pendingUid } = req.body || {};
       const store = readStore();
-      const user = store.users[String(pendingUid || '')];
+      const user = store.users[String(pendingUid || '').trim()];
       if (!user) {
         res.status(404).json({ error: 'Compte introuvable.' });
         return;
       }
-      user.verified = true;
-      writeStore(store);
+      if (!user.verified) {
+        res.status(400).json({
+          error: 'Utilisez la connexion par code e-mail (/api/auth/email-otp/send) ou connectez-vous avec votre mot de passe.',
+        });
+        return;
+      }
       res.json({
         ok: true,
         verified: true,
@@ -2336,6 +2437,7 @@ export function createApiApp() {
           ? paymentMethod
           : 'fedapay_hosted';
 
+      const authUid = resolveOptionalAuthUid(req);
       const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
         .split(',')[0]
         .trim();
@@ -2350,7 +2452,7 @@ export function createApiApp() {
             : `http://localhost:${process.env.PORT || 3000}`;
 
       let callbackOrigin = defaultOrigin;
-      if (typeof successUrl === 'string' && successUrl.startsWith('http')) {
+      if (typeof successUrl === 'string' && isAllowedClientOrigin(successUrl, reqHost)) {
         try {
           callbackOrigin = new URL(successUrl).origin;
         } catch {
@@ -2359,7 +2461,8 @@ export function createApiApp() {
       }
 
       const store = readStore();
-      const existingUser = uid ? store.users[String(uid)] : undefined;
+      const boundUid = authUid || '';
+      const existingUser = boundUid ? store.users[boundUid] : undefined;
       const resolvedFirst = String(firstName || existingUser?.firstName || 'Candidat')
         .trim()
         .slice(0, 60);
@@ -2377,7 +2480,7 @@ export function createApiApp() {
         const customerPayload: Record<string, unknown> = {
           firstname: resolvedFirst || 'Candidat',
           lastname: resolvedLast || 'EVOLYS',
-          email: resolvedEmail.includes('@') ? resolvedEmail : 'client@evolys-cv.com',
+          email: isValidEmailAddress(resolvedEmail) ? resolvedEmail : 'client@evolys-cv.com',
         };
         if (normalizedPhone.length >= 8) {
           customerPayload.phone_number = {
@@ -2399,7 +2502,7 @@ export function createApiApp() {
             callback_url: `${callbackOrigin}/?fedapay_session=${encodeURIComponent(sessionId)}&plan=${plan}`,
             custom_metadata: {
               sessionId,
-              uid: String(uid || ''),
+              uid: boundUid,
               plan,
               paymentMethod: cleanMethod,
             },
@@ -2458,7 +2561,7 @@ export function createApiApp() {
           paymentMethod: cleanMethod,
           amountXof,
           fedapayTransactionId: txId,
-          uid: uid ? String(uid) : undefined,
+          uid: boundUid || undefined,
           email: resolvedEmail || undefined,
           createdAt: Date.now(),
         };
@@ -2478,12 +2581,17 @@ export function createApiApp() {
         return;
       }
 
+      if (!authUid) {
+        res.status(401).json({ error: 'Authentification requise pour initier un paiement.' });
+        return;
+      }
+
       store.pendingCheckouts[sessionId] = {
         sessionId,
         plan,
         paymentMethod: cleanMethod,
         amountXof,
-        uid: uid ? String(uid) : undefined,
+        uid: boundUid,
         email: resolvedEmail || undefined,
         createdAt: Date.now(),
       };
@@ -2503,9 +2611,9 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/billing/confirm-session', async (req: Request, res: Response) => {
+  app.post('/api/billing/confirm-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { sessionId = '', transactionId = '', uid = '' } = req.body || {};
+      const { sessionId = '', transactionId = '' } = req.body || {};
       const cleanSessionId = String(sessionId).trim();
       const cleanTxIdInput = String(transactionId).trim();
 
@@ -2519,6 +2627,7 @@ export function createApiApp() {
         return;
       }
 
+      const authUid = resolveOptionalAuthUid(req);
       const fp = getFedaPayConfig();
       const store = readStore();
       const pending =
@@ -2529,9 +2638,31 @@ export function createApiApp() {
             )
           : undefined);
 
+      if (pending?.uid && authUid && pending.uid !== authUid) {
+        res.status(403).json({ error: 'Cette session de paiement appartient à un autre compte.' });
+        return;
+      }
+
       const resolvedTxId = pending?.fedapayTransactionId || cleanTxIdInput;
+      if (resolvedTxId && store.redeemedTransactions[resolvedTxId]) {
+        const redeemed = store.redeemedTransactions[resolvedTxId];
+        if (!authUid || redeemed.uid !== authUid) {
+          res.status(409).json({ error: 'Cette transaction FedaPay a déjà été utilisée.' });
+          return;
+        }
+        res.json({
+          ok: true,
+          plan: redeemed.plan,
+          subscriptionStatus: 'active',
+          transactionId: resolvedTxId,
+          stripeCustomerId: `fedapay_tx_${resolvedTxId}`.slice(0, 120),
+        });
+        return;
+      }
+
       let verifiedPlan: 'standard' | 'business' =
         pending?.plan === 'business' || pending?.plan === 'premium' ? 'business' : 'standard';
+      let metaUid = '';
 
       if (fp.configured && resolvedTxId) {
         const txCheck = await fetch(
@@ -2562,6 +2693,7 @@ export function createApiApp() {
           return;
         }
         const meta = (txObj.custom_metadata || {}) as Record<string, unknown>;
+        metaUid = String(meta.uid || '').trim();
         const txAmount = Number(txObj.amount || 0);
         if (
           meta.plan === 'business' ||
@@ -2576,14 +2708,31 @@ export function createApiApp() {
       } else if (!pending) {
         res.status(404).json({ error: 'Session de paiement FedaPay introuvable ou expirée.' });
         return;
+      } else {
+        if (!authUid || (pending.uid && pending.uid !== authUid)) {
+          res.status(401).json({ error: 'Authentification requise pour confirmer ce paiement.' });
+          return;
+        }
+      }
+
+      const targetUid = authUid || metaUid || pending?.uid || '';
+      if (metaUid && authUid && metaUid !== authUid) {
+        res.status(403).json({ error: 'Cette transaction FedaPay est rattachée à un autre compte.' });
+        return;
       }
 
       const finalPlan: 'standard' | 'business' = verifiedPlan;
       if (pending) {
         delete store.pendingCheckouts[pending.sessionId];
       }
+      if (resolvedTxId && targetUid) {
+        store.redeemedTransactions[resolvedTxId] = {
+          uid: targetUid,
+          plan: finalPlan,
+          redeemedAt: new Date().toISOString(),
+        };
+      }
 
-      const targetUid = String(uid || pending?.uid || '').trim();
       if (targetUid && store.users[targetUid]) {
         store.users[targetUid].plan = finalPlan;
         store.users[targetUid].subscriptionStatus = 'active';
@@ -2682,6 +2831,12 @@ export function createApiApp() {
           (item) => item.fedapayTransactionId === txId
         );
         const targetUid = String(meta.uid || matchingPending?.uid || '').trim();
+        const existingRedeemed = store.redeemedTransactions[txId];
+        if (existingRedeemed && targetUid && existingRedeemed.uid !== targetUid) {
+          res.status(409).json({ error: 'Transaction déjà attribuée à un autre compte.' });
+          return;
+        }
+
         const plan: 'standard' | 'business' =
           meta.plan === 'business' ||
           meta.plan === 'premium' ||
@@ -2699,6 +2854,11 @@ export function createApiApp() {
           }
           store.users[targetUid].fedapayTransactionId = txId;
           store.users[targetUid].stripeCustomerId = `fedapay_tx_${txId}`.slice(0, 120);
+          store.redeemedTransactions[txId] = {
+            uid: targetUid,
+            plan,
+            redeemedAt: new Date().toISOString(),
+          };
         }
         if (matchingPending) {
           delete store.pendingCheckouts[matchingPending.sessionId];
@@ -3795,11 +3955,18 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders?.();
 
-    const sendEvent = (type: string, data: unknown) => {
-      res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    const safeWrite = (chunk: string) => {
+      if (res.writableEnded || res.destroyed) return;
+      try {
+        res.write(chunk);
+      } catch {
+        cleanup();
+      }
     };
 
-    sendEvent('connected', { ok: true, uid: req.authUid, isAdmin: userIsAdmin });
+    const sendEvent = (type: string, data: unknown) => {
+      safeWrite(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
 
     const listener = (payload: {
       targetUid?: string;
@@ -3814,15 +3981,25 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
       }
     };
 
-    realtimeBus.on('event', listener);
     const keepAlive = setInterval(() => {
-      res.write(': ping\n\n');
+      safeWrite(': ping\n\n');
     }, 20000);
+    keepAlive.unref?.();
 
-    req.on('close', () => {
+    let cleaned = false;
+    function cleanup() {
+      if (cleaned) return;
+      cleaned = true;
       clearInterval(keepAlive);
       realtimeBus.off('event', listener);
-    });
+    }
+
+    realtimeBus.on('event', listener);
+    req.on('close', cleanup);
+    res.on('close', cleanup);
+    res.on('error', cleanup);
+
+    sendEvent('connected', { ok: true, uid: req.authUid, isAdmin: userIsAdmin });
   });
 
   // --- SMART AI NOTIFICATIONS ---
@@ -3927,7 +4104,12 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       const company = String(body.company || '').trim().slice(0, 140);
       const jobTitle = String(body.jobTitle || '').trim().slice(0, 160);
-      const companyEmail = String(body.companyEmail || '').trim().slice(0, 200);
+      const rawCompanyEmail = sanitizeEmailHeader(body.companyEmail).slice(0, 200);
+      if (rawCompanyEmail && !isValidEmailAddress(rawCompanyEmail)) {
+        res.status(400).json({ error: 'Adresse e-mail de l’entreprise invalide.' });
+        return;
+      }
+      const companyEmail = rawCompanyEmail;
       const jobLocation = String(body.jobLocation || user?.locality || '').trim().slice(0, 120);
       const jobUrl = body.jobUrl ? validateOptionalHttpLink(body.jobUrl) : '';
       const jobDescription = String(body.jobDescription || '').trim().slice(0, 12000);
@@ -3994,7 +4176,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       store.relayApplications[relayId] = relay;
 
-      if (companyEmail && companyEmail.includes('@')) {
+      if (companyEmail && isValidEmailAddress(companyEmail)) {
         const contactKey = companyEmail.toLowerCase();
         store.companyContacts[contactKey] = {
           id: store.companyContacts[contactKey]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
@@ -4206,7 +4388,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       writeStore(store);
 
-      if (user.email && user.email.includes('@')) {
+      if (isValidEmailAddress(user.email)) {
         await sendRelayEmailViaResend({
           to: [user.email],
           subject: '[EVOLYS] Avertissement — Usage commercial détecté sur compte Personnel',
@@ -4274,7 +4456,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         data: { reason },
       });
 
-      if (userEmail && userEmail.includes('@')) {
+      if (isValidEmailAddress(userEmail)) {
         await sendRelayEmailViaResend({
           to: [userEmail],
           subject: '[EVOLYS] Compte supprimé définitivement',
@@ -4439,19 +4621,21 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           return;
         }
         if (typeof companyEmail === 'string' && companyEmail.trim()) {
-          const cleanEmail = companyEmail.trim().slice(0, 200);
-          relay.companyEmail = cleanEmail;
-          if (cleanEmail.includes('@')) {
-            const key = cleanEmail.toLowerCase();
-            store.companyContacts[key] = {
-              id: store.companyContacts[key]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
-              email: cleanEmail,
-              companyName: relay.company,
-              lastJobTitle: relay.jobTitle,
-              source: 'application',
-              addedAt: store.companyContacts[key]?.addedAt || new Date().toISOString(),
-            };
+          const cleanEmail = sanitizeEmailHeader(companyEmail).slice(0, 200);
+          if (!isValidEmailAddress(cleanEmail)) {
+            res.status(400).json({ error: 'Adresse e-mail entreprise invalide.' });
+            return;
           }
+          relay.companyEmail = cleanEmail;
+          const key = cleanEmail.toLowerCase();
+          store.companyContacts[key] = {
+            id: store.companyContacts[key]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
+            email: cleanEmail,
+            companyName: relay.company,
+            lastJobTitle: relay.jobTitle,
+            source: 'application',
+            addedAt: store.companyContacts[key]?.addedAt || new Date().toISOString(),
+          };
         }
 
         const appOrigin = resolveAppOrigin(req);
@@ -4527,7 +4711,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
         });
 
-        if (relay.candidateEmail && relay.candidateEmail.includes('@')) {
+        if (isValidEmailAddress(relay.candidateEmail)) {
           await sendRelayEmailViaResend({
             to: [relay.candidateEmail],
             subject: `[EVOLYS] Mise à jour de votre candidature — ${relay.jobTitle} (${relay.company})`,
@@ -4550,9 +4734,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   // --- ADMIN NEWSLETTER & COMPANY CONTACTS ---
   app.post('/api/admin/company-contacts', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 200);
+      const email = sanitizeEmailHeader(req.body?.email).toLowerCase().slice(0, 200);
       const companyName = String(req.body?.companyName || '').trim().slice(0, 140);
-      if (!email || !email.includes('@')) {
+      if (!isValidEmailAddress(email)) {
         res.status(400).json({ error: 'Adresse e-mail entreprise valide requise.' });
         return;
       }
@@ -4630,7 +4814,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           category: 'newsletter',
           actionView: 'tools',
         });
-        if (u.email && u.email.includes('@')) emails.push(u.email);
+        if (isValidEmailAddress(u.email)) emails.push(u.email);
       }
 
       let emailSentCount = 0;
@@ -4672,13 +4856,15 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
   app.post('/api/admin/newsletter/companies', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const subject = String(req.body?.subject || '').trim().slice(0, 180);
+      const subject = sanitizeEmailHeader(req.body?.subject).slice(0, 180);
       const bodyText = String(req.body?.body || '').trim().slice(0, 6000);
       const recipients: string[] = Array.isArray(req.body?.recipients)
-        ? req.body.recipients.map((e: unknown) => String(e || '').trim()).filter((e: string) => e.includes('@'))
+        ? req.body.recipients
+            .map((e: unknown) => sanitizeEmailHeader(e))
+            .filter((e: string) => isValidEmailAddress(e))
         : [];
       if (!subject || !bodyText || recipients.length === 0) {
-        res.status(400).json({ error: 'Destinataires, objet et message requis.' });
+        res.status(400).json({ error: 'Destinataires valides, objet et message requis.' });
         return;
       }
 
@@ -4826,7 +5012,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       writeStore(store);
 
       // Optional e-mail delivery to candidate
-      if (relay.candidateEmail && relay.candidateEmail.includes('@')) {
+      if (isValidEmailAddress(relay.candidateEmail)) {
         await sendRelayEmailViaResend({
           to: [relay.candidateEmail],
           subject:

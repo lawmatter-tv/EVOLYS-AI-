@@ -11,6 +11,21 @@ function encodeBase64Url(input: string): string {
   return encodeUtf8Base64(input).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function sanitizeEmailHeaderValue(raw: string): string {
+  return String(raw || '')
+    .replace(/[\r\n\0]+/g, ' ')
+    .trim();
+}
+
+function assertValidRecipientEmail(email: string, allowEmpty = false): string {
+  const clean = sanitizeEmailHeaderValue(email);
+  if (!clean && allowEmpty) return '';
+  if (!clean || clean.length > 200 || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
+    throw new Error('Adresse e-mail du destinataire invalide.');
+  }
+  return clean;
+}
+
 export async function sendApplicationViaGmail(params: {
   accessToken: string;
   to: string;
@@ -18,8 +33,8 @@ export async function sendApplicationViaGmail(params: {
   body: string;
   senderName?: string;
 }): Promise<{ id: string; threadId: string }> {
-  const cleanTo = params.to.trim();
-  const cleanSubject = params.subject.trim();
+  const cleanTo = assertValidRecipientEmail(params.to, false);
+  const cleanSubject = sanitizeEmailHeaderValue(params.subject);
   const encodedSubject = `=?UTF-8?B?${encodeUtf8Base64(cleanSubject)}?=`;
 
   const headers = [
@@ -60,9 +75,11 @@ export async function createDraftViaGmail(params: {
   subject: string;
   body: string;
 }): Promise<{ id: string }> {
-  const encodedSubject = `=?UTF-8?B?${encodeUtf8Base64(params.subject.trim())}?=`;
+  const cleanTo = assertValidRecipientEmail(params.to, true);
+  const cleanSubject = sanitizeEmailHeaderValue(params.subject);
+  const encodedSubject = `=?UTF-8?B?${encodeUtf8Base64(cleanSubject)}?=`;
   const headers = [
-    params.to.trim() ? `To: ${params.to.trim()}` : '',
+    cleanTo ? `To: ${cleanTo}` : '',
     `Subject: ${encodedSubject}`,
     'MIME-Version: 1.0',
     'Content-Type: text/plain; charset="UTF-8"',

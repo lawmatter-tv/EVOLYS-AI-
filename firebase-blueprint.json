@@ -37,7 +37,7 @@
         },
         "plan": {
           "type": "string",
-          "enum": ["trial", "standard", "premium"],
+          "enum": ["trial", "standard", "business", "premium"],
           "maxLength": 20
         },
         "subscriptionStatus": {
@@ -230,7 +230,7 @@
       "schema": {
         "$ref": "#/entities/UserProfile"
       },
-      "description": "Owner-only user account profile, locality preference, 14-day trial window, and subscription tier."
+      "description": "Owner-only user account profile, locality preference, 3-day trial window, and subscription tier."
     },
     "/users/{userId}/cvs/{cvId}": {
       "schema": {

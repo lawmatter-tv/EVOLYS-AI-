@@ -702,7 +702,15 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => exportCvToPdf(client.cvData, 'evolys-modern', language)}
+                    onClick={() => {
+                      try {
+                        exportCvToPdf(client.cvData, 'evolys-modern', language);
+                      } catch (err) {
+                        setError(
+                          err instanceof Error ? err.message : 'Erreur lors de l’export PDF.'
+                        );
+                      }
+                    }}
                     className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-[var(--accent-text)]" />

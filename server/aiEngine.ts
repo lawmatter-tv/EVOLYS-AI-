@@ -1,4 +1,117 @@
 import { GoogleGenAI } from '@google/genai';
+import net from 'net';
+
+export class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'HttpError';
+    this.status = status;
+  }
+}
+
+export function isPrivateOrLocalIpOrHost(hostname: string): boolean {
+  const lower = String(hostname || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!lower) return true;
+  if (
+    lower === 'localhost' ||
+    lower === '::1' ||
+    lower === '::' ||
+    lower === '0.0.0.0' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal') ||
+    lower.endsWith('.localhost')
+  ) {
+    return true;
+  }
+  const normalizedIp = lower.startsWith('::ffff:') ? lower.slice(7) : lower;
+  if (net.isIPv4(normalizedIp)) {
+    const octets = normalizedIp.split('.').map(Number);
+    if (octets[0] === 127 || octets[0] === 10 || octets[0] === 0) return true;
+    if (octets[0] === 169 && octets[1] === 254) return true;
+    if (octets[0] === 192 && octets[1] === 168) return true;
+    if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true;
+    if (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) return true;
+  }
+  if (net.isIPv6(lower)) {
+    if (
+      lower === '::1' ||
+      lower.startsWith('fc') ||
+      lower.startsWith('fd') ||
+      lower.startsWith('fe80')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function safeExternalFetch(
+  initialUrl: string,
+  options: RequestInit = {},
+  timeoutMs = 10000,
+  maxRedirects = 5
+): Promise<Response> {
+  let currentUrl = initialUrl;
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    let parsed: URL;
+    try {
+      parsed = new URL(currentUrl);
+    } catch {
+      throw new HttpError(400, 'URL externe invalide.');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      throw new HttpError(400, 'Seuls les protocoles HTTP/HTTPS sont autorisés.');
+    }
+    if (isPrivateOrLocalIpOrHost(parsed.hostname)) {
+      throw new HttpError(400, 'Adresse réseau privée ou locale non autorisée.');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    let resp: Response;
+    try {
+      resp = await fetch(parsed.toString(), {
+        ...options,
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      try {
+        await resp.body?.cancel();
+      } catch {
+        // Ignore stream cancel errors
+      }
+      if (!location) {
+        throw new Error(`Redirection HTTP ${resp.status} sans destination.`);
+      }
+      currentUrl = new URL(location, parsed.toString()).toString();
+      continue;
+    }
+
+    return resp;
+  }
+  throw new Error('Trop de redirections HTTP.');
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number, label = 'AI request'): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 export interface StructuredCvData {
   fullName: string;
@@ -185,31 +298,47 @@ export async function extractTextFromUpload(
   fileBase64: string | undefined,
   rawText: string | undefined
 ): Promise<ExtractedUpload> {
-  if (rawText && rawText.trim().length > 0) {
-    return { text: rawText.trim() };
+  const safeRawText = typeof rawText === 'string' ? rawText.trim() : '';
+  if (safeRawText.length > 0) {
+    return { text: safeRawText };
   }
 
-  if (!fileBase64 || !fileBase64.trim()) {
-    throw new Error('Aucun fichier ou texte de CV fourni.');
+  const safeBase64Input = typeof fileBase64 === 'string' ? fileBase64 : '';
+  if (!safeBase64Input.trim()) {
+    throw new HttpError(400, 'Aucun fichier ou texte de CV fourni.');
   }
 
-  const cleanBase64 = fileBase64.includes(',') ? fileBase64.split(',')[1] : fileBase64;
+  const rawPayload = safeBase64Input.includes(',')
+    ? safeBase64Input.split(',')[1] || ''
+    : safeBase64Input;
+  const cleanBase64 = rawPayload.replace(/\s+/g, '');
+  if (!cleanBase64 || !/^[A-Za-z0-9+/=_-]+$/.test(cleanBase64)) {
+    throw new HttpError(400, 'Le fichier envoyé est corrompu ou mal encodé.');
+  }
+
   let buffer: Buffer;
   try {
-    buffer = Buffer.from(cleanBase64.trim(), 'base64');
+    buffer = Buffer.from(cleanBase64, 'base64');
   } catch {
-    throw new Error('Le fichier envoyé est corrompu ou mal encodé.');
+    throw new HttpError(400, 'Le fichier envoyé est corrompu ou mal encodé.');
   }
 
   if (!buffer || buffer.length === 0) {
-    throw new Error('Le fichier importé est vide. Veuillez sélectionner un CV valide.');
+    throw new HttpError(400, 'Le fichier importé est vide. Veuillez sélectionner un CV valide.');
   }
 
-  const lowerName = (fileName || '').toLowerCase();
-  const normalizedMime = (mimeType || '').toLowerCase();
+  const lowerName = (typeof fileName === 'string' ? fileName : '').toLowerCase();
+  const normalizedMime = (typeof mimeType === 'string' ? mimeType : '').toLowerCase();
 
   // 1. PDF -> Extract UTF-8 text locally via dynamic unpdf import with full try/catch
   if (lowerName.endsWith('.pdf') || normalizedMime === 'application/pdf') {
+    const isPdfSignature = buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+    if (!isPdfSignature) {
+      throw new HttpError(
+        422,
+        'Ce fichier PDF semble invalide ou corrompu. Veuillez exporter un PDF standard ou coller le texte de votre CV.'
+      );
+    }
     try {
       const { extractText } = await import('unpdf');
       const pdfResult = await extractText(new Uint8Array(buffer), { mergePages: true });
@@ -226,7 +355,7 @@ export async function extractTextFromUpload(
       inlinePart: {
         inlineData: {
           mimeType: 'application/pdf',
-          data: cleanBase64.trim(),
+          data: cleanBase64,
         },
       },
       isImageOnly: true,
@@ -241,16 +370,18 @@ export async function extractTextFromUpload(
       const result = await mammoth.extractRawText({ buffer });
       const extracted = (result.value || '').trim();
       if (!extracted) {
-        throw new Error(
+        throw new HttpError(
+          422,
           'Aucun texte lisible trouvé dans ce fichier DOCX. Vérifiez qu’il ne contient pas uniquement une image.'
         );
       }
       return { text: extracted };
     } catch (err) {
-      if (err instanceof Error && err.message.includes('Aucun texte lisible')) {
+      if (err instanceof HttpError) {
         throw err;
       }
-      throw new Error(
+      throw new HttpError(
+        422,
         'Impossible de lire ce fichier DOCX (document corrompu ou protégé par mot de passe).'
       );
     }
@@ -267,7 +398,8 @@ export async function extractTextFromUpload(
     } catch {
       // Fall through to helpful error
     }
-    throw new Error(
+    throw new HttpError(
+      422,
       'Le format binaire .doc ancien est difficile à lire. Veuillez convertir en PDF ou DOCX, ou coller le texte du CV.'
     );
   }
@@ -282,19 +414,30 @@ export async function extractTextFromUpload(
     }
     const cleaned = textContent.replace(/\u0000/g, '').trim();
     if (!cleaned) {
-      throw new Error('Le fichier texte importé est vide.');
+      throw new HttpError(400, 'Le fichier texte importé est vide.');
     }
     return { text: cleaned };
   }
 
   // 5. Image CV upload
+  const allowedImageExts = ['.png', '.jpg', '.jpeg', '.webp'];
+  const looksLikeImage =
+    normalizedMime.startsWith('image/') ||
+    allowedImageExts.some((ext) => lowerName.endsWith(ext));
+  if (!looksLikeImage) {
+    throw new HttpError(
+      400,
+      'Format de fichier non pris en charge. Utilisez un PDF, DOCX, TXT ou une image PNG/JPG/WEBP.'
+    );
+  }
+
   const resolvedMime =
     normalizedMime && normalizedMime.startsWith('image/') ? normalizedMime : 'image/png';
   return {
     inlinePart: {
       inlineData: {
         mimeType: resolvedMime,
-        data: cleanBase64.trim(),
+        data: cleanBase64,
       },
     },
     isImageOnly: true,
@@ -469,13 +612,17 @@ async function tryGeminiFallback(
       ? { parts: [inlinePart, { text: fullPrompt }] }
       : fullPrompt;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents,
-      config: {
-        responseMimeType: 'application/json',
-      },
-    });
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          responseMimeType: 'application/json',
+        },
+      }),
+      20000,
+      'Gemini JSON fallback'
+    );
     return extractJsonObject(response.text ?? '{}');
   } catch {
     return null;
@@ -1798,77 +1945,74 @@ export async function scrapeExternalOfferHtml(url: string): Promise<{
   location: string;
   description: string;
 }> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
+  const res = await safeExternalFetch(
+    url,
+    {
       headers: {
         'User-Agent':
           'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
       },
-    });
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-    const html = await res.text();
-
-    let ldTitle = '';
-    let ldCompany = '';
-    let ldLocation = '';
-    let ldDesc = '';
-    const ldMatches = html.matchAll(
-      /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
-    );
-    for (const m of ldMatches) {
-      try {
-        const json = JSON.parse(m[1].trim());
-        const items = Array.isArray(json) ? json : json['@graph'] || [json];
-        for (const item of items) {
-          if (
-            item &&
-            (item['@type'] === 'JobPosting' || String(item['@type']).includes('JobPosting'))
-          ) {
-            ldTitle = String(item.title || '');
-            ldCompany = String(item.hiringOrganization?.name || '');
-            ldLocation = String(
-              item.jobLocation?.address?.addressLocality ||
-                item.jobLocation?.address?.addressCountry ||
-                ''
-            );
-            ldDesc = decodeHtmlEntities(String(item.description || '').replace(/<[^>]+>/g, ' '));
-          }
-        }
-      } catch {
-        // Ignore malformed JSON-LD
-      }
-    }
-
-    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-    const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-    const ogDescMatch = html.match(
-      /<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i
-    );
-
-    const strippedBody = decodeHtmlEntities(
-      html
-        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        .replace(/<[^>]+>/g, ' ')
-    );
-
-    return {
-      title: decodeHtmlEntities(
-        (ldTitle || h1Match?.[1] || titleMatch?.[1] || '').replace(/<[^>]+>/g, '')
-      ).slice(0, 140),
-      company: decodeHtmlEntities(ldCompany).slice(0, 100),
-      location: decodeHtmlEntities(ldLocation).slice(0, 100),
-      description: (ldDesc || ogDescMatch?.[1] || strippedBody).slice(0, 4000),
-    };
-  } finally {
-    clearTimeout(timer);
+    },
+    12000
+  );
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
   }
+  const html = await res.text();
+
+  let ldTitle = '';
+  let ldCompany = '';
+  let ldLocation = '';
+  let ldDesc = '';
+  const ldMatches = html.matchAll(
+    /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
+  );
+  for (const m of ldMatches) {
+    try {
+      const json = JSON.parse(m[1].trim());
+      const items = Array.isArray(json) ? json : json['@graph'] || [json];
+      for (const item of items) {
+        if (
+          item &&
+          (item['@type'] === 'JobPosting' || String(item['@type']).includes('JobPosting'))
+        ) {
+          ldTitle = String(item.title || '');
+          ldCompany = String(item.hiringOrganization?.name || '');
+          ldLocation = String(
+            item.jobLocation?.address?.addressLocality ||
+              item.jobLocation?.address?.addressCountry ||
+              ''
+          );
+          ldDesc = decodeHtmlEntities(String(item.description || '').replace(/<[^>]+>/g, ' '));
+        }
+      }
+    } catch {
+      // Ignore malformed JSON-LD
+    }
+  }
+
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const ogDescMatch = html.match(
+    /<meta[^>]+(?:property=["']og:description["']|name=["']description["'])[^>]+content=["']([^"']+)["']/i
+  );
+
+  const strippedBody = decodeHtmlEntities(
+    html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+  );
+
+  return {
+    title: decodeHtmlEntities(
+      (ldTitle || h1Match?.[1] || titleMatch?.[1] || '').replace(/<[^>]+>/g, '')
+    ).slice(0, 140),
+    company: decodeHtmlEntities(ldCompany).slice(0, 100),
+    location: decodeHtmlEntities(ldLocation).slice(0, 100),
+    description: (ldDesc || ogDescMatch?.[1] || strippedBody).slice(0, 4000),
+  };
 }
 
 function isVerifiedPublicJobUrl(rawUrl: string): boolean {
@@ -1972,31 +2116,27 @@ async function resolveFinalJobUrl(rawUrl: string): Promise<string> {
       parsed.hostname.includes('bing.com');
 
     if (!needsResolve) {
-      return parsed.toString();
+      return isPrivateOrLocalIpOrHost(parsed.hostname) ? '' : parsed.toString();
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 4500);
-    try {
-      const resp = await fetch(parsed.toString(), {
+    const resp = await safeExternalFetch(
+      parsed.toString(),
+      {
         method: 'GET',
-        redirect: 'follow',
-        signal: controller.signal,
         headers: {
           'User-Agent':
             'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
           Accept: 'text/html,application/xhtml+xml,*/*;q=0.8',
         },
-      });
-      try {
-        await resp.body?.cancel();
-      } catch {
-        // Ignore stream cancel errors
-      }
-      return resp.url && isVerifiedPublicJobUrl(resp.url) ? resp.url : '';
-    } finally {
-      clearTimeout(timer);
+      },
+      4500
+    );
+    try {
+      await resp.body?.cancel();
+    } catch {
+      // Ignore stream cancel errors
     }
+    return resp.url && isVerifiedPublicJobUrl(resp.url) ? resp.url : '';
   } catch {
     return '';
   }
@@ -2505,13 +2645,17 @@ URL: ${url}
 Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
 { "jobTitle": string, "company": string, "location": string, "description": string }`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        tools: [{ urlContext: {} }, { googleSearch: {} }],
-      },
-    });
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ urlContext: {} }, { googleSearch: {} }],
+        },
+      }),
+      20000,
+      'Gemini URL context'
+    );
     const parsed = extractJsonObject(response.text ?? '{}');
     const description = String(parsed.description || '').trim();
     const title = String(parsed.jobTitle || parsed.title || '').trim();
@@ -2601,13 +2745,17 @@ RÈGLES IMPÉRATIVES :
   ]
 }`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        tools: [{ googleSearch: {} }],
-      },
-    });
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      }),
+      22000,
+      'Gemini Google Search grounding'
+    );
 
     const groundingChunks =
       response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
@@ -2819,13 +2967,11 @@ export async function searchWebJobsFallback(
   if (locProfile?.emploiBase) {
     const { portalBase, searchPath, offerSeg, sourceLabel } = locProfile.emploiBase;
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 5500);
-      const r = await fetch(`${portalBase}${searchPath}${encodeURIComponent(effectiveQuery)}`, {
-        signal: controller.signal,
-        headers,
-      });
-      clearTimeout(t);
+      const r = await safeExternalFetch(
+        `${portalBase}${searchPath}${encodeURIComponent(effectiveQuery)}`,
+        { headers },
+        5500
+      );
 
       if (r.ok) {
         const html = await r.text();
@@ -2899,16 +3045,10 @@ export async function searchWebJobsFallback(
 
     const maliFeedResults = await Promise.allSettled(
       maliRssSources.map(async (src) => {
-        const controller = new AbortController();
-        const t = setTimeout(() => controller.abort(), 5500);
-        try {
-          const r = await fetch(src.feedUrl, { signal: controller.signal, headers });
-          if (!r.ok) return { src, xml: '' };
-          const xml = await r.text();
-          return { src, xml };
-        } finally {
-          clearTimeout(t);
-        }
+        const r = await safeExternalFetch(src.feedUrl, { headers }, 5500);
+        if (!r.ok) return { src, xml: '' };
+        const xml = await r.text();
+        return { src, xml };
       })
     );
 
@@ -2973,13 +3113,7 @@ export async function searchWebJobsFallback(
   // 3. Live direct offers from Educarriere CI (exact /offre-...html URLs)
   if (locProfile?.key === 'ci' && scrapedJobs.length < 8) {
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 5500);
-      const r = await fetch('https://emploi.educarriere.ci/emploi-accueil', {
-        signal: controller.signal,
-        headers,
-      });
-      clearTimeout(t);
+      const r = await safeExternalFetch('https://emploi.educarriere.ci/emploi-accueil', { headers }, 5500);
 
       if (r.ok) {
         const html = await r.text();
@@ -3024,19 +3158,17 @@ export async function searchWebJobsFallback(
   // 4. International / Remote JSON board (Remotive) strictly filtered to match user's role/skills
   if (scrapedJobs.length < 10) {
     try {
-      const controller = new AbortController();
-      const t = setTimeout(() => controller.abort(), 5000);
       const remotiveParams = new URLSearchParams({ limit: '25' });
       if (terms.remotiveCategory) {
         remotiveParams.set('category', terms.remotiveCategory);
       } else {
         remotiveParams.set('search', terms.englishBoardQuery || effectiveQuery);
       }
-      const r = await fetch(`https://remotive.com/api/remote-jobs?${remotiveParams.toString()}`, {
-        signal: controller.signal,
-        headers,
-      });
-      clearTimeout(t);
+      const r = await safeExternalFetch(
+        `https://remotive.com/api/remote-jobs?${remotiveParams.toString()}`,
+        { headers },
+        5000
+      );
       if (r.ok) {
         const data = (await r.json()) as {
           jobs?: Array<{
@@ -3137,7 +3269,8 @@ export async function extractLinkedInPublicProfile(
   try {
     parsed = new URL(cleanUrl);
   } catch {
-    throw new Error(
+    throw new HttpError(
+      400,
       lang === 'en'
         ? 'Invalid LinkedIn URL. Example: https://www.linkedin.com/in/your-profile'
         : 'Lien LinkedIn invalide. Exemple : https://www.linkedin.com/in/votre-nom'
@@ -3145,7 +3278,8 @@ export async function extractLinkedInPublicProfile(
   }
 
   if (!parsed.hostname.toLowerCase().includes('linkedin.com')) {
-    throw new Error(
+    throw new HttpError(
+      400,
       lang === 'en'
         ? 'Please enter a valid linkedin.com profile link.'
         : 'Veuillez saisir un lien commençant par https://www.linkedin.com/in/...'
@@ -3165,17 +3299,17 @@ export async function extractLinkedInPublicProfile(
   let pageTitle = '';
   let pageDesc = '';
   try {
-    const controller = new AbortController();
-    const t = setTimeout(() => controller.abort(), 5000);
-    const resp = await fetch(parsed.toString(), {
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
-        Accept: 'text/html',
+    const resp = await safeExternalFetch(
+      parsed.toString(),
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+          Accept: 'text/html',
+        },
       },
-    });
-    clearTimeout(t);
+      5000
+    );
     if (resp.ok) {
       const html = await resp.text();
       const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -3194,7 +3328,7 @@ export async function extractLinkedInPublicProfile(
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
-  if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+  if (apiKey && apiKey === 'MY_GEMINI_API_KEY' ? false : Boolean(apiKey)) {
     try {
       const ai = new GoogleGenAI({
         apiKey,
@@ -3218,13 +3352,17 @@ Return ONLY valid JSON:
   "experiencesText": string
 }`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          tools: [{ googleSearch: {} }],
-        },
-      });
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            tools: [{ googleSearch: {} }],
+          },
+        }),
+        18000,
+        'Gemini LinkedIn search'
+      );
       const data = extractJsonObject(response.text ?? '{}');
       const fullName = String(data.fullName || '').trim() || slugName;
       const headline = String(data.headline || '').trim();

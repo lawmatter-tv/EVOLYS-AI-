@@ -291,7 +291,7 @@ export function buildFallbackUserProfile(
   const displayName = (user.displayName || '').trim();
   const parts = displayName.split(/\s+/).filter(Boolean);
   const now = new Date();
-  const trialEnds = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const trialEnds = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
   return {
     uid: user.uid,
     firstName: clampStr(parts[0] || 'Membre', 100),
@@ -360,7 +360,7 @@ export async function getOrCreateFirestoreUserProfile(
         plan: (data.plan as SubscriptionPlan) || 'trial',
         subscriptionStatus: (data.subscriptionStatus as SubscriptionStatus) || 'trialing',
         trialStartedAt: String(data.trialStartedAt || new Date().toISOString()),
-        trialEndsAt: String(data.trialEndsAt || new Date(Date.now() + 7 * 86400000).toISOString()),
+        trialEndsAt: String(data.trialEndsAt || new Date(Date.now() + 3 * 86400000).toISOString()),
         stripeCustomerId: data.stripeCustomerId ? String(data.stripeCustomerId) : undefined,
       };
     }
@@ -370,7 +370,7 @@ export async function getOrCreateFirestoreUserProfile(
     const firstName = clampStr(parts[0] || 'Membre', 100);
     const lastName = clampStr(parts.slice(1).join(' ') || 'EVOLYS', 100);
     const now = new Date();
-    const trialEnds = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000);
+    const trialEnds = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
 
     const profilePayload = {
       uid: user.uid,

@@ -22,6 +22,7 @@ import {
   getBillingProviderStatusRequest,
   loginAccountRequest,
   registerAccountRequest,
+  sanitizeHttpUrl,
   sendResendEmailOtpRequest,
   verifyResendEmailOtpRequest,
 } from '../utils/api';
@@ -255,7 +256,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         (session.mode === 'fedapay_live' || session.mode === 'fedapay_sandbox') &&
         session.checkoutUrl
       ) {
-        window.location.assign(session.checkoutUrl);
+        const safeUrl = sanitizeHttpUrl(session.checkoutUrl);
+        if (!safeUrl || !safeUrl.startsWith('https://')) {
+          throw new Error('Lien de redirection FedaPay invalide.');
+        }
+        window.location.assign(safeUrl);
         return;
       }
 

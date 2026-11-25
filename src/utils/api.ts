@@ -43,6 +43,20 @@ export function setActiveApiBearerToken(token: string | null): void {
   activeApiBearerToken = token;
 }
 
+export function sanitizeHttpUrl(raw?: string | null): string | undefined {
+  const val = String(raw || '').trim();
+  if (!val) return undefined;
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function requestJson<T>(
   url: string,
   options: {

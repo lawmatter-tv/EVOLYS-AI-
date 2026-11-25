@@ -52,7 +52,7 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && data.authMethod in ['google', 'apple', 'email_otp']
         && (!('locality' in data) || (data.locality is string && data.locality.size() <= 120))
-        && data.plan in ['trial', 'standard', 'premium']
+        && data.plan in ['trial', 'standard', 'business', 'premium']
         && data.subscriptionStatus in ['trialing', 'active', 'expired', 'canceled']
         && data.trialStartedAt is string && data.trialStartedAt.size() <= 50
         && data.trialEndsAt is string && data.trialEndsAt.size() <= 50

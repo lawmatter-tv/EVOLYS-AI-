@@ -45,6 +45,7 @@ import {
   generateCoverLetterRequest,
   generateInterviewPrepRequest,
   parseExternalOfferUrlRequest,
+  sanitizeHttpUrl,
   searchLocalizedJobsRequest,
   tailorCvToOfferRequest,
 } from '../utils/api';
@@ -1017,9 +1018,9 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 </span>
                               </div>
                               <h3 className="text-base font-bold text-[var(--text-primary)] mt-1 leading-snug">
-                                {job.url ? (
+                                {sanitizeHttpUrl(job.url) ? (
                                   <a
-                                    href={job.url}
+                                    href={sanitizeHttpUrl(job.url)}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="hover:text-[var(--accent-text)] hover:underline transition-colors"
@@ -1035,9 +1036,9 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 {job.publishedAt ? ` · ${job.publishedAt}` : ''}
                               </p>
                             </div>
-                            {job.url && (
+                            {sanitizeHttpUrl(job.url) && (
                               <a
-                                href={job.url}
+                                href={sanitizeHttpUrl(job.url)}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] inline-flex items-center gap-1 text-[11px] font-semibold hover:opacity-85 shrink-0"
@@ -1137,18 +1138,21 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                     {isEn ? 'Direct Google Offer Links' : 'Liens directs vers les annonces'}
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {feedResult.groundingLinks.slice(0, 6).map((src, i) => (
-                      <a
-                        key={i}
-                        href={src.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg hover:underline"
-                      >
-                        {src.title}
-                        <ExternalLink className="w-3 h-3" />
-                      </a>
-                    ))}
+                    {feedResult.groundingLinks
+                      .filter((src) => Boolean(sanitizeHttpUrl(src.url)))
+                      .slice(0, 6)
+                      .map((src, i) => (
+                        <a
+                          key={i}
+                          href={sanitizeHttpUrl(src.url)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg hover:underline"
+                        >
+                          {src.title}
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
                   </div>
                 </div>
               )}
