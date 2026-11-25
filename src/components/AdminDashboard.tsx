@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  Ban,
   Bell,
   Building2,
   Calendar,
@@ -13,12 +15,15 @@ import {
   FileText,
   Loader2,
   Mail,
+  PauseCircle,
+  PenLine,
   Plus,
   RefreshCw,
   Search,
   Send,
+  ShieldAlert,
   ShieldCheck,
-  Sparkles,
+  Trash2,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -31,6 +36,8 @@ import {
 } from '../types';
 import {
   adminAddCompanyContactRequest,
+  adminDeleteUserPermanentlyRequest,
+  adminDismissAbuseIncidentRequest,
   adminDispatchApplicationRequest,
   adminDraftNewsletterAiRequest,
   adminLogCompanyNewsletterRequest,
@@ -38,6 +45,7 @@ import {
   adminSendUserNewsletterRequest,
   adminToggleAutoDispatchRequest,
   adminUpdateUserPlanRequest,
+  adminWarnUserRequest,
   fetchAdminOverviewRequest,
 } from '../utils/api';
 import {
@@ -57,7 +65,7 @@ interface AdminDashboardProps {
   refreshTick?: number;
 }
 
-type AdminSectionTab = 'applications' | 'users' | 'newsletter';
+type AdminSectionTab = 'applications' | 'users' | 'moderation' | 'newsletter';
 
 function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   const diff = new Date(scheduledSendAt).getTime() - nowMs;
@@ -92,10 +100,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [busyRelayId, setBusyRelayId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // Users tab state
+  // Users & Moderation tab state
   const [userSearch, setUserSearch] = useState('');
-  const [userFilter, setUserFilter] = useState<'all' | 'subscribed' | 'non_subscribed'>('all');
+  const [userFilter, setUserFilter] = useState<'all' | 'subscribed' | 'business' | 'warned' | 'non_subscribed'>('all');
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
+  const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
+  const [customWarnInputs, setCustomWarnInputs] = useState<Record<string, string>>({});
 
   // Newsletter users state
   const [userNewsletterFilter, setUserNewsletterFilter] = useState<'all' | 'subscribed' | 'trial'>('all');
@@ -166,6 +176,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
 
+  const queuedRelays = useMemo(() => {
+    if (!overview) return [];
+    return overview.relayApplications.filter((r) => r.status === 'queued_10m');
+  }, [overview]);
+
   const filteredRelays = useMemo(() => {
     if (!overview) return [];
     return overview.relayApplications.filter(
@@ -178,8 +193,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const q = userSearch.trim().toLowerCase();
     return overview.users.filter((u) => {
       const isSub =
-        (u.plan === 'standard' || u.plan === 'premium') && u.subscriptionStatus === 'active';
+        (u.plan === 'standard' || u.plan === 'business' || u.plan === 'premium') &&
+        u.subscriptionStatus === 'active';
+      const isBiz = (u.plan === 'business' || u.plan === 'premium') && u.subscriptionStatus === 'active';
+      const isWarned = u.accountStatus === 'warned' || (u.warningCount || 0) > 0;
       if (userFilter === 'subscribed' && !isSub) return false;
+      if (userFilter === 'business' && !isBiz) return false;
+      if (userFilter === 'warned' && !isWarned) return false;
       if (userFilter === 'non_subscribed' && isSub) return false;
       if (!q) return true;
       return (
@@ -199,7 +219,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       .filter((u) => {
         if (!u.email) return false;
         const isSub =
-          (u.plan === 'standard' || u.plan === 'premium') && u.subscriptionStatus === 'active';
+          (u.plan === 'standard' || u.plan === 'business' || u.plan === 'premium') &&
+          u.subscriptionStatus === 'active';
         if (userNewsletterFilter === 'subscribed') return isSub;
         if (userNewsletterFilter === 'trial') return !isSub;
         return true;
@@ -338,27 +359,74 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleToggleUserPlan = async (uid: string, currentlySubscribed: boolean) => {
+  const handleSetUserPlan = async (
+    uid: string,
+    plan: 'trial' | 'standard' | 'business'
+  ) => {
     setBusyUserUid(uid);
     setError(null);
+    setNotice(null);
     try {
       await adminUpdateUserPlanRequest(
         bearerToken,
         uid,
-        currentlySubscribed
+        plan === 'trial'
           ? { plan: 'trial', subscriptionStatus: 'trialing' }
-          : { plan: 'standard', subscriptionStatus: 'active' }
+          : { plan, subscriptionStatus: 'active', accountStatus: 'active' }
       );
       setNotice(
-        currentlySubscribed
+        plan === 'trial'
           ? 'Compte repassé en essai 3 jours.'
-          : 'Compte activé sur le forfait EVOLYS 0,99 $/mois.'
+          : plan === 'business'
+            ? 'Compte activé sur l’offre Business (2,99 $/mois).'
+            : 'Compte activé sur le forfait Personnel (0,99 $/mois).'
       );
       await loadOverview(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la modification du forfait.');
     } finally {
       setBusyUserUid(null);
+    }
+  };
+
+  const handleWarnUser = async (uid: string, label: string, customMsg?: string) => {
+    setBusyUserUid(uid);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminWarnUserRequest(bearerToken, uid, customMsg?.trim() || undefined);
+      setNotice(`Avertissement officiel envoyé à ${label} (notification push + e-mail).`);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible d’envoyer l’avertissement.');
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const handleDeleteUserPermanently = async (uid: string, label: string) => {
+    setBusyUserUid(uid);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminDeleteUserPermanentlyRequest(bearerToken, uid);
+      setConfirmDeleteUid(null);
+      setNotice(`Compte de ${label} supprimé définitivement et identifiants bannis.`);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de supprimer ce compte.');
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const handleDismissIncident = async (incidentId: string) => {
+    setError(null);
+    try {
+      await adminDismissAbuseIncidentRequest(bearerToken, incidentId);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la résolution de l’alerte.');
     }
   };
 
@@ -547,7 +615,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             {isEn ? 'Refresh' : 'Actualiser'}
           </button>
-          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl overflow-x-auto no-scrollbar max-w-full">
             {(
               [
                 {
@@ -555,18 +623,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   label: isEn ? 'Applications' : 'Candidatures',
                   icon: Send,
                   count: overview?.stats.totalApplications ?? 0,
+                  alert: (overview?.stats.pending10mCount ?? 0) > 0,
                 },
                 {
                   id: 'users' as const,
                   label: isEn ? 'Users' : 'Mes utilisateurs',
                   icon: Users,
                   count: overview?.stats.totalUsers ?? 0,
+                  alert: false,
+                },
+                {
+                  id: 'moderation' as const,
+                  label: isEn ? 'AI Anti-Abuse' : 'Anti-Abus IA',
+                  icon: AlertTriangle,
+                  count: overview?.stats.abuseIncidentCount ?? 0,
+                  alert: (overview?.stats.abuseIncidentCount ?? 0) > 0,
                 },
                 {
                   id: 'newsletter' as const,
                   label: 'Newsletter',
                   icon: Mail,
                   count: overview?.newsletters.length ?? 0,
+                  alert: false,
                 },
               ] as const
             ).map((tab) => {
@@ -582,9 +660,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <Icon
+                    className="w-3.5 h-3.5"
+                    style={
+                      tab.id === 'moderation' && tab.alert
+                        ? { color: 'var(--status-err)' }
+                        : { color: 'var(--accent-text)' }
+                    }
+                  />
                   <span>{tab.label}</span>
-                  <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)]">
+                  <span
+                    className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)]"
+                    style={
+                      tab.id === 'moderation' && tab.alert
+                        ? { backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }
+                        : undefined
+                    }
+                  >
                     {tab.count}
                   </span>
                 </button>
@@ -635,27 +727,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
               <span className="font-semibold text-[var(--accent-text)]">
-                {overview.stats.subscribedUsers} abonné(s)
+                {overview.stats.standardUsers ?? overview.stats.subscribedUsers} perso ·{' '}
+                {overview.stats.businessUsers ?? 0} business
               </span>{' '}
-              · {overview.stats.nonSubscribedUsers} essai / non-abonné(s)
+              · {overview.stats.nonSubscribedUsers} essai
             </p>
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? 'Est. MRR ($0.99)' : 'Revenu mensuel estimé'}
+              {isEn ? 'Est. MRR ($0.99 & $2.99)' : 'Revenu mensuel estimé'}
             </p>
             <p className="text-2xl font-extrabold font-mono-tabular text-[var(--accent-text)]">
               {overview.stats.estimatedMrrUsd} $
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              Forfait unique 0,99 $/mois · FedaPay
+              0,99 $ Perso & 2,99 $ Business · FedaPay
             </p>
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? '10-Min Relay Queue' : 'Candidatures relais IA'}
+              {isEn ? '10-Min Queue (queued_10m)' : 'File d’attente 10 min'}
             </p>
             <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
               {overview.stats.pending10mCount}{' '}
@@ -664,22 +757,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </span>
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              {overview.stats.sentCount} transmise(s) aux entreprises
+              {overview.stats.sentCount} envoyée(s) · {overview.stats.interviewCount} entretien(s)
             </p>
           </div>
 
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+          <div
+            onClick={() => setSection('moderation')}
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-2xl p-4 space-y-1 cursor-pointer transition-colors"
+          >
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? 'Recruiter Outcomes' : 'Retours recruteurs'}
+              {isEn ? 'AI Anti-Abuse Alerts' : 'Alertes Anti-Abus IA'}
             </p>
-            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
-              {overview.stats.interviewCount}{' '}
-              <span className="text-xs font-semibold" style={{ color: 'var(--status-ok)' }}>
-                entretien(s)
+            <p
+              className="text-2xl font-extrabold font-mono-tabular"
+              style={{
+                color:
+                  (overview.stats.abuseIncidentCount ?? 0) > 0
+                    ? 'var(--status-err)'
+                    : 'var(--text-primary)',
+              }}
+            >
+              {overview.stats.abuseIncidentCount ?? 0}{' '}
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                active(s)
               </span>
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              {overview.stats.declinedCount} refus · {overview.stats.companyContactsCount} contacts B2B
+              {overview.stats.warnedUsersCount ?? 0} averti(s) · {overview.stats.bannedCount ?? 0} banni(s)
             </p>
           </div>
         </div>
@@ -697,6 +801,87 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* SECTION 1: REAL-TIME APPLICATIONS RELAY */}
       {overview && section === 'applications' && (
         <div className="space-y-4">
+          {/* Dedicated Queued 10m Manual Override Console */}
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Clock className="w-4 h-4 text-[var(--accent-text)]" />
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                  {isEn
+                    ? `10-Minute Auto-Send Queue (${queuedRelays.length})`
+                    : `File d’attente 10 min — Contrôle manuel (${queuedRelays.length})`}
+                </h2>
+              </div>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                {isEn
+                  ? 'Manual overrides: Dispatch Now or Disable Auto-Send per application'
+                  : 'Contrôles directs : Envoyer maintenant ou Désactiver l’envoi automatique'}
+              </span>
+            </div>
+
+            {queuedRelays.length === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)]">
+                {isEn
+                  ? 'No applications currently waiting in the 10-minute auto-send queue.'
+                  : 'Aucune candidature en attente d’envoi automatique (queued_10m) pour le moment.'}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {queuedRelays.map((qr) => {
+                  const busy = busyRelayId === qr.id;
+                  return (
+                    <div
+                      key={qr.id}
+                      className="py-3 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                          {qr.candidateName} → {qr.jobTitle} ({qr.company})
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+                          {qr.autoSendEnabled
+                            ? `Envoi automatique dans ${formatCountdown(qr.scheduledSendAt, nowMs)}`
+                            : 'Envoi automatique désactivé (attente validation admin)'}
+                          {qr.companyEmail ? ` · Destinataire : ${qr.companyEmail}` : ''}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleDispatchNow(qr)}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+                        >
+                          {busy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Send className="w-3.5 h-3.5" />
+                          )}
+                          {isEn ? 'Dispatch Now' : 'Envoyer maintenant'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void handleToggleAuto(qr)}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
+                        >
+                          <PauseCircle className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                          {qr.autoSendEnabled
+                            ? isEn
+                              ? 'Disable Auto-Send'
+                              : 'Désactiver l’envoi auto'
+                            : isEn
+                              ? 'Enable Auto-Send'
+                              : 'Réactiver l’envoi auto'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
               {(
@@ -791,16 +976,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       {relay.status === 'queued_10m' && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleToggleAuto(relay)}
-                          className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer shrink-0"
-                        >
-                          {relay.autoSendEnabled
-                            ? 'Mettre en pause l’envoi 10 min'
-                            : 'Réactiver l’envoi auto 10 min'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDispatchNow(relay)}
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            {isEn ? 'Dispatch Now' : 'Envoyer maintenant'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleAuto(relay)}
+                            className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
+                          >
+                            {relay.autoSendEnabled
+                              ? isEn
+                                ? 'Disable Auto-Send'
+                                : 'Désactiver l’envoi auto'
+                              : isEn
+                                ? 'Enable Auto-Send'
+                                : 'Réactiver l’envoi auto'}
+                          </button>
+                        </div>
                       )}
                     </div>
 
@@ -1007,9 +1207,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 [
                   { id: 'all', label: `Tous (${overview.stats.totalUsers})` },
                   { id: 'subscribed', label: `Abonnés (${overview.stats.subscribedUsers})` },
+                  { id: 'business', label: `Business 2,99 $ (${overview.stats.businessUsers ?? 0})` },
+                  { id: 'warned', label: `Avertis (${overview.stats.warnedUsersCount ?? 0})` },
                   {
                     id: 'non_subscribed',
-                    label: `Essai & Non-abonnés (${overview.stats.nonSubscribedUsers})`,
+                    label: `Essai (${overview.stats.nonSubscribedUsers})`,
                   },
                 ] as const
               ).map((f) => (
@@ -1042,20 +1244,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredUsers.map((u) => {
-              const isSubscribed =
-                (u.plan === 'standard' || u.plan === 'premium') &&
+              const isBiz =
+                (u.plan === 'business' || u.plan === 'premium') &&
                 u.subscriptionStatus === 'active';
+              const isPerso = u.plan === 'standard' && u.subscriptionStatus === 'active';
+              const isWarned = u.accountStatus === 'warned' || (u.warningCount || 0) > 0;
               const initials = `${u.firstName?.[0] || ''}${u.lastName?.[0] || ''}`.toUpperCase() || 'EV';
+              const fullName = `${u.firstName} ${u.lastName}`.trim();
+
               return (
                 <div
                   key={u.uid}
-                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-4"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 space-y-3"
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
                     {u.photoDataUrl ? (
                       <img
                         src={u.photoDataUrl}
-                        alt={`${u.firstName} ${u.lastName}`}
+                        alt={fullName}
                         className="w-12 h-12 rounded-2xl object-cover border border-[var(--border-hairline)] shrink-0"
                       />
                     ) : (
@@ -1063,10 +1269,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {initials}
                       </div>
                     )}
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-1 flex-1">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <p className="text-sm font-bold text-[var(--text-primary)] truncate">
-                          {u.firstName} {u.lastName}
+                          {fullName}
                         </p>
                         {u.isAdmin && (
                           <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--accent)] text-white">
@@ -1076,7 +1282,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span
                           className="text-[10px] font-bold px-2 py-0.5 rounded-md"
                           style={
-                            isSubscribed
+                            isBiz || isPerso
                               ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
                               : {
                                   backgroundColor: 'var(--status-warn-bg)',
@@ -1084,8 +1290,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 }
                           }
                         >
-                          {isSubscribed ? 'Abonné · 0,99 $/mois' : 'Essai 3j / Gratuit'}
+                          {isBiz
+                            ? 'Business · 2,99 $/mois'
+                            : isPerso
+                              ? 'Personnel · 0,99 $/mois'
+                              : 'Essai 3j / Gratuit'}
                         </span>
+                        {isWarned && (
+                          <span
+                            className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                            style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}
+                          >
+                            Averti ({u.warningCount || 1}) · Risque {u.abuseRiskScore || 0}%
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] truncate">
                         {u.email || 'Sans e-mail'} {u.phone ? `· ${u.phone}` : ''}
@@ -1094,33 +1312,269 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {u.locality}
                         {u.targetRole ? ` · Poste : ${u.targetRole}` : ''}
                       </p>
-                      {u.headline && (
-                        <p className="text-[11px] text-[var(--text-tertiary)] truncate">
-                          {u.headline}
-                        </p>
-                      )}
                       <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)] pt-0.5">
-                        {u.cvCount} CV analysé(s) · {u.applicationsCount} candidature(s)
+                        {u.cvCount} CV · {u.applicationsCount} candidature(s) ·{' '}
+                        {u.distinctCvProfilesCount || 0} profil(s) CV détectés
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={busyUserUid === u.uid}
-                    onClick={() => void handleToggleUserPlan(u.uid, isSubscribed)}
-                    className="min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] shrink-0 cursor-pointer"
-                  >
-                    {busyUserUid === u.uid
-                      ? '...'
-                      : isSubscribed
-                        ? 'Passer en essai'
-                        : 'Activer 0,99 $'}
-                  </button>
+                  <div className="pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-1.5">
+                    {!isPerso && (
+                      <button
+                        type="button"
+                        disabled={busyUserUid === u.uid}
+                        onClick={() => void handleSetUserPlan(u.uid, 'standard')}
+                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
+                      >
+                        Activer 0,99 $
+                      </button>
+                    )}
+                    {!isBiz && (
+                      <button
+                        type="button"
+                        disabled={busyUserUid === u.uid}
+                        onClick={() => void handleSetUserPlan(u.uid, 'business')}
+                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] cursor-pointer"
+                      >
+                        Business 2,99 $
+                      </button>
+                    )}
+                    {(isPerso || isBiz) && !u.isAdmin && (
+                      <button
+                        type="button"
+                        disabled={busyUserUid === u.uid}
+                        onClick={() => void handleSetUserPlan(u.uid, 'trial')}
+                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
+                      >
+                        Essai 3j
+                      </button>
+                    )}
+                    {!u.isAdmin && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={busyUserUid === u.uid}
+                          onClick={() => void handleWarnUser(u.uid, fullName)}
+                          className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
+                          style={{ color: 'var(--status-warn)' }}
+                        >
+                          <AlertTriangle className="w-3 h-3" />
+                          Avertir
+                        </button>
+                        {confirmDeleteUid === u.uid ? (
+                          <div className="flex items-center gap-1 ml-auto">
+                            <button
+                              type="button"
+                              disabled={busyUserUid === u.uid}
+                              onClick={() => void handleDeleteUserPermanently(u.uid, fullName)}
+                              className="min-h-[32px] px-2.5 py-1 text-[11px] font-bold text-white rounded-lg cursor-pointer"
+                              style={{ backgroundColor: 'var(--status-err)' }}
+                            >
+                              Confirmer Ban
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteUid(null)}
+                              className="min-h-[32px] px-2 py-1 text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                            >
+                              Annuler
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={busyUserUid === u.uid}
+                            onClick={() => setConfirmDeleteUid(u.uid)}
+                            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer ml-auto"
+                            style={{ color: 'var(--status-err)' }}
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            Supprimer
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* SECTION 2B: AI ANTI-ABUSE MODERATION */}
+      {overview && section === 'moderation' && (
+        <div className="space-y-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-1.5">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+              <ShieldAlert className="w-4 h-4" />
+              {isEn
+                ? 'AI Anti-Commercial Surveillance ($0.99 Personal vs $2.99 Business)'
+                : 'Traque IA anti-abus commercial (0,99 $ Personnel vs 2,99 $ Business)'}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {isEn
+                ? 'Every attempt by a trial or $0.99 user to edit/recreate someone else’s CV is blocked in real time and reported here. Warn the user, upgrade them to Business ($2.99), or permanently delete & ban their account.'
+                : 'Toute tentative d’un compte gratuit ou 0,99 $ de modifier ou recréer le CV d’une autre personne est bloquée et signalée ici en direct. Avertissez le compte, passez-le en Business (2,99 $) ou supprimez-le définitivement.'}
+            </p>
+          </div>
+
+          {(overview.abuseIncidents || []).length === 0 ? (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2">
+              <ShieldCheck className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
+              <p className="text-sm font-bold text-[var(--text-primary)]">
+                Aucun abus commercial détecté pour le moment
+              </p>
+              <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                Dès qu’un utilisateur à 0,99 $ tente de traiter le CV d’un tiers, l’IA bloque l’action et remonte les preuves ici immédiatement.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {(overview.abuseIncidents || []).map((inc) => {
+                const isBusy = busyUserUid === inc.uid;
+                const accountExists = overview.users.some((u) => u.uid === inc.uid);
+                return (
+                  <article
+                    key={inc.id}
+                    className={`bg-[var(--bg-surface)] border rounded-3xl p-5 space-y-3 ${
+                      inc.resolved
+                        ? 'border-[var(--border-hairline)] opacity-75'
+                        : 'border-[var(--status-err)]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-lg"
+                            style={{
+                              backgroundColor: 'var(--status-err-bg)',
+                              color: 'var(--status-err)',
+                            }}
+                          >
+                            Risque {inc.riskScore}% · {inc.severity}
+                          </span>
+                          <span className="text-[11px] font-mono-tabular font-semibold px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)]">
+                            Action : {inc.action} · Plan : {inc.plan}
+                          </span>
+                          {inc.resolved && (
+                            <span
+                              className="text-[11px] font-bold px-2 py-0.5 rounded-lg"
+                              style={{
+                                backgroundColor: 'var(--status-ok-bg)',
+                                color: 'var(--status-ok)',
+                              }}
+                            >
+                              Résolu
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                          Titulaire : {inc.userName} ({inc.userEmail}) → CV tiers détecté : « {inc.detectedCvName} »
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {new Date(inc.createdAt).toLocaleString('fr-FR')}
+                          {inc.detectedCvEmail ? ` · Email CV : ${inc.detectedCvEmail}` : ''}
+                          {inc.detectedCvPhone ? ` · Tél CV : ${inc.detectedCvPhone}` : ''}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5">
+                      <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                        Verdict IA Anti-Fraude EVOLYS
+                      </p>
+                      <p className="text-xs text-[var(--text-primary)] leading-relaxed">
+                        {inc.aiVerdict}
+                      </p>
+                      {inc.distinctIdentitiesSeen.length > 0 && (
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          Identités CV vues sur ce compte :{' '}
+                          <span className="font-semibold">
+                            {inc.distinctIdentitiesSeen.join(' · ')}
+                          </span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+                      <input
+                        type="text"
+                        value={customWarnInputs[inc.id] || ''}
+                        onChange={(e) =>
+                          setCustomWarnInputs((prev) => ({ ...prev, [inc.id]: e.target.value }))
+                        }
+                        placeholder="Message d'avertissement personnalisé (optionnel)..."
+                        className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      />
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {accountExists && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                void handleWarnUser(inc.uid, inc.userName, customWarnInputs[inc.id])
+                              }
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
+                              style={{ color: 'var(--status-warn)' }}
+                            >
+                              <AlertTriangle className="w-3.5 h-3.5" />
+                              Avertir
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSetUserPlan(inc.uid, 'business')}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
+                            >
+                              Passer Business (2,99 $)
+                            </button>
+                            {confirmDeleteUid === inc.uid ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  void handleDeleteUserPermanently(inc.uid, inc.userName)
+                                }
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white rounded-xl cursor-pointer"
+                                style={{ backgroundColor: 'var(--status-err)' }}
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                                Confirmer suppression définitive
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setConfirmDeleteUid(inc.uid)}
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-xl cursor-pointer"
+                                style={{ backgroundColor: 'var(--status-err)' }}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Supprimer compte
+                              </button>
+                            )}
+                          </>
+                        )}
+                        {!inc.resolved && (
+                          <button
+                            type="button"
+                            onClick={() => void handleDismissIncident(inc.id)}
+                            className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            Marquer résolu
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -1198,7 +1652,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {userNlDrafting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <PenLine className="w-3.5 h-3.5" />
                 )}
                 Rédiger IA
               </button>
@@ -1341,7 +1795,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {compNlDrafting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <PenLine className="w-3.5 h-3.5" />
                 )}
                 Rédiger IA
               </button>

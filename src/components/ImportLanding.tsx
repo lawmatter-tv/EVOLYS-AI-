@@ -33,6 +33,8 @@ interface ImportLandingProps {
   onSelectHistory: (item: SavedCvHistoryItem) => void;
   currentUser?: UserAccountProfile | null;
   redeemedLinkedInProfile?: LinkedInProfilePayload | null;
+  isBusinessUpgradeRequired?: boolean;
+  onOpenBusinessUpgrade?: () => void;
 }
 
 export const ImportLanding: React.FC<ImportLandingProps> = ({
@@ -47,6 +49,8 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   onSelectHistory,
   currentUser,
   redeemedLinkedInProfile,
+  isBusinessUpgradeRequired,
+  onOpenBusinessUpgrade,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liUrlInputRef = useRef<HTMLInputElement | null>(null);
@@ -691,14 +695,25 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
           {error && (
             <div
               role="alert"
-              className="p-4 rounded-xl text-sm border"
+              className="p-4 rounded-xl text-sm border space-y-3"
               style={{
                 backgroundColor: 'var(--status-err-bg)',
                 color: 'var(--status-err)',
                 borderColor: 'var(--status-err)',
               }}
             >
-              {error}
+              <p>{error}</p>
+              {isBusinessUpgradeRequired && onOpenBusinessUpgrade && (
+                <button
+                  type="button"
+                  onClick={onOpenBusinessUpgrade}
+                  className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
+                >
+                  {isEn
+                    ? 'Upgrade to Business Plan ($2.99/mo)'
+                    : 'Passer au compte Business (2,99 $/mois)'}
+                </button>
+              )}
             </div>
           )}
 

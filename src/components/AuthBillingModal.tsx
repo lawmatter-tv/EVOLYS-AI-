@@ -34,6 +34,7 @@ import {
 interface AuthBillingModalProps {
   isOpen: boolean;
   initialTab?: 'account' | 'billing';
+  initialPlanChoice?: 'standard' | 'business';
   embedded?: boolean;
   language: AppLanguage;
   currentUser: UserAccountProfile | null;
@@ -51,6 +52,7 @@ interface AuthBillingModalProps {
 export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   isOpen,
   initialTab = 'account',
+  initialPlanChoice = 'standard',
   embedded = false,
   language,
   currentUser,
@@ -62,6 +64,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 }) => {
   const isEn = language === 'en';
   const [tab, setTab] = useState<'account' | 'billing'>(initialTab);
+  const [selectedPlan, setSelectedPlan] = useState<'standard' | 'business'>(initialPlanChoice);
   const [authMode, setAuthMode] = useState<'register' | 'login' | 'email_otp'>('register');
 
   const [firstName, setFirstName] = useState('');
@@ -79,7 +82,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
   const [sandboxSession, setSandboxSession] = useState<{
     sessionId: string;
-    plan: 'standard' | 'premium';
+    plan: 'standard' | 'business' | 'premium';
     amountUsd: string;
     amountXof: number;
   } | null>(null);
@@ -91,6 +94,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   useEffect(() => {
     if (isOpen || embedded) {
       setTab(initialTab);
+      setSelectedPlan(
+        initialPlanChoice === 'business' || currentUser?.plan === 'business'
+          ? 'business'
+          : 'standard'
+      );
       setError(null);
       if (defaultLocality) setLocality(defaultLocality);
       getBillingProviderStatusRequest()
@@ -100,7 +108,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         .then((st) => setProvidersStatus(st))
         .catch(() => {});
     }
-  }, [isOpen, embedded, initialTab, defaultLocality]);
+  }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
 
   if (!isOpen && !embedded) return null;
 
@@ -233,7 +241,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setNotice(null);
     try {
       const session = await createCheckoutSessionRequest({
-        plan: 'standard',
+        plan: selectedPlan,
         email: currentUser?.email || identifier,
         phone: currentUser?.phone,
         firstName: currentUser?.firstName || firstName,
@@ -276,9 +284,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       await onPlanActivated(res.plan, res.stripeCustomerId);
       setSandboxSession(null);
       setNotice(
-        isEn
-          ? 'EVOLYS Pass ($0.99/mo) activated successfully!'
-          : 'Forfait EVOLYS (0,99 $/mois) activé avec succès !'
+        res.plan === 'business' || res.plan === 'premium'
+          ? isEn
+            ? 'EVOLYS Business Plan ($2.99/mo) activated! Multi-client workspace unlocked.'
+            : 'Compte Business EVOLYS (2,99 $/mois) activé ! Espace multi-clients débloqué.'
+          : isEn
+            ? 'EVOLYS Personal Pass ($0.99/mo) activated successfully!'
+            : 'Forfait Personnel EVOLYS (0,99 $/mois) activé avec succès !'
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de confirmation.');
@@ -287,20 +299,32 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     }
   };
 
-  const unifiedFeatures = isEn
+  const personalFeatures = isEn
     ? [
-        'Unlimited cloud CV history & application tracker',
-        'Dual ATS Score + 6-axis Target Role radar & keyword helper',
+        'Strictly for your own personal CV (anti-commercial AI shield active)',
+        'Unlimited cloud CV history, ATS audits & 6-axis role radar',
         'Classic, Modern & Minimalist PDF exports + LinkedIn autofill',
-        'Profile-matched job feed with local country portals prioritized',
-        'Offer tailoring, Cover Letter + Gmail & STAR Interview Coach',
+        'Local job feed, Easy Apply 3-piece relay & STAR Interview Coach',
       ]
     : [
-        'Sauvegarde cloud illimitée (CV & suivi des candidatures)',
-        'Double score ATS + Radar poste visé & insertion mots-clés',
+        'Strictement réservé à votre CV personnel (protection anti-abus IA)',
+        'Double score ATS, radar poste visé & sauvegarde cloud illimitée',
         'Modèles Classique / Moderne / Minimaliste & export PDF ATS',
-        'Offres d’emploi adaptées à votre profil (sites locaux prioritaires)',
-        'Adaptation à l’offre, lettre de motivation, Gmail & coach STAR',
+        'Offres locales prioritaires, Candidature simple & coach entretien STAR',
+      ];
+
+  const businessFeatures = isEn
+    ? [
+        'Create, audit, recreate & export CVs for unlimited third-party clients',
+        'Dedicated Business Agency Workspace with client dossiers & notes',
+        'Full PDF ATS & tailored cover letter packs per client',
+        'Authorized for freelance CV writers, cybercafés & recruitment agencies',
+      ]
+    : [
+        'Créez, auditez, recréez et exportez les CV de multiples clients sans limite',
+        'Espace Business & Agence dédié avec dossiers clients & suivi ATS',
+        'Packs complets PDF ATS & lettres adaptées pour chaque client',
+        'Autorisé pour prestataires CV, secrétariats, cybercafés & cabinets RH',
       ];
 
   const cardInner = (
@@ -340,7 +364,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 : 'text-[var(--text-secondary)]'
             }`}
           >
-            {isEn ? '3-Day Trial · $0.99' : 'Essai 3j · 0,99 $'}
+            {isEn ? 'Plans · $0.99 / $2.99' : 'Forfaits · 0,99 $ / 2,99 $'}
           </button>
         </div>
 
@@ -421,13 +445,17 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       {isEn ? 'Active Plan' : 'Formule active'}
                     </p>
                     <p className="text-sm font-bold text-[var(--accent-text)] mt-1">
-                      {currentUser.plan === 'standard' || currentUser.plan === 'premium'
+                      {currentUser.plan === 'business' || currentUser.plan === 'premium'
                         ? isEn
-                          ? 'EVOLYS Pass ($0.99/mo)'
-                          : 'Forfait EVOLYS (0,99 $/mois)'
-                        : isEn
-                          ? `3-Day Free Trial (${daysRemaining}d left)`
-                          : `Essai gratuit 3 jours (${daysRemaining}j restants)`}
+                          ? 'EVOLYS Business ($2.99/mo)'
+                          : 'Compte Business (2,99 $/mois)'
+                        : currentUser.plan === 'standard'
+                          ? isEn
+                            ? 'EVOLYS Personal ($0.99/mo)'
+                            : 'Forfait Personnel (0,99 $/mois)'
+                          : isEn
+                            ? `3-Day Free Trial (${daysRemaining}d left)`
+                            : `Essai gratuit 3 jours (${daysRemaining}j restants)`}
                     </p>
                   </div>
                   <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
@@ -447,8 +475,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 >
                   <CreditCard className="w-4 h-4" />
                   {isEn
-                    ? 'Manage subscription ($0.99/mo)'
-                    : 'Gérer mon abonnement (0,99 $/mois)'}
+                    ? 'Manage subscription ($0.99 Personal / $2.99 Business)'
+                    : 'Gérer mon forfait (0,99 $ Personnel / 2,99 $ Business)'}
                 </button>
               </div>
             ) : (
@@ -461,8 +489,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   </h2>
                   <p className="text-xs text-[var(--text-secondary)] mt-1">
                     {isEn
-                      ? 'Free 3-day full trial included (stays signed in on your device), then one flat plan at $0.99/mo (600 FCFA).'
-                      : 'Essai gratuit complet de 3 jours inclus (connexion conservée sur votre appareil), puis forfait unique à 0,99 $/mois (600 FCFA).'}
+                      ? 'Free 3-day full trial included, then $0.99/mo Personal or $2.99/mo Business (multi-client CVs).'
+                      : 'Essai gratuit de 3 jours inclus, puis 0,99 $/mois (CV personnel) ou 2,99 $/mois (Business multi-clients).'}
                   </p>
                 </div>
 
@@ -671,63 +699,125 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         )}
 
         {tab === 'billing' && (
-          <div className="space-y-5">
-            <div className="p-4 bg-[var(--accent-soft)] rounded-2xl flex items-center justify-between gap-3">
+          <div className="space-y-4">
+            <div className="p-3.5 bg-[var(--accent-soft)] rounded-2xl flex items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-bold text-[var(--accent-text)] uppercase tracking-wider">
-                  {isEn ? '3-Day Free Trial Included' : '3 Jours d’essai gratuit inclus'}
+                <p className="text-[11px] font-bold text-[var(--accent-text)] uppercase tracking-wider">
+                  {isEn ? 'Choose Your EVOLYS Plan' : 'Choisissez votre formule EVOLYS'}
                 </p>
                 <p className="text-xs text-[var(--text-primary)] mt-0.5">
                   {currentUser
-                    ? isEn
-                      ? currentUser.plan === 'trial'
-                        ? `Current status: Free Trial (${daysRemaining}d remaining)`
-                        : 'Current status: EVOLYS Pass ($0.99/mo)'
-                      : currentUser.plan === 'trial'
-                        ? `Statut actuel : Essai gratuit (${daysRemaining} jours restants)`
-                        : 'Statut actuel : Forfait EVOLYS actif (0,99 $/mois)'
+                    ? currentUser.plan === 'business' || currentUser.plan === 'premium'
+                      ? isEn
+                        ? 'Current status: Business Agency Plan ($2.99/mo)'
+                        : 'Statut actuel : Compte Business actif (2,99 $/mois)'
+                      : currentUser.plan === 'standard'
+                        ? isEn
+                          ? 'Current status: Personal Plan ($0.99/mo)'
+                          : 'Statut actuel : Forfait Personnel actif (0,99 $/mois)'
+                        : isEn
+                          ? `Current status: Free Trial (${daysRemaining}d left)`
+                          : `Statut actuel : Essai gratuit (${daysRemaining} jours restants)`
                     : isEn
-                      ? 'Try all features free for 3 days, then one simple plan at $0.99/mo.'
-                      : 'Testez tout EVOLYS gratuitement pendant 3 jours, puis passez au forfait unique à 0,99 $/mois.'}
+                      ? '3-day trial included, then $0.99/mo Personal or $2.99/mo Business.'
+                      : 'Essai 3 jours inclus, puis 0,99 $/mois Personnel ou 2,99 $/mois Business.'}
                 </p>
               </div>
               <ShieldCheck className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
             </div>
 
-            {/* Unified $0.99/mo Plan Card */}
-            <div className="p-5 rounded-2xl border border-[var(--accent)] bg-[var(--accent-soft)]/35 space-y-3.5">
-              <div className="flex items-baseline justify-between gap-2">
-                <div>
-                  <span className="text-base font-bold text-[var(--text-primary)]">
-                    {isEn ? 'EVOLYS All-Access Pass' : 'Forfait Unique EVOLYS'}
-                  </span>
-                  <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                    {isEn
-                      ? 'All employability tools unlocked without tiers'
-                      : 'Toutes les fonctionnalités débloquées sans limite'}
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="font-mono-tabular text-2xl font-extrabold text-[var(--accent-text)]">
-                    $0.99
-                    <span className="text-xs font-normal text-[var(--text-secondary)]">
-                      {isEn ? ' / mo' : ' / mois'}
+            {/* Two-Tier Plan Selector: $0.99 Personal vs $2.99 Business */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPlan('standard');
+                  setSandboxSession(null);
+                }}
+                className={`p-4 rounded-2xl border text-left space-y-3 transition-all cursor-pointer ${
+                  selectedPlan === 'standard'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/45 ring-1 ring-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="text-sm font-bold text-[var(--text-primary)]">
+                      {isEn ? 'Personal' : 'Personnel'}
                     </span>
-                  </span>
-                  <p className="font-mono-tabular text-[11px] font-semibold text-[var(--text-secondary)]">
-                    ≈ {providerStatus?.plans?.standard?.xof || 600} FCFA
-                  </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {isEn ? 'Your own CV only' : 'Usage personnel unique'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="font-mono-tabular text-lg font-extrabold text-[var(--accent-text)]">
+                      $0.99
+                    </span>
+                    <p className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
+                      ≈ {providerStatus?.plans?.standard?.xof || 600} FCFA/m
+                    </p>
+                  </div>
                 </div>
-              </div>
+                <ul className="space-y-1.5 text-[11px] text-[var(--text-primary)]">
+                  {personalFeatures.map((feat) => (
+                    <li key={feat} className="flex items-start gap-1.5">
+                      <Check className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </button>
 
-              <ul className="space-y-2 text-xs text-[var(--text-primary)]">
-                {unifiedFeatures.map((feat) => (
-                  <li key={feat} className="flex items-start gap-2">
-                    <Check className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0 mt-0.5" />
-                    <span>{feat}</span>
-                  </li>
-                ))}
-              </ul>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPlan('business');
+                  setSandboxSession(null);
+                }}
+                className={`p-4 rounded-2xl border text-left space-y-3 transition-all cursor-pointer ${
+                  selectedPlan === 'business'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/45 ring-1 ring-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-bold text-[var(--text-primary)]">
+                        {isEn ? 'Business Agency' : 'Business & Agence'}
+                      </span>
+                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--accent)] text-white">
+                        Pro
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {isEn ? 'Create & edit client CVs' : 'Service CV multi-clients'}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="font-mono-tabular text-lg font-extrabold text-[var(--accent-text)]">
+                      $2.99
+                    </span>
+                    <p className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
+                      ≈ {providerStatus?.plans?.business?.xof || 1800} FCFA/m
+                    </p>
+                  </div>
+                </div>
+                <ul className="space-y-1.5 text-[11px] text-[var(--text-primary)]">
+                  {businessFeatures.map((feat) => (
+                    <li key={feat} className="flex items-start gap-1.5">
+                      <Check className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                      <span>{feat}</span>
+                    </li>
+                  ))}
+                </ul>
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
+              {isEn
+                ? 'Anti-abuse notice: Personal accounts ($0.99/mo) are monitored by AI. Modifying or creating CVs for other people without a Business account ($2.99/mo) triggers an automatic block and may lead to permanent account removal.'
+                : 'Sécurité anti-abus IA : le forfait à 0,99 $/mois est réservé à votre seul CV. Modifier ou créer des CV pour d’autres personnes sans compte Business (2,99 $/mois) entraîne un blocage immédiat et la suppression définitive du compte.'}
             </div>
 
             {/* Direct FedaPay Redirect Checkout */}
@@ -743,9 +833,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     ? providerStatus.environment === 'live'
                       ? 'FedaPay Live'
                       : 'FedaPay Sandbox'
-                    : isEn
-                      ? 'FedaPay Ready'
-                      : 'FedaPay'}
+                    : 'FedaPay'}
                 </span>
               </div>
 
@@ -761,16 +849,20 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   ) : (
                     <ExternalLink className="w-4 h-4" />
                   )}
-                  {isEn
-                    ? 'Continue to FedaPay — $0.99 (600 FCFA/mo)'
-                    : 'Continuer vers FedaPay — 0,99 $ (600 FCFA/mois)'}
+                  {selectedPlan === 'business'
+                    ? isEn
+                      ? 'Continue to FedaPay — Business $2.99 (1,800 FCFA/mo)'
+                      : 'Continuer vers FedaPay — Business 2,99 $ (1 800 FCFA/mois)'
+                    : isEn
+                      ? 'Continue to FedaPay — Personal $0.99 (600 FCFA/mo)'
+                      : 'Continuer vers FedaPay — Personnel 0,99 $ (600 FCFA/mois)'}
                 </button>
               ) : (
                 <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--accent)] rounded-2xl space-y-3">
                   <p className="text-xs font-bold text-[var(--text-primary)]">
                     {isEn
-                      ? `Confirm FedaPay checkout: EVOLYS Pass ($${sandboxSession.amountUsd} · ${sandboxSession.amountXof} FCFA/mo)`
-                      : `Confirmation FedaPay : Forfait EVOLYS (${sandboxSession.amountUsd} $ · ${sandboxSession.amountXof} FCFA/mois)`}
+                      ? `Confirm FedaPay checkout: ${sandboxSession.plan === 'business' ? 'Business' : 'Personal'} ($${sandboxSession.amountUsd} · ${sandboxSession.amountXof} FCFA/mo)`
+                      : `Confirmation FedaPay : ${sandboxSession.plan === 'business' ? 'Compte Business' : 'Forfait Personnel'} (${sandboxSession.amountUsd} $ · ${sandboxSession.amountXof} FCFA/mois)`}
                   </p>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {isEn

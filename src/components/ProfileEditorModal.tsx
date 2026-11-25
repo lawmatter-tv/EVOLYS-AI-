@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  FileText,
   Loader2,
   Lock,
-  Sparkles,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -324,7 +324,7 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
               onClick={handleFillFromLatestCv}
               className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer hover:opacity-90"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <FileText className="w-3.5 h-3.5" />
               {isEn
                 ? `Import details from analyzed CV (${latestCv.fullName || 'CV'})`
                 : `Importer les infos depuis mon CV analysé (${latestCv.fullName || 'CV'})`}

@@ -108,10 +108,10 @@ interface SmartNotificationServer {
   id: string;
   title: string;
   body: string;
-  category: 'application' | 'interview' | 'refusal' | 'job_alert' | 'newsletter' | 'coach';
+  category: 'application' | 'interview' | 'refusal' | 'job_alert' | 'newsletter' | 'coach' | 'warning';
   read: boolean;
   createdAt: string;
-  actionView?: 'analysis' | 'recreate' | 'tools' | 'applications' | 'settings' | 'admin';
+  actionView?: 'analysis' | 'recreate' | 'tools' | 'applications' | 'business' | 'settings' | 'admin';
   meta?: Record<string, string>;
 }
 
@@ -136,6 +136,57 @@ interface NewsletterCampaignServer {
   sentByEmail: string;
 }
 
+interface TrackedCvIdentity {
+  signature: string;
+  nameNorm: string;
+  displayName: string;
+  emailNorm: string;
+  phoneNorm: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+}
+
+interface AbuseIncidentServer {
+  id: string;
+  uid: string;
+  userEmail: string;
+  userName: string;
+  plan: 'trial' | 'standard' | 'business' | 'premium';
+  action: 'analyze' | 'recreate' | 'tailor' | 'cover_letter';
+  accountOwnerName: string;
+  detectedCvName: string;
+  detectedCvEmail?: string;
+  detectedCvPhone?: string;
+  distinctIdentitiesSeen: string[];
+  aiVerdict: string;
+  severity: 'medium' | 'high' | 'critical';
+  riskScore: number;
+  reason: string;
+  blocked: boolean;
+  resolved?: boolean;
+  createdAt: string;
+}
+
+interface BusinessClientServer {
+  id: string;
+  clientName: string;
+  clientEmail?: string;
+  clientPhone?: string;
+  targetRole?: string;
+  atsScore: number;
+  notes?: string;
+  cvData: StructuredCvData;
+  extractedText?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
+interface BannedIdentifierRecord {
+  reason: string;
+  bannedAt: string;
+  bannedBy: string;
+}
+
 interface ServerUserRecord {
   uid: string;
   firstName: string;
@@ -150,8 +201,13 @@ interface ServerUserRecord {
   otpExpiresAt?: number;
   otpAttempts?: number;
   locality: string;
-  plan: 'trial' | 'standard' | 'premium';
+  plan: 'trial' | 'standard' | 'business' | 'premium';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
+  accountStatus?: 'active' | 'warned' | 'suspended' | 'deleted';
+  warningCount?: number;
+  abuseRiskScore?: number;
+  lastWarningMessage?: string;
+  trackedCvIdentities?: TrackedCvIdentity[];
   trialStartedAt: string;
   trialEndsAt: string;
   stripeCustomerId?: string;
@@ -165,7 +221,7 @@ interface ServerUserRecord {
 
 interface PendingCheckoutRecord {
   sessionId: string;
-  plan: 'standard' | 'premium';
+  plan: 'standard' | 'business' | 'premium';
   paymentMethod: string;
   amountXof: number;
   fedapayTransactionId?: string;
@@ -188,6 +244,9 @@ interface StoreShape {
   notifications: Record<string, SmartNotificationServer[]>;
   companyContacts: Record<string, CompanyContactServer>;
   newsletters: NewsletterCampaignServer[];
+  abuseIncidents: AbuseIncidentServer[];
+  bannedIdentifiers: Record<string, BannedIdentifierRecord>;
+  businessClients: Record<string, BusinessClientServer[]>;
 }
 
 let activeDataDir = DEFAULT_DATA_DIR;
@@ -208,6 +267,9 @@ function readStore(): StoreShape {
         notifications: {},
         companyContacts: {},
         newsletters: [],
+        abuseIncidents: [],
+        bannedIdentifiers: {},
+        businessClients: {},
       };
     }
     const raw = fs.readFileSync(storePath, 'utf8');
@@ -220,6 +282,9 @@ function readStore(): StoreShape {
       notifications: parsed.notifications || {},
       companyContacts: parsed.companyContacts || {},
       newsletters: Array.isArray(parsed.newsletters) ? parsed.newsletters : [],
+      abuseIncidents: Array.isArray(parsed.abuseIncidents) ? parsed.abuseIncidents : [],
+      bannedIdentifiers: parsed.bannedIdentifiers || {},
+      businessClients: parsed.businessClients || {},
     };
   } catch {
     return {
@@ -230,6 +295,9 @@ function readStore(): StoreShape {
       notifications: {},
       companyContacts: {},
       newsletters: [],
+      abuseIncidents: [],
+      bannedIdentifiers: {},
+      businessClients: {},
     };
   }
 }
@@ -312,6 +380,25 @@ function isAdminEmail(email?: string): boolean {
   return Boolean(clean && ADMIN_EMAILS.has(clean));
 }
 
+function isBusinessPlanUser(user?: Pick<ServerUserRecord, 'plan' | 'subscriptionStatus' | 'email' | 'identifierKey'>): boolean {
+  if (!user) return false;
+  if (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)) return true;
+  return (
+    (user.plan === 'business' || user.plan === 'premium') &&
+    (user.subscriptionStatus === 'active' || user.subscriptionStatus === 'trialing')
+  );
+}
+
+function isIdentifierBanned(store: StoreShape, ...identifiers: (string | undefined)[]): BannedIdentifierRecord | null {
+  for (const id of identifiers) {
+    const clean = String(id || '').trim().toLowerCase();
+    if (clean && store.bannedIdentifiers[clean]) {
+      return store.bannedIdentifiers[clean];
+    }
+  }
+  return null;
+}
+
 function sanitizeUserResponse(user: ServerUserRecord) {
   const isAdmin = isAdminEmail(user.email) || isAdminEmail(user.identifierKey);
   return {
@@ -332,6 +419,13 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     targetRole: user.targetRole || '',
     headline: user.headline || '',
     profileLocked: Boolean(user.profileLocked),
+    accountStatus: user.accountStatus || 'active',
+    warningCount: user.warningCount || 0,
+    abuseRiskScore: user.abuseRiskScore || 0,
+    lastWarningMessage: user.lastWarningMessage || '',
+    distinctCvProfilesCount: Array.isArray(user.trackedCvIdentities)
+      ? user.trackedCvIdentities.length
+      : 0,
   };
 }
 
@@ -410,20 +504,47 @@ function isSameOriginMutation(req: Request): boolean {
   return false;
 }
 
-function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+function extractRequestToken(req: Request): { token: string; usedCookieAuth: boolean } {
   const header = req.headers.authorization || '';
-  let token = '';
-  let usedCookieAuth = false;
-
   if (header.startsWith('Bearer ')) {
-    token = header.slice(7).trim();
-  } else {
-    const cookies = parseCookiesHeader(req.headers.cookie);
-    if (cookies[SESSION_COOKIE_NAME]) {
-      token = cookies[SESSION_COOKIE_NAME];
-      usedCookieAuth = true;
-    }
+    return { token: header.slice(7).trim(), usedCookieAuth: false };
   }
+  const cookies = parseCookiesHeader(req.headers.cookie);
+  if (cookies[SESSION_COOKIE_NAME]) {
+    return { token: cookies[SESSION_COOKIE_NAME], usedCookieAuth: true };
+  }
+  return { token: '', usedCookieAuth: false };
+}
+
+function resolveOptionalAuthUid(req: AuthenticatedRequest): string | undefined {
+  const { token } = extractRequestToken(req);
+  if (!token) return undefined;
+  const decoded = verifyAuthToken(token);
+  if (!decoded) return undefined;
+  const store = readStore();
+  const user = store.users[decoded.uid];
+  if (user) {
+    if (
+      user.accountStatus === 'deleted' ||
+      user.accountStatus === 'suspended' ||
+      isIdentifierBanned(store, user.identifierKey, user.email, user.phone)
+    ) {
+      return undefined;
+    }
+    req.authUid = decoded.uid;
+    req.authProfile = sanitizeUserResponse(user);
+    return decoded.uid;
+  }
+  if (decoded.profile && !isIdentifierBanned(store, decoded.profile.email, decoded.profile.phone)) {
+    req.authUid = decoded.uid;
+    req.authProfile = decoded.profile;
+    return decoded.uid;
+  }
+  return undefined;
+}
+
+function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const { token, usedCookieAuth } = extractRequestToken(req);
 
   if (!token) {
     res.status(401).json({ error: 'Authentification requise.' });
@@ -445,8 +566,35 @@ function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextF
     res.status(401).json({ error: 'Session expirée ou invalide.' });
     return;
   }
+
+  const store = readStore();
+  const user = store.users[decoded.uid];
+  const ban =
+    isIdentifierBanned(
+      store,
+      user?.identifierKey,
+      user?.email,
+      user?.phone,
+      decoded.profile?.email,
+      decoded.profile?.phone
+    ) ||
+    (!user && decoded.uid.startsWith('usr_')
+      ? { reason: 'Ce compte a été supprimé par l’administration EVOLYS.', bannedAt: '', bannedBy: '' }
+      : null);
+
+  if (ban || user?.accountStatus === 'deleted' || user?.accountStatus === 'suspended') {
+    clearSessionCookie(req, res);
+    res.status(403).json({
+      error:
+        ban?.reason ||
+        'Votre compte a été suspendu ou supprimé pour utilisation commerciale non autorisée (Forfait Business 2,99 $/mois requis).',
+      code: 'ACCOUNT_BANNED',
+    });
+    return;
+  }
+
   req.authUid = decoded.uid;
-  req.authProfile = decoded.profile;
+  req.authProfile = user ? sanitizeUserResponse(user) : decoded.profile;
   next();
 }
 
@@ -1320,6 +1468,299 @@ function renderOAuthPopupHtml(
 </html>`;
 }
 
+const PLACEHOLDER_CV_NAMES = new Set([
+  '',
+  'candidat',
+  'candidat evolys',
+  'non precise',
+  'cv',
+  'resume',
+  'inconnu',
+  'membre evolys',
+]);
+
+function normalizePersonTokens(name: string): string[] {
+  return String(name || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2);
+}
+
+function tokensOverlap(a: string[], b: string[]): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  return a.some((ta) =>
+    b.some(
+      (tb) =>
+        ta === tb ||
+        (ta.length >= 4 && tb.length >= 4 && (ta.includes(tb) || tb.includes(ta)))
+    )
+  );
+}
+
+async function evaluateCvCommercialAbuse(params: {
+  req: AuthenticatedRequest;
+  action: 'analyze' | 'recreate' | 'tailor' | 'cover_letter';
+  structuredCv?: Partial<StructuredCvData> | null;
+  cvText?: string;
+  targetRole?: string;
+  language?: 'fr' | 'en';
+}): Promise<{ allowed: true } | { allowed: false; status: number; payload: Record<string, unknown> }> {
+  const uid = resolveOptionalAuthUid(params.req);
+  if (!uid) return { allowed: true };
+
+  const store = readStore();
+  const user = store.users[uid];
+  if (!user) return { allowed: true };
+
+  if (isBusinessPlanUser(user)) {
+    return { allowed: true };
+  }
+
+  if (user.accountStatus === 'suspended' || user.accountStatus === 'deleted') {
+    return {
+      allowed: false,
+      status: 403,
+      payload: {
+        error: 'Votre compte est suspendu par l’administration EVOLYS.',
+        code: 'ACCOUNT_BANNED',
+      },
+    };
+  }
+
+  const parsedFallback =
+    params.cvText && (!params.structuredCv || !params.structuredCv.fullName)
+      ? parseCvLocally(params.cvText, params.targetRole || '')
+      : undefined;
+
+  const cvFullName = String(
+    params.structuredCv?.fullName || parsedFallback?.fullName || ''
+  ).trim();
+  const cvEmailNorm = String(
+    params.structuredCv?.email || parsedFallback?.email || ''
+  )
+    .trim()
+    .toLowerCase();
+  const cvPhoneNorm = String(
+    params.structuredCv?.phone || parsedFallback?.phone || ''
+  ).replace(/\D/g, '');
+
+  const cvTokens = normalizePersonTokens(cvFullName);
+  const cvNameNorm = cvTokens.join(' ');
+  const isPlaceholder = PLACEHOLDER_CV_NAMES.has(cvNameNorm);
+
+  const ownerFullName = `${user.firstName} ${user.lastName}`.trim();
+  const ownerTokens = normalizePersonTokens(ownerFullName);
+  const ownerEmailNorm = (user.email || '').trim().toLowerCase();
+  const ownerPhoneNorm = (user.phone || '').replace(/\D/g, '');
+
+  const emailMatchesOwner = Boolean(cvEmailNorm && ownerEmailNorm && cvEmailNorm === ownerEmailNorm);
+  const emailDifferent = Boolean(
+    cvEmailNorm &&
+      cvEmailNorm.includes('@') &&
+      ownerEmailNorm &&
+      ownerEmailNorm.includes('@') &&
+      cvEmailNorm !== ownerEmailNorm
+  );
+  const phoneMatchesOwner = Boolean(
+    cvPhoneNorm.length >= 8 &&
+      ownerPhoneNorm.length >= 8 &&
+      cvPhoneNorm.slice(-8) === ownerPhoneNorm.slice(-8)
+  );
+  const phoneDifferent = Boolean(
+    cvPhoneNorm.length >= 8 &&
+      ownerPhoneNorm.length >= 8 &&
+      cvPhoneNorm.slice(-8) !== ownerPhoneNorm.slice(-8)
+  );
+  const nameOverlapsOwner = !isPlaceholder && tokensOverlap(cvTokens, ownerTokens);
+
+  const tracked = Array.isArray(user.trackedCvIdentities) ? [...user.trackedCvIdentities] : [];
+  const nowIso = new Date().toISOString();
+
+  if (!isPlaceholder || cvEmailNorm || cvPhoneNorm.length >= 8) {
+    const matchIdx = tracked.findIndex((t) => {
+      if (cvEmailNorm && t.emailNorm && cvEmailNorm === t.emailNorm) return true;
+      if (
+        cvPhoneNorm.length >= 8 &&
+        t.phoneNorm.length >= 8 &&
+        cvPhoneNorm.slice(-8) === t.phoneNorm.slice(-8)
+      ) {
+        return true;
+      }
+      if (!isPlaceholder && t.nameNorm) {
+        return tokensOverlap(cvTokens, t.nameNorm.split(' '));
+      }
+      return false;
+    });
+
+    if (matchIdx >= 0) {
+      tracked[matchIdx] = {
+        ...tracked[matchIdx],
+        lastSeenAt: nowIso,
+      };
+    } else {
+      tracked.push({
+        signature: `${cvNameNorm}|${cvEmailNorm}|${cvPhoneNorm.slice(-8)}`,
+        nameNorm: cvNameNorm,
+        displayName: cvFullName || cvEmailNorm || cvPhoneNorm || 'Profil inconnu',
+        emailNorm: cvEmailNorm,
+        phoneNorm: cvPhoneNorm,
+        firstSeenAt: nowIso,
+        lastSeenAt: nowIso,
+      });
+    }
+    user.trackedCvIdentities = tracked.slice(-15);
+    store.users[uid] = user;
+  }
+
+  const nonOwnerIdentitiesCount = tracked.filter((t) => {
+    const tTokens = t.nameNorm ? t.nameNorm.split(' ') : [];
+    const nameMatch = tTokens.length > 0 && tokensOverlap(tTokens, ownerTokens);
+    const mailMatch = Boolean(t.emailNorm && ownerEmailNorm && t.emailNorm === ownerEmailNorm);
+    const phoneMatch = Boolean(
+      t.phoneNorm.length >= 8 &&
+        ownerPhoneNorm.length >= 8 &&
+        t.phoneNorm.slice(-8) === ownerPhoneNorm.slice(-8)
+    );
+    return !nameMatch && !mailMatch && !phoneMatch;
+  }).length;
+
+  const isCurrentThirdParty =
+    (!emailMatchesOwner && !phoneMatchesOwner && !isPlaceholder && !nameOverlapsOwner) ||
+    (emailDifferent && !nameOverlapsOwner) ||
+    (phoneDifferent && !nameOverlapsOwner) ||
+    (emailDifferent && phoneDifferent);
+
+  const isMultiProfilePattern = tracked.length >= 2 && (nonOwnerIdentitiesCount >= 2 || tracked.length >= 3);
+
+  const shouldEnforce =
+    params.action === 'analyze'
+      ? isMultiProfilePattern || (isCurrentThirdParty && tracked.length >= 2)
+      : isCurrentThirdParty || isMultiProfilePattern;
+
+  if (!shouldEnforce) {
+    writeStore(store);
+    return { allowed: true };
+  }
+
+  // Hybrid AI Forensic Check to build audit evidence & resist spoofing
+  let aiVerdict = isCurrentThirdParty
+    ? `Détection identité tierce : le CV traité (« ${cvFullName || cvEmailNorm || 'Profil distinct'} ») ne correspond pas au titulaire du compte (« ${ownerFullName} »).`
+    : `Activité multi-CV suspectée : ${tracked.length} identités distinctes traitées sur un compte Personnel.`;
+  let aiLikelihood = isCurrentThirdParty ? 92 : 80;
+
+  try {
+    const forensicPrompt = `Compte EVOLYS Personnel ($0.99 / Essai):
+- Titulaire du compte: ${ownerFullName} | Email: ${user.email || 'aucun'} | Tél: ${user.phone || 'aucun'}
+- Profils CV déjà traités sur ce compte (${tracked.length}): ${tracked.map((t) => `${t.displayName} (${t.emailNorm || 'sans email'})`).join(' ; ')}
+- CV en cours d'action (${params.action}): Nom="${cvFullName || 'non précisé'}", Email="${cvEmailNorm || 'aucun'}", Tél="${cvPhoneNorm || 'aucun'}", Poste="${params.structuredCv?.headline || ''}"
+- Extrait: ${(params.cvText || '').slice(0, 700)}`;
+
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: `Tu es le système antifraude IA d'EVOLYS. Détermine si l'utilisateur du forfait Personnel (0,99 $) ou Essai gratuit tente de modifier/recréer/analyser le CV d'une AUTRE personne (prestation commerciale / agence non autorisée sans forfait Business 2,99 $).
+Retourne UNIQUEMENT un JSON : { "isAbuse": boolean, "confidence": integer (0-100), "verdict": string }`,
+      userPrompt: forensicPrompt,
+    });
+    if (aiResp?.data) {
+      if (typeof aiResp.data.verdict === 'string' && aiResp.data.verdict.trim()) {
+        aiVerdict = aiResp.data.verdict.trim().slice(0, 320);
+      }
+      if (typeof aiResp.data.confidence === 'number') {
+        aiLikelihood = Math.max(0, Math.min(100, Math.round(aiResp.data.confidence)));
+      }
+      // Only let AI clear it if the AI is confident it's the SAME owner (e.g. typo/maiden name) AND not multi-identity
+      if (aiResp.data.isAbuse === false && aiLikelihood < 40 && tracked.length <= 1) {
+        writeStore(store);
+        return { allowed: true };
+      }
+    }
+  } catch {
+    // Deterministic rules remain authoritative if AI times out
+  }
+
+  const nextWarnings = (user.warningCount || 0) + 1;
+  const nextRisk = Math.min(
+    100,
+    Math.max(aiLikelihood, (user.abuseRiskScore || 0) + (params.action === 'analyze' ? 25 : 35))
+  );
+  const severity: 'medium' | 'high' | 'critical' =
+    nextWarnings >= 3 || nextRisk >= 90
+      ? 'critical'
+      : nextWarnings >= 2 || params.action !== 'analyze'
+        ? 'high'
+        : 'medium';
+
+  const incident: AbuseIncidentServer = {
+    id: `ab_${crypto.randomBytes(8).toString('hex')}`,
+    uid: user.uid,
+    userEmail: user.email || user.phone || user.identifierKey,
+    userName: ownerFullName,
+    plan: user.plan,
+    action: params.action,
+    accountOwnerName: ownerFullName,
+    detectedCvName: cvFullName || cvEmailNorm || 'Profil tiers',
+    detectedCvEmail: cvEmailNorm || undefined,
+    detectedCvPhone: cvPhoneNorm || undefined,
+    distinctIdentitiesSeen: tracked.map((t) => t.displayName),
+    aiVerdict,
+    severity,
+    riskScore: nextRisk,
+    reason: `Tentative (${params.action}) sur le CV de « ${cvFullName || cvEmailNorm || 'un tiers'} » avec un forfait ${user.plan === 'trial' ? 'Essai gratuit' : 'Personnel 0,99 $'}.`,
+    blocked: true,
+    resolved: false,
+    createdAt: nowIso,
+  };
+
+  store.abuseIncidents = [incident, ...store.abuseIncidents].slice(0, 200);
+  user.warningCount = nextWarnings;
+  user.abuseRiskScore = nextRisk;
+  user.accountStatus = 'warned';
+  user.lastWarningMessage =
+    params.language === 'en'
+      ? `Blocked attempt on a third-party CV (${incident.detectedCvName}). Personal plans ($0.99/mo) are strictly for your own CV. Upgrade to Business ($2.99/mo) for client CVs.`
+      : `Activité bloquée sur le CV d'un tiers (${incident.detectedCvName}). Le forfait à 0,99 $/mois est strictement réservé à votre CV personnel. Passez au compte Business (2,99 $/mois) pour gérer des clients.`;
+  store.users[uid] = user;
+
+  pushNotificationInStore(store, uid, {
+    title: 'Avertissement EVOLYS · Usage tiers détecté',
+    body: user.lastWarningMessage,
+    category: 'warning',
+    actionView: 'business',
+  });
+
+  notifyAllAdmins(store, {
+    title: `Alerte Anti-Abus IA : ${ownerFullName}`,
+    body: `${aiVerdict} (Risque ${nextRisk}% · Avertissement #${nextWarnings}). Consultez Modération pour avertir ou supprimer ce compte.`,
+    category: 'warning',
+    actionView: 'admin',
+    meta: { company: incident.detectedCvName, jobTitle: params.action },
+  });
+
+  writeStore(store);
+
+  realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_abuse_alert', data: incident });
+  realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_relay_update', data: incident });
+
+  const clientMessage =
+    params.language === 'en'
+      ? `Action blocked: This CV belongs to "${incident.detectedCvName}", which differs from your personal account (${ownerFullName}). Modifying or creating CVs for other people requires the EVOLYS Business Plan ($2.99/mo). Repeated violations may result in permanent account termination.`
+      : `Action bloquée par la sécurité IA EVOLYS : ce CV appartient à « ${incident.detectedCvName} » et diffère de votre compte personnel (${ownerFullName}). Modifier ou recréer les CV d’autres personnes avec l’abonnement à 0,99 $/mois est interdit. Passez au compte Business (2,99 $/mois) ou votre compte risque la suppression définitive.`;
+
+  return {
+    allowed: false,
+    status: 403,
+    payload: {
+      error: clientMessage,
+      code: 'BUSINESS_PLAN_REQUIRED',
+      abuseDetected: true,
+      upgradePlan: 'business',
+      incident,
+    },
+  };
+}
+
 export function createApiApp() {
   const app = express();
   app.use(
@@ -1368,10 +1809,26 @@ export function createApiApp() {
       const identifierKey = cleanId.toLowerCase();
       const store = readStore();
 
+      const ban = isIdentifierBanned(store, identifierKey, cleanId);
+      if (ban) {
+        res.status(403).json({
+          error: `Inscription refusée : cet identifiant a été banni définitivement (${ban.reason}).`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
       const existingUser = Object.values(store.users).find(
         (u) => u.identifierKey === identifierKey
       );
       if (existingUser && existingUser.verified) {
+        if (existingUser.accountStatus === 'deleted' || existingUser.accountStatus === 'suspended') {
+          res.status(403).json({
+            error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+            code: 'ACCOUNT_BANNED',
+          });
+          return;
+        }
         res.status(409).json({
           error: 'Un compte vérifié existe déjà avec cet identifiant. Veuillez vous connecter.',
         });
@@ -1473,10 +1930,27 @@ export function createApiApp() {
       const { identifier = '', password = '' } = req.body || {};
       const key = String(identifier).trim().toLowerCase();
       const store = readStore();
+      const ban = isIdentifierBanned(store, key);
+      if (ban) {
+        res.status(403).json({
+          error: `Ce compte a été supprimé définitivement : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
       const user = Object.values(store.users).find((u) => u.identifierKey === key);
 
       if (!user || !verifyPassword(String(password), user.salt, user.passwordHash)) {
         res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
+        return;
+      }
+
+      if (user.accountStatus === 'deleted' || user.accountStatus === 'suspended') {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
         return;
       }
 
@@ -1556,8 +2030,23 @@ export function createApiApp() {
       const lastName = parts.slice(1).join(' ') || 'EVOLYS';
 
       const store = readStore();
+      const ban = isIdentifierBanned(store, sbUser.email, sbUser.phone);
+      if (ban) {
+        res.status(403).json({
+          error: `Accès refusé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
       const uid = `sb_${sbUser.id}`;
       const existing = store.users[uid];
+      if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
       const now = new Date();
       const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
 
@@ -1711,7 +2200,22 @@ export function createApiApp() {
       }
 
       const store = readStore();
+      const ban = isIdentifierBanned(store, parsed.email);
+      if (ban) {
+        res.status(403).json({
+          error: `Compte banni définitivement : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
       let user = Object.values(store.users).find((u) => u.identifierKey === parsed.email);
+      if (user && (user.accountStatus === 'deleted' || user.accountStatus === 'suspended')) {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
       const now = new Date();
       if (!user) {
         const uid = `usr_${crypto.randomBytes(10).toString('hex')}`;
@@ -1781,7 +2285,7 @@ export function createApiApp() {
     res.json({ ok: true });
   });
 
-  // --- BILLING & SUBSCRIPTIONS VIA FEDAPAY (Single $0.99 / 600 FCFA plan after 3-day Trial) ---
+  // --- BILLING & SUBSCRIPTIONS VIA FEDAPAY ($0.99 Personal & $2.99 Business plans after 3-day Trial) ---
   app.get('/api/billing/provider-status', (_req: Request, res: Response) => {
     const fp = getFedaPayConfig();
     res.json({
@@ -1793,6 +2297,7 @@ export function createApiApp() {
       trialDays: TRIAL_DAYS,
       plans: {
         standard: { usd: '0.99', xof: 600 },
+        business: { usd: '2.99', xof: 1800 },
       },
       endpoints: {
         createCheckout: '/api/billing/create-checkout-session',
@@ -1805,7 +2310,7 @@ export function createApiApp() {
   app.post('/api/billing/create-checkout-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
-        plan: _requestedPlan = 'standard',
+        plan: requestedPlan = 'standard',
         paymentMethod = 'fedapay_hosted',
         email = '',
         phone = '',
@@ -1815,12 +2320,14 @@ export function createApiApp() {
         successUrl,
       } = req.body || {};
 
-      // Single unified $0.99 / 600 FCFA subscription plan
-      const plan: 'standard' = 'standard';
-      const amountCents = 99;
-      const amountXof = 600;
+      const isBusinessTier = requestedPlan === 'business' || requestedPlan === 'premium';
+      const plan: 'standard' | 'business' = isBusinessTier ? 'business' : 'standard';
+      const amountCents = isBusinessTier ? 299 : 99;
+      const amountXof = isBusinessTier ? 1800 : 600;
       const amountUsd = (amountCents / 100).toFixed(2);
-      const planTitle = 'EVOLYS — Forfait Unique Illimité (0,99 $/mois · 600 FCFA)';
+      const planTitle = isBusinessTier
+        ? 'EVOLYS Business — Multi-Clients & Agence (2,99 $/mois · 1 800 FCFA)'
+        : 'EVOLYS Personnel — Mon CV Illimité (0,99 $/mois · 600 FCFA)';
 
       const fp = getFedaPayConfig();
       const sessionId = `fp_chk_${crypto.randomBytes(12).toString('hex')}`;
@@ -2023,7 +2530,8 @@ export function createApiApp() {
           : undefined);
 
       const resolvedTxId = pending?.fedapayTransactionId || cleanTxIdInput;
-      let verifiedPlan: 'standard' = 'standard';
+      let verifiedPlan: 'standard' | 'business' =
+        pending?.plan === 'business' || pending?.plan === 'premium' ? 'business' : 'standard';
 
       if (fp.configured && resolvedTxId) {
         const txCheck = await fetch(
@@ -2053,13 +2561,24 @@ export function createApiApp() {
           });
           return;
         }
-        verifiedPlan = 'standard';
+        const meta = (txObj.custom_metadata || {}) as Record<string, unknown>;
+        const txAmount = Number(txObj.amount || 0);
+        if (
+          meta.plan === 'business' ||
+          meta.plan === 'premium' ||
+          pending?.plan === 'business' ||
+          txAmount >= 1700
+        ) {
+          verifiedPlan = 'business';
+        } else {
+          verifiedPlan = 'standard';
+        }
       } else if (!pending) {
         res.status(404).json({ error: 'Session de paiement FedaPay introuvable ou expirée.' });
         return;
       }
 
-      const finalPlan: 'standard' = verifiedPlan;
+      const finalPlan: 'standard' | 'business' = verifiedPlan;
       if (pending) {
         delete store.pendingCheckouts[pending.sessionId];
       }
@@ -2068,10 +2587,26 @@ export function createApiApp() {
       if (targetUid && store.users[targetUid]) {
         store.users[targetUid].plan = finalPlan;
         store.users[targetUid].subscriptionStatus = 'active';
+        if (store.users[targetUid].accountStatus === 'warned' && finalPlan === 'business') {
+          store.users[targetUid].accountStatus = 'active';
+          store.users[targetUid].lastWarningMessage = '';
+        }
         if (resolvedTxId) {
           store.users[targetUid].fedapayTransactionId = resolvedTxId;
           store.users[targetUid].stripeCustomerId = `fedapay_tx_${resolvedTxId}`.slice(0, 120);
         }
+        pushNotificationInStore(store, targetUid, {
+          title:
+            finalPlan === 'business'
+              ? 'Compte Business EVOLYS activé (2,99 $/mois)'
+              : 'Forfait EVOLYS Personnel activé (0,99 $/mois)',
+          body:
+            finalPlan === 'business'
+              ? 'Vous pouvez désormais créer, modifier et exporter les CV de plusieurs clients dans votre Espace Business.'
+              : 'Votre abonnement Personnel (0,99 $/mois) est actif pour votre profil.',
+          category: 'coach',
+          actionView: finalPlan === 'business' ? 'business' : 'analysis',
+        });
       }
       writeStore(store);
 
@@ -2114,6 +2649,7 @@ export function createApiApp() {
 
       let verifiedStatus = String(entity.status || '').toLowerCase();
       let meta = (entity.custom_metadata || {}) as Record<string, unknown>;
+      let verifiedAmount = Number(entity.amount || 0);
 
       if (fp.configured) {
         const verifyResp = await fetch(
@@ -2137,6 +2673,7 @@ export function createApiApp() {
         const txObj = extractFedaPayTxObject(verifiedJson);
         verifiedStatus = String(txObj.status || '').toLowerCase();
         meta = (txObj.custom_metadata || meta || {}) as Record<string, unknown>;
+        verifiedAmount = Number(txObj.amount || verifiedAmount || 0);
       }
 
       if (verifiedStatus === 'approved' || verifiedStatus === 'transferred') {
@@ -2145,11 +2682,21 @@ export function createApiApp() {
           (item) => item.fedapayTransactionId === txId
         );
         const targetUid = String(meta.uid || matchingPending?.uid || '').trim();
-        const plan: 'standard' = 'standard';
+        const plan: 'standard' | 'business' =
+          meta.plan === 'business' ||
+          meta.plan === 'premium' ||
+          matchingPending?.plan === 'business' ||
+          verifiedAmount >= 1700
+            ? 'business'
+            : 'standard';
 
         if (targetUid && store.users[targetUid]) {
           store.users[targetUid].plan = plan;
           store.users[targetUid].subscriptionStatus = 'active';
+          if (store.users[targetUid].accountStatus === 'warned' && plan === 'business') {
+            store.users[targetUid].accountStatus = 'active';
+            store.users[targetUid].lastWarningMessage = '';
+          }
           store.users[targetUid].fedapayTransactionId = txId;
           store.users[targetUid].stripeCustomerId = `fedapay_tx_${txId}`.slice(0, 120);
         }
@@ -2260,6 +2807,19 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
           }
         : localBaseline;
 
+      const guard = await evaluateCvCommercialAbuse({
+        req: req as AuthenticatedRequest,
+        action: 'analyze',
+        structuredCv: (parsed.structuredCv ?? null) as Record<string, unknown> | null,
+        cvText: String(parsed.extractedText || extracted.text || ''),
+        targetRole,
+        language: lang,
+      });
+      if (!guard.allowed) {
+        res.status(guard.status).json(guard.payload);
+        return;
+      }
+
       res.json({
         fileName,
         analyzedAt: new Date().toISOString(),
@@ -2289,6 +2849,19 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
       }
 
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const guard = await evaluateCvCommercialAbuse({
+        req: req as AuthenticatedRequest,
+        action: 'recreate',
+        structuredCv,
+        cvText: extractedText,
+        targetRole,
+        language: lang,
+      });
+      if (!guard.allowed) {
+        res.status(guard.status).json(guard.payload);
+        return;
+      }
+
       const langRule = getLanguageDirective(lang);
 
       const systemPrompt = `Tu es le moteur de recréation de CV d'EVOLYS.
@@ -2343,6 +2916,19 @@ CV original :\n"""\n${extractedText || JSON.stringify(structuredCv)}\n"""`;
       }
 
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const guard = await evaluateCvCommercialAbuse({
+        req: req as AuthenticatedRequest,
+        action: 'tailor',
+        structuredCv,
+        cvText: extractedText,
+        targetRole: jobTitle,
+        language: lang,
+      });
+      if (!guard.allowed) {
+        res.status(guard.status).json(guard.payload);
+        return;
+      }
+
       const langRule = getLanguageDirective(lang);
 
       const systemPrompt = `Tu es l'architecte carrière senior d'EVOLYS.
@@ -2518,6 +3104,19 @@ Retourne UNIQUEMENT un objet JSON :
       }
 
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const guard = await evaluateCvCommercialAbuse({
+        req: req as AuthenticatedRequest,
+        action: 'cover_letter',
+        structuredCv,
+        cvText: effectiveCvText,
+        targetRole: jobTitle,
+        language: lang,
+      });
+      if (!guard.allowed) {
+        res.status(guard.status).json(guard.payload);
+        return;
+      }
+
       const langRule = getLanguageDirective(lang);
 
       const systemPrompt = `Tu es un expert en rédaction de candidatures chez EVOLYS.
@@ -3469,6 +4068,11 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
             cvCount: Array.isArray(ws.cvs) ? ws.cvs.length : 0,
             applicationsCount: Array.isArray(ws.applications) ? ws.applications.length : 0,
             isAdmin: s.isAdmin,
+            accountStatus: s.accountStatus,
+            warningCount: s.warningCount,
+            abuseRiskScore: s.abuseRiskScore,
+            distinctCvProfilesCount: s.distinctCvProfilesCount,
+            lastWarningMessage: s.lastWarningMessage,
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -3481,16 +4085,29 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       );
 
       const totalUsers = users.length;
-      const subscribedUsers = users.filter(
-        (u) => (u.plan === 'standard' || u.plan === 'premium') && u.subscriptionStatus === 'active'
+      const standardUsers = users.filter(
+        (u) => u.plan === 'standard' && u.subscriptionStatus === 'active'
       ).length;
+      const businessUsers = users.filter(
+        (u) => (u.plan === 'business' || u.plan === 'premium') && u.subscriptionStatus === 'active'
+      ).length;
+      const subscribedUsers = standardUsers + businessUsers;
       const trialUsers = users.filter((u) => u.plan === 'trial').length;
       const nonSubscribedUsers = Math.max(0, totalUsers - subscribedUsers);
+      const abuseIncidents = store.abuseIncidents || [];
+      const abuseIncidentCount = abuseIncidents.filter((inc) => !inc.resolved).length;
+      const warnedUsersCount = users.filter(
+        (u) => u.accountStatus === 'warned' || (u.warningCount || 0) > 0
+      ).length;
+      const bannedCount = Object.keys(store.bannedIdentifiers || {}).length;
+      const estimatedMrrUsd = (standardUsers * 0.99 + businessUsers * 2.99).toFixed(2);
 
       res.json({
         stats: {
           totalUsers,
           subscribedUsers,
+          standardUsers,
+          businessUsers,
           trialUsers,
           nonSubscribedUsers,
           totalApplications: relayApplications.length,
@@ -3499,12 +4116,16 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           interviewCount: relayApplications.filter((a) => a.status === 'interview_invited').length,
           declinedCount: relayApplications.filter((a) => a.status === 'declined').length,
           companyContactsCount: companyContacts.length,
-          estimatedMrrUsd: (subscribedUsers * 0.99).toFixed(2),
+          estimatedMrrUsd,
+          abuseIncidentCount,
+          warnedUsersCount,
+          bannedCount,
         },
         users,
         relayApplications,
         companyContacts,
         newsletters: store.newsletters.slice(0, 30),
+        abuseIncidents: abuseIncidents.slice(0, 100),
       });
     } catch (err) {
       handleApiError(res, err);
@@ -3514,14 +4135,14 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   app.post('/api/admin/users/:uid/plan', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const targetUid = String(req.params.uid || '').trim();
-      const { plan, subscriptionStatus } = req.body || {};
+      const { plan, subscriptionStatus, accountStatus } = req.body || {};
       const store = readStore();
       const user = store.users[targetUid];
       if (!user) {
         res.status(404).json({ error: 'Utilisateur introuvable.' });
         return;
       }
-      if (plan === 'trial' || plan === 'standard' || plan === 'premium') {
+      if (plan === 'trial' || plan === 'standard' || plan === 'business' || plan === 'premium') {
         user.plan = plan;
       }
       if (
@@ -3532,9 +4153,272 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       ) {
         user.subscriptionStatus = subscriptionStatus;
       }
+      if (accountStatus === 'active' || accountStatus === 'warned' || accountStatus === 'suspended') {
+        user.accountStatus = accountStatus;
+        if (accountStatus === 'active') {
+          user.lastWarningMessage = '';
+        }
+      }
+      if (user.plan === 'business' || user.plan === 'premium') {
+        user.accountStatus = 'active';
+        user.lastWarningMessage = '';
+        pushNotificationInStore(store, targetUid, {
+          title: 'Compte Business EVOLYS activé',
+          body: 'Votre compte a été activé sur l’offre Business (2,99 $/mois). Vous disposez de l’Espace Agence multi-clients.',
+          category: 'coach',
+          actionView: 'business',
+        });
+      }
       store.users[targetUid] = user;
       writeStore(store);
       res.json({ ok: true, user: sanitizeUserResponse(user) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/users/:uid/warn', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const targetUid = String(req.params.uid || '').trim();
+      const rawMsg = String(req.body?.message || '').trim();
+      const store = readStore();
+      const user = store.users[targetUid];
+      if (!user) {
+        res.status(404).json({ error: 'Utilisateur introuvable.' });
+        return;
+      }
+
+      const warningMessage =
+        rawMsg.slice(0, 600) ||
+        'Avertissement officiel EVOLYS : notre système a détecté la modification de CV appartenant à d’autres personnes sur votre compte Personnel (0,99 $). Passez au compte Business (2,99 $/mois) ou votre compte sera supprimé définitivement.';
+
+      user.warningCount = (user.warningCount || 0) + 1;
+      user.accountStatus = 'warned';
+      user.lastWarningMessage = warningMessage;
+      store.users[targetUid] = user;
+
+      pushNotificationInStore(store, targetUid, {
+        title: `Avertissement officiel EVOLYS (#${user.warningCount})`,
+        body: warningMessage,
+        category: 'warning',
+        actionView: 'business',
+      });
+
+      writeStore(store);
+
+      if (user.email && user.email.includes('@')) {
+        await sendRelayEmailViaResend({
+          to: [user.email],
+          subject: '[EVOLYS] Avertissement — Usage commercial détecté sur compte Personnel',
+          html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+            <h2 style="color:#b91c1c;">Avertissement de sécurité EVOLYS</h2>
+            <p>${escapeHtml(warningMessage)}</p>
+            <p style="font-size:12px;color:#666;margin-top:20px;">Administration EVOLYS · ${SUPPORT_EMAIL}</p>
+          </div>`,
+        });
+      }
+
+      res.json({ ok: true, user: sanitizeUserResponse(user) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/users/:uid/delete', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const targetUid = String(req.params.uid || '').trim();
+      const reason =
+        String(req.body?.reason || '').trim().slice(0, 400) ||
+        'Suppression définitive pour activité commerciale / modification de CV tiers sans abonnement Business (2,99 $/mois).';
+
+      const store = readStore();
+      const user = store.users[targetUid];
+      if (!user) {
+        res.status(404).json({ error: 'Utilisateur introuvable.' });
+        return;
+      }
+      if (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)) {
+        res.status(400).json({ error: 'Impossible de supprimer un compte administrateur EVOLYS.' });
+        return;
+      }
+
+      const adminUser = req.authUid ? store.users[req.authUid] : undefined;
+      const banRecord: BannedIdentifierRecord = {
+        reason,
+        bannedAt: new Date().toISOString(),
+        bannedBy: adminUser?.email || SUPPORT_EMAIL,
+      };
+
+      const idKeys = [user.identifierKey, user.email, user.phone]
+        .map((v) => String(v || '').trim().toLowerCase())
+        .filter(Boolean);
+      for (const k of idKeys) {
+        store.bannedIdentifiers[k] = banRecord;
+      }
+
+      const userEmail = user.email;
+      delete store.users[targetUid];
+      delete store.workspaces[targetUid];
+      delete store.notifications[targetUid];
+      delete store.businessClients[targetUid];
+
+      store.abuseIncidents = (store.abuseIncidents || []).map((inc) =>
+        inc.uid === targetUid ? { ...inc, resolved: true } : inc
+      );
+
+      writeStore(store);
+
+      realtimeBus.emit('event', {
+        targetUid,
+        type: 'force_logout',
+        data: { reason },
+      });
+
+      if (userEmail && userEmail.includes('@')) {
+        await sendRelayEmailViaResend({
+          to: [userEmail],
+          subject: '[EVOLYS] Compte supprimé définitivement',
+          html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+            <h2 style="color:#b91c1c;">Compte EVOLYS supprimé</h2>
+            <p>${escapeHtml(reason)}</p>
+            <p style="font-size:12px;color:#666;margin-top:20px;">Support EVOLYS · ${SUPPORT_EMAIL}</p>
+          </div>`,
+        });
+      }
+
+      res.json({ ok: true, deletedUid: targetUid, bannedIdentifiers: idKeys });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/abuse/:id/dismiss', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const incidentId = String(req.params.id || '').trim();
+      const store = readStore();
+      let found = false;
+      store.abuseIncidents = (store.abuseIncidents || []).map((inc) => {
+        if (inc.id === incidentId) {
+          found = true;
+          return { ...inc, resolved: true };
+        }
+        return inc;
+      });
+      if (!found) {
+        res.status(404).json({ error: 'Incident introuvable.' });
+        return;
+      }
+      writeStore(store);
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- BUSINESS WORKSPACE ENDPOINTS ($2.99/mo Multi-Client Agency Portal) ---
+  app.get('/api/business/clients', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const user = store.users[req.authUid!];
+      if (!isBusinessPlanUser(user)) {
+        res.status(403).json({
+          error: 'L’espace multi-clients est réservé au compte Business (2,99 $/mois · 1 800 FCFA).',
+          code: 'BUSINESS_PLAN_REQUIRED',
+        });
+        return;
+      }
+      const clients = (store.businessClients[req.authUid!] || []).sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt)
+      );
+      res.json({ clients });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/business/clients', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const user = store.users[req.authUid!];
+      if (!isBusinessPlanUser(user)) {
+        res.status(403).json({
+          error: 'Passez au compte Business (2,99 $/mois) pour créer et enregistrer des CV clients.',
+          code: 'BUSINESS_PLAN_REQUIRED',
+        });
+        return;
+      }
+
+      const body = req.body || {};
+      const clientId = String(body.id || '').trim() || `bcli_${crypto.randomBytes(8).toString('hex')}`;
+      const rawCv = (body.cvData && typeof body.cvData === 'object' ? body.cvData : {}) as Partial<StructuredCvData>;
+      const normalizedCv: StructuredCvData = {
+        fullName: String(rawCv.fullName || body.clientName || 'Nouveau Client').trim().slice(0, 120),
+        headline: String(rawCv.headline || body.targetRole || '').trim().slice(0, 160),
+        email: String(rawCv.email || body.clientEmail || '').trim().slice(0, 160),
+        phone: String(rawCv.phone || body.clientPhone || '').trim().slice(0, 60),
+        location: String(rawCv.location || '').trim().slice(0, 120),
+        links: Array.isArray(rawCv.links) ? rawCv.links.map((l) => String(l)).slice(0, 6) : [],
+        summary: String(rawCv.summary || '').trim().slice(0, 2000),
+        experiences: Array.isArray(rawCv.experiences) ? rawCv.experiences.slice(0, 12) : [],
+        education: Array.isArray(rawCv.education) ? rawCv.education.slice(0, 8) : [],
+        skills: Array.isArray(rawCv.skills) ? rawCv.skills.map((s) => String(s)).slice(0, 30) : [],
+        languages: Array.isArray(rawCv.languages) ? rawCv.languages.map((l) => String(l)).slice(0, 10) : [],
+        certifications: Array.isArray(rawCv.certifications)
+          ? rawCv.certifications.map((c) => String(c)).slice(0, 12)
+          : [],
+      };
+
+      const nowIso = new Date().toISOString();
+      const existingList = store.businessClients[req.authUid!] || [];
+      const existingIdx = existingList.findIndex((c) => c.id === clientId);
+
+      const record: BusinessClientServer = {
+        id: clientId,
+        clientName: String(body.clientName || normalizedCv.fullName || 'Client').trim().slice(0, 120),
+        clientEmail: String(body.clientEmail || normalizedCv.email || '').trim().slice(0, 160) || undefined,
+        clientPhone: String(body.clientPhone || normalizedCv.phone || '').trim().slice(0, 60) || undefined,
+        targetRole: String(body.targetRole || normalizedCv.headline || '').trim().slice(0, 160) || undefined,
+        atsScore: Math.max(0, Math.min(100, Number(body.atsScore || 78))),
+        notes: String(body.notes || '').trim().slice(0, 1000) || undefined,
+        cvData: normalizedCv,
+        extractedText:
+          typeof body.extractedText === 'string' && body.extractedText.trim()
+            ? body.extractedText.slice(0, 16000)
+            : formatStructuredCvTextServer(normalizedCv),
+        updatedAt: nowIso,
+        createdAt: existingIdx >= 0 ? existingList[existingIdx].createdAt : nowIso,
+      };
+
+      const nextList =
+        existingIdx >= 0
+          ? existingList.map((c, idx) => (idx === existingIdx ? record : c))
+          : [record, ...existingList];
+
+      store.businessClients[req.authUid!] = nextList.slice(0, 150);
+      writeStore(store);
+
+      res.json({ ok: true, client: record, clients: store.businessClients[req.authUid!] });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/business/clients/:id', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const user = store.users[req.authUid!];
+      if (!isBusinessPlanUser(user)) {
+        res.status(403).json({
+          error: 'Accès réservé au compte Business (2,99 $/mois).',
+          code: 'BUSINESS_PLAN_REQUIRED',
+        });
+        return;
+      }
+      const clientId = String(req.params.id || '').trim();
+      const existing = store.businessClients[req.authUid!] || [];
+      store.businessClients[req.authUid!] = existing.filter((c) => c.id !== clientId);
+      writeStore(store);
+      res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
     }

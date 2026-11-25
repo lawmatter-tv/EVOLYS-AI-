@@ -7,8 +7,8 @@ import {
   FileUp,
   Gauge,
   Globe,
-  Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { AppLanguage } from '../types';
 
@@ -156,7 +156,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
         <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
             <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-              <Sparkles className="w-4 h-4" />
+              <Zap className="w-4 h-4" />
             </span>
             <div className="min-w-0">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)] truncate">

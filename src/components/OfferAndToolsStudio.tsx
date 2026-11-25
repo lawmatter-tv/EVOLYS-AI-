@@ -16,11 +16,11 @@ import {
   Mail,
   MapPin,
   MessageSquare,
+  PenLine,
   Plus,
   Search,
   Send,
   Target,
-  Wand2,
   X,
   XCircle,
   Zap,
@@ -77,6 +77,7 @@ interface OfferAndToolsStudioProps {
   onSaveApplication: (app: Omit<CandidateApplication, 'id'>) => void;
   bearerToken?: string | null;
   onEasyApplySuccess?: (app: CandidateApplication) => void;
+  onOpenBusinessUpgrade?: () => void;
 }
 
 export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
@@ -96,6 +97,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   onSaveApplication,
   bearerToken,
   onEasyApplySuccess,
+  onOpenBusinessUpgrade,
 }) => {
   const isEn = language === 'en';
   const [activeTab, setActiveTab] = useState<OfferToolTab>(initialTab);
@@ -170,6 +172,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   const [easyApplyNotice, setEasyApplyNotice] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+  const [businessUpgradeRequired, setBusinessUpgradeRequired] = useState(false);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -188,6 +191,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     setInterviewPrep(null);
     setRevealedStarIds([]);
     setError(null);
+    setBusinessUpgradeRequired(false);
   }, [analysis.analyzedAt, analysis.fileName, targetRole]);
 
   const buildEmailBodyWithCvSummary = () => {
@@ -311,6 +315,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     if (jobId) setTailoringJobId(jobId);
     else setLoadingTailor(true);
     setError(null);
+    setBusinessUpgradeRequired(false);
     try {
       const res = await tailorCvToOfferRequest({
         extractedText: analysis.extractedText || resolvedCvText,
@@ -323,6 +328,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       });
       onApplyTailoredCv(res);
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setBusinessUpgradeRequired(code === 'BUSINESS_PLAN_REQUIRED');
       setError(err instanceof Error ? err.message : 'Erreur lors de la réadaptation du CV.');
     } finally {
       setTailoringJobId(null);
@@ -394,6 +401,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   const handleGenerateLetter = async () => {
     setLoadingLetter(true);
     setError(null);
+    setBusinessUpgradeRequired(false);
     setSavedToTracker(false);
     setGmailNotice(null);
     try {
@@ -410,6 +418,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       setEditedLetterText(res.fullText);
       setEmailSubject(res.subject);
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setBusinessUpgradeRequired(code === 'BUSINESS_PLAN_REQUIRED');
       setError(err instanceof Error ? err.message : 'Erreur lors de la génération de la lettre.');
     } finally {
       setLoadingLetter(false);
@@ -577,6 +587,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     if (!easyApplyJob) return;
     setSubmittingEasyApply(true);
     setError(null);
+    setBusinessUpgradeRequired(false);
     try {
       let cvToSend = resolvedStructuredCv;
       if (easyApplyAutoTailor && easyApplyJob.jobDescription.trim().length > 20) {
@@ -591,8 +602,11 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
             language,
           });
           cvToSend = tailored.cv;
-        } catch {
-          // Keep current CV if fast tailoring fails
+        } catch (tailorErr) {
+          if ((tailorErr as { code?: string })?.code === 'BUSINESS_PLAN_REQUIRED') {
+            throw tailorErr;
+          }
+          // Keep current CV if fast tailoring fails for non-abuse reasons
         }
       }
 
@@ -621,6 +635,11 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       );
       setEasyApplyJob(null);
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setBusinessUpgradeRequired(code === 'BUSINESS_PLAN_REQUIRED');
+      if (code === 'BUSINESS_PLAN_REQUIRED') {
+        setEasyApplyJob(null);
+      }
       setError(
         err instanceof Error
           ? err.message
@@ -693,14 +712,25 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {error && (
         <div
           role="alert"
-          className="p-4 rounded-xl text-sm border"
+          className="p-4 rounded-xl text-sm border space-y-3"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
             borderColor: 'var(--status-err)',
           }}
         >
-          {error}
+          <p>{error}</p>
+          {businessUpgradeRequired && onOpenBusinessUpgrade && (
+            <button
+              type="button"
+              onClick={onOpenBusinessUpgrade}
+              className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
+            >
+              {isEn
+                ? 'Upgrade to Business Plan ($2.99/mo)'
+                : 'Passer au compte Business (2,99 $/mois)'}
+            </button>
+          )}
         </div>
       )}
 
@@ -862,7 +892,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                     {loadingUrlImport ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Wand2 className="w-3.5 h-3.5" />
+                      <FileEdit className="w-3.5 h-3.5" />
                     )}
                     {isEn ? 'Extract Offer & Adapt CV' : 'Importer le lien & Adapter'}
                   </button>
@@ -1541,7 +1571,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               {loadingLetter ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <Wand2 className="w-4 h-4" />
+                <PenLine className="w-4 h-4" />
               )}
               {loadingLetter
                 ? isEn

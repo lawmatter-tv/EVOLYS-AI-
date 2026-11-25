@@ -14,8 +14,8 @@ import {
   Loader2,
   Plus,
   RotateCcw,
+  SlidersHorizontal,
   Trash2,
-  Wand2,
 } from 'lucide-react';
 import {
   AppLanguage,
@@ -45,6 +45,7 @@ interface CvRecreatorStudioProps {
   initialTab?: 'line-feedback' | 'recreate';
   onBackToAnalysis: () => void;
   redeemedLinkedInProfile?: LinkedInProfilePayload | null;
+  onOpenBusinessUpgrade?: () => void;
 }
 
 type EditorSectionKey = 'identity' | 'summary' | 'experiences' | 'education' | 'skills';
@@ -58,6 +59,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
   initialTab = 'recreate',
   onBackToAnalysis,
   redeemedLinkedInProfile,
+  onOpenBusinessUpgrade,
 }) => {
   const isEn = language === 'en';
   const [activeTab, setActiveTab] = useState<'line-feedback' | 'recreate'>(initialTab);
@@ -71,6 +73,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
   const [genStep, setGenStep] = useState(0);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [businessUpgradeRequired, setBusinessUpgradeRequired] = useState(false);
 
   const [openSection, setOpenSection] = useState<EditorSectionKey>('experiences');
   const [linkedInPreviewMode, setLinkedInPreviewMode] = useState<'none' | 'text' | 'json'>('none');
@@ -127,6 +130,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
   const handleRecreateCv = async () => {
     setIsGenerating(true);
     setError(null);
+    setBusinessUpgradeRequired(false);
     setStatusNotice(null);
     try {
       const acceptedRewrites = analysis.lineByLineFeedback.filter((item) =>
@@ -149,6 +153,8 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
           : 'CV recréé avec succès à partir de votre parcours réel. Modifiez ou exportez en PDF.'
       );
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      setBusinessUpgradeRequired(code === 'BUSINESS_PLAN_REQUIRED');
       setError(err instanceof Error ? err.message : 'Erreur lors de la recréation du CV.');
     } finally {
       setIsGenerating(false);
@@ -450,7 +456,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
               }}
               className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Wand2 className="w-3.5 h-3.5" />
+              <SlidersHorizontal className="w-3.5 h-3.5" />
               {isEn
                 ? `Recreate CV (${acceptedIds.length})`
                 : `Recréer le CV (${acceptedIds.length} choix)`}
@@ -579,7 +585,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
                   {isGenerating ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <Wand2 className="w-4 h-4" />
+                    <FileCheck2 className="w-4 h-4" />
                   )}
                   {isGenerating
                     ? genLabels[Math.max(0, genStep - 1)]
@@ -607,14 +613,25 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
             {error && (
               <div
                 role="alert"
-                className="p-3 rounded-xl text-xs border"
+                className="p-3.5 rounded-xl text-xs border space-y-2.5"
                 style={{
                   backgroundColor: 'var(--status-err-bg)',
                   color: 'var(--status-err)',
                   borderColor: 'var(--status-err)',
                 }}
               >
-                {error}
+                <p>{error}</p>
+                {businessUpgradeRequired && onOpenBusinessUpgrade && (
+                  <button
+                    type="button"
+                    onClick={onOpenBusinessUpgrade}
+                    className="min-h-[36px] inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
+                  >
+                    {isEn
+                      ? 'Upgrade to Business Plan ($2.99/mo)'
+                      : 'Passer au compte Business (2,99 $/mois)'}
+                  </button>
+                )}
               </div>
             )}
 

@@ -3,6 +3,7 @@ import {
   ApplicationStatus,
   AppLanguage,
   AppThemeMode,
+  BusinessClientRecord,
   CandidateApplication,
   CvAnalysisResult,
   RecreatedCvResult,
@@ -24,6 +25,7 @@ import {
   logoutAccountRequest,
   markNotificationsReadRequest,
   redeemLinkedInTokenRequest,
+  setActiveApiBearerToken,
   SharedAtsReport,
   syncWorkspaceDataRequest,
   updateProfileRequest,
@@ -34,7 +36,7 @@ import {
   signOutSupabase,
   subscribeSupabaseAuth,
 } from './lib/supabaseAuth';
-import { buildCvTextForTools } from './utils/cvFormat';
+import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
 import { showBrowserPushNotification } from './utils/notifications';
 import {
   connectGmailComposeAccount,
@@ -66,9 +68,12 @@ import { LogoSplashScreen } from './components/LogoSplashScreen';
 import { NotificationsCenter } from './components/NotificationsCenter';
 import { ProfileEditorModal } from './components/ProfileEditorModal';
 import { AdminDashboard } from './components/AdminDashboard';
+import { BusinessWorkspaceView } from './components/BusinessWorkspaceView';
 import { RecruiterFeedbackView } from './components/RecruiterFeedbackView';
 import {
+  AlertTriangle,
   Briefcase,
+  Building2,
   FileCheck2,
   FilePlus2,
   Gauge,
@@ -88,6 +93,7 @@ type MainView =
   | 'recreate'
   | 'tools'
   | 'applications'
+  | 'business'
   | 'settings'
   | 'admin';
 
@@ -157,12 +163,15 @@ export default function App() {
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'account' | 'billing'>('account');
+  const [authBillingPlanChoice, setAuthBillingPlanChoice] = useState<'standard' | 'business'>('standard');
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const [linkedInRedirectProfile, setLinkedInRedirectProfile] =
     useState<LinkedInProfilePayload | null>(null);
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [analyzeNeedsBusiness, setAnalyzeNeedsBusiness] = useState(false);
+  const [accountStatusNotice, setAccountStatusNotice] = useState<string | null>(null);
   const [logoLoadError, setLogoLoadError] = useState(false);
 
   const [recruiterFeedbackToken, setRecruiterFeedbackToken] = useState<string | null>(() => {
@@ -230,6 +239,10 @@ export default function App() {
       // Ignore storage quota errors
     }
   }, [applications]);
+
+  useEffect(() => {
+    setActiveApiBearerToken(otpBearerToken);
+  }, [otpBearerToken]);
 
   // Restore persistent HttpOnly cookie session, Gmail redirect, LinkedIn OAuth redirect & shared ATS reports
   useEffect(() => {
@@ -329,6 +342,7 @@ export default function App() {
           locality: userLocality,
         });
         setCurrentUser(bridged.user);
+        setActiveApiBearerToken(bridged.token);
         setOtpBearerToken(bridged.token);
         try {
           sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, bridged.token);
@@ -359,11 +373,15 @@ export default function App() {
 
     // Always restore persistent HttpOnly cookie session across browser/PWA restarts
     const savedSessionToken = sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+    if (savedSessionToken) setActiveApiBearerToken(savedSessionToken);
     getMeRequest(savedSessionToken)
       .then(async (res) => {
         if (res?.user) {
           setCurrentUser(res.user);
-          if (savedSessionToken) setOtpBearerToken(savedSessionToken);
+          if (savedSessionToken) {
+            setActiveApiBearerToken(savedSessionToken);
+            setOtpBearerToken(savedSessionToken);
+          }
           if (res.user.locality) setUserLocality(res.user.locality);
           if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
           const ws = await fetchWorkspaceDataRequest(savedSessionToken).catch(() => null);
@@ -371,7 +389,15 @@ export default function App() {
           if (ws?.applications?.length) setApplications(ws.applications);
         }
       })
-      .catch(() => {
+      .catch((err) => {
+        if ((err as { code?: string })?.code === 'ACCOUNT_BANNED') {
+          setAccountStatusNotice(
+            err instanceof Error
+              ? err.message
+              : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
+          );
+        }
+        setActiveApiBearerToken(null);
         try {
           sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
         } catch {
@@ -496,6 +522,26 @@ export default function App() {
         es.addEventListener('admin_relay_update', () => {
           setAdminRefreshTick((t) => t + 1);
         });
+        es.addEventListener('admin_abuse_alert', () => {
+          setAdminRefreshTick((t) => t + 1);
+          void refreshNotifications(true);
+        });
+        es.addEventListener('force_logout', (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as { reason?: string };
+            setAccountStatusNotice(
+              payload.reason ||
+                (isEn
+                  ? 'Your account has been permanently deleted by the EVOLYS administrator.'
+                  : 'Votre compte a été supprimé définitivement par l’administrateur EVOLYS.')
+            );
+          } catch {
+            setAccountStatusNotice(
+              'Votre compte a été supprimé définitivement par l’administrateur EVOLYS.'
+            );
+          }
+          void handleLogout();
+        });
       } catch {
         // Fallback polling below handles it
       }
@@ -521,6 +567,8 @@ export default function App() {
     token: string,
     isNewAccount = false
   ) => {
+    setAccountStatusNotice(null);
+    setActiveApiBearerToken(token);
     setCurrentUser(user);
     setOtpBearerToken(token);
     if (token) {
@@ -552,6 +600,7 @@ export default function App() {
     if (updatedUser.locality) setUserLocality(updatedUser.locality);
     if (updatedUser.targetRole) setTargetRole(updatedUser.targetRole);
     if (newToken) {
+      setActiveApiBearerToken(newToken);
       setOtpBearerToken(newToken);
       try {
         sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
@@ -575,16 +624,19 @@ export default function App() {
             ...prev,
             plan,
             subscriptionStatus: 'active',
+            accountStatus: plan === 'business' || plan === 'premium' ? 'active' : prev.accountStatus,
             stripeCustomerId: stripeCustomerId || prev.stripeCustomerId,
           }
         : prev
     );
+    setAnalyzeNeedsBusiness(false);
   };
 
   const handleLogout = async () => {
     await logoutAccountRequest().catch(() => {});
     await firebaseSignOut().catch(() => {});
     await signOutSupabase().catch(() => {});
+    setActiveApiBearerToken(null);
     try {
       sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
     } catch {
@@ -669,6 +721,7 @@ export default function App() {
   const handleAnalyzeFile = async (file: File) => {
     setIsAnalyzing(true);
     setAnalyzeError(null);
+    setAnalyzeNeedsBusiness(false);
     try {
       if (!file) {
         throw new Error('Aucun fichier sélectionné.');
@@ -719,6 +772,15 @@ export default function App() {
       void applySmartAntiOverwriteProfileFill(result);
       setActiveView('analysis');
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ACCOUNT_BANNED') {
+        setAccountStatusNotice(
+          err instanceof Error ? err.message : 'Votre compte a été désactivé par l’administrateur.'
+        );
+        void handleLogout();
+        return;
+      }
+      setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
       setAnalyzeError(
         err instanceof Error
           ? err.message
@@ -732,6 +794,7 @@ export default function App() {
   const handleAnalyzeText = async (text: string, fileName: string) => {
     setIsAnalyzing(true);
     setAnalyzeError(null);
+    setAnalyzeNeedsBusiness(false);
     try {
       const cleaned = text.trim();
       if (cleaned.length < 20) {
@@ -751,6 +814,15 @@ export default function App() {
       void applySmartAntiOverwriteProfileFill(result);
       setActiveView('analysis');
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ACCOUNT_BANNED') {
+        setAccountStatusNotice(
+          err instanceof Error ? err.message : 'Votre compte a été désactivé par l’administrateur.'
+        );
+        void handleLogout();
+        return;
+      }
+      setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
       setAnalyzeError(err instanceof Error ? err.message : 'Erreur lors de l’analyse du CV.');
     } finally {
       setIsAnalyzing(false);
@@ -761,6 +833,7 @@ export default function App() {
     if (!currentAnalysis) return;
     setIsAnalyzing(true);
     setAnalyzeError(null);
+    setAnalyzeNeedsBusiness(false);
     try {
       const sourceText =
         (currentAnalysis.extractedText || '').trim() ||
@@ -774,6 +847,15 @@ export default function App() {
       setCurrentAnalysis(result);
       saveSessionToHistory(result, currentRecreated || undefined);
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ACCOUNT_BANNED') {
+        setAccountStatusNotice(
+          err instanceof Error ? err.message : 'Votre compte a été désactivé par l’administrateur.'
+        );
+        void handleLogout();
+        return;
+      }
+      setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
       setAnalyzeError(err instanceof Error ? err.message : 'Erreur lors de l’actualisation.');
     } finally {
       setIsAnalyzing(false);
@@ -919,9 +1001,17 @@ export default function App() {
   const cvTextForTools = buildCvTextForTools(currentAnalysis, currentRecreated);
   const activeStructuredCv = currentRecreated?.cv || currentAnalysis?.structuredCv;
 
-  const openAccountModal = (tab: 'account' | 'billing') => {
+  const openAccountModal = (
+    tab: 'account' | 'billing',
+    planChoice: 'standard' | 'business' = 'standard'
+  ) => {
+    setAuthBillingPlanChoice(planChoice);
     setAuthModalTab(tab);
     setAuthModalOpen(true);
+  };
+
+  const openBillingForPlan = (planChoice: 'standard' | 'business') => {
+    openAccountModal('billing', planChoice);
   };
 
   return (
@@ -1028,6 +1118,19 @@ export default function App() {
                 }`}
               >
                 {isEn ? 'Tracker' : 'Candidatures'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveView('business')}
+                className={`min-h-[40px] inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'business'
+                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                    : ''
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                Business
               </button>
 
               <button
@@ -1155,18 +1258,26 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => openAccountModal('billing')}
+                  onClick={() =>
+                    openBillingForPlan(
+                      currentUser.plan === 'business' || currentUser.plan === 'premium'
+                        ? 'business'
+                        : 'standard'
+                    )
+                  }
                   className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-lg transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">
-                    {currentUser.plan === 'standard' || currentUser.plan === 'premium'
-                      ? isEn
-                        ? 'Active'
-                        : 'Forfait'
-                      : isEn
-                        ? '3d Trial'
-                        : 'Essai 3j'}
+                    {currentUser.plan === 'business' || currentUser.plan === 'premium'
+                      ? 'Business'
+                      : currentUser.plan === 'standard'
+                        ? isEn
+                          ? 'Personal'
+                          : 'Personnel'
+                        : isEn
+                          ? '3d Trial'
+                          : 'Essai 3j'}
                   </span>
                 </button>
 
@@ -1252,8 +1363,8 @@ export default function App() {
             <div className="text-center max-w-2xl mx-auto space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                 {isEn
-                  ? 'EVOLYS · 3-Day Free Trial · $0.99/mo'
-                  : 'EVOLYS · 3 jours d’essai gratuit · Forfait unique 0,99 $/mois'}
+                  ? 'EVOLYS · 3-Day Free Trial · Personal $0.99/mo · Business $2.99/mo'
+                  : 'EVOLYS · 3 jours gratuits · Personnel 0,99 $/mois · Business 2,99 $/mois'}
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
                 {isEn
@@ -1267,10 +1378,26 @@ export default function App() {
               </p>
             </div>
 
+            {accountStatusNotice && (
+              <div
+                role="alert"
+                className="max-w-xl mx-auto p-4 rounded-2xl border text-xs sm:text-sm font-medium flex items-start gap-2.5"
+                style={{
+                  backgroundColor: 'var(--status-err-bg)',
+                  color: 'var(--status-err)',
+                  borderColor: 'var(--status-err)',
+                }}
+              >
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{accountStatusNotice}</span>
+              </div>
+            )}
+
             <AuthBillingModal
               isOpen
               embedded
               initialTab="account"
+              initialPlanChoice={authBillingPlanChoice}
               language={language}
               currentUser={null}
               defaultLocality={userLocality}
@@ -1282,6 +1409,31 @@ export default function App() {
           </div>
         ) : (
           <>
+            {currentUser.accountStatus === 'warned' && currentUser.lastWarningMessage && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+                <div
+                  role="alert"
+                  className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--status-warn-bg)',
+                    color: 'var(--status-warn)',
+                    borderColor: 'var(--status-warn)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2 font-semibold">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    {currentUser.lastWarningMessage}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openBillingForPlan('business')}
+                    className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $)'}
+                  </button>
+                </div>
+              </div>
+            )}
             {cvMismatchNotice && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div className="p-3.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -1322,6 +1474,8 @@ export default function App() {
                 onSelectHistory={handleSelectHistory}
                 currentUser={currentUser}
                 redeemedLinkedInProfile={linkedInRedirectProfile}
+                isBusinessUpgradeRequired={analyzeNeedsBusiness}
+                onOpenBusinessUpgrade={() => openBillingForPlan('business')}
               />
             )}
 
@@ -1349,6 +1503,7 @@ export default function App() {
                 initialTab={recreateTab}
                 onBackToAnalysis={() => setActiveView('analysis')}
                 redeemedLinkedInProfile={linkedInRedirectProfile}
+                onOpenBusinessUpgrade={() => openBillingForPlan('business')}
               />
             )}
 
@@ -1376,6 +1531,7 @@ export default function App() {
                   ]);
                   void refreshNotifications(false);
                 }}
+                onOpenBusinessUpgrade={() => openBillingForPlan('business')}
               />
             )}
 
@@ -1392,6 +1548,28 @@ export default function App() {
               />
             )}
 
+            {activeView === 'business' && (
+              <BusinessWorkspaceView
+                language={language}
+                currentUser={currentUser}
+                bearerToken={otpBearerToken}
+                currentActiveCv={activeStructuredCv || null}
+                currentActiveAtsScore={currentAnalysis?.formatScore}
+                onOpenBusinessBilling={() => openBillingForPlan('business')}
+                onLoadClientIntoStudio={(client: BusinessClientRecord) => {
+                  const textFromClient =
+                    (client.extractedText || '').trim().length >= 20
+                      ? client.extractedText!.trim()
+                      : formatStructuredCvAsText(client.cvData);
+                  if (client.targetRole) setTargetRole(client.targetRole);
+                  void handleAnalyzeText(
+                    textFromClient,
+                    `${(client.clientName || 'Client').replace(/\s+/g, '_')}_CV.txt`
+                  );
+                }}
+              />
+            )}
+
             {activeView === 'settings' && (
               <SettingsView
                 language={language}
@@ -1404,8 +1582,9 @@ export default function App() {
                 onUserLocalityChange={setUserLocality}
                 currentUser={currentUser}
                 gmailConnected={Boolean(gmailAccessToken)}
-                onOpenAccountModal={openAccountModal}
+                onOpenAccountModal={(tab) => openAccountModal(tab)}
                 onOpenProfileModal={() => setProfileModalOpen(true)}
+                onOpenBusiness={() => setActiveView('business')}
                 onOpenAdmin={currentUser.isAdmin ? () => setActiveView('admin') : undefined}
                 onOpenApplications={() => setActiveView('applications')}
                 onOpenGuide={() => setOnboardingOpen(true)}
@@ -1472,6 +1651,13 @@ export default function App() {
               active: activeView === 'applications',
               onClick: () => setActiveView('applications'),
             },
+            {
+              id: 'business',
+              label: 'Business',
+              icon: Building2,
+              active: activeView === 'business',
+              onClick: () => setActiveView('business'),
+            },
             ...(currentUser.isAdmin
               ? [
                   {
@@ -1497,7 +1683,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={tab.onClick}
-                className={`min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                className={`min-w-[40px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 rounded-xl text-[9.5px] font-semibold transition-colors whitespace-nowrap ${
                   tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
@@ -1525,6 +1711,7 @@ export default function App() {
       <AuthBillingModal
         isOpen={authModalOpen}
         initialTab={authModalTab}
+        initialPlanChoice={authBillingPlanChoice}
         language={language}
         currentUser={currentUser}
         defaultLocality={userLocality}
@@ -1562,8 +1749,8 @@ export default function App() {
           </p>
           <p>
             {isEn
-              ? 'EVOLYS Employability Suite — 3-day free trial, then $0.99/mo'
-              : 'EVOLYS Employabilité — 3j d’essai gratuit puis 0,99 $/mois'}
+              ? 'EVOLYS Employability Suite — 3-day free trial, Personal $0.99/mo & Business $2.99/mo'
+              : 'EVOLYS Employabilité — 3j gratuits, Personnel 0,99 $/mois & Business 2,99 $/mois'}
           </p>
         </div>
       </footer>

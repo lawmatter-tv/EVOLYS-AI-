@@ -301,8 +301,9 @@ export interface SavedCvHistoryItem {
 }
 
 export type AuthMethod = 'google' | 'apple' | 'email_otp';
-export type SubscriptionPlan = 'trial' | 'standard' | 'premium';
+export type SubscriptionPlan = 'trial' | 'standard' | 'business' | 'premium';
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired' | 'canceled';
+export type AccountModerationStatus = 'active' | 'warned' | 'suspended' | 'deleted';
 
 export interface UserAccountProfile {
   uid: string;
@@ -322,6 +323,11 @@ export interface UserAccountProfile {
   targetRole?: string;
   headline?: string;
   profileLocked?: boolean;
+  accountStatus?: AccountModerationStatus;
+  warningCount?: number;
+  abuseRiskScore?: number;
+  lastWarningMessage?: string;
+  distinctCvProfilesCount?: number;
 }
 
 export type NotificationCategory =
@@ -330,7 +336,8 @@ export type NotificationCategory =
   | 'refusal'
   | 'job_alert'
   | 'newsletter'
-  | 'coach';
+  | 'coach'
+  | 'warning';
 
 export interface SmartNotification {
   id: string;
@@ -339,7 +346,14 @@ export interface SmartNotification {
   category: NotificationCategory;
   read: boolean;
   createdAt: string;
-  actionView?: 'analysis' | 'recreate' | 'tools' | 'applications' | 'settings' | 'admin';
+  actionView?:
+    | 'analysis'
+    | 'recreate'
+    | 'tools'
+    | 'applications'
+    | 'business'
+    | 'settings'
+    | 'admin';
   meta?: {
     relayId?: string;
     interviewDate?: string;
@@ -372,6 +386,41 @@ export interface NewsletterCampaign {
   sentByEmail: string;
 }
 
+export interface AbuseIncidentRecord {
+  id: string;
+  uid: string;
+  userEmail: string;
+  userName: string;
+  plan: SubscriptionPlan;
+  action: 'analyze' | 'recreate' | 'tailor' | 'cover_letter';
+  accountOwnerName: string;
+  detectedCvName: string;
+  detectedCvEmail?: string;
+  detectedCvPhone?: string;
+  distinctIdentitiesSeen: string[];
+  aiVerdict: string;
+  severity: 'medium' | 'high' | 'critical';
+  riskScore: number;
+  reason: string;
+  blocked: boolean;
+  resolved?: boolean;
+  createdAt: string;
+}
+
+export interface BusinessClientRecord {
+  id: string;
+  clientName: string;
+  clientEmail?: string;
+  clientPhone?: string;
+  targetRole?: string;
+  atsScore: number;
+  notes?: string;
+  cvData: StructuredCvData;
+  extractedText?: string;
+  updatedAt: string;
+  createdAt: string;
+}
+
 export interface AdminUserOverview {
   uid: string;
   firstName: string;
@@ -384,6 +433,11 @@ export interface AdminUserOverview {
   headline?: string;
   plan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;
+  accountStatus: AccountModerationStatus;
+  warningCount: number;
+  abuseRiskScore: number;
+  distinctCvProfilesCount: number;
+  lastWarningMessage?: string;
   trialStartedAt: string;
   trialEndsAt: string;
   createdAt: string;
@@ -396,6 +450,8 @@ export interface AdminOverviewPayload {
   stats: {
     totalUsers: number;
     subscribedUsers: number;
+    standardUsers: number;
+    businessUsers: number;
     trialUsers: number;
     nonSubscribedUsers: number;
     totalApplications: number;
@@ -404,11 +460,15 @@ export interface AdminOverviewPayload {
     interviewCount: number;
     declinedCount: number;
     companyContactsCount: number;
+    abuseIncidentCount: number;
+    warnedUsersCount: number;
+    bannedCount: number;
     estimatedMrrUsd: string;
   };
   users: AdminUserOverview[];
   relayApplications: RelayApplicationRecord[];
   companyContacts: CompanyContact[];
   newsletters: NewsletterCampaign[];
+  abuseIncidents: AbuseIncidentRecord[];
 }
 

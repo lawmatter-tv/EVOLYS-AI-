@@ -1,6 +1,8 @@
 import {
+  AccountModerationStatus,
   AdminOverviewPayload,
   AppLanguage,
+  BusinessClientRecord,
   CandidateApplication,
   CompanyCompatibilityResult,
   CompanyContact,
@@ -35,6 +37,12 @@ import {
 const DEFAULT_TIMEOUT_MS = 30000;
 const AI_HEAVY_TIMEOUT_MS = 45000;
 
+let activeApiBearerToken: string | null = null;
+
+export function setActiveApiBearerToken(token: string | null): void {
+  activeApiBearerToken = token;
+}
+
 async function requestJson<T>(
   url: string,
   options: {
@@ -49,12 +57,14 @@ async function requestJson<T>(
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const resolvedToken =
+      options.bearerToken !== undefined ? options.bearerToken : activeApiBearerToken;
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
     };
-    if (options.bearerToken) {
-      headers.Authorization = `Bearer ${options.bearerToken}`;
+    if (resolvedToken) {
+      headers.Authorization = `Bearer ${resolvedToken}`;
     }
 
     let serializedBody: string | undefined;
@@ -113,9 +123,11 @@ async function requestJson<T>(
       const err = new Error(serverMsg) as Error & {
         data?: Record<string, unknown>;
         status?: number;
+        code?: string;
       };
       err.data = data;
       err.status = res.status;
+      err.code = typeof data.code === 'string' ? data.code : undefined;
       throw err;
     }
 
@@ -414,7 +426,7 @@ export function syncWorkspaceDataRequest(
   return requestJson('/api/workspace/sync', { body: payload, bearerToken });
 }
 
-// --- Subscription Billing (FedaPay: Unified $0.99/mo Plan & 3-Day Free Trial) ---
+// --- Subscription Billing (FedaPay: $0.99 Personal & $2.99 Business Plans + 3-Day Free Trial) ---
 export interface BillingProviderStatus {
   provider: 'fedapay';
   configured: boolean;
@@ -424,6 +436,7 @@ export interface BillingProviderStatus {
   trialDays?: number;
   plans: {
     standard: { usd: string; xof: number };
+    business?: { usd: string; xof: number };
     premium?: { usd: string; xof: number };
   };
   endpoints: {
@@ -453,7 +466,7 @@ export function createCheckoutSessionRequest(payload: {
   sessionId: string;
   transactionId?: string;
   checkoutUrl?: string;
-  plan: 'standard' | 'premium';
+  plan: 'standard' | 'business' | 'premium';
   paymentMethod?: string;
   amountUsd: string;
   amountXof: number;
@@ -467,7 +480,7 @@ export function confirmCheckoutSessionRequest(payload: {
   uid?: string;
 }): Promise<{
   ok: boolean;
-  plan: 'standard' | 'premium';
+  plan: 'standard' | 'business' | 'premium';
   subscriptionStatus: SubscriptionStatus;
   transactionId?: string;
   stripeCustomerId?: string;
@@ -778,10 +791,83 @@ export function fetchAdminOverviewRequest(
 export function adminUpdateUserPlanRequest(
   bearerToken: string | null | undefined,
   uid: string,
-  payload: { plan?: SubscriptionPlan; subscriptionStatus?: SubscriptionStatus }
+  payload: {
+    plan?: SubscriptionPlan;
+    subscriptionStatus?: SubscriptionStatus;
+    accountStatus?: AccountModerationStatus;
+  }
 ): Promise<{ ok: boolean; user: UserAccountProfile }> {
   return requestJson(`/api/admin/users/${encodeURIComponent(uid)}/plan`, {
     body: payload,
+    bearerToken,
+  });
+}
+
+export function adminWarnUserRequest(
+  bearerToken: string | null | undefined,
+  uid: string,
+  message?: string
+): Promise<{ ok: boolean; user: UserAccountProfile }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(uid)}/warn`, {
+    body: { message },
+    bearerToken,
+  });
+}
+
+export function adminDeleteUserPermanentlyRequest(
+  bearerToken: string | null | undefined,
+  uid: string,
+  reason?: string
+): Promise<{ ok: boolean; deletedUid: string; bannedIdentifiers: string[] }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(uid)}/delete`, {
+    body: { reason },
+    bearerToken,
+  });
+}
+
+export function adminDismissAbuseIncidentRequest(
+  bearerToken: string | null | undefined,
+  incidentId: string
+): Promise<{ ok: boolean }> {
+  return requestJson(`/api/admin/abuse/${encodeURIComponent(incidentId)}/dismiss`, {
+    body: {},
+    bearerToken,
+  });
+}
+
+// --- Business Workspace API ($2.99/mo Multi-Client Portal) ---
+export function fetchBusinessClientsRequest(
+  bearerToken?: string | null
+): Promise<{ clients: BusinessClientRecord[] }> {
+  return requestJson('/api/business/clients', { method: 'GET', bearerToken });
+}
+
+export function saveBusinessClientRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    id?: string;
+    clientName: string;
+    clientEmail?: string;
+    clientPhone?: string;
+    targetRole?: string;
+    atsScore?: number;
+    notes?: string;
+    cvData: StructuredCvData;
+    extractedText?: string;
+  }
+): Promise<{ ok: boolean; client: BusinessClientRecord; clients: BusinessClientRecord[] }> {
+  return requestJson('/api/business/clients', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function deleteBusinessClientRequest(
+  bearerToken: string | null | undefined,
+  clientId: string
+): Promise<{ ok: boolean }> {
+  return requestJson(`/api/business/clients/${encodeURIComponent(clientId)}`, {
+    method: 'DELETE',
     bearerToken,
   });
 }

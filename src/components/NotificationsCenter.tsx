@@ -5,8 +5,8 @@ import {
   CalendarPlus,
   CheckCheck,
   Loader2,
-  Sparkles,
   X,
+  Zap,
 } from 'lucide-react';
 import { AppLanguage, SmartNotification } from '../types';
 import {
@@ -21,7 +21,7 @@ interface NotificationsCenterProps {
   onMarkRead: (id?: string, all?: boolean) => Promise<void>;
   onGenerateAiTip: () => Promise<void>;
   onNavigateView: (
-    view: 'analysis' | 'recreate' | 'tools' | 'applications' | 'settings' | 'admin'
+    view: 'analysis' | 'recreate' | 'tools' | 'applications' | 'business' | 'settings' | 'admin'
   ) => void;
 }
 
@@ -78,6 +78,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
         return { label: 'EVOLYS', bg: 'var(--accent-soft)', color: 'var(--accent-text)' };
       case 'coach':
         return { label: isEn ? 'AI Coach' : 'Coach IA', bg: 'var(--accent-soft)', color: 'var(--accent-text)' };
+      case 'warning':
+        return { label: isEn ? 'Account Alert' : 'Avertissement', bg: 'var(--status-err-bg)', color: 'var(--status-err)' };
       default:
         return { label: isEn ? 'Application' : 'Candidature', bg: 'var(--bg-elevated)', color: 'var(--text-primary)' };
     }
@@ -149,7 +151,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
               {generatingTip ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Sparkles className="w-3.5 h-3.5" />
+                <Zap className="w-3.5 h-3.5" />
               )}
               {isEn ? 'Smart AI Tip' : 'Conseil carrière IA'}
             </button>

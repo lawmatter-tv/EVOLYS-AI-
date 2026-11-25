@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BellRing,
+  Building2,
   Camera,
   Check,
   ChevronRight,
@@ -33,6 +34,7 @@ interface SettingsViewProps {
   gmailConnected: boolean;
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
   onOpenProfileModal?: () => void;
+  onOpenBusiness?: () => void;
   onOpenAdmin?: () => void;
   onOpenApplications: () => void;
   onOpenGuide?: () => void;
@@ -54,6 +56,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   gmailConnected,
   onOpenAccountModal,
   onOpenProfileModal,
+  onOpenBusiness,
   onOpenAdmin,
   onOpenApplications,
   onOpenGuide,
@@ -71,13 +74,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
 
   const planLabel = currentUser
-    ? currentUser.plan === 'standard' || currentUser.plan === 'premium'
+    ? currentUser.plan === 'business' || currentUser.plan === 'premium'
       ? isEn
-        ? 'EVOLYS Pass ($0.99/mo)'
-        : 'Forfait EVOLYS (0,99 $/mois)'
-      : isEn
-        ? '3-Day Free Trial'
-        : 'Essai gratuit 3 jours'
+        ? 'EVOLYS Business ($2.99/mo)'
+        : 'Compte Business (2,99 $/mois)'
+      : currentUser.plan === 'standard'
+        ? isEn
+          ? 'EVOLYS Personal ($0.99/mo)'
+          : 'Forfait Personnel (0,99 $/mois)'
+        : isEn
+          ? '3-Day Free Trial'
+          : 'Essai gratuit 3 jours'
     : isEn
       ? 'Guest (Sign in to save)'
       : 'Invité (Connectez-vous pour sauvegarder)';
@@ -151,6 +158,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
         </div>
+
+        {currentUser && onOpenBusiness && (
+          <button
+            type="button"
+            onClick={onOpenBusiness}
+            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <Building2 className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'Business & Agency Workspace ($2.99/mo)' : 'Espace Business & Agence (2,99 $/mois)'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {currentUser.plan === 'business' || currentUser.plan === 'premium' || currentUser.isAdmin
+                    ? isEn
+                      ? 'Multi-client CV dossiers, recreation & PDF exports unlocked'
+                      : 'Dossiers CV multi-clients, recréation & exports PDF débloqués'
+                    : isEn
+                      ? 'Upgrade to create and manage CVs for multiple clients'
+                      : 'Activez le compte Business pour créer des CV pour vos clients'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+          </button>
+        )}
 
         {currentUser?.isAdmin && onOpenAdmin && (
           <button
