@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  BellRing,
+  Camera,
   Check,
   ChevronRight,
   CreditCard,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { AppLanguage, AppThemeMode, UserAccountProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { requestBrowserNotificationPermission } from '../utils/notifications';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -29,6 +32,8 @@ interface SettingsViewProps {
   currentUser: UserAccountProfile | null;
   gmailConnected: boolean;
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
+  onOpenProfileModal?: () => void;
+  onOpenAdmin?: () => void;
   onOpenApplications: () => void;
   onOpenGuide?: () => void;
   applicationsCount: number;
@@ -48,6 +53,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
   gmailConnected,
   onOpenAccountModal,
+  onOpenProfileModal,
+  onOpenAdmin,
   onOpenApplications,
   onOpenGuide,
   applicationsCount,
@@ -57,6 +64,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isEn = language === 'en';
   const [confirmClear, setConfirmClear] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
+  const [pushPerm, setPushPerm] = useState<NotificationPermission>(() =>
+    typeof window !== 'undefined' && 'Notification' in window
+      ? Notification.permission
+      : 'default'
+  );
 
   const planLabel = currentUser
     ? currentUser.plan === 'standard' || currentUser.plan === 'premium'
@@ -85,9 +97,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl divide-y divide-[var(--border-hairline)]">
         <div className="p-4 sm:px-6 min-h-[64px] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-              <UserCheck className="w-4 h-4" />
-            </div>
+            {currentUser?.photoDataUrl ? (
+              <img
+                src={currentUser.photoDataUrl}
+                alt={currentUser.firstName}
+                className="w-11 h-11 rounded-2xl object-cover border border-[var(--border-hairline)] shrink-0"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <UserCheck className="w-5 h-5" />
+              </div>
+            )}
             <div>
               <p className="text-sm font-semibold text-[var(--text-primary)]">
                 {currentUser
@@ -103,7 +123,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {currentUser && onOpenProfileModal && (
+              <button
+                type="button"
+                onClick={onOpenProfileModal}
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                {isEn ? 'Edit Profile & Photo' : 'Profil & Photo'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onOpenAccountModal('account')}
@@ -120,6 +150,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {isEn ? 'Plans' : 'Forfaits'}
             </button>
           </div>
+        </div>
+
+        {currentUser?.isAdmin && onOpenAdmin && (
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'EVOLYS Admin Console' : 'Console Administrateur EVOLYS'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'Users, real-time applications & newsletters'
+                    : 'Mes utilisateurs, candidatures temps réel & newsletters'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+          </button>
+        )}
+
+        <div className="p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+              <BellRing className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                {isEn ? 'Push Notifications' : 'Notifications Push (Alertes entretien & IA)'}
+              </p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {pushPerm === 'granted'
+                  ? isEn
+                    ? 'Enabled on this device'
+                    : 'Activées sur cet appareil'
+                  : isEn
+                    ? 'Receive instant interview & application alerts'
+                    : 'Recevez vos alertes d’entretien et conseils carrière'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={pushPerm === 'granted'}
+            onClick={async () => {
+              const res = await requestBrowserNotificationPermission();
+              setPushPerm(res);
+            }}
+            className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] disabled:opacity-60 cursor-pointer"
+          >
+            {pushPerm === 'granted' ? (isEn ? 'Active' : 'Actif') : isEn ? 'Enable' : 'Activer'}
+          </button>
         </div>
 
         <div className="p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4">

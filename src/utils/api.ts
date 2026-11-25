@@ -1,7 +1,9 @@
 import {
+  AdminOverviewPayload,
   AppLanguage,
   CandidateApplication,
   CompanyCompatibilityResult,
+  CompanyContact,
   CoverLetterResult,
   CvAnalysisResult,
   CvTemplateStyle,
@@ -9,9 +11,13 @@ import {
   JobMatchResult,
   JobSearchResult,
   LineFeedbackItem,
+  NewsletterCampaign,
   ParsedExternalOfferResult,
   RecreatedCvResult,
+  RecruiterFeedbackPayload,
+  RelayApplicationRecord,
   SavedCvHistoryItem,
+  SmartNotification,
   StructuredCvData,
   SubscriptionPlan,
   SubscriptionStatus,
@@ -32,7 +38,7 @@ const AI_HEAVY_TIMEOUT_MS = 45000;
 async function requestJson<T>(
   url: string,
   options: {
-    method?: 'GET' | 'POST';
+    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
     body?: unknown;
     bearerToken?: string | null;
     timeoutMs?: number;
@@ -690,4 +696,223 @@ export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePay
     window.addEventListener('message', onMessage);
   });
 }
+
+// --- Profile Editing ---
+export function updateProfileRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    firstName?: string;
+    lastName?: string;
+    email?: string;
+    phone?: string;
+    locality?: string;
+    targetRole?: string;
+    headline?: string;
+    photoDataUrl?: string;
+    profileLocked?: boolean;
+  }
+): Promise<{ user: UserAccountProfile; token: string }> {
+  return requestJson('/api/profile', {
+    method: 'PUT',
+    body: payload,
+    bearerToken,
+  });
+}
+
+// --- Smart Notifications ---
+export function fetchNotificationsRequest(
+  bearerToken: string | null | undefined
+): Promise<{ notifications: SmartNotification[]; unreadCount: number }> {
+  return requestJson('/api/notifications', { method: 'GET', bearerToken });
+}
+
+export function markNotificationsReadRequest(
+  bearerToken: string | null | undefined,
+  payload: { id?: string; all?: boolean }
+): Promise<{ ok: boolean; unreadCount: number }> {
+  return requestJson('/api/notifications/read', { body: payload, bearerToken });
+}
+
+export function generateAiTipNotificationRequest(
+  bearerToken: string | null | undefined,
+  payload: { targetRole?: string; locality?: string; language: AppLanguage }
+): Promise<{ notification: SmartNotification }> {
+  return requestJson('/api/notifications/ai-tip', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+// --- LinkedIn-Style In-App Easy Apply Relay ---
+export function easyApplyRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    company: string;
+    companyEmail?: string;
+    jobTitle: string;
+    jobLocation?: string;
+    jobUrl?: string;
+    jobDescription: string;
+    atsScore: number;
+    cvData: StructuredCvData;
+    coverLetterText?: string;
+    candidateNote?: string;
+    language: AppLanguage;
+  }
+): Promise<{ ok: boolean; relay: RelayApplicationRecord; application?: CandidateApplication }> {
+  return requestJson('/api/applications/easy-apply', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+// --- Admin Console API ---
+export function fetchAdminOverviewRequest(
+  bearerToken: string | null | undefined
+): Promise<AdminOverviewPayload> {
+  return requestJson('/api/admin/overview', { method: 'GET', bearerToken });
+}
+
+export function adminUpdateUserPlanRequest(
+  bearerToken: string | null | undefined,
+  uid: string,
+  payload: { plan?: SubscriptionPlan; subscriptionStatus?: SubscriptionStatus }
+): Promise<{ ok: boolean; user: UserAccountProfile }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(uid)}/plan`, {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function adminDispatchApplicationRequest(
+  bearerToken: string | null | undefined,
+  relayId: string,
+  payload: { companyEmail?: string }
+): Promise<{
+  ok: boolean;
+  relay: RelayApplicationRecord;
+  deliveredViaResend: boolean;
+  feedbackUrl: string;
+  supportSender: string;
+}> {
+  return requestJson(`/api/admin/applications/${encodeURIComponent(relayId)}/dispatch`, {
+    body: payload,
+    bearerToken,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function adminToggleAutoDispatchRequest(
+  bearerToken: string | null | undefined,
+  relayId: string,
+  autoSendEnabled: boolean
+): Promise<{ ok: boolean; relay: RelayApplicationRecord }> {
+  return requestJson(`/api/admin/applications/${encodeURIComponent(relayId)}/toggle-auto`, {
+    body: { autoSendEnabled },
+    bearerToken,
+  });
+}
+
+export function adminNotifyCandidateRequest(
+  bearerToken: string | null | undefined,
+  relayId: string,
+  payload: { title?: string; message: string }
+): Promise<{ ok: boolean; notification: SmartNotification; relay: RelayApplicationRecord }> {
+  return requestJson(`/api/admin/applications/${encodeURIComponent(relayId)}/notify-candidate`, {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function adminAddCompanyContactRequest(
+  bearerToken: string | null | undefined,
+  payload: { email: string; companyName: string; lastJobTitle?: string }
+): Promise<{ ok: boolean; contact: CompanyContact }> {
+  return requestJson('/api/admin/company-contacts', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function adminDraftNewsletterAiRequest(
+  bearerToken: string | null | undefined,
+  payload: { audience: 'users' | 'companies'; topic?: string }
+): Promise<{ subject: string; body: string }> {
+  return requestJson('/api/admin/newsletter/ai-draft', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function adminSendUserNewsletterRequest(
+  bearerToken: string | null | undefined,
+  payload: { subject: string; body: string; filter: 'all' | 'subscribed' | 'trial'; alsoSendEmail?: boolean }
+): Promise<{ ok: boolean; campaign: NewsletterCampaign; pushedCount: number; emailSentCount: number }> {
+  return requestJson('/api/admin/newsletter/users', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function adminLogCompanyNewsletterRequest(
+  bearerToken: string | null | undefined,
+  payload: { subject: string; body: string; recipients: string[] }
+): Promise<{ ok: boolean; campaign: NewsletterCampaign }> {
+  return requestJson('/api/admin/newsletter/companies', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+// --- Public Recruiter Feedback Portal ---
+export interface RecruiterPortalApplicationView {
+  id: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePhone: string;
+  company: string;
+  jobTitle: string;
+  jobLocation?: string;
+  atsScore: number;
+  matchScore: number;
+  cvData: StructuredCvData;
+  coverLetterText: string;
+  adminDossier: RelayApplicationRecord['adminDossier'];
+  status: RelayApplicationRecord['status'];
+  sentToCompanyAt: string;
+  recruiterFeedback?: RecruiterFeedbackPayload;
+}
+
+export function fetchRecruiterFeedbackApplicationRequest(
+  token: string
+): Promise<{ application: RecruiterPortalApplicationView; supportEmail: string }> {
+  return requestJson(`/api/recruiter/feedback/${encodeURIComponent(token)}`, { method: 'GET' });
+}
+
+export function submitRecruiterFeedbackRequest(
+  token: string,
+  payload: {
+    decision: 'yes' | 'no';
+    recruiterName?: string;
+    highlights?: string;
+    interviewDate?: string;
+    interviewTime?: string;
+    interviewMode?: 'in_person' | 'online';
+    interviewLocation?: string;
+    interviewLink?: string;
+    companyNotes?: string;
+    candidateQuestions?: string;
+    refusalReason?: string;
+  }
+): Promise<{ ok: boolean; decision: 'yes' | 'no'; aiCandidateMessage: string }> {
+  return requestJson(`/api/recruiter/feedback/${encodeURIComponent(token)}`, {
+    body: payload,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
 

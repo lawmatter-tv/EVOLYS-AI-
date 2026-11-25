@@ -1,0 +1,1430 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Bell,
+  Building2,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  Copy,
+  Download,
+  ExternalLink,
+  FileBarChart2,
+  FileText,
+  Loader2,
+  Mail,
+  Plus,
+  RefreshCw,
+  Search,
+  Send,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  XCircle,
+} from 'lucide-react';
+import {
+  AdminOverviewPayload,
+  AppLanguage,
+  RelayApplicationRecord,
+  RelayApplicationStatus,
+  UserAccountProfile,
+} from '../types';
+import {
+  adminAddCompanyContactRequest,
+  adminDispatchApplicationRequest,
+  adminDraftNewsletterAiRequest,
+  adminLogCompanyNewsletterRequest,
+  adminNotifyCandidateRequest,
+  adminSendUserNewsletterRequest,
+  adminToggleAutoDispatchRequest,
+  adminUpdateUserPlanRequest,
+  fetchAdminOverviewRequest,
+} from '../utils/api';
+import {
+  exportAdminDossierToPdf,
+  exportCoverLetterToPdf,
+  exportCvToPdf,
+} from '../utils/pdfExport';
+import { sendApplicationViaGmail } from '../utils/gmail';
+
+interface AdminDashboardProps {
+  language: AppLanguage;
+  bearerToken: string | null;
+  currentUser: UserAccountProfile;
+  gmailAccessToken: string | null;
+  onConnectGmail: () => Promise<void>;
+  onRefreshNotifications?: () => void;
+  refreshTick?: number;
+}
+
+type AdminSectionTab = 'applications' | 'users' | 'newsletter';
+
+function formatCountdown(scheduledSendAt: string, nowMs: number): string {
+  const diff = new Date(scheduledSendAt).getTime() - nowMs;
+  if (diff <= 0) return 'Imminent (< 25s)';
+  const totalSec = Math.floor(diff / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${mins} min ${String(secs).padStart(2, '0')} s`;
+}
+
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  language,
+  bearerToken,
+  currentUser,
+  gmailAccessToken,
+  onConnectGmail,
+  onRefreshNotifications,
+  refreshTick = 0,
+}) => {
+  const isEn = language === 'en';
+  const [section, setSection] = useState<AdminSectionTab>('applications');
+  const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  // Applications tab state
+  const [appFilter, setAppFilter] = useState<'all' | RelayApplicationStatus>('all');
+  const [companyEmails, setCompanyEmails] = useState<Record<string, string>>({});
+  const [candidateMsgs, setCandidateMsgs] = useState<Record<string, string>>({});
+  const [busyRelayId, setBusyRelayId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  // Users tab state
+  const [userSearch, setUserSearch] = useState('');
+  const [userFilter, setUserFilter] = useState<'all' | 'subscribed' | 'non_subscribed'>('all');
+  const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
+
+  // Newsletter users state
+  const [userNewsletterFilter, setUserNewsletterFilter] = useState<'all' | 'subscribed' | 'trial'>('all');
+  const [userNlTopic, setUserNlTopic] = useState('');
+  const [userNlSubject, setUserNlSubject] = useState('');
+  const [userNlBody, setUserNlBody] = useState('');
+  const [userNlSendEmail, setUserNlSendEmail] = useState(true);
+  const [userNlDrafting, setUserNlDrafting] = useState(false);
+  const [userNlSending, setUserNlSending] = useState(false);
+
+  // Newsletter companies state
+  const [selectedCompanyEmails, setSelectedCompanyEmails] = useState<string[]>([]);
+  const [newCompanyName, setNewCompanyName] = useState('');
+  const [newCompanyEmail, setNewCompanyEmail] = useState('');
+  const [addingContact, setAddingContact] = useState(false);
+  const [compNlTopic, setCompNlTopic] = useState('');
+  const [compNlSubject, setCompNlSubject] = useState('');
+  const [compNlBody, setCompNlBody] = useState('');
+  const [compNlDrafting, setCompNlDrafting] = useState(false);
+  const [compNlSending, setCompNlSending] = useState(false);
+
+  const loadOverview = async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchAdminOverviewRequest(bearerToken);
+      setOverview(data);
+      setCompanyEmails((prev) => {
+        const next = { ...prev };
+        for (const r of data.relayApplications) {
+          if (next[r.id] === undefined) {
+            next[r.id] = r.companyEmail || '';
+          }
+        }
+        return next;
+      });
+      setCandidateMsgs((prev) => {
+        const next = { ...prev };
+        for (const r of data.relayApplications) {
+          if (next[r.id] === undefined && r.aiCandidateMessage) {
+            next[r.id] = r.aiCandidateMessage;
+          }
+        }
+        return next;
+      });
+      setSelectedCompanyEmails((prev) => {
+        if (prev.length > 0) return prev;
+        return data.companyContacts.map((c) => c.email);
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors du chargement de l’espace admin.');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void loadOverview(false);
+  }, [bearerToken, refreshTick]);
+
+  // Live 10s countdown tick for 10-minute auto-dispatch queue
+  useEffect(() => {
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, 10000);
+    return () => clearInterval(id);
+  }, []);
+
+  const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
+
+  const filteredRelays = useMemo(() => {
+    if (!overview) return [];
+    return overview.relayApplications.filter(
+      (r) => appFilter === 'all' || r.status === appFilter
+    );
+  }, [overview, appFilter]);
+
+  const filteredUsers = useMemo(() => {
+    if (!overview) return [];
+    const q = userSearch.trim().toLowerCase();
+    return overview.users.filter((u) => {
+      const isSub =
+        (u.plan === 'standard' || u.plan === 'premium') && u.subscriptionStatus === 'active';
+      if (userFilter === 'subscribed' && !isSub) return false;
+      if (userFilter === 'non_subscribed' && isSub) return false;
+      if (!q) return true;
+      return (
+        u.firstName.toLowerCase().includes(q) ||
+        u.lastName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.phone.toLowerCase().includes(q) ||
+        u.locality.toLowerCase().includes(q) ||
+        (u.targetRole || '').toLowerCase().includes(q)
+      );
+    });
+  }, [overview, userFilter, userSearch]);
+
+  const segmentUserEmails = useMemo(() => {
+    if (!overview) return [];
+    return overview.users
+      .filter((u) => {
+        if (!u.email) return false;
+        const isSub =
+          (u.plan === 'standard' || u.plan === 'premium') && u.subscriptionStatus === 'active';
+        if (userNewsletterFilter === 'subscribed') return isSub;
+        if (userNewsletterFilter === 'trial') return !isSub;
+        return true;
+      })
+      .map((u) => u.email);
+  }, [overview, userNewsletterFilter]);
+
+  const handleCopyText = async (text: string, id: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      setError('Copie bloquée par le navigateur.');
+    }
+  };
+
+  const buildRelayEmailContent = (relay: RelayApplicationRecord) => {
+    const feedbackUrl = `${originUrl}/?recruiter_feedback=${encodeURIComponent(relay.recruiterToken)}`;
+    const subject = `Candidature EVOLYS : ${relay.candidateName} — ${relay.jobTitle} (${relay.company})`;
+    const body = [
+      `Bonjour l’équipe recrutement de ${relay.company},`,
+      '',
+      `EVOLYS (evolys.support@icloud.com) vous transmet le dossier vérifié de ${relay.candidateName} pour le poste « ${relay.jobTitle} ».`,
+      '',
+      `• Score ATS du CV : ${relay.atsScore}/100 | Compatibilité offre : ${relay.matchScore}%`,
+      `• Contact candidat : ${relay.candidateEmail || 'Non renseigné'} · ${relay.candidatePhone || 'Non renseigné'}`,
+      '',
+      '--- FICHE D’ANALYSE IA EVOLYS ---',
+      relay.adminDossier.executiveSummary,
+      `Points forts : ${relay.adminDossier.keyStrengths.join(' | ')}`,
+      '',
+      '--- LETTRE DE MOTIVATION ---',
+      relay.coverLetterText,
+      '',
+      '--- RÉPONSE RAPIDE RECRUTEUR (OUI / NON + PLANIFICATION ENTRETIEN) ---',
+      `Cliquez sur ce lien sécurisé pour donner votre avis en 30 secondes :`,
+      feedbackUrl,
+      '',
+      'Cordialement,',
+      'L’équipe EVOLYS · evolys.support@icloud.com',
+    ].join('\n');
+    return { subject, body, feedbackUrl };
+  };
+
+  const handleDispatchNow = async (relay: RelayApplicationRecord) => {
+    setBusyRelayId(relay.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const targetEmail = (companyEmails[relay.id] || relay.companyEmail || '').trim();
+      const res = await adminDispatchApplicationRequest(bearerToken, relay.id, {
+        companyEmail: targetEmail || undefined,
+      });
+      setNotice(
+        res.deliveredViaResend
+          ? `Candidature de ${relay.candidateName} envoyée à ${targetEmail} via EVOLYS et candidat notifié.`
+          : `Candidature marquée envoyée à l’entreprise et candidat notifié (lien recruteur prêt).`
+      );
+      await loadOverview(true);
+      onRefreshNotifications?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Échec de l’envoi.');
+    } finally {
+      setBusyRelayId(null);
+    }
+  };
+
+  const handleDispatchViaGmailAdmin = async (relay: RelayApplicationRecord) => {
+    const targetEmail = (companyEmails[relay.id] || relay.companyEmail || '').trim();
+    if (!targetEmail) {
+      setError('Renseignez d’abord l’e-mail de l’entreprise pour envoyer via Gmail.');
+      return;
+    }
+    if (!gmailAccessToken) {
+      await onConnectGmail();
+      return;
+    }
+    setBusyRelayId(relay.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const { subject, body } = buildRelayEmailContent(relay);
+      await sendApplicationViaGmail({
+        accessToken: gmailAccessToken,
+        to: targetEmail,
+        subject,
+        body,
+      });
+      await adminDispatchApplicationRequest(bearerToken, relay.id, {
+        companyEmail: targetEmail,
+      });
+      setNotice(`Dossier 3 pièces + lien recruteur envoyés via Gmail à ${targetEmail}.`);
+      await loadOverview(true);
+      onRefreshNotifications?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur Gmail lors de l’envoi.');
+    } finally {
+      setBusyRelayId(null);
+    }
+  };
+
+  const handleToggleAuto = async (relay: RelayApplicationRecord) => {
+    setBusyRelayId(relay.id);
+    setError(null);
+    try {
+      await adminToggleAutoDispatchRequest(bearerToken, relay.id, !relay.autoSendEnabled);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de modifier l’auto-envoi.');
+    } finally {
+      setBusyRelayId(null);
+    }
+  };
+
+  const handleNotifyCandidate = async (relay: RelayApplicationRecord) => {
+    const message = (
+      candidateMsgs[relay.id] ||
+      relay.aiCandidateMessage ||
+      `Bonjour ${relay.candidateName}, nous avons une mise à jour EVOLYS concernant votre candidature chez ${relay.company}.`
+    ).trim();
+    setBusyRelayId(relay.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminNotifyCandidateRequest(bearerToken, relay.id, {
+        title: `Mise à jour candidature — ${relay.company}`,
+        message,
+      });
+      setNotice(`Notification envoyée en temps réel à ${relay.candidateName}.`);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de l’envoi au candidat.');
+    } finally {
+      setBusyRelayId(null);
+    }
+  };
+
+  const handleToggleUserPlan = async (uid: string, currentlySubscribed: boolean) => {
+    setBusyUserUid(uid);
+    setError(null);
+    try {
+      await adminUpdateUserPlanRequest(
+        bearerToken,
+        uid,
+        currentlySubscribed
+          ? { plan: 'trial', subscriptionStatus: 'trialing' }
+          : { plan: 'standard', subscriptionStatus: 'active' }
+      );
+      setNotice(
+        currentlySubscribed
+          ? 'Compte repassé en essai 3 jours.'
+          : 'Compte activé sur le forfait EVOLYS 0,99 $/mois.'
+      );
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la modification du forfait.');
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const handleDraftUserNewsletter = async () => {
+    setUserNlDrafting(true);
+    setError(null);
+    try {
+      const draft = await adminDraftNewsletterAiRequest(bearerToken, {
+        audience: 'users',
+        topic: userNlTopic.trim() || undefined,
+      });
+      setUserNlSubject(draft.subject);
+      setUserNlBody(draft.body);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur génération brouillon IA.');
+    } finally {
+      setUserNlDrafting(false);
+    }
+  };
+
+  const handleSendUserNewsletter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!userNlSubject.trim() || !userNlBody.trim()) return;
+    setUserNlSending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminSendUserNewsletterRequest(bearerToken, {
+        subject: userNlSubject.trim(),
+        body: userNlBody.trim(),
+        filter: userNewsletterFilter,
+        alsoSendEmail: userNlSendEmail,
+      });
+      setNotice(
+        `Newsletter diffusée à ${res.pushedCount} utilisateur(s) (Notifications in-app${
+          res.emailSentCount > 0 ? ` + ${res.emailSentCount} e-mail(s)` : ''
+        }).`
+      );
+      setUserNlSubject('');
+      setUserNlBody('');
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la diffusion.');
+    } finally {
+      setUserNlSending(false);
+    }
+  };
+
+  const handleAddCompanyContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newCompanyEmail.trim() || !newCompanyName.trim()) return;
+    setAddingContact(true);
+    setError(null);
+    try {
+      const res = await adminAddCompanyContactRequest(bearerToken, {
+        email: newCompanyEmail.trim(),
+        companyName: newCompanyName.trim(),
+      });
+      setSelectedCompanyEmails((prev) =>
+        prev.includes(res.contact.email) ? prev : [...prev, res.contact.email]
+      );
+      setNewCompanyName('');
+      setNewCompanyEmail('');
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible d’ajouter le contact.');
+    } finally {
+      setAddingContact(false);
+    }
+  };
+
+  const handleDraftCompanyNewsletter = async () => {
+    setCompNlDrafting(true);
+    setError(null);
+    try {
+      const draft = await adminDraftNewsletterAiRequest(bearerToken, {
+        audience: 'companies',
+        topic: compNlTopic.trim() || undefined,
+      });
+      setCompNlSubject(draft.subject);
+      setCompNlBody(draft.body);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur génération brouillon B2B.');
+    } finally {
+      setCompNlDrafting(false);
+    }
+  };
+
+  const handleSendCompanyNewsletterViaGmail = async () => {
+    if (!compNlSubject.trim() || !compNlBody.trim() || selectedCompanyEmails.length === 0) {
+      setError('Sélectionnez au moins un contact entreprise et renseignez objet + message.');
+      return;
+    }
+    if (!gmailAccessToken) {
+      await onConnectGmail();
+      return;
+    }
+    setCompNlSending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      let sentOk = 0;
+      for (const to of selectedCompanyEmails.slice(0, 25)) {
+        await sendApplicationViaGmail({
+          accessToken: gmailAccessToken,
+          to,
+          subject: compNlSubject.trim(),
+          body: compNlBody.trim(),
+        });
+        sentOk += 1;
+      }
+      await adminLogCompanyNewsletterRequest(bearerToken, {
+        subject: compNlSubject.trim(),
+        body: compNlBody.trim(),
+        recipients: selectedCompanyEmails,
+      });
+      setNotice(`Newsletter B2B envoyée via Gmail à ${sentOk} entreprise(s) et archivée.`);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur envoi Gmail B2B.');
+    } finally {
+      setCompNlSending(false);
+    }
+  };
+
+  const gmailWebComposeHref = useMemo(() => {
+    const bcc = selectedCompanyEmails.join(',');
+    const su = encodeURIComponent(compNlSubject || 'Partenariat Recrutement EVOLYS');
+    const body = encodeURIComponent(compNlBody || '');
+    return `https://mail.google.com/mail/?view=cm&bcc=${encodeURIComponent(bcc)}&su=${su}&body=${body}`;
+  }, [selectedCompanyEmails, compNlSubject, compNlBody]);
+
+  const relayStatusBadge = (status: RelayApplicationStatus) => {
+    switch (status) {
+      case 'queued_10m':
+        return {
+          label: isEn ? '10m Queue' : 'File 10 min',
+          bg: 'var(--status-warn-bg)',
+          color: 'var(--status-warn)',
+        };
+      case 'sent_to_company':
+        return {
+          label: isEn ? 'Sent by EVOLYS' : 'Envoyée entreprise',
+          bg: 'var(--accent-soft)',
+          color: 'var(--accent-text)',
+        };
+      case 'interview_invited':
+        return {
+          label: isEn ? 'Interview Invited' : 'Entretien demandé',
+          bg: 'var(--status-ok-bg)',
+          color: 'var(--status-ok)',
+        };
+      case 'declined':
+        return {
+          label: isEn ? 'Declined' : 'Refus entreprise',
+          bg: 'var(--status-err-bg)',
+          color: 'var(--status-err)',
+        };
+    }
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
+      {/* Header Banner */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="space-y-1">
+          <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+            <ShieldCheck className="w-4 h-4" />
+            {isEn ? 'EVOLYS Administration Console' : 'Console Administrateur EVOLYS'}
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+            {isEn ? 'Operations, Applications & Newsletters' : 'Pilotage Utilisateurs, Candidatures & Newsletters'}
+          </h1>
+          <p className="text-xs text-[var(--text-secondary)]">
+            {currentUser.email} · Expéditeur officiel : <span className="font-semibold">evolys.support@icloud.com</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadOverview(false)}
+            disabled={loading}
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)] cursor-pointer"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {isEn ? 'Refresh' : 'Actualiser'}
+          </button>
+          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl overflow-x-auto no-scrollbar">
+            {(
+              [
+                {
+                  id: 'applications' as const,
+                  label: isEn ? 'Applications' : 'Candidatures',
+                  icon: Send,
+                  count: overview?.stats.totalApplications ?? 0,
+                },
+                {
+                  id: 'users' as const,
+                  label: isEn ? 'Users' : 'Mes utilisateurs',
+                  icon: Users,
+                  count: overview?.stats.totalUsers ?? 0,
+                },
+                {
+                  id: 'newsletter' as const,
+                  label: 'Newsletter',
+                  icon: Mail,
+                  count: overview?.newsletters.length ?? 0,
+                },
+              ] as const
+            ).map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSection(tab.id)}
+                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
+                    section === tab.id
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>{tab.label}</span>
+                  <span className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)]">
+                    {tab.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="p-4 rounded-2xl border text-xs font-medium flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--status-err-bg)',
+            color: 'var(--status-err)',
+            borderColor: 'var(--status-err)',
+          }}
+        >
+          <XCircle className="w-4 h-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {notice && (
+        <div
+          className="p-4 rounded-2xl border text-xs font-medium flex items-center gap-2"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            color: 'var(--status-ok)',
+            borderColor: 'var(--status-ok)',
+          }}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
+
+      {/* Top KPI Cards */}
+      {overview && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              {isEn ? 'Total Users' : 'Utilisateurs inscrits'}
+            </p>
+            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
+              {overview.stats.totalUsers}
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              <span className="font-semibold text-[var(--accent-text)]">
+                {overview.stats.subscribedUsers} abonné(s)
+              </span>{' '}
+              · {overview.stats.nonSubscribedUsers} essai / non-abonné(s)
+            </p>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              {isEn ? 'Est. MRR ($0.99)' : 'Revenu mensuel estimé'}
+            </p>
+            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--accent-text)]">
+              {overview.stats.estimatedMrrUsd} $
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              Forfait unique 0,99 $/mois · FedaPay
+            </p>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              {isEn ? '10-Min Relay Queue' : 'Candidatures relais IA'}
+            </p>
+            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
+              {overview.stats.pending10mCount}{' '}
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                en attente
+              </span>
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {overview.stats.sentCount} transmise(s) aux entreprises
+            </p>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              {isEn ? 'Recruiter Outcomes' : 'Retours recruteurs'}
+            </p>
+            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
+              {overview.stats.interviewCount}{' '}
+              <span className="text-xs font-semibold" style={{ color: 'var(--status-ok)' }}>
+                entretien(s)
+              </span>
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {overview.stats.declinedCount} refus · {overview.stats.companyContactsCount} contacts B2B
+            </p>
+          </div>
+        </div>
+      )}
+
+      {loading && !overview ? (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-12 text-center space-y-3">
+          <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)] mx-auto" />
+          <p className="text-xs font-semibold text-[var(--text-secondary)]">
+            Chargement des données en temps réel EVOLYS...
+          </p>
+        </div>
+      ) : null}
+
+      {/* SECTION 1: REAL-TIME APPLICATIONS RELAY */}
+      {overview && section === 'applications' && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
+              {(
+                [
+                  { id: 'all', label: 'Toutes' },
+                  { id: 'queued_10m', label: 'File 10 min' },
+                  { id: 'sent_to_company', label: 'Envoyées entreprise' },
+                  { id: 'interview_invited', label: 'Entretien (Oui)' },
+                  { id: 'declined', label: 'Refus (Non)' },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setAppFilter(f.id)}
+                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    appFilter === f.id
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              Envoi automatique sous 10 min par défaut (désactivable par candidature)
+            </p>
+          </div>
+
+          {filteredRelays.length === 0 ? (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2">
+              <Send className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
+              <p className="text-sm font-bold text-[var(--text-primary)]">
+                Aucune candidature dans cette file pour le moment
+              </p>
+              <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                Dès qu’un candidat clique sur « Candidature simple EVOLYS » sur une offre, son dossier complet (3 PDF + fiche IA) apparaît ici en temps réel.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredRelays.map((relay) => {
+                const badge = relayStatusBadge(relay.status);
+                const isBusy = busyRelayId === relay.id;
+                const { subject, body, feedbackUrl } = buildRelayEmailContent(relay);
+                const recipientVal = companyEmails[relay.id] ?? relay.companyEmail ?? '';
+                const gmailComposeLink = `https://mail.google.com/mail/?view=cm&to=${encodeURIComponent(
+                  recipientVal
+                )}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+
+                return (
+                  <article
+                    key={relay.id}
+                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4"
+                  >
+                    {/* Card Header */}
+                    <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg"
+                            style={{ backgroundColor: badge.bg, color: badge.color }}
+                          >
+                            {badge.label}
+                          </span>
+                          <span className="text-[11px] font-mono-tabular font-semibold px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)]">
+                            ATS {relay.atsScore}/100 · Match {relay.matchScore}%
+                          </span>
+                          {relay.status === 'queued_10m' && (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-text)]">
+                              <Clock className="w-3.5 h-3.5" />
+                              {relay.autoSendEnabled
+                                ? `Envoi IA auto dans ${formatCountdown(relay.scheduledSendAt, nowMs)}`
+                                : 'Envoi auto mis en pause'}
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-bold text-[var(--text-primary)]">
+                          {relay.candidateName} → {relay.jobTitle} ({relay.company})
+                        </h3>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {relay.candidateEmail || 'Sans e-mail'} · {relay.candidatePhone || 'Sans tél'}
+                          {relay.jobLocation ? ` · ${relay.jobLocation}` : ''} · Reçue le{' '}
+                          {new Date(relay.createdAt).toLocaleString('fr-FR')}
+                        </p>
+                        {relay.candidateNote && (
+                          <p className="text-xs text-[var(--text-secondary)] italic">
+                            Note candidat : « {relay.candidateNote} »
+                          </p>
+                        )}
+                      </div>
+
+                      {relay.status === 'queued_10m' && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleToggleAuto(relay)}
+                          className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer shrink-0"
+                        >
+                          {relay.autoSendEnabled
+                            ? 'Mettre en pause l’envoi 10 min'
+                            : 'Réactiver l’envoi auto 10 min'}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* 3 AI Deliverables PDF + Recruiter Link */}
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                      <div className="lg:col-span-7 space-y-3">
+                        <p className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                          3 fichiers prêts pour l’entreprise :
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => exportCvToPdf(relay.cvData, 'evolys-modern', language)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                          >
+                            <Download className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                            1. CV ATS (PDF)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              exportCoverLetterToPdf(
+                                relay.coverLetterText,
+                                relay.candidateName,
+                                relay.company
+                              )
+                            }
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                            2. Lettre (PDF)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => exportAdminDossierToPdf(relay, language)}
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                          >
+                            <FileBarChart2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                            3. Fiche Analyse & Stats IA (PDF)
+                          </button>
+                        </div>
+
+                        {/* Recruiter Public Feedback Form Link */}
+                        <div className="p-3 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[11px] font-bold text-[var(--text-primary)]">
+                              Formulaire rattaché au recruteur (Oui / Non + Entretien)
+                            </p>
+                            <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)] truncate">
+                              {feedbackUrl}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyText(feedbackUrl, `fb_${relay.id}`)}
+                              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg cursor-pointer"
+                            >
+                              {copiedId === `fb_${relay.id}` ? (
+                                <Check className="w-3 h-3" style={{ color: 'var(--status-ok)' }} />
+                              ) : (
+                                <Copy className="w-3 h-3" />
+                              )}
+                              {copiedId === `fb_${relay.id}` ? 'Copié' : 'Copier'}
+                            </button>
+                            <a
+                              href={feedbackUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg"
+                            >
+                              Ouvrir
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Dispatch Controls */}
+                      <div className="lg:col-span-5 space-y-2.5 p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
+                        <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
+                          E-mail de l’entreprise destinataire
+                        </label>
+                        <input
+                          type="email"
+                          value={recipientVal}
+                          onChange={(e) =>
+                            setCompanyEmails((prev) => ({ ...prev, [relay.id]: e.target.value }))
+                          }
+                          placeholder="recrutement@entreprise.com"
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDispatchNow(relay)}
+                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+                          >
+                            {isBusy ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Send className="w-3.5 h-3.5" />
+                            )}
+                            {relay.status === 'queued_10m'
+                              ? 'Envoyer à l’entreprise (EVOLYS)'
+                              : 'Renvoyer & Notifier candidat'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDispatchViaGmailAdmin(relay)}
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            {gmailAccessToken ? 'Via Gmail' : 'Connecter Gmail'}
+                          </button>
+
+                          <a
+                            href={gmailComposeLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)]"
+                          >
+                            Gmail Web
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Recruiter Response & AI Candidate Notification */}
+                    {(relay.recruiterFeedback || relay.aiCandidateMessage) && (
+                      <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] space-y-3">
+                        {relay.recruiterFeedback && (
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-xs font-bold">
+                              {relay.recruiterFeedback.decision === 'yes' ? (
+                                <>
+                                  <Calendar className="w-4 h-4" style={{ color: 'var(--status-ok)' }} />
+                                  <span style={{ color: 'var(--status-ok)' }}>
+                                    Réponse Recruteur : OUI (Entretien{' '}
+                                    {relay.recruiterFeedback.interviewDate || 'à confirmer'}{' '}
+                                    {relay.recruiterFeedback.interviewTime || ''})
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <XCircle className="w-4 h-4" style={{ color: 'var(--status-err)' }} />
+                                  <span style={{ color: 'var(--status-err)' }}>
+                                    Réponse Recruteur : NON (Refus)
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-[var(--text-secondary)]">
+                              {relay.recruiterFeedback.recruiterName || 'Recruteur'} ·{' '}
+                              {new Date(relay.recruiterFeedback.respondedAt).toLocaleString('fr-FR')}
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="space-y-2">
+                          <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
+                            Message rédigé par EVOLYS IA pour le candidat :
+                          </label>
+                          <textarea
+                            rows={4}
+                            value={candidateMsgs[relay.id] ?? relay.aiCandidateMessage ?? ''}
+                            onChange={(e) =>
+                              setCandidateMsgs((prev) => ({ ...prev, [relay.id]: e.target.value }))
+                            }
+                            className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl leading-relaxed"
+                          />
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleNotifyCandidate(relay)}
+                              className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                            >
+                              <Bell className="w-3.5 h-3.5" />
+                              Envoyer / Relancer la notification au candidat
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 2: MES UTILISATEURS */}
+      {overview && section === 'users' && (
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
+              {(
+                [
+                  { id: 'all', label: `Tous (${overview.stats.totalUsers})` },
+                  { id: 'subscribed', label: `Abonnés (${overview.stats.subscribedUsers})` },
+                  {
+                    id: 'non_subscribed',
+                    label: `Essai & Non-abonnés (${overview.stats.nonSubscribedUsers})`,
+                  },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setUserFilter(f.id)}
+                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    userFilter === f.id
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-72">
+              <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={userSearch}
+                onChange={(e) => setUserSearch(e.target.value)}
+                placeholder="Rechercher nom, e-mail, pays, métier..."
+                className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {filteredUsers.map((u) => {
+              const isSubscribed =
+                (u.plan === 'standard' || u.plan === 'premium') &&
+                u.subscriptionStatus === 'active';
+              const initials = `${u.firstName?.[0] || ''}${u.lastName?.[0] || ''}`.toUpperCase() || 'EV';
+              return (
+                <div
+                  key={u.uid}
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 flex items-start justify-between gap-4"
+                >
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    {u.photoDataUrl ? (
+                      <img
+                        src={u.photoDataUrl}
+                        alt={`${u.firstName} ${u.lastName}`}
+                        className="w-12 h-12 rounded-2xl object-cover border border-[var(--border-hairline)] shrink-0"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold text-sm flex items-center justify-center shrink-0">
+                        {initials}
+                      </div>
+                    )}
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-bold text-[var(--text-primary)] truncate">
+                          {u.firstName} {u.lastName}
+                        </p>
+                        {u.isAdmin && (
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--accent)] text-white">
+                            Admin
+                          </span>
+                        )}
+                        <span
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                          style={
+                            isSubscribed
+                              ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
+                              : {
+                                  backgroundColor: 'var(--status-warn-bg)',
+                                  color: 'var(--status-warn)',
+                                }
+                          }
+                        >
+                          {isSubscribed ? 'Abonné · 0,99 $/mois' : 'Essai 3j / Gratuit'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)] truncate">
+                        {u.email || 'Sans e-mail'} {u.phone ? `· ${u.phone}` : ''}
+                      </p>
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        {u.locality}
+                        {u.targetRole ? ` · Poste : ${u.targetRole}` : ''}
+                      </p>
+                      {u.headline && (
+                        <p className="text-[11px] text-[var(--text-tertiary)] truncate">
+                          {u.headline}
+                        </p>
+                      )}
+                      <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)] pt-0.5">
+                        {u.cvCount} CV analysé(s) · {u.applicationsCount} candidature(s)
+                      </p>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={busyUserUid === u.uid}
+                    onClick={() => void handleToggleUserPlan(u.uid, isSubscribed)}
+                    className="min-h-[34px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] shrink-0 cursor-pointer"
+                  >
+                    {busyUserUid === u.uid
+                      ? '...'
+                      : isSubscribed
+                        ? 'Passer en essai'
+                        : 'Activer 0,99 $'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 3: NEWSLETTER CENTER (USERS + COMPANIES GMAIL) */}
+      {overview && section === 'newsletter' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          {/* Card 1: Newsletter Utilisateurs */}
+          <form
+            onSubmit={handleSendUserNewsletter}
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+                <Users className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                  Newsletter Utilisateurs EVOLYS
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Push In-App instantané + e-mail optionnel aux inscrits
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
+                {(
+                  [
+                    { id: 'all', label: 'Tous' },
+                    { id: 'subscribed', label: 'Abonnés' },
+                    { id: 'trial', label: 'Essai / Non-abonnés' },
+                  ] as const
+                ).map((seg) => (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    onClick={() => setUserNewsletterFilter(seg.id)}
+                    className={`min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                      userNewsletterFilter === seg.id
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {seg.label}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleCopyText(segmentUserEmails.join(', '), 'user_emails')}
+                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg cursor-pointer"
+              >
+                <Copy className="w-3 h-3" />
+                {copiedId === 'user_emails'
+                  ? 'Copiés !'
+                  : `Copier ${segmentUserEmails.length} e-mail(s)`}
+              </button>
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={userNlTopic}
+                onChange={(e) => setUserNlTopic(e.target.value)}
+                placeholder="Sujet / thème pour l’IA (ex : Nouveautés ATS & Offres de la semaine)"
+                className="flex-1 min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <button
+                type="button"
+                disabled={userNlDrafting}
+                onClick={() => void handleDraftUserNewsletter()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer shrink-0"
+              >
+                {userNlDrafting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                Rédiger IA
+              </button>
+            </div>
+
+            <input
+              type="text"
+              required
+              value={userNlSubject}
+              onChange={(e) => setUserNlSubject(e.target.value)}
+              placeholder="Objet du message *"
+              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            />
+            <textarea
+              rows={5}
+              required
+              value={userNlBody}
+              onChange={(e) => setUserNlBody(e.target.value)}
+              placeholder="Contenu de la newsletter utilisateurs..."
+              className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl leading-relaxed"
+            />
+
+            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={userNlSendEmail}
+                onChange={(e) => setUserNlSendEmail(e.target.checked)}
+                className="rounded accent-[var(--accent)]"
+              />
+              Envoyer également par e-mail (en plus de la notification push dans l’app)
+            </label>
+
+            <button
+              type="submit"
+              disabled={userNlSending}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+            >
+              {userNlSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
+              Diffuser aux utilisateurs ({userNewsletterFilter})
+            </button>
+          </form>
+
+          {/* Card 2: Newsletter Entreprises (Gmail Admin) */}
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+                <Building2 className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                  Newsletter Entreprises (Gmail Admin)
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  E-mails entreprises collectés + envoi direct via votre Gmail
+                </p>
+              </div>
+            </div>
+
+            {/* Add Company Contact */}
+            <form onSubmit={handleAddCompanyContact} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                required
+                value={newCompanyName}
+                onChange={(e) => setNewCompanyName(e.target.value)}
+                placeholder="Entreprise *"
+                className="sm:col-span-5 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <input
+                type="email"
+                required
+                value={newCompanyEmail}
+                onChange={(e) => setNewCompanyEmail(e.target.value)}
+                placeholder="rh@entreprise.com *"
+                className="sm:col-span-5 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <button
+                type="submit"
+                disabled={addingContact}
+                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] rounded-xl cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Ajout
+              </button>
+            </form>
+
+            {/* Collected Company Recipients */}
+            <div className="max-h-32 overflow-y-auto p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-1.5">
+              {overview.companyContacts.length === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Aucun contact entreprise collecté pour l’instant. Ajoutez-en un ci-dessus ou attendez une candidature.
+                </p>
+              ) : (
+                overview.companyContacts.map((c) => {
+                  const checked = selectedCompanyEmails.includes(c.email);
+                  return (
+                    <label
+                      key={c.id}
+                      className="flex items-center justify-between gap-2 text-xs cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setSelectedCompanyEmails((prev) =>
+                              checked ? prev.filter((x) => x !== c.email) : [...prev, c.email]
+                            )
+                          }
+                          className="rounded accent-[var(--accent)]"
+                        />
+                        <span className="font-semibold text-[var(--text-primary)] truncate">
+                          {c.companyName}
+                        </span>
+                        <span className="text-[var(--text-secondary)] truncate">{c.email}</span>
+                      </span>
+                      <span className="text-[10px] text-[var(--text-tertiary)] shrink-0">
+                        {c.source === 'application' ? 'Candidature' : 'Manuel'}
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={compNlTopic}
+                onChange={(e) => setCompNlTopic(e.target.value)}
+                placeholder="Sujet B2B pour l’IA (ex : Profils vérifiés prêts cette semaine)"
+                className="flex-1 min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <button
+                type="button"
+                disabled={compNlDrafting}
+                onClick={() => void handleDraftCompanyNewsletter()}
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer shrink-0"
+              >
+                {compNlDrafting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5" />
+                )}
+                Rédiger IA
+              </button>
+            </div>
+
+            <input
+              type="text"
+              value={compNlSubject}
+              onChange={(e) => setCompNlSubject(e.target.value)}
+              placeholder="Objet e-mail entreprises *"
+              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            />
+            <textarea
+              rows={5}
+              value={compNlBody}
+              onChange={(e) => setCompNlBody(e.target.value)}
+              placeholder="Message B2B destiné aux entreprises partenaires..."
+              className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl leading-relaxed"
+            />
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={compNlSending}
+                onClick={() => void handleSendCompanyNewsletterViaGmail()}
+                className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+              >
+                {compNlSending ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Mail className="w-4 h-4" />
+                )}
+                {gmailAccessToken
+                  ? `Envoyer via Gmail (${selectedCompanyEmails.length})`
+                  : 'Connecter Gmail & Envoyer'}
+              </button>
+
+              <a
+                href={gmailWebComposeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  if (compNlSubject.trim() && compNlBody.trim() && selectedCompanyEmails.length > 0) {
+                    void adminLogCompanyNewsletterRequest(bearerToken, {
+                      subject: compNlSubject.trim(),
+                      body: compNlBody.trim(),
+                      recipients: selectedCompanyEmails,
+                    }).then(() => loadOverview(true));
+                  }
+                }}
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl"
+              >
+                Ouvrir Gmail Web
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+
+          {/* Sent Campaign History */}
+          {overview.newsletters.length > 0 && (
+            <div className="lg:col-span-2 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Historique des campagnes envoyées
+              </h3>
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {overview.newsletters.slice(0, 10).map((c) => (
+                  <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-[var(--text-primary)]">{c.subject}</span>
+                      <span className="ml-2 text-[11px] px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                        {c.audience === 'users' ? 'Utilisateurs (Push/Mail)' : 'Entreprises (Gmail)'}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+                      {c.recipientCount} destinataire(s) · {new Date(c.sentAt).toLocaleString('fr-FR')}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,5 +1,6 @@
 import express, { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
+import { EventEmitter } from 'events';
 import fs from 'fs';
 import net from 'net';
 import os from 'os';
@@ -16,11 +17,13 @@ import {
   extractTextFromUpload,
   formatStructuredCvTextServer,
   interviewPrepLocally,
+  parseCvLocally,
   recreateCvLocally,
   runResilientJsonAi,
   scrapeExternalOfferHtml,
   searchJobsWithGoogleGrounding,
   searchWebJobsFallback,
+  StructuredCvData,
 } from './aiEngine.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -36,6 +39,102 @@ const SESSION_SECRET =
 const TRIAL_DAYS = 3;
 const SESSION_COOKIE_NAME = 'evolys_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const ADMIN_EMAILS = new Set(['evolys.support@icloud.com', 'artifexoption@gmail.com']);
+const SUPPORT_EMAIL = 'evolys.support@icloud.com';
+const AUTO_DISPATCH_DELAY_MS = 10 * 60 * 1000;
+
+const realtimeBus = new EventEmitter();
+realtimeBus.setMaxListeners(200);
+
+interface AdminStatsDossierServer {
+  atsScore: number;
+  matchScore: number;
+  overallVerdict: string;
+  executiveSummary: string;
+  keyStrengths: string[];
+  priorityGaps: string[];
+  interviewQuestionsToAsk: string[];
+  salaryOrSeniorityHint: string;
+  generatedAt: string;
+}
+
+interface RecruiterFeedbackServer {
+  decision: 'yes' | 'no';
+  respondedAt: string;
+  recruiterName?: string;
+  highlights?: string;
+  interviewDate?: string;
+  interviewTime?: string;
+  interviewMode?: 'in_person' | 'online';
+  interviewLocation?: string;
+  interviewLink?: string;
+  companyNotes?: string;
+  candidateQuestions?: string;
+  refusalReason?: string;
+}
+
+interface RelayApplicationRecordServer {
+  id: string;
+  ownerUid: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePhone: string;
+  company: string;
+  companyEmail?: string;
+  jobTitle: string;
+  jobLocation?: string;
+  jobUrl?: string;
+  jobDescription: string;
+  atsScore: number;
+  matchScore: number;
+  cvData: StructuredCvData;
+  coverLetterText: string;
+  adminDossier: AdminStatsDossierServer;
+  status: 'queued_10m' | 'sent_to_company' | 'interview_invited' | 'declined';
+  autoSendEnabled: boolean;
+  queuedAt: string;
+  scheduledSendAt: string;
+  sentToCompanyAt?: string;
+  emailDeliveryMode?: 'resend' | 'gmail_ready';
+  recruiterToken: string;
+  recruiterFeedback?: RecruiterFeedbackServer;
+  aiCandidateMessage?: string;
+  candidateNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface SmartNotificationServer {
+  id: string;
+  title: string;
+  body: string;
+  category: 'application' | 'interview' | 'refusal' | 'job_alert' | 'newsletter' | 'coach';
+  read: boolean;
+  createdAt: string;
+  actionView?: 'analysis' | 'recreate' | 'tools' | 'applications' | 'settings' | 'admin';
+  meta?: Record<string, string>;
+}
+
+interface CompanyContactServer {
+  id: string;
+  email: string;
+  companyName: string;
+  lastJobTitle?: string;
+  source: 'application' | 'manual';
+  addedAt: string;
+}
+
+interface NewsletterCampaignServer {
+  id: string;
+  audience: 'users' | 'companies';
+  channel: 'in_app_and_email' | 'gmail';
+  subject: string;
+  body: string;
+  recipientCount: number;
+  recipientsSample: string[];
+  sentAt: string;
+  sentByEmail: string;
+}
 
 interface ServerUserRecord {
   uid: string;
@@ -57,6 +156,10 @@ interface ServerUserRecord {
   trialEndsAt: string;
   stripeCustomerId?: string;
   fedapayTransactionId?: string;
+  photoDataUrl?: string;
+  targetRole?: string;
+  headline?: string;
+  profileLocked?: boolean;
   createdAt: string;
 }
 
@@ -81,6 +184,10 @@ interface StoreShape {
     }
   >;
   pendingCheckouts: Record<string, PendingCheckoutRecord>;
+  relayApplications: Record<string, RelayApplicationRecordServer>;
+  notifications: Record<string, SmartNotificationServer[]>;
+  companyContacts: Record<string, CompanyContactServer>;
+  newsletters: NewsletterCampaignServer[];
 }
 
 let activeDataDir = DEFAULT_DATA_DIR;
@@ -93,7 +200,15 @@ function readStore(): StoreShape {
   try {
     const storePath = getStorePath();
     if (!fs.existsSync(storePath)) {
-      return { users: {}, workspaces: {}, pendingCheckouts: {} };
+      return {
+        users: {},
+        workspaces: {},
+        pendingCheckouts: {},
+        relayApplications: {},
+        notifications: {},
+        companyContacts: {},
+        newsletters: [],
+      };
     }
     const raw = fs.readFileSync(storePath, 'utf8');
     const parsed = JSON.parse(raw);
@@ -101,9 +216,21 @@ function readStore(): StoreShape {
       users: parsed.users || {},
       workspaces: parsed.workspaces || {},
       pendingCheckouts: parsed.pendingCheckouts || {},
+      relayApplications: parsed.relayApplications || {},
+      notifications: parsed.notifications || {},
+      companyContacts: parsed.companyContacts || {},
+      newsletters: Array.isArray(parsed.newsletters) ? parsed.newsletters : [],
     };
   } catch {
-    return { users: {}, workspaces: {}, pendingCheckouts: {} };
+    return {
+      users: {},
+      workspaces: {},
+      pendingCheckouts: {},
+      relayApplications: {},
+      notifications: {},
+      companyContacts: {},
+      newsletters: [],
+    };
   }
 }
 
@@ -180,7 +307,13 @@ function verifyAuthToken(
   }
 }
 
+function isAdminEmail(email?: string): boolean {
+  const clean = String(email || '').trim().toLowerCase();
+  return Boolean(clean && ADMIN_EMAILS.has(clean));
+}
+
 function sanitizeUserResponse(user: ServerUserRecord) {
+  const isAdmin = isAdminEmail(user.email) || isAdminEmail(user.identifierKey);
   return {
     uid: user.uid,
     firstName: user.firstName,
@@ -194,6 +327,11 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     trialStartedAt: user.trialStartedAt,
     trialEndsAt: user.trialEndsAt,
     stripeCustomerId: user.stripeCustomerId,
+    isAdmin,
+    photoDataUrl: user.photoDataUrl || '',
+    targetRole: user.targetRole || '',
+    headline: user.headline || '',
+    profileLocked: Boolean(user.profileLocked),
   };
 }
 
@@ -310,6 +448,449 @@ function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextF
   req.authUid = decoded.uid;
   req.authProfile = decoded.profile;
   next();
+}
+
+function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  const store = readStore();
+  const user = req.authUid ? store.users[req.authUid] : undefined;
+  const email = user?.email || req.authProfile?.email || '';
+  const idKey = user?.identifierKey || '';
+  if (!isAdminEmail(email) && !isAdminEmail(idKey)) {
+    res.status(403).json({
+      error: 'Accès réservé au compte administrateur EVOLYS.',
+    });
+    return;
+  }
+  next();
+}
+
+function validatePhotoDataUrl(raw: unknown): string | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const str = String(raw).trim();
+  if (!str) return '';
+  if (str.length > 260000) {
+    throw new Error('La photo de profil est trop lourde (200 Ko max).');
+  }
+  if (!/^data:image\/(png|jpeg|jpg|webp);base64,[A-Za-z0-9+/=]+$/i.test(str)) {
+    throw new Error('Format de photo non valide (PNG, JPG ou WEBP uniquement).');
+  }
+  return str;
+}
+
+function validateOptionalHttpLink(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  let parsed: URL;
+  try {
+    parsed = new URL(val);
+  } catch {
+    throw new Error('Lien invalide (doit commencer par https:// ou http://).');
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('Seuls les liens https:// ou http:// sont acceptés.');
+  }
+  return parsed.toString();
+}
+
+function escapeHtml(input: string): string {
+  return String(input || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function pushNotificationInStore(
+  store: StoreShape,
+  uid: string,
+  notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>
+): SmartNotificationServer {
+  const created: SmartNotificationServer = {
+    id: `ntf_${crypto.randomBytes(8).toString('hex')}`,
+    read: false,
+    createdAt: new Date().toISOString(),
+    ...notif,
+  };
+  const existing = store.notifications[uid] || [];
+  store.notifications[uid] = [created, ...existing].slice(0, 60);
+  realtimeBus.emit('event', { targetUid: uid, type: 'notification', data: created });
+  return created;
+}
+
+function notifyAllAdmins(
+  store: StoreShape,
+  notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>
+): void {
+  for (const user of Object.values(store.users)) {
+    if (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)) {
+      pushNotificationInStore(store, user.uid, notif);
+    }
+  }
+}
+
+function syncWorkspaceRelayApp(store: StoreShape, relay: RelayApplicationRecordServer): void {
+  const ws = store.workspaces[relay.ownerUid] || { cvs: [], applications: [] };
+  const mappedStatus =
+    relay.status === 'interview_invited'
+      ? 'entretien'
+      : relay.status === 'declined'
+        ? 'refus'
+        : relay.status === 'sent_to_company'
+          ? 'envoye'
+          : 'a_envoyer';
+
+  const statusNote =
+    relay.status === 'queued_10m'
+      ? 'Soumise à EVOLYS · Envoi entreprise programmé (10 min)'
+      : relay.status === 'sent_to_company'
+        ? `Transmise à ${relay.company} par EVOLYS (${SUPPORT_EMAIL})`
+        : relay.status === 'interview_invited'
+          ? `Entretien confirmé chez ${relay.company}`
+          : `Réponse recruteur reçue (${relay.company})`;
+
+  const existingApps = Array.isArray(ws.applications)
+    ? (ws.applications as Record<string, unknown>[])
+    : [];
+  const idx = existingApps.findIndex((a) => a && a.relayId === relay.id);
+  const updatedEntry = {
+    id: (idx >= 0 ? String(existingApps[idx].id || '') : '') || `app_${relay.id}`,
+    relayId: relay.id,
+    candidateName: relay.candidateName,
+    company: relay.company,
+    jobTitle: relay.jobTitle,
+    recipientEmail: relay.companyEmail || '',
+    status: mappedStatus,
+    relayStatus: relay.status,
+    scheduledSendAt: relay.scheduledSendAt,
+    sentToCompanyAt: relay.sentToCompanyAt,
+    aiCandidateMessage: relay.aiCandidateMessage,
+    recruiterFeedback: relay.recruiterFeedback,
+    jobUrl: relay.jobUrl || '',
+    appliedDate: relay.createdAt.slice(0, 10),
+    atsScoreSnapshot: relay.atsScore,
+    notes: statusNote,
+    coverLetterSnapshot: relay.coverLetterText,
+  };
+
+  if (idx >= 0) {
+    existingApps[idx] = { ...existingApps[idx], ...updatedEntry };
+  } else {
+    existingApps.unshift(updatedEntry);
+  }
+  store.workspaces[relay.ownerUid] = {
+    cvs: ws.cvs || [],
+    applications: existingApps.slice(0, 100),
+  };
+}
+
+async function generateAdminDossierAndLetter(params: {
+  cvData: StructuredCvData;
+  jobTitle: string;
+  company: string;
+  jobDescription: string;
+  atsScore: number;
+  existingCoverLetter?: string;
+  language: 'fr' | 'en';
+}): Promise<{
+  matchScore: number;
+  coverLetterText: string;
+  adminDossier: AdminStatsDossierServer;
+}> {
+  const cvText = formatStructuredCvTextServer(params.cvData);
+  const localMatch = compareOfferLocally(
+    cvText,
+    params.jobDescription || params.jobTitle,
+    params.jobTitle,
+    params.company,
+    params.language,
+    params.cvData
+  );
+  const matchScore = Number(localMatch.matchScore || 72);
+
+  let coverLetterText = (params.existingCoverLetter || '').trim();
+  if (!coverLetterText) {
+    const localLetter = coverLetterLocally({
+      cvText,
+      structuredCv: params.cvData,
+      jobOfferText: params.jobDescription,
+      companyName: params.company,
+      jobTitle: params.jobTitle,
+      tone: 'professionnel',
+      lang: params.language,
+    });
+    coverLetterText = String(localLetter.fullText || '');
+  }
+
+  const matchedKw = Array.isArray(localMatch.matchedKeywords)
+    ? (localMatch.matchedKeywords as string[])
+    : [];
+  const missingKw = Array.isArray(localMatch.missingKeywords)
+    ? (localMatch.missingKeywords as string[])
+    : [];
+
+  let dossier: AdminStatsDossierServer = {
+    atsScore: params.atsScore,
+    matchScore,
+    overallVerdict:
+      matchScore >= 75
+        ? 'Profil fortement recommandé pour entretien'
+        : matchScore >= 58
+          ? 'Profil pertinent avec bon potentiel'
+          : 'Profil junior / en progression à examiner',
+    executiveSummary: `${params.cvData.fullName} présente un score ATS de ${params.atsScore}/100 et une adéquation estimée à ${matchScore}% pour le poste de ${params.jobTitle} chez ${params.company}, appuyée sur ${params.cvData.experiences.length || 1} expérience(s) et ${params.cvData.skills.length} compétence(s) vérifiées.`,
+    keyStrengths: [
+      matchedKw.length > 0
+        ? `Compétences alignées avec l'offre : ${matchedKw.slice(0, 5).join(', ')}`
+        : `Socle de compétences vérifié : ${params.cvData.skills.slice(0, 5).join(', ') || 'Polyvalence opérationnelle'}`,
+      params.cvData.experiences[0]
+        ? `Expérience récente : ${params.cvData.experiences[0].role}${params.cvData.experiences[0].company ? ` chez ${params.cvData.experiences[0].company}` : ''}`
+        : 'Parcours académique et professionnel structuré',
+      `Score de conformité ATS EVOLYS : ${params.atsScore}/100`,
+    ],
+    priorityGaps:
+      missingKw.length > 0
+        ? [`Points à approfondir en entretien : ${missingKw.slice(0, 4).join(', ')}`]
+        : ['Vérifier la disponibilité immédiate et la mobilité géographique en entretien.'],
+    interviewQuestionsToAsk: [
+      `Pouvez-vous détailler votre réalisation la plus marquante en lien avec le poste de ${params.jobTitle} ?`,
+      matchedKw[0]
+        ? `Comment avez-vous mis en pratique votre compétence « ${matchedKw[0]} » dans un contexte concret ?`
+        : `Comment organisez-vous vos priorités face à des délais courts ?`,
+    ],
+    salaryOrSeniorityHint:
+      params.cvData.experiences.length >= 3 ? 'Profil Confirmé / Intermédiaire' : 'Profil Junior / Opérationnel',
+    generatedAt: new Date().toISOString(),
+  };
+
+  try {
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: `Tu es l'analyste recrutement senior d'EVOLYS côté Administrateur.
+Génère une fiche d'analyse et de statistiques claire et factuelle pour le recruteur concernant ce candidat et cette offre. N'invente AUCUNE fausse compétence ni faux diplôme.
+Retourne UNIQUEMENT un objet JSON :
+{
+  "overallVerdict": string,
+  "executiveSummary": string,
+  "keyStrengths": string[],
+  "priorityGaps": string[],
+  "interviewQuestionsToAsk": string[],
+  "salaryOrSeniorityHint": string${params.existingCoverLetter ? '' : ',\n  "coverLetterText": string'}
+}`,
+      userPrompt: `Entreprise: ${params.company}\nPoste: ${params.jobTitle}\nScore ATS: ${params.atsScore}/100 | Score Match: ${matchScore}%\nOffre:\n${(params.jobDescription || params.jobTitle).slice(0, 3500)}\n\nCV candidat:\n${cvText.slice(0, 5000)}`,
+    });
+
+    if (aiResp?.data) {
+      const d = aiResp.data;
+      if (typeof d.overallVerdict === 'string' && d.overallVerdict.trim()) {
+        dossier.overallVerdict = d.overallVerdict.trim();
+      }
+      if (typeof d.executiveSummary === 'string' && d.executiveSummary.trim()) {
+        dossier.executiveSummary = d.executiveSummary.trim();
+      }
+      if (Array.isArray(d.keyStrengths) && d.keyStrengths.length > 0) {
+        dossier.keyStrengths = d.keyStrengths.map(String).slice(0, 5);
+      }
+      if (Array.isArray(d.priorityGaps) && d.priorityGaps.length > 0) {
+        dossier.priorityGaps = d.priorityGaps.map(String).slice(0, 4);
+      }
+      if (Array.isArray(d.interviewQuestionsToAsk) && d.interviewQuestionsToAsk.length > 0) {
+        dossier.interviewQuestionsToAsk = d.interviewQuestionsToAsk.map(String).slice(0, 4);
+      }
+      if (typeof d.salaryOrSeniorityHint === 'string' && d.salaryOrSeniorityHint.trim()) {
+        dossier.salaryOrSeniorityHint = d.salaryOrSeniorityHint.trim();
+      }
+      if (!params.existingCoverLetter && typeof d.coverLetterText === 'string' && d.coverLetterText.trim()) {
+        coverLetterText = d.coverLetterText.trim();
+      }
+    }
+  } catch {
+    // Keep deterministic dossier
+  }
+
+  return { matchScore, coverLetterText, adminDossier: dossier };
+}
+
+async function generateCandidateOutcomeMessage(
+  relay: RelayApplicationRecordServer,
+  feedback: RecruiterFeedbackServer
+): Promise<string> {
+  const isYes = feedback.decision === 'yes';
+  const fallbackMsg = isYes
+    ? [
+        `Bonne nouvelle ${relay.candidateName} !`,
+        `Après examen de votre dossier transmis par EVOLYS, ${relay.company} souhaite vous rencontrer pour un entretien concernant le poste de « ${relay.jobTitle} ».`,
+        feedback.highlights ? `Points retenus par le recruteur : ${feedback.highlights}` : '',
+        feedback.interviewDate || feedback.interviewTime
+          ? `Date & heure proposées : ${[feedback.interviewDate, feedback.interviewTime].filter(Boolean).join(' à ')}`
+          : '',
+        feedback.interviewMode === 'online'
+          ? `Format : Entretien en ligne${feedback.interviewLink ? ` — Lien : ${feedback.interviewLink}` : ''}`
+          : feedback.interviewLocation
+            ? `Lieu (Présentiel) : ${feedback.interviewLocation}`
+            : '',
+        feedback.companyNotes ? `Consignes de l'entreprise : ${feedback.companyNotes}` : '',
+        feedback.candidateQuestions ? `Questions / points à préparer : ${feedback.candidateQuestions}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    : [
+        `Bonjour ${relay.candidateName},`,
+        `Nous avons reçu le retour de ${relay.company} suite à votre candidature au poste de « ${relay.jobTitle} » transmise via EVOLYS.`,
+        `Pour cette session de recrutement, l'entreprise n'a malheureusement pas retenu votre dossier pour un entretien.${feedback.refusalReason ? ` Retour communiqué : ${feedback.refusalReason}` : ''}`,
+        `Ne vous découragez pas : continuez à ajuster votre CV sur les compétences clés du poste et postulez à nos autres offres locales prioritaires sur EVOLYS.`,
+      ].join('\n\n');
+
+  try {
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: `Tu es le conseiller carrière bienveillant d'EVOLYS (support ${SUPPORT_EMAIL}).
+${
+  isYes
+    ? "Reformule de manière professionnelle, chaleureuse et structurée cette convocation à un entretien transmise par le recruteur, sans perdre AUCUNE information pratique (date, heure, lieu, lien visio, consignes, questions)."
+    : "Rédige un message de refus constructif, respectueux et encourageant pour le candidat suite au retour négatif du recruteur, en intégrant fidèlement la raison si fournie."
+}
+Retourne UNIQUEMENT un objet JSON : { "message": string }`,
+      userPrompt: JSON.stringify({
+        candidateName: relay.candidateName,
+        company: relay.company,
+        jobTitle: relay.jobTitle,
+        feedback,
+      }),
+    });
+    if (aiResp?.data && typeof aiResp.data.message === 'string' && aiResp.data.message.trim()) {
+      return aiResp.data.message.trim();
+    }
+  } catch {
+    // Fallback below
+  }
+  return fallbackMsg;
+}
+
+async function sendRelayEmailViaResend(params: {
+  to: string[];
+  subject: string;
+  html: string;
+}): Promise<boolean> {
+  const resendKey = (process.env.RESEND_API_KEY || '').trim();
+  const fromEmail = (process.env.RESEND_FROM_EMAIL || 'EVOLYS Recrutement <onboarding@resend.dev>').trim();
+  if (!resendKey || resendKey.startsWith('MY_') || params.to.length === 0) {
+    return false;
+  }
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${resendKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromEmail,
+        reply_to: SUPPORT_EMAIL,
+        to: params.to,
+        subject: params.subject,
+        html: params.html,
+      }),
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function dispatchRelayApplication(
+  store: StoreShape,
+  relay: RelayApplicationRecordServer,
+  appOrigin: string
+): Promise<{ deliveredViaResend: boolean; feedbackUrl: string }> {
+  const feedbackUrl = `${appOrigin}/?recruiter_feedback=${encodeURIComponent(relay.recruiterToken)}`;
+  const d = relay.adminDossier;
+
+  const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:auto;color:#111814;line-height:1.55;">
+    <div style="background:#0a4d30;color:#fff;padding:20px 24px;border-radius:14px 14px 0 0;">
+      <p style="margin:0;font-size:12px;letter-spacing:1.2px;text-transform:uppercase;opacity:.85;">EVOLYS · Service Candidatures & Employabilité</p>
+      <h2 style="margin:6px 0 0;font-size:20px;">Candidature présentée : ${escapeHtml(relay.candidateName)} — ${escapeHtml(relay.jobTitle)}</h2>
+    </div>
+    <div style="border:1px solid #d7e0db;border-top:0;padding:24px;border-radius:0 0 14px 14px;background:#ffffff;">
+      <p>Bonjour l'équipe recrutement de <strong>${escapeHtml(relay.company)}</strong>,</p>
+      <p>EVOLYS (${escapeHtml(SUPPORT_EMAIL)}) vous transmet le dossier complet (3 pièces) de <strong>${escapeHtml(relay.candidateName)}</strong> pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong>.</p>
+      <div style="background:#f4f7f5;padding:16px;border-radius:10px;margin:16px 0;">
+        <p style="margin:0 0 8px;font-weight:700;color:#0a4d30;">3. Fiche d'analyse & statistiques IA EVOLYS</p>
+        <p style="margin:0 0 6px;"><strong>Score ATS :</strong> ${d.atsScore}/100 &nbsp;|&nbsp; <strong>Adéquation offre :</strong> ${d.matchScore}% &nbsp;|&nbsp; <strong>Verdict :</strong> ${escapeHtml(d.overallVerdict)}</p>
+        <p style="margin:0 0 8px;font-size:13px;">${escapeHtml(d.executiveSummary)}</p>
+        <p style="margin:0;font-size:13px;"><strong>Points forts :</strong> ${d.keyStrengths.map(escapeHtml).join(' · ')}</p>
+      </div>
+      <div style="background:#fafafa;border:1px solid #e5e7eb;padding:16px;border-radius:10px;margin:16px 0;">
+        <p style="margin:0 0 8px;font-weight:700;">2. Lettre de motivation</p>
+        <p style="white-space:pre-line;font-size:13px;margin:0;">${escapeHtml(relay.coverLetterText)}</p>
+      </div>
+      <div style="background:#fafafa;border:1px solid #e5e7eb;padding:16px;border-radius:10px;margin:16px 0;">
+        <p style="margin:0 0 8px;font-weight:700;">1. Synthèse du CV Structuré</p>
+        <p style="margin:0 0 4px;font-size:13px;"><strong>Contact :</strong> ${escapeHtml(relay.candidateEmail)} ${relay.candidatePhone ? `· ${escapeHtml(relay.candidatePhone)}` : ''}</p>
+        <p style="margin:0;font-size:13px;"><strong>Compétences :</strong> ${relay.cvData.skills.slice(0, 12).map(escapeHtml).join(', ')}</p>
+      </div>
+      <div style="text-align:center;margin:24px 0 8px;">
+        <a href="${escapeHtml(feedbackUrl)}" style="display:inline-block;background:#0a4d30;color:#ffffff;text-decoration:none;padding:13px 24px;border-radius:10px;font-weight:700;font-size:14px;">Répondre à cette candidature (Oui / Non & Entretien)</a>
+        <p style="font-size:12px;color:#5d6a62;margin-top:10px;">Lien direct recruteur : ${escapeHtml(feedbackUrl)}</p>
+      </div>
+    </div>
+  </div>`;
+
+  const deliveredViaResend = relay.companyEmail
+    ? await sendRelayEmailViaResend({
+        to: [relay.companyEmail],
+        subject: `[EVOLYS] Candidature ${relay.candidateName} — ${relay.jobTitle} (${relay.company})`,
+        html,
+      })
+    : false;
+
+  const nowIso = new Date().toISOString();
+  relay.status = 'sent_to_company';
+  relay.sentToCompanyAt = nowIso;
+  relay.updatedAt = nowIso;
+  relay.emailDeliveryMode = deliveredViaResend ? 'resend' : 'gmail_ready';
+  store.relayApplications[relay.id] = relay;
+  syncWorkspaceRelayApp(store, relay);
+
+  pushNotificationInStore(store, relay.ownerUid, {
+    title: `Candidature soumise chez ${relay.company}`,
+    body: `EVOLYS a transmis votre dossier complet (CV + Lettre + Fiche IA) pour « ${relay.jobTitle} ». Vous recevrez la réponse dès que le recruteur remplira le formulaire.`,
+    category: 'application',
+    actionView: 'applications',
+    meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+  });
+
+  realtimeBus.emit('event', { targetUid: relay.ownerUid, type: 'application_update', data: relay });
+  realtimeBus.emit('event', { targetRole: 'admin', type: 'application_update', data: relay });
+
+  return { deliveredViaResend, feedbackUrl };
+}
+
+let isSweepingAutoQueue = false;
+async function processDueQueuedApplications(appOrigin = process.env.APP_URL || 'https://evolys.app'): Promise<number> {
+  if (isSweepingAutoQueue) return 0;
+  isSweepingAutoQueue = true;
+  let dispatchedCount = 0;
+  try {
+    const store = readStore();
+    const nowMs = Date.now();
+    const dueApps = Object.values(store.relayApplications).filter(
+      (app) =>
+        app.status === 'queued_10m' &&
+        app.autoSendEnabled &&
+        new Date(app.scheduledSendAt).getTime() <= nowMs
+    );
+
+    if (dueApps.length === 0) return 0;
+    for (const app of dueApps) {
+      await dispatchRelayApplication(store, app, appOrigin);
+      dispatchedCount += 1;
+    }
+    writeStore(store);
+  } catch (err) {
+    console.warn('[EVOLYS Auto-Dispatch]', err instanceof Error ? err.message : err);
+  } finally {
+    isSweepingAutoQueue = false;
+  }
+  return dispatchedCount;
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
@@ -2539,6 +3120,862 @@ Extrais les informations structurées de cette offre d'emploi web et retourne UN
       }
     }
   );
+
+  // --- PROFILE EDITING & SMART ANTI-OVERWRITE ---
+  app.put('/api/profile', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const user = store.users[req.authUid!];
+      if (!user) {
+        res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+        return;
+      }
+
+      const body = req.body || {};
+      if (typeof body.firstName === 'string' && body.firstName.trim()) {
+        user.firstName = body.firstName.trim().slice(0, 100);
+      }
+      if (typeof body.lastName === 'string' && body.lastName.trim()) {
+        user.lastName = body.lastName.trim().slice(0, 100);
+      }
+      if (typeof body.email === 'string') {
+        const nextEmail = body.email.trim().slice(0, 200);
+        const nextLower = nextEmail.toLowerCase();
+        if (nextLower && isAdminEmail(nextLower) && user.email.toLowerCase() !== nextLower) {
+          res.status(403).json({
+            error: 'Cette adresse e-mail administrateur ne peut pas être revendiquée par modification de profil.',
+          });
+          return;
+        }
+        user.email = nextEmail;
+      }
+      if (typeof body.phone === 'string') {
+        user.phone = body.phone.trim().slice(0, 40);
+      }
+      if (typeof body.locality === 'string' && body.locality.trim()) {
+        user.locality = body.locality.trim().slice(0, 120);
+      }
+      if (typeof body.targetRole === 'string') {
+        user.targetRole = body.targetRole.trim().slice(0, 140);
+      }
+      if (typeof body.headline === 'string') {
+        user.headline = body.headline.trim().slice(0, 160);
+      }
+      if (body.photoDataUrl !== undefined) {
+        user.photoDataUrl = validatePhotoDataUrl(body.photoDataUrl);
+      }
+      if (typeof body.profileLocked === 'boolean') {
+        user.profileLocked = body.profileLocked;
+      } else {
+        user.profileLocked = true;
+      }
+
+      store.users[user.uid] = user;
+      writeStore(store);
+
+      const newToken = signAuthToken(user);
+      setSessionCookie(req, res, newToken);
+      res.json({
+        user: sanitizeUserResponse(user),
+        token: newToken,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- REAL-TIME SSE STREAM ---
+  app.get('/api/events/stream', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    const store = readStore();
+    const user = req.authUid ? store.users[req.authUid] : undefined;
+    const userIsAdmin =
+      isAdminEmail(user?.email) || isAdminEmail(user?.identifierKey) || isAdminEmail(req.authProfile?.email);
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendEvent = (type: string, data: unknown) => {
+      res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+    };
+
+    sendEvent('connected', { ok: true, uid: req.authUid, isAdmin: userIsAdmin });
+
+    const listener = (payload: {
+      targetUid?: string;
+      targetRole?: string;
+      type: string;
+      data: unknown;
+    }) => {
+      if (payload.targetUid && payload.targetUid === req.authUid) {
+        sendEvent(payload.type, payload.data);
+      } else if (payload.targetRole === 'admin' && userIsAdmin) {
+        sendEvent(payload.type, payload.data);
+      }
+    };
+
+    realtimeBus.on('event', listener);
+    const keepAlive = setInterval(() => {
+      res.write(': ping\n\n');
+    }, 20000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      realtimeBus.off('event', listener);
+    });
+  });
+
+  // --- SMART AI NOTIFICATIONS ---
+  app.get('/api/notifications', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await processDueQueuedApplications(resolveAppOrigin(req));
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      let list = store.notifications[uid] || [];
+
+      // Smart automatic trial / onboarding reminder if user has zero notifications yet
+      if (list.length === 0 && user) {
+        const daysLeft = Math.max(
+          0,
+          Math.ceil((new Date(user.trialEndsAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+        );
+        pushNotificationInStore(store, uid, {
+          title: 'Bienvenue dans les alertes intelligentes EVOLYS',
+          body:
+            user.plan === 'trial'
+              ? `Votre essai gratuit (encore ${daysLeft} jour${daysLeft > 1 ? 's' : ''}) est actif. Importez un CV ou postulez en 1 clic sur une offre locale (${user.locality}).`
+              : `Votre forfait EVOLYS est actif. Recevez ici en direct le suivi de vos candidatures et convocations d'entretien.`,
+          category: 'coach',
+          actionView: 'tools',
+        });
+        writeStore(store);
+        list = store.notifications[uid] || [];
+      }
+
+      const unreadCount = list.filter((n) => !n.read).length;
+      res.json({ notifications: list, unreadCount });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/notifications/read', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { id, all } = req.body || {};
+      const store = readStore();
+      const list = store.notifications[req.authUid!] || [];
+      for (const item of list) {
+        if (all || (id && item.id === String(id))) {
+          item.read = true;
+        }
+      }
+      store.notifications[req.authUid!] = list;
+      writeStore(store);
+      res.json({ ok: true, unreadCount: list.filter((n) => !n.read).length });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/notifications/ai-tip', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const ws = store.workspaces[uid];
+      const { targetRole = user?.targetRole || '', locality = user?.locality || "Côte d'Ivoire", language = 'fr' } =
+        req.body || {};
+
+      let title = `Conseil Carrière IA · ${locality}`;
+      let body = `Ciblez les postes « ${targetRole || 'votre métier'} » sur les portails locaux de ${locality} et utilisez « Candidature simple EVOLYS » pour transmettre votre dossier complet en 3 pièces.`;
+
+      try {
+        const aiResp = await runResilientJsonAi({
+          systemPrompt: `Tu es le coach carrière IA d'EVOLYS. Génère une notification push courte, motivante et hyper pratique (2 phrases max) pour le candidat selon son pays et poste visé.
+Retourne UNIQUEMENT : { "title": string, "body": string }`,
+          userPrompt: `Prénom: ${user?.firstName || 'Candidat'}, Pays: ${locality}, Poste visé: ${targetRole || 'Non précisé'}, Nombre de CV: ${ws?.cvs?.length || 0}, Candidatures: ${ws?.applications?.length || 0}, Langue: ${language}`,
+        });
+        if (aiResp?.data && typeof aiResp.data.title === 'string' && typeof aiResp.data.body === 'string') {
+          title = aiResp.data.title.trim().slice(0, 120);
+          body = aiResp.data.body.trim().slice(0, 320);
+        }
+      } catch {
+        // Use fallback smart tip
+      }
+
+      const created = pushNotificationInStore(store, uid, {
+        title,
+        body,
+        category: 'coach',
+        actionView: 'tools',
+      });
+      writeStore(store);
+      res.json({ notification: created });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- CANDIDATE EASY APPLY (LINKEDIN-STYLE IN-APP APPLICATION TO EVOLYS RELAY) ---
+  app.post('/api/applications/easy-apply', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const body = req.body || {};
+
+      const company = String(body.company || '').trim().slice(0, 140);
+      const jobTitle = String(body.jobTitle || '').trim().slice(0, 160);
+      const companyEmail = String(body.companyEmail || '').trim().slice(0, 200);
+      const jobLocation = String(body.jobLocation || user?.locality || '').trim().slice(0, 120);
+      const jobUrl = body.jobUrl ? validateOptionalHttpLink(body.jobUrl) : '';
+      const jobDescription = String(body.jobDescription || '').trim().slice(0, 12000);
+      const candidateNote = String(body.candidateNote || '').trim().slice(0, 1200);
+      const atsScore = Math.max(0, Math.min(100, Number(body.atsScore || 75)));
+      const lang: 'fr' | 'en' = body.language === 'en' ? 'en' : 'fr';
+
+      if (!company || !jobTitle) {
+        res.status(400).json({ error: 'Le nom de l’entreprise et l’intitulé du poste sont requis.' });
+        return;
+      }
+
+      const rawCv = (body.cvData && typeof body.cvData === 'object' ? body.cvData : {}) as Partial<StructuredCvData>;
+      const cvData: StructuredCvData = parseCvLocally(JSON.stringify(rawCv), jobTitle);
+      if (!cvData.fullName || cvData.fullName === 'Candidat EVOLYS') {
+        cvData.fullName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || 'Candidat EVOLYS';
+      }
+      if (!cvData.email && user?.email) cvData.email = user.email;
+      if (!cvData.phone && user?.phone) cvData.phone = user.phone;
+      if (!cvData.location && user?.locality) cvData.location = user.locality;
+
+      const { matchScore, coverLetterText, adminDossier } = await generateAdminDossierAndLetter({
+        cvData,
+        jobTitle,
+        company,
+        jobDescription,
+        atsScore,
+        existingCoverLetter: typeof body.coverLetterText === 'string' ? body.coverLetterText : undefined,
+        language: lang,
+      });
+
+      const now = Date.now();
+      const nowIso = new Date(now).toISOString();
+      const scheduledIso = new Date(now + AUTO_DISPATCH_DELAY_MS).toISOString();
+      const relayId = `rel_${crypto.randomBytes(8).toString('hex')}`;
+      const recruiterToken = crypto.randomBytes(18).toString('base64url');
+
+      const relay: RelayApplicationRecordServer = {
+        id: relayId,
+        ownerUid: uid,
+        candidateName: cvData.fullName,
+        candidateEmail: cvData.email || user?.email || '',
+        candidatePhone: cvData.phone || user?.phone || '',
+        company,
+        companyEmail: companyEmail || undefined,
+        jobTitle,
+        jobLocation,
+        jobUrl: jobUrl || undefined,
+        jobDescription,
+        atsScore,
+        matchScore,
+        cvData,
+        coverLetterText,
+        adminDossier,
+        status: 'queued_10m',
+        autoSendEnabled: true,
+        queuedAt: nowIso,
+        scheduledSendAt: scheduledIso,
+        recruiterToken,
+        candidateNote: candidateNote || undefined,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      store.relayApplications[relayId] = relay;
+
+      if (companyEmail && companyEmail.includes('@')) {
+        const contactKey = companyEmail.toLowerCase();
+        store.companyContacts[contactKey] = {
+          id: store.companyContacts[contactKey]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
+          email: companyEmail,
+          companyName: company,
+          lastJobTitle: jobTitle,
+          source: 'application',
+          addedAt: store.companyContacts[contactKey]?.addedAt || nowIso,
+        };
+      }
+
+      syncWorkspaceRelayApp(store, relay);
+
+      pushNotificationInStore(store, uid, {
+        title: `Candidature enregistrée · ${company}`,
+        body: `Votre dossier (CV adapté, lettre et fiche IA) a été transmis au pôle EVOLYS. Envoi vers ${company} programmé sous 10 min.`,
+        category: 'application',
+        actionView: 'applications',
+        meta: { relayId, company, jobTitle },
+      });
+
+      notifyAllAdmins(store, {
+        title: `Nouvelle candidature reçue : ${relay.candidateName}`,
+        body: `Poste : ${jobTitle} chez ${company} (Match ${matchScore}% · ATS ${atsScore}/100). Envoi auto dans 10 min.`,
+        category: 'application',
+        actionView: 'admin',
+        meta: { relayId, company, jobTitle },
+      });
+
+      writeStore(store);
+
+      realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_new_application', data: relay });
+      realtimeBus.emit('event', { targetUid: uid, type: 'application_update', data: relay });
+
+      res.json({
+        ok: true,
+        relay,
+        application: (store.workspaces[uid]?.applications as Record<string, unknown>[])?.find(
+          (a) => a.relayId === relayId
+        ),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- ADMIN CONSOLE ENDPOINTS (STRICT SERVER-SIDE ALLOWLIST) ---
+  app.get('/api/admin/overview', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await processDueQueuedApplications(resolveAppOrigin(req));
+      const store = readStore();
+      const users = Object.values(store.users)
+        .map((u) => {
+          const ws = store.workspaces[u.uid] || { cvs: [], applications: [] };
+          const s = sanitizeUserResponse(u);
+          return {
+            uid: s.uid,
+            firstName: s.firstName,
+            lastName: s.lastName,
+            email: s.email,
+            phone: s.phone,
+            photoDataUrl: s.photoDataUrl,
+            locality: s.locality,
+            targetRole: s.targetRole,
+            headline: s.headline,
+            plan: s.plan,
+            subscriptionStatus: s.subscriptionStatus,
+            trialStartedAt: s.trialStartedAt,
+            trialEndsAt: s.trialEndsAt,
+            createdAt: u.createdAt,
+            cvCount: Array.isArray(ws.cvs) ? ws.cvs.length : 0,
+            applicationsCount: Array.isArray(ws.applications) ? ws.applications.length : 0,
+            isAdmin: s.isAdmin,
+          };
+        })
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+
+      const relayApplications = Object.values(store.relayApplications).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      const companyContacts = Object.values(store.companyContacts).sort((a, b) =>
+        b.addedAt.localeCompare(a.addedAt)
+      );
+
+      const totalUsers = users.length;
+      const subscribedUsers = users.filter(
+        (u) => (u.plan === 'standard' || u.plan === 'premium') && u.subscriptionStatus === 'active'
+      ).length;
+      const trialUsers = users.filter((u) => u.plan === 'trial').length;
+      const nonSubscribedUsers = Math.max(0, totalUsers - subscribedUsers);
+
+      res.json({
+        stats: {
+          totalUsers,
+          subscribedUsers,
+          trialUsers,
+          nonSubscribedUsers,
+          totalApplications: relayApplications.length,
+          pending10mCount: relayApplications.filter((a) => a.status === 'queued_10m').length,
+          sentCount: relayApplications.filter((a) => a.status === 'sent_to_company').length,
+          interviewCount: relayApplications.filter((a) => a.status === 'interview_invited').length,
+          declinedCount: relayApplications.filter((a) => a.status === 'declined').length,
+          companyContactsCount: companyContacts.length,
+          estimatedMrrUsd: (subscribedUsers * 0.99).toFixed(2),
+        },
+        users,
+        relayApplications,
+        companyContacts,
+        newsletters: store.newsletters.slice(0, 30),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/users/:uid/plan', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const targetUid = String(req.params.uid || '').trim();
+      const { plan, subscriptionStatus } = req.body || {};
+      const store = readStore();
+      const user = store.users[targetUid];
+      if (!user) {
+        res.status(404).json({ error: 'Utilisateur introuvable.' });
+        return;
+      }
+      if (plan === 'trial' || plan === 'standard' || plan === 'premium') {
+        user.plan = plan;
+      }
+      if (
+        subscriptionStatus === 'trialing' ||
+        subscriptionStatus === 'active' ||
+        subscriptionStatus === 'expired' ||
+        subscriptionStatus === 'canceled'
+      ) {
+        user.subscriptionStatus = subscriptionStatus;
+      }
+      store.users[targetUid] = user;
+      writeStore(store);
+      res.json({ ok: true, user: sanitizeUserResponse(user) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/admin/applications/:id/dispatch',
+    requireBearerAuth,
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const appId = String(req.params.id || '').trim();
+        const { companyEmail } = req.body || {};
+        const store = readStore();
+        const relay = store.relayApplications[appId];
+        if (!relay) {
+          res.status(404).json({ error: 'Candidature introuvable.' });
+          return;
+        }
+        if (typeof companyEmail === 'string' && companyEmail.trim()) {
+          const cleanEmail = companyEmail.trim().slice(0, 200);
+          relay.companyEmail = cleanEmail;
+          if (cleanEmail.includes('@')) {
+            const key = cleanEmail.toLowerCase();
+            store.companyContacts[key] = {
+              id: store.companyContacts[key]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
+              email: cleanEmail,
+              companyName: relay.company,
+              lastJobTitle: relay.jobTitle,
+              source: 'application',
+              addedAt: store.companyContacts[key]?.addedAt || new Date().toISOString(),
+            };
+          }
+        }
+
+        const appOrigin = resolveAppOrigin(req);
+        const { deliveredViaResend, feedbackUrl } = await dispatchRelayApplication(store, relay, appOrigin);
+        writeStore(store);
+
+        res.json({
+          ok: true,
+          relay,
+          deliveredViaResend,
+          feedbackUrl,
+          supportSender: SUPPORT_EMAIL,
+        });
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/applications/:id/toggle-auto',
+    requireBearerAuth,
+    requireAdminAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const appId = String(req.params.id || '').trim();
+        const store = readStore();
+        const relay = store.relayApplications[appId];
+        if (!relay) {
+          res.status(404).json({ error: 'Candidature introuvable.' });
+          return;
+        }
+        relay.autoSendEnabled = Boolean(req.body?.autoSendEnabled);
+        relay.updatedAt = new Date().toISOString();
+        store.relayApplications[appId] = relay;
+        writeStore(store);
+        res.json({ ok: true, relay });
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    }
+  );
+
+  app.post(
+    '/api/admin/applications/:id/notify-candidate',
+    requireBearerAuth,
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const appId = String(req.params.id || '').trim();
+        const { message = '', title = '' } = req.body || {};
+        const store = readStore();
+        const relay = store.relayApplications[appId];
+        if (!relay) {
+          res.status(404).json({ error: 'Candidature introuvable.' });
+          return;
+        }
+        const cleanMsg = String(message || relay.aiCandidateMessage || '').trim();
+        if (!cleanMsg) {
+          res.status(400).json({ error: 'Message candidat requis.' });
+          return;
+        }
+        relay.aiCandidateMessage = cleanMsg;
+        relay.updatedAt = new Date().toISOString();
+        store.relayApplications[appId] = relay;
+        syncWorkspaceRelayApp(store, relay);
+
+        const notif = pushNotificationInStore(store, relay.ownerUid, {
+          title: String(title || `Suivi EVOLYS · ${relay.company}`).slice(0, 120),
+          body: cleanMsg.slice(0, 420),
+          category: relay.status === 'interview_invited' ? 'interview' : relay.status === 'declined' ? 'refusal' : 'application',
+          actionView: 'applications',
+          meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+        });
+
+        if (relay.candidateEmail && relay.candidateEmail.includes('@')) {
+          await sendRelayEmailViaResend({
+            to: [relay.candidateEmail],
+            subject: `[EVOLYS] Mise à jour de votre candidature — ${relay.jobTitle} (${relay.company})`,
+            html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+              <h2 style="color:#0a4d30;">EVOLYS — Suivi de votre candidature</h2>
+              <p style="white-space:pre-line;">${escapeHtml(cleanMsg)}</p>
+              <p style="font-size:12px;color:#666;margin-top:20px;">Support EVOLYS : ${SUPPORT_EMAIL}</p>
+            </div>`,
+          });
+        }
+
+        writeStore(store);
+        res.json({ ok: true, notification: notif, relay });
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    }
+  );
+
+  // --- ADMIN NEWSLETTER & COMPANY CONTACTS ---
+  app.post('/api/admin/company-contacts', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const email = String(req.body?.email || '').trim().toLowerCase().slice(0, 200);
+      const companyName = String(req.body?.companyName || '').trim().slice(0, 140);
+      if (!email || !email.includes('@')) {
+        res.status(400).json({ error: 'Adresse e-mail entreprise valide requise.' });
+        return;
+      }
+      const store = readStore();
+      const contact: CompanyContactServer = {
+        id: store.companyContacts[email]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
+        email,
+        companyName: companyName || email.split('@')[1] || 'Entreprise partenaire',
+        lastJobTitle: String(req.body?.lastJobTitle || '').trim().slice(0, 120) || undefined,
+        source: 'manual',
+        addedAt: new Date().toISOString(),
+      };
+      store.companyContacts[email] = contact;
+      writeStore(store);
+      res.json({ ok: true, contact });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/newsletter/ai-draft', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const audience = req.body?.audience === 'companies' ? 'companies' : 'users';
+      const topic = String(req.body?.topic || '').trim();
+      let subject =
+        audience === 'companies'
+          ? 'EVOLYS Talents : découvrez des profils vérifiés et pré-analysés par ATS'
+          : 'EVOLYS : nouvelles offres locales et conseils pour décrocher votre entretien';
+      let body =
+        audience === 'companies'
+          ? `Bonjour,\n\nEVOLYS accompagne des candidats qualifiés et pré-auditables (CV structuré ATS, lettre ciblée et fiche de statistiques IA). Répondez simplement à ${SUPPORT_EMAIL} ou utilisez nos liens directs recruteurs pour recevoir des profils adaptés à vos besoins.\n\nCordialement,\nL'équipe EVOLYS (${SUPPORT_EMAIL})`
+          : `Bonjour,\n\nDe nouvelles opportunités locales correspondant à votre profil sont disponibles sur EVOLYS. Pensez à utiliser la « Candidature simple EVOLYS » pour envoyer votre dossier en 3 pièces et recevoir le retour recruteur en temps réel.\n\nL'équipe EVOLYS`;
+
+      const aiResp = await runResilientJsonAi({
+        systemPrompt: `Tu es responsable communication d'EVOLYS (${SUPPORT_EMAIL}). Rédige une newsletter professionnelle et concise.
+Retourne UNIQUEMENT : { "subject": string, "body": string }`,
+        userPrompt: `Audience: ${audience === 'companies' ? 'Entreprises / Recruteurs' : 'Candidats utilisateurs EVOLYS'}. Sujet demandé: ${topic || 'Actualités et mise en relation EVOLYS'}.`,
+      });
+      if (aiResp?.data && typeof aiResp.data.subject === 'string' && typeof aiResp.data.body === 'string') {
+        subject = aiResp.data.subject.trim();
+        body = aiResp.data.body.trim();
+      }
+      res.json({ subject, body });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/newsletter/users', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const subject = String(req.body?.subject || '').trim().slice(0, 180);
+      const bodyText = String(req.body?.body || '').trim().slice(0, 6000);
+      const filter = String(req.body?.filter || 'all');
+      const alsoSendEmail = Boolean(req.body?.alsoSendEmail);
+
+      if (!subject || !bodyText) {
+        res.status(400).json({ error: 'Objet et contenu de la newsletter requis.' });
+        return;
+      }
+
+      const store = readStore();
+      const adminUser = store.users[req.authUid!];
+      const allUsers = Object.values(store.users);
+      const targets = allUsers.filter((u) => {
+        if (filter === 'subscribed') return u.subscriptionStatus === 'active' && u.plan !== 'trial';
+        if (filter === 'trial') return u.plan === 'trial';
+        return true;
+      });
+
+      const emails: string[] = [];
+      for (const u of targets) {
+        pushNotificationInStore(store, u.uid, {
+          title: subject,
+          body: bodyText.slice(0, 320),
+          category: 'newsletter',
+          actionView: 'tools',
+        });
+        if (u.email && u.email.includes('@')) emails.push(u.email);
+      }
+
+      let emailSentCount = 0;
+      if (alsoSendEmail && emails.length > 0) {
+        for (const em of emails.slice(0, 40)) {
+          const ok = await sendRelayEmailViaResend({
+            to: [em],
+            subject,
+            html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+              <h2 style="color:#0a4d30;">${escapeHtml(subject)}</h2>
+              <p style="white-space:pre-line;line-height:1.6;">${escapeHtml(bodyText)}</p>
+              <hr style="border:0;border-top:1px solid #eee;margin:20px 0;" />
+              <p style="font-size:12px;color:#666;">EVOLYS · ${SUPPORT_EMAIL}</p>
+            </div>`,
+          });
+          if (ok) emailSentCount += 1;
+        }
+      }
+
+      const campaign: NewsletterCampaignServer = {
+        id: `nwl_${crypto.randomBytes(6).toString('hex')}`,
+        audience: 'users',
+        channel: 'in_app_and_email',
+        subject,
+        body: bodyText,
+        recipientCount: targets.length,
+        recipientsSample: emails.slice(0, 8),
+        sentAt: new Date().toISOString(),
+        sentByEmail: adminUser?.email || SUPPORT_EMAIL,
+      };
+      store.newsletters = [campaign, ...store.newsletters].slice(0, 50);
+      writeStore(store);
+
+      res.json({ ok: true, campaign, pushedCount: targets.length, emailSentCount });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/newsletter/companies', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const subject = String(req.body?.subject || '').trim().slice(0, 180);
+      const bodyText = String(req.body?.body || '').trim().slice(0, 6000);
+      const recipients: string[] = Array.isArray(req.body?.recipients)
+        ? req.body.recipients.map((e: unknown) => String(e || '').trim()).filter((e: string) => e.includes('@'))
+        : [];
+      if (!subject || !bodyText || recipients.length === 0) {
+        res.status(400).json({ error: 'Destinataires, objet et message requis.' });
+        return;
+      }
+
+      const store = readStore();
+      const adminUser = store.users[req.authUid!];
+      const campaign: NewsletterCampaignServer = {
+        id: `nwl_${crypto.randomBytes(6).toString('hex')}`,
+        audience: 'companies',
+        channel: 'gmail',
+        subject,
+        body: bodyText,
+        recipientCount: recipients.length,
+        recipientsSample: recipients.slice(0, 10),
+        sentAt: new Date().toISOString(),
+        sentByEmail: adminUser?.email || SUPPORT_EMAIL,
+      };
+      store.newsletters = [campaign, ...store.newsletters].slice(0, 50);
+      writeStore(store);
+      res.json({ ok: true, campaign });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- PUBLIC RECRUITER FEEDBACK PORTAL (TOKEN-VERIFIED, NO LOGIN REQUIRED) ---
+  app.get('/api/recruiter/feedback/:token', (req: Request, res: Response) => {
+    try {
+      const token = String(req.params.token || '').trim();
+      if (!token) {
+        res.status(400).json({ error: 'Jeton recruteur manquant.' });
+        return;
+      }
+      const store = readStore();
+      const relay = Object.values(store.relayApplications).find((a) => a.recruiterToken === token);
+      if (!relay) {
+        res.status(404).json({ error: 'Lien d’évaluation recruteur introuvable ou expiré.' });
+        return;
+      }
+
+      res.json({
+        application: {
+          id: relay.id,
+          candidateName: relay.candidateName,
+          candidateEmail: relay.candidateEmail,
+          candidatePhone: relay.candidatePhone,
+          company: relay.company,
+          jobTitle: relay.jobTitle,
+          jobLocation: relay.jobLocation,
+          atsScore: relay.atsScore,
+          matchScore: relay.matchScore,
+          cvData: relay.cvData,
+          coverLetterText: relay.coverLetterText,
+          adminDossier: relay.adminDossier,
+          status: relay.status,
+          sentToCompanyAt: relay.sentToCompanyAt || relay.createdAt,
+          recruiterFeedback: relay.recruiterFeedback,
+        },
+        supportEmail: SUPPORT_EMAIL,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/recruiter/feedback/:token', async (req: Request, res: Response) => {
+    try {
+      const token = String(req.params.token || '').trim();
+      const store = readStore();
+      const relay = Object.values(store.relayApplications).find((a) => a.recruiterToken === token);
+      if (!relay) {
+        res.status(404).json({ error: 'Lien d’évaluation recruteur introuvable ou expiré.' });
+        return;
+      }
+
+      const b = req.body || {};
+      const decision = b.decision === 'yes' ? 'yes' : b.decision === 'no' ? 'no' : null;
+      if (!decision) {
+        res.status(400).json({ error: 'Veuillez sélectionner Oui ou Non.' });
+        return;
+      }
+
+      const interviewLink =
+        decision === 'yes' && b.interviewLink ? validateOptionalHttpLink(b.interviewLink) : '';
+
+      const feedback: RecruiterFeedbackServer = {
+        decision,
+        respondedAt: new Date().toISOString(),
+        recruiterName: String(b.recruiterName || '').trim().slice(0, 120) || undefined,
+        highlights: String(b.highlights || '').trim().slice(0, 1500) || undefined,
+        interviewDate: String(b.interviewDate || '').trim().slice(0, 40) || undefined,
+        interviewTime: String(b.interviewTime || '').trim().slice(0, 20) || undefined,
+        interviewMode:
+          b.interviewMode === 'online' ? 'online' : b.interviewMode === 'in_person' ? 'in_person' : undefined,
+        interviewLocation: String(b.interviewLocation || '').trim().slice(0, 400) || undefined,
+        interviewLink: interviewLink || undefined,
+        companyNotes: String(b.companyNotes || '').trim().slice(0, 1500) || undefined,
+        candidateQuestions: String(b.candidateQuestions || '').trim().slice(0, 1500) || undefined,
+        refusalReason: String(b.refusalReason || '').trim().slice(0, 1000) || undefined,
+      };
+
+      const aiMessage = await generateCandidateOutcomeMessage(relay, feedback);
+
+      relay.recruiterFeedback = feedback;
+      relay.aiCandidateMessage = aiMessage;
+      relay.status = decision === 'yes' ? 'interview_invited' : 'declined';
+      relay.updatedAt = new Date().toISOString();
+      store.relayApplications[relay.id] = relay;
+      syncWorkspaceRelayApp(store, relay);
+
+      // Push smart notification to Candidate
+      pushNotificationInStore(store, relay.ownerUid, {
+        title:
+          decision === 'yes'
+            ? `Entretien confirmé chez ${relay.company} !`
+            : `Réponse de ${relay.company} concernant votre candidature`,
+        body: aiMessage.slice(0, 420),
+        category: decision === 'yes' ? 'interview' : 'refusal',
+        actionView: 'applications',
+        meta: {
+          relayId: relay.id,
+          company: relay.company,
+          jobTitle: relay.jobTitle,
+          ...(feedback.interviewDate ? { interviewDate: feedback.interviewDate } : {}),
+          ...(feedback.interviewTime ? { interviewTime: feedback.interviewTime } : {}),
+          ...(feedback.interviewLocation ? { interviewLocation: feedback.interviewLocation } : {}),
+          ...(feedback.interviewLink ? { interviewLink: feedback.interviewLink } : {}),
+        },
+      });
+
+      // Notify Admin in real time
+      notifyAllAdmins(store, {
+        title:
+          decision === 'yes'
+            ? `Entretien OUI · ${relay.company} → ${relay.candidateName}`
+            : `Refus reçu · ${relay.company} → ${relay.candidateName}`,
+        body:
+          decision === 'yes'
+            ? `Le recruteur invite ${relay.candidateName} (${feedback.interviewDate || 'Date à confirmer'}). Message IA transmis au candidat.`
+            : `Le recruteur a décliné la candidature pour « ${relay.jobTitle} ». Message IA constructif envoyé au candidat.`,
+        category: decision === 'yes' ? 'interview' : 'refusal',
+        actionView: 'admin',
+        meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+      });
+
+      writeStore(store);
+
+      // Optional e-mail delivery to candidate
+      if (relay.candidateEmail && relay.candidateEmail.includes('@')) {
+        await sendRelayEmailViaResend({
+          to: [relay.candidateEmail],
+          subject:
+            decision === 'yes'
+              ? `[EVOLYS] Invitation à un entretien chez ${relay.company} — ${relay.jobTitle}`
+              : `[EVOLYS] Retour sur votre candidature — ${relay.jobTitle} (${relay.company})`,
+          html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+            <h2 style="color:#0a4d30;">EVOLYS — Réponse recruteur</h2>
+            <p style="white-space:pre-line;line-height:1.6;">${escapeHtml(aiMessage)}</p>
+            <p style="font-size:12px;color:#666;margin-top:20px;">Support EVOLYS : ${SUPPORT_EMAIL}</p>
+          </div>`,
+        });
+      }
+
+      realtimeBus.emit('event', { targetRole: 'admin', type: 'recruiter_feedback', data: relay });
+      realtimeBus.emit('event', { targetUid: relay.ownerUid, type: 'application_update', data: relay });
+
+      res.json({
+        ok: true,
+        decision,
+        aiCandidateMessage: aiMessage,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Start background 10-minute auto-dispatch sweep on long-lived Node servers
+  if (!process.env.VERCEL) {
+    setInterval(() => {
+      void processDueQueuedApplications();
+    }, 25000);
+  }
 
   // Global JSON error fallback middleware (prevents non-JSON Express/body-parser 500 crashes)
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

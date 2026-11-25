@@ -5,6 +5,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -20,7 +21,9 @@ import {
   Send,
   Target,
   Wand2,
+  X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   AppLanguage,
@@ -38,6 +41,7 @@ import {
 import {
   companyCompatibilityRequest,
   compareOfferRequest,
+  easyApplyRequest,
   generateCoverLetterRequest,
   generateInterviewPrepRequest,
   parseExternalOfferUrlRequest,
@@ -71,6 +75,8 @@ interface OfferAndToolsStudioProps {
   onApplyTailoredCv: (res: RecreatedCvResult) => void;
   onBackToAnalysis: () => void;
   onSaveApplication: (app: Omit<CandidateApplication, 'id'>) => void;
+  bearerToken?: string | null;
+  onEasyApplySuccess?: (app: CandidateApplication) => void;
 }
 
 export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
@@ -88,6 +94,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   onApplyTailoredCv,
   onBackToAnalysis,
   onSaveApplication,
+  bearerToken,
+  onEasyApplySuccess,
 }) => {
   const isEn = language === 'en';
   const [activeTab, setActiveTab] = useState<OfferToolTab>(initialTab);
@@ -146,6 +154,20 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   const [interviewPrep, setInterviewPrep] = useState<InterviewPrepResult | null>(null);
   const [loadingInterview, setLoadingInterview] = useState(false);
   const [revealedStarIds, setRevealedStarIds] = useState<string[]>([]);
+
+  // LinkedIn-style Easy Apply Modal State
+  const [easyApplyJob, setEasyApplyJob] = useState<{
+    company: string;
+    jobTitle: string;
+    jobLocation: string;
+    jobUrl: string;
+    jobDescription: string;
+  } | null>(null);
+  const [easyApplyCompanyEmail, setEasyApplyCompanyEmail] = useState('');
+  const [easyApplyNote, setEasyApplyNote] = useState('');
+  const [easyApplyAutoTailor, setEasyApplyAutoTailor] = useState(true);
+  const [submittingEasyApply, setSubmittingEasyApply] = useState(false);
+  const [easyApplyNotice, setEasyApplyNotice] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
 
@@ -530,6 +552,85 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     );
   };
 
+  const openEasyApplyForJob = (params: {
+    company: string;
+    jobTitle: string;
+    jobLocation?: string;
+    jobUrl?: string;
+    jobDescription: string;
+  }) => {
+    setError(null);
+    setEasyApplyNotice(null);
+    setEasyApplyCompanyEmail(recipientEmail || '');
+    setEasyApplyNote('');
+    setEasyApplyJob({
+      company: params.company || (isEn ? 'Target Company' : 'Entreprise ciblée'),
+      jobTitle: params.jobTitle || targetRole || (isEn ? 'Target Position' : 'Poste visé'),
+      jobLocation: params.jobLocation || userLocality,
+      jobUrl: params.jobUrl || '',
+      jobDescription: params.jobDescription || '',
+    });
+  };
+
+  const handleSubmitEasyApply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!easyApplyJob) return;
+    setSubmittingEasyApply(true);
+    setError(null);
+    try {
+      let cvToSend = resolvedStructuredCv;
+      if (easyApplyAutoTailor && easyApplyJob.jobDescription.trim().length > 20) {
+        try {
+          const tailored = await tailorCvToOfferRequest({
+            extractedText: analysis.extractedText || resolvedCvText,
+            structuredCv: resolvedStructuredCv,
+            jobOfferText: easyApplyJob.jobDescription,
+            jobTitle: easyApplyJob.jobTitle,
+            company: easyApplyJob.company,
+            tone: 'evolys-modern',
+            language,
+          });
+          cvToSend = tailored.cv;
+        } catch {
+          // Keep current CV if fast tailoring fails
+        }
+      }
+
+      const res = await easyApplyRequest(bearerToken, {
+        company: easyApplyJob.company,
+        companyEmail: easyApplyCompanyEmail.trim() || undefined,
+        jobTitle: easyApplyJob.jobTitle,
+        jobLocation: easyApplyJob.jobLocation,
+        jobUrl: easyApplyJob.jobUrl || undefined,
+        jobDescription:
+          easyApplyJob.jobDescription || `${easyApplyJob.jobTitle} — ${easyApplyJob.company}`,
+        atsScore: analysis.formatScore,
+        cvData: cvToSend,
+        coverLetterText: editedLetterText.trim() || undefined,
+        candidateNote: easyApplyNote.trim() || undefined,
+        language,
+      });
+
+      if (res.application) {
+        onEasyApplySuccess?.(res.application);
+      }
+      setEasyApplyNotice(
+        isEn
+          ? `Easy Apply received! EVOLYS will forward your 3-piece application to ${easyApplyJob.company} within 10 minutes.`
+          : `Candidature simple reçue par EVOLYS ! Votre dossier (CV + Lettre + Fiche IA) sera transmis à ${easyApplyJob.company} dans un délai de 10 min.`
+      );
+      setEasyApplyJob(null);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Impossible d’envoyer la candidature simple EVOLYS.'
+      );
+    } finally {
+      setSubmittingEasyApply(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
       {/* Functional Workspace Toolbar */}
@@ -600,6 +701,20 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           }}
         >
           {error}
+        </div>
+      )}
+
+      {easyApplyNotice && (
+        <div
+          className="p-4 rounded-2xl text-xs sm:text-sm font-medium border flex items-center gap-2.5"
+          style={{
+            backgroundColor: 'var(--status-ok-bg)',
+            color: 'var(--status-ok)',
+            borderColor: 'var(--status-ok)',
+          }}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{easyApplyNotice}</span>
         </div>
       )}
 
@@ -911,6 +1026,22 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                         <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap gap-2">
                           <button
                             type="button"
+                            onClick={() =>
+                              openEasyApplyForJob({
+                                company: job.company,
+                                jobTitle: job.title,
+                                jobLocation: job.location,
+                                jobUrl: job.url,
+                                jobDescription: job.description || job.summary,
+                              })
+                            }
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                          >
+                            <Zap className="w-3.5 h-3.5" />
+                            {isEn ? 'EVOLYS Easy Apply' : 'Candidature simple EVOLYS'}
+                          </button>
+                          <button
+                            type="button"
                             disabled={isTailoringThis}
                             onClick={() => {
                               selectJobIntoContext(job);
@@ -921,14 +1052,14 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 rowId
                               );
                             }}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-60"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer disabled:opacity-60"
                           >
                             {isTailoringThis ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             ) : (
                               <FileEdit className="w-3.5 h-3.5" />
                             )}
-                            {isEn ? 'Adapt & Recreate CV' : 'Adapter mon CV à cette offre'}
+                            {isEn ? 'Adapt CV' : 'Adapter CV'}
                           </button>
                           <button
                             type="button"
@@ -949,7 +1080,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                             className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl cursor-pointer hover:bg-[var(--bg-elevated)]"
                           >
                             <Mail className="w-3 h-3" />
-                            {isEn ? 'Apply' : 'Postuler'}
+                            {isEn ? 'Letter' : 'Lettre'}
                           </button>
                           <button
                             type="button"
@@ -1095,7 +1226,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                 type="button"
                 disabled={loadingTailor || !jobOfferText.trim()}
                 onClick={() => handleTailorCvToOffer()}
-                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
               >
                 {loadingTailor ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileEdit className="w-4 h-4" />}
                 {loadingTailor
@@ -1107,6 +1238,23 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                     : 'Réécrire mon CV pour l’offre'}
               </button>
             </div>
+            <button
+              type="button"
+              disabled={!jobOfferText.trim() && !jobTitle.trim()}
+              onClick={() =>
+                openEasyApplyForJob({
+                  company: companyName || 'Entreprise ciblée',
+                  jobTitle: jobTitle || targetRole || 'Poste visé',
+                  jobLocation: userLocality,
+                  jobUrl: externalOfferUrl,
+                  jobDescription: jobOfferText,
+                })
+              }
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
+            >
+              <Zap className="w-4 h-4" />
+              {isEn ? 'EVOLYS Easy Apply (1-Click)' : 'Candidature simple EVOLYS (1 clic)'}
+            </button>
           </form>
 
           <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
@@ -1823,6 +1971,128 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+      {/* LinkedIn-style EVOLYS Easy Apply Modal */}
+      {easyApplyJob && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleSubmitEasyApply}
+            className="max-w-lg w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                  <Zap className="w-3.5 h-3.5" />
+                  {isEn ? 'EVOLYS Easy Apply' : 'Candidature simple EVOLYS'}
+                </div>
+                <h3 className="text-base font-bold text-[var(--text-primary)] mt-0.5">
+                  {easyApplyJob.jobTitle} · {easyApplyJob.company}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {resolvedStructuredCv.fullName} · {resolvedStructuredCv.email || connectedEmail || ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEasyApplyJob(null)}
+                className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] space-y-1">
+              <p className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                {isEn
+                  ? 'Automatic 10-minute EVOLYS dispatch'
+                  : 'Envoi supervisé par EVOLYS sous 10 min'}
+              </p>
+              <p>
+                {isEn
+                  ? 'EVOLYS prepares your tailored CV, cover letter, AI evaluation sheet, and an interactive recruiter feedback link.'
+                  : 'EVOLYS génère 3 pièces officielles (CV adapté, lettre, fiche d’analyse IA) et les transmet à l’entreprise via evolys.support@icloud.com avec suivi temps réel.'}
+              </p>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {isEn ? 'Company / Recruiter Email (optional)' : 'E-mail de l’entreprise / RH (optionnel)'}
+                </label>
+                <input
+                  type="email"
+                  value={easyApplyCompanyEmail}
+                  onChange={(e) => setEasyApplyCompanyEmail(e.target.value)}
+                  placeholder="recrutement@entreprise.com"
+                  className="w-full min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {isEn ? 'Quick Note (optional)' : 'Message rapide / disponibilité (optionnel)'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={easyApplyNote}
+                  onChange={(e) => setEasyApplyNote(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Available immediately, open to on-site or remote...'
+                      : 'Disponible immédiatement, très motivé(e) pour un entretien...'
+                  }
+                  className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+
+              <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={easyApplyAutoTailor}
+                  onChange={(e) => setEasyApplyAutoTailor(e.target.checked)}
+                  className="rounded accent-[var(--accent)]"
+                />
+                {isEn
+                  ? 'Auto-tailor my CV to this job offer before sending'
+                  : 'Réadapter automatiquement mon CV à cette offre avant l’envoi'}
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={submittingEasyApply}
+                onClick={() => setEasyApplyJob(null)}
+                className="min-h-[40px] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+              >
+                {isEn ? 'Cancel' : 'Annuler'}
+              </button>
+              <button
+                type="submit"
+                disabled={submittingEasyApply}
+                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+              >
+                {submittingEasyApply ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Send className="w-4 h-4" />
+                )}
+                {submittingEasyApply
+                  ? isEn
+                    ? 'Preparing 3-piece dossier...'
+                    : 'Préparation du dossier...'
+                  : isEn
+                    ? 'Submit EVOLYS Easy Apply'
+                    : 'Envoyer ma candidature EVOLYS'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -8,6 +8,7 @@ import {
   Globe,
   Linkedin,
   Loader2,
+  Lock,
   Target,
   Upload,
 } from 'lucide-react';
@@ -328,6 +329,14 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                 className="w-full min-h-[44px] pl-10 pr-4 py-2.5 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)]"
               />
             </div>
+            {currentUser?.profileLocked && (
+              <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--accent-text)]">
+                <Lock className="w-3 h-3 shrink-0" />
+                {isEn
+                  ? `Personal profile (${currentUser.firstName} ${currentUser.lastName}) stays protected even when analyzing another person's CV.`
+                  : `Votre profil personnel (${currentUser.firstName} ${currentUser.lastName}) reste protégé même si vous analysez le CV d’un tiers.`}
+              </p>
+            )}
           </div>
 
           {/* Segmented Input Mode + Direct Fetch LinkedIn Profile CTA */}

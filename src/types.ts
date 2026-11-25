@@ -203,6 +203,70 @@ export interface ParsedExternalOfferResult {
 
 export type ApplicationStatus = 'a_envoyer' | 'envoye' | 'entretien' | 'offre' | 'refus';
 
+export type RelayApplicationStatus =
+  | 'queued_10m'
+  | 'sent_to_company'
+  | 'interview_invited'
+  | 'declined';
+
+export interface AdminStatsDossier {
+  atsScore: number;
+  matchScore: number;
+  overallVerdict: string;
+  executiveSummary: string;
+  keyStrengths: string[];
+  priorityGaps: string[];
+  interviewQuestionsToAsk: string[];
+  salaryOrSeniorityHint: string;
+  generatedAt: string;
+}
+
+export interface RecruiterFeedbackPayload {
+  decision: 'yes' | 'no';
+  respondedAt: string;
+  recruiterName?: string;
+  highlights?: string;
+  interviewDate?: string;
+  interviewTime?: string;
+  interviewMode?: 'in_person' | 'online';
+  interviewLocation?: string;
+  interviewLink?: string;
+  companyNotes?: string;
+  candidateQuestions?: string;
+  refusalReason?: string;
+}
+
+export interface RelayApplicationRecord {
+  id: string;
+  ownerUid: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePhone: string;
+  company: string;
+  companyEmail?: string;
+  jobTitle: string;
+  jobLocation?: string;
+  jobUrl?: string;
+  jobDescription: string;
+  atsScore: number;
+  matchScore: number;
+  cvData: StructuredCvData;
+  coverLetterText: string;
+  adminDossier: AdminStatsDossier;
+  status: RelayApplicationStatus;
+  autoSendEnabled: boolean;
+  queuedAt: string;
+  scheduledSendAt: string;
+  sentToCompanyAt?: string;
+  emailDeliveryMode?: 'resend' | 'gmail_ready';
+  recruiterToken: string;
+  recruiterFeedback?: RecruiterFeedbackPayload;
+  aiCandidateMessage?: string;
+  candidateNote?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CandidateApplication {
   id: string;
   candidateName: string;
@@ -215,6 +279,13 @@ export interface CandidateApplication {
   notes: string;
   coverLetterSnapshot?: string;
   gmailMessageId?: string;
+  relayId?: string;
+  relayStatus?: RelayApplicationStatus;
+  scheduledSendAt?: string;
+  sentToCompanyAt?: string;
+  aiCandidateMessage?: string;
+  recruiterFeedback?: RecruiterFeedbackPayload;
+  jobUrl?: string;
 }
 
 export interface SavedCvHistoryItem {
@@ -246,4 +317,98 @@ export interface UserAccountProfile {
   trialStartedAt: string;
   trialEndsAt: string;
   stripeCustomerId?: string;
+  isAdmin?: boolean;
+  photoDataUrl?: string;
+  targetRole?: string;
+  headline?: string;
+  profileLocked?: boolean;
 }
+
+export type NotificationCategory =
+  | 'application'
+  | 'interview'
+  | 'refusal'
+  | 'job_alert'
+  | 'newsletter'
+  | 'coach';
+
+export interface SmartNotification {
+  id: string;
+  title: string;
+  body: string;
+  category: NotificationCategory;
+  read: boolean;
+  createdAt: string;
+  actionView?: 'analysis' | 'recreate' | 'tools' | 'applications' | 'settings' | 'admin';
+  meta?: {
+    relayId?: string;
+    interviewDate?: string;
+    interviewTime?: string;
+    interviewLocation?: string;
+    interviewLink?: string;
+    company?: string;
+    jobTitle?: string;
+  };
+}
+
+export interface CompanyContact {
+  id: string;
+  email: string;
+  companyName: string;
+  lastJobTitle?: string;
+  source: 'application' | 'manual';
+  addedAt: string;
+}
+
+export interface NewsletterCampaign {
+  id: string;
+  audience: 'users' | 'companies';
+  channel: 'in_app_and_email' | 'gmail';
+  subject: string;
+  body: string;
+  recipientCount: number;
+  recipientsSample: string[];
+  sentAt: string;
+  sentByEmail: string;
+}
+
+export interface AdminUserOverview {
+  uid: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  photoDataUrl?: string;
+  locality: string;
+  targetRole?: string;
+  headline?: string;
+  plan: SubscriptionPlan;
+  subscriptionStatus: SubscriptionStatus;
+  trialStartedAt: string;
+  trialEndsAt: string;
+  createdAt: string;
+  cvCount: number;
+  applicationsCount: number;
+  isAdmin: boolean;
+}
+
+export interface AdminOverviewPayload {
+  stats: {
+    totalUsers: number;
+    subscribedUsers: number;
+    trialUsers: number;
+    nonSubscribedUsers: number;
+    totalApplications: number;
+    pending10mCount: number;
+    sentCount: number;
+    interviewCount: number;
+    declinedCount: number;
+    companyContactsCount: number;
+    estimatedMrrUsd: string;
+  };
+  users: AdminUserOverview[];
+  relayApplications: RelayApplicationRecord[];
+  companyContacts: CompanyContact[];
+  newsletters: NewsletterCampaign[];
+}
+

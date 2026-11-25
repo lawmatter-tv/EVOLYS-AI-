@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ApplicationStatus,
   AppLanguage,
@@ -7,6 +7,7 @@ import {
   CvAnalysisResult,
   RecreatedCvResult,
   SavedCvHistoryItem,
+  SmartNotification,
   SubscriptionPlan,
   UserAccountProfile,
 } from './types';
@@ -14,14 +15,18 @@ import {
   analyzeCvRequest,
   bridgeSupabaseSessionRequest,
   confirmCheckoutSessionRequest,
+  fetchNotificationsRequest,
   fetchSharedAtsRequest,
   fetchWorkspaceDataRequest,
+  generateAiTipNotificationRequest,
   getMeRequest,
   LinkedInProfilePayload,
   logoutAccountRequest,
+  markNotificationsReadRequest,
   redeemLinkedInTokenRequest,
   SharedAtsReport,
   syncWorkspaceDataRequest,
+  updateProfileRequest,
 } from './utils/api';
 import {
   getActiveSupabaseSession,
@@ -30,6 +35,7 @@ import {
   subscribeSupabaseAuth,
 } from './lib/supabaseAuth';
 import { buildCvTextForTools } from './utils/cvFormat';
+import { showBrowserPushNotification } from './utils/notifications';
 import {
   connectGmailComposeAccount,
   consumeFirebaseRedirectResult,
@@ -56,14 +62,21 @@ import { OnboardingGuideModal } from './components/OnboardingGuideModal';
 import { SharedAtsView } from './components/SharedAtsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { LogoSplashScreen } from './components/LogoSplashScreen';
+import { NotificationsCenter } from './components/NotificationsCenter';
+import { ProfileEditorModal } from './components/ProfileEditorModal';
+import { AdminDashboard } from './components/AdminDashboard';
+import { RecruiterFeedbackView } from './components/RecruiterFeedbackView';
 import {
   Briefcase,
   FileCheck2,
   FilePlus2,
   Gauge,
   Loader2,
+  Lock,
   Moon,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Sun,
   UserCheck,
@@ -75,7 +88,8 @@ type MainView =
   | 'recreate'
   | 'tools'
   | 'applications'
-  | 'settings';
+  | 'settings'
+  | 'admin';
 
 const STORAGE_HISTORY_KEY = 'evolys_cv_history_v1';
 const STORAGE_APPS_KEY = 'evolys_cv_applications_v1';
@@ -150,6 +164,23 @@ export default function App() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [logoLoadError, setLogoLoadError] = useState(false);
+
+  const [recruiterFeedbackToken, setRecruiterFeedbackToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return new URLSearchParams(window.location.search).get('recruiter_feedback');
+  });
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search);
+    return !p.get('recruiter_feedback') && !p.get('share');
+  });
+
+  const [notifications, setNotifications] = useState<SmartNotification[]>([]);
+  const [unreadCount, setUnreadCount] = useState(0);
+  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [adminRefreshTick, setAdminRefreshTick] = useState(0);
+  const [cvMismatchNotice, setCvMismatchNotice] = useState<string | null>(null);
 
   const [sharedReport, setSharedReport] = useState<{
     report: SharedAtsReport;
@@ -299,6 +330,11 @@ export default function App() {
         });
         setCurrentUser(bridged.user);
         setOtpBearerToken(bridged.token);
+        try {
+          sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, bridged.token);
+        } catch {
+          // Ignore storage restrictions
+        }
         const ws = await fetchWorkspaceDataRequest(bridged.token).catch(() => null);
         if (ws?.cvs?.length) setHistory(ws.cvs);
         if (ws?.applications?.length) setApplications(ws.applications);
@@ -329,6 +365,7 @@ export default function App() {
           setCurrentUser(res.user);
           if (savedSessionToken) setOtpBearerToken(savedSessionToken);
           if (res.user.locality) setUserLocality(res.user.locality);
+          if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
           const ws = await fetchWorkspaceDataRequest(savedSessionToken).catch(() => null);
           if (ws?.cvs?.length) setHistory(ws.cvs);
           if (ws?.applications?.length) setApplications(ws.applications);
@@ -399,6 +436,86 @@ export default function App() {
     }
   };
 
+  const refreshNotifications = async (firePushForNew = false) => {
+    if (!currentUser) return;
+    try {
+      const res = await fetchNotificationsRequest(otpBearerToken);
+      setNotifications(res.notifications);
+      setUnreadCount(res.unreadCount);
+      if (firePushForNew) {
+        for (const n of res.notifications) {
+          if (!n.read && !seenNotifIdsRef.current.has(n.id)) {
+            void showBrowserPushNotification(n.title, n.body);
+          }
+        }
+      }
+      for (const n of res.notifications) {
+        seenNotifIdsRef.current.add(n.id);
+      }
+    } catch {
+      // Ignore transient polling failures
+    }
+  };
+
+  // Real-time SSE stream + 15s polling fallback for Notifications, Tracker & Admin Console
+  useEffect(() => {
+    if (!currentUser) {
+      setNotifications([]);
+      setUnreadCount(0);
+      seenNotifIdsRef.current.clear();
+      return;
+    }
+
+    void refreshNotifications(false);
+
+    let es: EventSource | null = null;
+    if (typeof EventSource !== 'undefined') {
+      try {
+        es = new EventSource('/api/events/stream', { withCredentials: true });
+        es.addEventListener('notification', (ev) => {
+          try {
+            const payload = JSON.parse((ev as MessageEvent).data) as SmartNotification;
+            setNotifications((prev) => [payload, ...prev.filter((n) => n.id !== payload.id)]);
+            setUnreadCount((c) => c + 1);
+            if (!seenNotifIdsRef.current.has(payload.id)) {
+              seenNotifIdsRef.current.add(payload.id);
+              void showBrowserPushNotification(payload.title, payload.body);
+            }
+          } catch {
+            void refreshNotifications(true);
+          }
+        });
+        es.addEventListener('application_update', () => {
+          void fetchWorkspaceDataRequest(otpBearerToken)
+            .then((ws) => {
+              if (ws?.applications) setApplications(ws.applications);
+            })
+            .catch(() => {});
+          setAdminRefreshTick((t) => t + 1);
+        });
+        es.addEventListener('admin_relay_update', () => {
+          setAdminRefreshTick((t) => t + 1);
+        });
+      } catch {
+        // Fallback polling below handles it
+      }
+    }
+
+    const pollTimer = setInterval(() => {
+      void refreshNotifications(true);
+      void fetchWorkspaceDataRequest(otpBearerToken)
+        .then((ws) => {
+          if (ws?.applications?.length) setApplications(ws.applications);
+        })
+        .catch(() => {});
+    }, 15000);
+
+    return () => {
+      clearInterval(pollTimer);
+      if (es) es.close();
+    };
+  }, [currentUser?.uid, otpBearerToken]);
+
   const handleOtpLoginSuccess = async (
     user: UserAccountProfile,
     token: string,
@@ -406,7 +523,15 @@ export default function App() {
   ) => {
     setCurrentUser(user);
     setOtpBearerToken(token);
+    if (token) {
+      try {
+        sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
     if (user.locality) setUserLocality(user.locality);
+    if (user.targetRole && !targetRole) setTargetRole(user.targetRole);
     try {
       const ws = await fetchWorkspaceDataRequest(token);
       if (ws.cvs?.length > 0) setHistory(ws.cvs);
@@ -419,6 +544,20 @@ export default function App() {
     const seenKey = `evolys_onboarding_seen_${user.uid}`;
     if (isNewAccount || !localStorage.getItem(seenKey)) {
       setOnboardingOpen(true);
+    }
+  };
+
+  const handleProfileUpdated = (updatedUser: UserAccountProfile, newToken?: string) => {
+    setCurrentUser(updatedUser);
+    if (updatedUser.locality) setUserLocality(updatedUser.locality);
+    if (updatedUser.targetRole) setTargetRole(updatedUser.targetRole);
+    if (newToken) {
+      setOtpBearerToken(newToken);
+      try {
+        sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
+      } catch {
+        // Ignore storage restrictions
+      }
     }
   };
 
@@ -479,6 +618,54 @@ export default function App() {
     }
   };
 
+  const applySmartAntiOverwriteProfileFill = async (result: CvAnalysisResult) => {
+    if (!currentUser) return;
+    setCvMismatchNotice(null);
+
+    const accountTokens = `${currentUser.firstName} ${currentUser.lastName}`
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+    const cvFullName = (result.structuredCv.fullName || '').trim();
+    const cvLower = cvFullName.toLowerCase();
+    const nameLooksDifferent =
+      cvFullName.length >= 3 &&
+      accountTokens.length > 0 &&
+      !accountTokens.some((tok) => cvLower.includes(tok));
+
+    if (currentUser.profileLocked || nameLooksDifferent) {
+      if (nameLooksDifferent) {
+        setCvMismatchNotice(
+          isEn
+            ? `Analyzed CV belongs to "${cvFullName}". Your personal profile (${currentUser.firstName} ${currentUser.lastName}) was kept intact.`
+            : `Le CV analysé semble appartenir à « ${cvFullName} ». Votre profil personnel (${currentUser.firstName} ${currentUser.lastName}) n’a pas été écrasé.`
+        );
+      }
+      return;
+    }
+
+    // Only fill genuinely empty secondary fields (never overwrite user identity/email/photo)
+    const patch: { phone?: string; targetRole?: string; headline?: string } = {};
+    if (!currentUser.phone && result.structuredCv.phone) {
+      patch.phone = result.structuredCv.phone;
+    }
+    if (!currentUser.targetRole && (targetRole.trim() || result.structuredCv.headline)) {
+      patch.targetRole = targetRole.trim() || result.structuredCv.headline;
+    }
+    if (!currentUser.headline && result.structuredCv.headline) {
+      patch.headline = result.structuredCv.headline;
+    }
+
+    if (Object.keys(patch).length > 0) {
+      try {
+        const res = await updateProfileRequest(otpBearerToken, patch);
+        handleProfileUpdated(res.user, res.token);
+      } catch {
+        // Non-blocking
+      }
+    }
+  };
+
   const handleAnalyzeFile = async (file: File) => {
     setIsAnalyzing(true);
     setAnalyzeError(null);
@@ -529,6 +716,7 @@ export default function App() {
       setCurrentAnalysis(result);
       setCurrentRecreated(null);
       saveSessionToHistory(result);
+      void applySmartAntiOverwriteProfileFill(result);
       setActiveView('analysis');
     } catch (err) {
       setAnalyzeError(
@@ -560,6 +748,7 @@ export default function App() {
       setCurrentAnalysis(result);
       setCurrentRecreated(null);
       saveSessionToHistory(result);
+      void applySmartAntiOverwriteProfileFill(result);
       setActiveView('analysis');
     } catch (err) {
       setAnalyzeError(err instanceof Error ? err.message : 'Erreur lors de l’analyse du CV.');
@@ -741,6 +930,9 @@ export default function App() {
         currentUser ? 'pb-24 md:pb-0' : ''
       }`}
     >
+      {showSplash && (
+        <LogoSplashScreen language={language} onFinish={() => setShowSplash(false)} />
+      )}
       {/* Executive SaaS 3-Zone Header / Mobile App Top Bar */}
       <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
@@ -849,6 +1041,21 @@ export default function App() {
               >
                 {isEn ? 'Settings' : 'Réglages'}
               </button>
+
+              {currentUser.isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('admin')}
+                  className={`min-h-[40px] inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'admin'
+                      ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                      : ''
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  Admin
+                </button>
+              )}
             </nav>
           )}
 
@@ -900,6 +1107,52 @@ export default function App() {
 
             {currentUser && (
               <>
+                <NotificationsCenter
+                  language={language}
+                  notifications={notifications}
+                  unreadCount={unreadCount}
+                  onMarkRead={async (id, all) => {
+                    const res = await markNotificationsReadRequest(otpBearerToken, { id, all });
+                    setUnreadCount(res.unreadCount);
+                    setNotifications((prev) =>
+                      prev.map((n) => (all || n.id === id ? { ...n, read: true } : n))
+                    );
+                  }}
+                  onGenerateAiTip={async () => {
+                    const res = await generateAiTipNotificationRequest(otpBearerToken, {
+                      targetRole,
+                      locality: userLocality,
+                      language,
+                    });
+                    setNotifications((prev) => [res.notification, ...prev]);
+                    setUnreadCount((c) => c + 1);
+                  }}
+                  onNavigateView={(view) => {
+                    if (view === 'admin' && !currentUser.isAdmin) return;
+                    setActiveView(view);
+                  }}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => setProfileModalOpen(true)}
+                  title={isEn ? 'Edit Profile & Photo' : 'Modifier mon profil & photo'}
+                  className="min-h-[36px] inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {currentUser.photoDataUrl ? (
+                    <img
+                      src={currentUser.photoDataUrl}
+                      alt={currentUser.firstName}
+                      className="w-6 h-6 rounded-md object-cover shrink-0"
+                    />
+                  ) : (
+                    <span className="w-6 h-6 rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)] text-[10px] font-bold flex items-center justify-center shrink-0">
+                      {`${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.toUpperCase() || 'EV'}
+                    </span>
+                  )}
+                  <span className="hidden lg:inline">{currentUser.firstName}</span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => openAccountModal('billing')}
@@ -907,15 +1160,13 @@ export default function App() {
                 >
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">
-                    {`${currentUser.firstName} · ${
-                      currentUser.plan === 'standard' || currentUser.plan === 'premium'
-                        ? isEn
-                          ? 'Active'
-                          : 'Forfait'
-                        : isEn
-                          ? '3d Trial'
-                          : 'Essai 3j'
-                    }`}
+                    {currentUser.plan === 'standard' || currentUser.plan === 'premium'
+                      ? isEn
+                        ? 'Active'
+                        : 'Forfait'
+                      : isEn
+                        ? '3d Trial'
+                        : 'Essai 3j'}
                   </span>
                 </button>
 
@@ -939,7 +1190,15 @@ export default function App() {
 
       {/* Main Content Layer */}
       <main className="flex-1">
-        {sharedLoading || sharedError || sharedReport ? (
+        {recruiterFeedbackToken ? (
+          <RecruiterFeedbackView
+            token={recruiterFeedbackToken}
+            onExitToApp={() => {
+              setRecruiterFeedbackToken(null);
+              window.history.replaceState({}, document.title, window.location.pathname);
+            }}
+          />
+        ) : sharedLoading || sharedError || sharedReport ? (
           sharedLoading ? (
             <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-3">
               <p className="text-sm font-semibold text-[var(--text-secondary)]">
@@ -1023,6 +1282,33 @@ export default function App() {
           </div>
         ) : (
           <>
+            {cvMismatchNotice && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+                <div className="p-3.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                    <Lock className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                    {cvMismatchNotice}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setProfileModalOpen(true)}
+                      className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Edit my profile' : 'Modifier mon profil'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCvMismatchNotice(null)}
+                      className="text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {activeView === 'import' && (
               <ImportLanding
                 language={language}
@@ -1082,6 +1368,14 @@ export default function App() {
                 onApplyTailoredCv={handleApplyTailoredCv}
                 onBackToAnalysis={() => setActiveView('analysis')}
                 onSaveApplication={handleAddApplication}
+                bearerToken={otpBearerToken}
+                onEasyApplySuccess={(createdApp) => {
+                  setApplications((prev) => [
+                    createdApp,
+                    ...prev.filter((a) => a.id !== createdApp.id),
+                  ]);
+                  void refreshNotifications(false);
+                }}
               />
             )}
 
@@ -1111,6 +1405,8 @@ export default function App() {
                 currentUser={currentUser}
                 gmailConnected={Boolean(gmailAccessToken)}
                 onOpenAccountModal={openAccountModal}
+                onOpenProfileModal={() => setProfileModalOpen(true)}
+                onOpenAdmin={currentUser.isAdmin ? () => setActiveView('admin') : undefined}
                 onOpenApplications={() => setActiveView('applications')}
                 onOpenGuide={() => setOnboardingOpen(true)}
                 applicationsCount={applications.length}
@@ -1118,12 +1414,24 @@ export default function App() {
                 onClearLocalData={handleClearLocalData}
               />
             )}
+
+            {activeView === 'admin' && currentUser.isAdmin && (
+              <AdminDashboard
+                language={language}
+                bearerToken={otpBearerToken}
+                currentUser={currentUser}
+                gmailAccessToken={gmailAccessToken}
+                onConnectGmail={handleConnectGmail}
+                onRefreshNotifications={() => void refreshNotifications(false)}
+                refreshTick={adminRefreshTick}
+              />
+            )}
           </>
         )}
       </main>
 
       {/* Mobile App Bottom Tab Bar (shown when signed in) */}
-      {currentUser && !sharedReport && !sharedLoading && !sharedError && (
+      {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
         <nav
           aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
           className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-1 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
@@ -1164,6 +1472,17 @@ export default function App() {
               active: activeView === 'applications',
               onClick: () => setActiveView('applications'),
             },
+            ...(currentUser.isAdmin
+              ? [
+                  {
+                    id: 'admin',
+                    label: 'Admin',
+                    icon: ShieldCheck,
+                    active: activeView === 'admin',
+                    onClick: () => setActiveView('admin'),
+                  },
+                ]
+              : []),
             {
               id: 'settings',
               label: isEn ? 'Settings' : 'Réglages',
@@ -1178,7 +1497,7 @@ export default function App() {
                 key={tab.id}
                 type="button"
                 onClick={tab.onClick}
-                className={`min-w-[48px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                className={`min-w-[44px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[10px] font-semibold transition-colors whitespace-nowrap ${
                   tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
                 }`}
               >
@@ -1188,6 +1507,18 @@ export default function App() {
             );
           })}
         </nav>
+      )}
+
+      {currentUser && (
+        <ProfileEditorModal
+          isOpen={profileModalOpen}
+          language={language}
+          currentUser={currentUser}
+          bearerToken={otpBearerToken}
+          latestCv={activeStructuredCv || null}
+          onClose={() => setProfileModalOpen(false)}
+          onProfileUpdated={handleProfileUpdated}
+        />
       )}
 
       {/* Account, Trial & Payment Modal */}

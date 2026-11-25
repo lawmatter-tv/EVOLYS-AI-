@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Briefcase, Plus, Search, Trash2 } from 'lucide-react';
+import { Briefcase, CalendarPlus, Clock, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
 import { ApplicationStatus, AppLanguage, CandidateApplication } from '../types';
+import { downloadInterviewIcs } from '../utils/notifications';
 
 interface ApplicationsTrackerProps {
   applications: CandidateApplication[];
@@ -243,7 +244,66 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                  {app.notes && (
+                  {app.relayStatus && (
+                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                        <Clock className="w-3 h-3" />
+                        {app.relayStatus === 'queued_10m'
+                          ? isEn
+                            ? 'EVOLYS 10m Relay Queue'
+                            : 'File EVOLYS (envoi sous 10 min)'
+                          : app.relayStatus === 'sent_to_company'
+                            ? isEn
+                              ? 'Dispatched by EVOLYS'
+                              : 'Transmise par EVOLYS'
+                            : app.relayStatus === 'interview_invited'
+                              ? isEn
+                                ? 'Interview Requested'
+                                : 'Entretien demandé'
+                              : isEn
+                                ? 'Company Response'
+                                : 'Réponse reçue'}
+                      </span>
+                      {app.recruiterFeedback?.decision === 'yes' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadInterviewIcs({
+                              company: app.company,
+                              jobTitle: app.jobTitle,
+                              interviewDate: app.recruiterFeedback?.interviewDate,
+                              interviewTime: app.recruiterFeedback?.interviewTime,
+                              interviewMode: app.recruiterFeedback?.interviewMode,
+                              interviewLocation: app.recruiterFeedback?.interviewLocation,
+                              interviewLink: app.recruiterFeedback?.interviewLink,
+                              notes: app.aiCandidateMessage || app.notes,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-white bg-[var(--accent)] cursor-pointer"
+                        >
+                          <CalendarPlus className="w-3 h-3" />
+                          .ics
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {app.aiCandidateMessage && (
+                    <div className="p-2.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] whitespace-pre-line">
+                      {app.aiCandidateMessage}
+                    </div>
+                  )}
+                  {app.recruiterFeedback?.interviewLink && (
+                    <a
+                      href={app.recruiterFeedback.interviewLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline"
+                    >
+                      {isEn ? 'Open interview link' : 'Lien entretien / localisation'}
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {app.notes && !app.aiCandidateMessage && (
                     <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{app.notes}</p>
                   )}
                   <div className="flex items-center justify-between gap-2 pt-1">
@@ -291,12 +351,63 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       <td className="py-3.5 px-4 font-semibold text-[var(--text-primary)]">
                         {app.company}
                       </td>
-                      <td className="py-3.5 px-4 text-[var(--text-secondary)]">
-                        <p className="text-[var(--text-primary)]">{app.jobTitle}</p>
-                        {app.notes && (
+                      <td className="py-3.5 px-4 text-[var(--text-secondary)] max-w-sm">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-[var(--text-primary)] font-semibold">{app.jobTitle}</p>
+                          {app.relayStatus && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                              {app.relayStatus === 'queued_10m'
+                                ? 'EVOLYS 10m'
+                                : app.relayStatus === 'sent_to_company'
+                                  ? 'Transmise EVOLYS'
+                                  : app.relayStatus === 'interview_invited'
+                                    ? 'Entretien'
+                                    : 'Réponse'}
+                            </span>
+                          )}
+                        </div>
+                        {app.aiCandidateMessage ? (
+                          <p className="text-xs text-[var(--text-primary)] mt-1 whitespace-pre-line line-clamp-3">
+                            {app.aiCandidateMessage}
+                          </p>
+                        ) : app.notes ? (
                           <p className="text-xs text-[var(--text-secondary)] truncate max-w-xs">
                             {app.notes}
                           </p>
+                        ) : null}
+                        {app.recruiterFeedback?.decision === 'yes' && (
+                          <div className="flex flex-wrap items-center gap-2 mt-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                downloadInterviewIcs({
+                                  company: app.company,
+                                  jobTitle: app.jobTitle,
+                                  interviewDate: app.recruiterFeedback?.interviewDate,
+                                  interviewTime: app.recruiterFeedback?.interviewTime,
+                                  interviewMode: app.recruiterFeedback?.interviewMode,
+                                  interviewLocation: app.recruiterFeedback?.interviewLocation,
+                                  interviewLink: app.recruiterFeedback?.interviewLink,
+                                  notes: app.aiCandidateMessage || app.notes,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-semibold text-white bg-[var(--accent)] rounded-md cursor-pointer"
+                            >
+                              <CalendarPlus className="w-3 h-3" />
+                              Calendrier (.ics)
+                            </button>
+                            {app.recruiterFeedback.interviewLink && (
+                              <a
+                                href={app.recruiterFeedback.interviewLink}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-text)] hover:underline"
+                              >
+                                Visio / Carte
+                                <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
                         )}
                       </td>
                       <td className="py-3.5 px-4 font-mono-tabular text-[var(--text-secondary)]">

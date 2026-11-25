@@ -1,5 +1,11 @@
 import { jsPDF } from 'jspdf';
-import { AppLanguage, CvAccentColor, CvTemplateStyle, StructuredCvData } from '../types';
+import {
+  AppLanguage,
+  CvAccentColor,
+  CvTemplateStyle,
+  RelayApplicationRecord,
+  StructuredCvData,
+} from '../types';
 
 export type { CvAccentColor, CvTemplateStyle };
 
@@ -503,3 +509,106 @@ export function exportCoverLetterToPdf(
     .replace(/[^a-zA-Z0-9_-]+/g, '_');
   triggerPdfFileDownload(doc, `Lettre_Motivation_${safeName}.pdf`);
 }
+
+export function exportAdminDossierToPdf(
+  relay: RelayApplicationRecord,
+  language: AppLanguage = 'fr'
+) {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+  const isEn = language === 'en';
+  const marginX = 18;
+  const contentWidth = 174;
+  let y = 20;
+
+  doc.setFillColor(10, 77, 48);
+  doc.rect(marginX, 12, contentWidth, 2, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(10, 77, 48);
+  doc.text(
+    isEn
+      ? 'EVOLYS — AI Candidate Analytics & Fit Dossier'
+      : 'EVOLYS — Fiche d’Analyse IA & Statistiques Candidat',
+    marginX,
+    y
+  );
+  y += 7;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(10);
+  doc.setTextColor(72, 84, 77);
+  doc.text(
+    `${relay.candidateName}  |  ${relay.jobTitle} — ${relay.company}  |  Support: evolys.support@icloud.com`,
+    marginX,
+    y
+  );
+  y += 8;
+
+  // Score Strip
+  doc.setFillColor(244, 247, 245);
+  doc.rect(marginX, y, contentWidth, 18, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(17, 24, 20);
+  doc.text(`Score ATS : ${relay.adminDossier.atsScore}/100`, marginX + 5, y + 7);
+  doc.text(`Match Offre : ${relay.adminDossier.matchScore}%`, marginX + 58, y + 7);
+  doc.setFontSize(9.5);
+  doc.setTextColor(10, 77, 48);
+  doc.text(relay.adminDossier.salaryOrSeniorityHint || 'Profil évalué EVOLYS', marginX + 112, y + 7);
+  doc.setFont('helvetica', 'normal');
+  doc.setTextColor(17, 24, 20);
+  doc.text(`Verdict : ${relay.adminDossier.overallVerdict}`, marginX + 5, y + 14);
+  y += 25;
+
+  const drawBlock = (title: string, items: string[]) => {
+    if (y > 265) {
+      doc.addPage();
+      y = 20;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(10, 77, 48);
+    doc.text(title.toUpperCase(), marginX, y);
+    y += 5;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.8);
+    doc.setTextColor(17, 24, 20);
+    for (const item of items) {
+      const lines = doc.splitTextToSize(item, contentWidth - 4) as string[];
+      if (y + lines.length * 4.8 > 280) {
+        doc.addPage();
+        y = 20;
+      }
+      doc.text(lines, marginX + 2, y);
+      y += lines.length * 4.8 + 2;
+    }
+    y += 3;
+  };
+
+  drawBlock(isEn ? 'Executive Summary' : 'Synthèse Recruteur IA', [
+    relay.adminDossier.executiveSummary,
+  ]);
+  drawBlock(
+    isEn ? 'Verified Key Strengths' : 'Points Forts Vérifiés',
+    relay.adminDossier.keyStrengths.map((s) => `• ${s}`)
+  );
+  drawBlock(
+    isEn ? 'Points to Explore' : 'Points à Approfondir en Entretien',
+    relay.adminDossier.priorityGaps.map((g) => `• ${g}`)
+  );
+  drawBlock(
+    isEn ? 'Suggested Interview Questions' : 'Questions Recommandées par EVOLYS IA',
+    relay.adminDossier.interviewQuestionsToAsk.map((q, i) => `${i + 1}. ${q}`)
+  );
+
+  const safeName = `${relay.candidateName || 'Candidat'}_${relay.company || 'Entreprise'}`
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]+/g, '_');
+  triggerPdfFileDownload(doc, `Fiche_Analyse_IA_${safeName}.pdf`);
+}
+
