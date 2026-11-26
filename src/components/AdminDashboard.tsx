@@ -13,6 +13,7 @@ import {
   ExternalLink,
   FileBarChart2,
   FileText,
+  Gift,
   Loader2,
   Mail,
   PauseCircle,
@@ -23,6 +24,7 @@ import {
   Send,
   ShieldAlert,
   ShieldCheck,
+  ShoppingBag,
   Trash2,
   Users,
   XCircle,
@@ -30,18 +32,23 @@ import {
 import {
   AdminOverviewPayload,
   AppLanguage,
+  BoutiqueProductCategory,
+  BoutiqueProductImageKey,
   RelayApplicationRecord,
   RelayApplicationStatus,
   UserAccountProfile,
 } from '../types';
 import {
+  adminAddBoutiqueProductRequest,
   adminAddCompanyContactRequest,
+  adminDeleteBoutiqueProductRequest,
   adminDeleteUserPermanentlyRequest,
   adminDismissAbuseIncidentRequest,
   adminDispatchApplicationRequest,
   adminDraftNewsletterAiRequest,
   adminLogCompanyNewsletterRequest,
   adminNotifyCandidateRequest,
+  adminReviewPromoTaskRequest,
   adminSendUserNewsletterRequest,
   adminToggleAutoDispatchRequest,
   adminUpdateUserPlanRequest,
@@ -66,7 +73,13 @@ interface AdminDashboardProps {
   refreshTick?: number;
 }
 
-type AdminSectionTab = 'applications' | 'users' | 'moderation' | 'newsletter';
+type AdminSectionTab =
+  | 'applications'
+  | 'users'
+  | 'moderation'
+  | 'newsletter'
+  | 'missions'
+  | 'boutique';
 
 function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   const diff = new Date(scheduledSendAt).getTime() - nowMs;
@@ -127,6 +140,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [compNlBody, setCompNlBody] = useState('');
   const [compNlDrafting, setCompNlDrafting] = useState(false);
   const [compNlSending, setCompNlSending] = useState(false);
+
+  // Promo Missions review state
+  const [missionFeedbacks, setMissionFeedbacks] = useState<Record<string, string>>({});
+  const [busyMissionId, setBusyMissionId] = useState<string | null>(null);
+
+  // Boutique catalog & orders management state
+  const [prodTitle, setProdTitle] = useState('');
+  const [prodDesc, setProdDesc] = useState('');
+  const [prodCategory, setProdCategory] = useState<BoutiqueProductCategory>('cv_pack');
+  const [prodPriceXof, setProdPriceXof] = useState('2500');
+  const [prodPriceUsd, setProdPriceUsd] = useState('4.00');
+  const [prodImageKey, setProdImageKey] = useState<BoutiqueProductImageKey>('cv_pack');
+  const [addingProduct, setAddingProduct] = useState(false);
+  const [deletingProdId, setDeletingProdId] = useState<string | null>(null);
 
   const loadOverview = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -645,6 +672,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   label: 'Newsletter',
                   icon: Mail,
                   count: overview?.newsletters.length ?? 0,
+                  alert: false,
+                },
+                {
+                  id: 'missions' as const,
+                  label: isEn ? 'Promo Missions' : 'Missions & Contenus',
+                  icon: Gift,
+                  count: overview?.stats.pendingPromoTasksCount ?? overview?.promoTasks?.length ?? 0,
+                  alert: (overview?.stats.pendingPromoTasksCount ?? 0) > 0,
+                },
+                {
+                  id: 'boutique' as const,
+                  label: isEn ? 'Boutique' : 'Boutique',
+                  icon: ShoppingBag,
+                  count: overview?.stats.boutiqueOrdersCount ?? overview?.boutiqueOrders?.length ?? 0,
                   alert: false,
                 },
               ] as const
@@ -1914,6 +1955,379 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
           )}
+        </div>
+      )}
+
+      {/* SECTION 5: Missions & Contenus Promo (+1 mois gratuit) */}
+      {!loading && overview && section === 'missions' && (
+        <div className="space-y-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-[var(--text-primary)]">
+                Missions & Contenus publicitaires EVOLYS
+              </h2>
+              <p className="text-xs text-[var(--text-secondary)]">
+                Prévisualisez et téléchargez les vidéos/affiches créées par les utilisateurs. Validez pour créditer +30 jours gratuits automatiquement.
+              </p>
+            </div>
+            <span className="font-mono-tabular text-xs font-bold px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)]">
+              {(overview.promoTasks || []).length} soumission(s)
+            </span>
+          </div>
+
+          {(overview.promoTasks || []).length === 0 ? (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center text-sm text-[var(--text-secondary)]">
+              Aucune création publicitaire soumise pour le moment.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {(overview.promoTasks || []).map((task) => {
+                const isVideo =
+                  task.mediaMimeType?.startsWith('video/') ||
+                  task.mediaUrl?.toLowerCase().endsWith('.mp4') ||
+                  task.mediaUrl?.toLowerCase().endsWith('.webm') ||
+                  task.mediaUrl?.toLowerCase().endsWith('.mov');
+                const safeExternalUrl = sanitizeHttpUrl(task.externalUrl);
+                const busy = busyMissionId === task.id;
+                const taskLabel =
+                  task.taskType === 'promo_video'
+                    ? 'Vidéo promo'
+                    : task.taskType === 'promo_poster'
+                      ? 'Affiche / Visuel'
+                      : 'Partage social';
+                return (
+                  <article
+                    key={task.id}
+                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="text-sm font-bold text-[var(--text-primary)]">{task.title}</p>
+                        <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                          {task.authorName} ({task.authorEmail}) · {taskLabel}
+                          {task.socialHandle ? ` · ${task.socialHandle}` : ''}
+                        </p>
+                      </div>
+                      <span
+                        className="text-[11px] font-bold px-2 py-0.5 rounded-lg shrink-0"
+                        style={
+                          task.status === 'approved'
+                            ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
+                            : task.status === 'rejected'
+                              ? { backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }
+                              : { backgroundColor: 'var(--status-warn-bg)', color: 'var(--status-warn)' }
+                        }
+                      >
+                        {task.status === 'approved'
+                          ? 'Validée (+30j)'
+                          : task.status === 'rejected'
+                            ? 'Refusée'
+                            : 'À vérifier'}
+                      </span>
+                    </div>
+
+                    {task.description && (
+                      <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                        {task.description}
+                      </p>
+                    )}
+
+                    {task.mediaUrl && (
+                      <div className="space-y-2">
+                        <div className="rounded-2xl overflow-hidden bg-black/5 border border-[var(--border-hairline)]">
+                          {isVideo ? (
+                            <video
+                              src={task.mediaUrl}
+                              controls
+                              className="w-full max-h-56 object-contain bg-black"
+                            />
+                          ) : (
+                            <img
+                              src={task.mediaUrl}
+                              alt={task.title}
+                              className="w-full max-h-56 object-contain"
+                            />
+                          )}
+                        </div>
+                        <a
+                          href={`${task.mediaUrl}?download=1`}
+                          download
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl hover:opacity-85"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          Télécharger le média ({task.taskType === 'promo_video' ? 'Vidéo' : 'Affiche'})
+                        </a>
+                      </div>
+                    )}
+
+                    {safeExternalUrl && (
+                      <a
+                        href={safeExternalUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)]"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Ouvrir la publication ({taskLabel})
+                      </a>
+                    )}
+
+                    {task.status === 'pending' && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
+                        <input
+                          type="text"
+                          value={missionFeedbacks[task.id] || ''}
+                          onChange={(e) =>
+                            setMissionFeedbacks((prev) => ({ ...prev, [task.id]: e.target.value }))
+                          }
+                          placeholder="Note pour l’utilisateur (optionnel)..."
+                          className="w-full min-h-[36px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                        />
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusyMissionId(task.id);
+                              setError(null);
+                              try {
+                                await adminReviewPromoTaskRequest(bearerToken, task.id, {
+                                  decision: 'approved',
+                                  feedback: missionFeedbacks[task.id] || undefined,
+                                });
+                                setNotice(`Mission validée : +30 jours offerts à ${task.authorName} !`);
+                                await loadOverview(true);
+                              } catch (err) {
+                                setError(
+                                  err instanceof Error ? err.message : 'Erreur validation mission.'
+                                );
+                              } finally {
+                                setBusyMissionId(null);
+                              }
+                            }}
+                            className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+                          >
+                            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                            Valider & Offrir +1 mois (30j)
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              setBusyMissionId(task.id);
+                              setError(null);
+                              try {
+                                await adminReviewPromoTaskRequest(bearerToken, task.id, {
+                                  decision: 'rejected',
+                                  feedback: missionFeedbacks[task.id] || undefined,
+                                });
+                                setNotice(`Mission refusée.`);
+                                await loadOverview(true);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Erreur refus mission.');
+                              } finally {
+                                setBusyMissionId(null);
+                              }
+                            }}
+                            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-xl cursor-pointer disabled:opacity-50"
+                            style={{
+                              backgroundColor: 'var(--status-err-bg)',
+                              color: 'var(--status-err)',
+                              borderColor: 'var(--status-err)',
+                            }}
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Refuser
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* SECTION 6: Boutique EVOLYS (Catalogue + Commandes) */}
+      {!loading && overview && section === 'boutique' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!prodTitle.trim()) return;
+              setAddingProduct(true);
+              setError(null);
+              try {
+                await adminAddBoutiqueProductRequest(bearerToken, {
+                  title: prodTitle.trim(),
+                  description: prodDesc.trim() || 'Ressource carrière EVOLYS',
+                  category: prodCategory,
+                  priceXof: Number(prodPriceXof) || 2500,
+                  priceUsd: Number(prodPriceUsd) || 4,
+                  imageKey: prodImageKey,
+                });
+                setProdTitle('');
+                setProdDesc('');
+                setNotice('Produit ajouté au catalogue Boutique EVOLYS.');
+                await loadOverview(true);
+              } catch (err) {
+                setError(err instanceof Error ? err.message : 'Erreur création produit.');
+              } finally {
+                setAddingProduct(false);
+              }
+            }}
+            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-3"
+          >
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              Ajouter un article dans la Boutique EVOLYS
+            </h2>
+            <input
+              type="text"
+              required
+              value={prodTitle}
+              onChange={(e) => setProdTitle(e.target.value)}
+              placeholder="Titre du pack ou service *"
+              className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            />
+            <textarea
+              rows={2}
+              value={prodDesc}
+              onChange={(e) => setProdDesc(e.target.value)}
+              placeholder="Description courte orientée bénéfice..."
+              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <select
+                value={prodCategory}
+                onChange={(e) => setProdCategory(e.target.value as BoutiqueProductCategory)}
+                className="min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              >
+                <option value="cv_pack">Packs CV</option>
+                <option value="coaching">Coaching 1-à-1</option>
+                <option value="linkedin">Kit LinkedIn</option>
+                <option value="bundle">Coffret Carrière</option>
+              </select>
+              <select
+                value={prodImageKey}
+                onChange={(e) => setProdImageKey(e.target.value as BoutiqueProductImageKey)}
+                className="min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              >
+                <option value="cv_pack">Visuel Pack CV</option>
+                <option value="interview_coaching">Visuel Coaching</option>
+                <option value="linkedin_kit">Visuel LinkedIn</option>
+                <option value="career_bundle">Visuel Bundle</option>
+              </select>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Prix XOF</label>
+                <input
+                  type="number"
+                  min={100}
+                  value={prodPriceXof}
+                  onChange={(e) => setProdPriceXof(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Prix USD</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0.5}
+                  value={prodPriceUsd}
+                  onChange={(e) => setProdPriceUsd(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={addingProduct}
+              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+            >
+              {addingProduct ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              Publier dans la Boutique
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Catalogue actif ({(overview.boutiqueProducts || []).length})
+              </h3>
+              <div className="divide-y divide-[var(--border-hairline)]">
+                {(overview.boutiqueProducts || []).map((prod) => (
+                  <div key={prod.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <div>
+                      <p className="font-bold text-[var(--text-primary)]">{prod.title}</p>
+                      <p className="text-[var(--text-secondary)] font-mono-tabular">
+                        {prod.priceXof.toLocaleString('fr-FR')} FCFA (${prod.priceUsd.toFixed(2)}) · {prod.category}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingProdId === prod.id}
+                      onClick={async () => {
+                        setDeletingProdId(prod.id);
+                        try {
+                          await adminDeleteBoutiqueProductRequest(bearerToken, prod.id);
+                          await loadOverview(true);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : 'Erreur suppression.');
+                        } finally {
+                          setDeletingProdId(null);
+                        }
+                      }}
+                      className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                      title="Supprimer du catalogue"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Commandes Boutique ({(overview.boutiqueOrders || []).length})
+              </h3>
+              {(overview.boutiqueOrders || []).length === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">Aucune commande passée pour l’instant.</p>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  {(overview.boutiqueOrders || []).map((ord) => (
+                    <div key={ord.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>
+                        <p className="font-bold text-[var(--text-primary)]">
+                          {ord.buyerName} ({ord.buyerEmail})
+                        </p>
+                        <p className="text-[var(--text-secondary)]">
+                          {ord.items.map((it) => `${it.quantity}× ${it.title}`).join(', ')}
+                        </p>
+                      </div>
+                      <div className="text-right font-mono-tabular">
+                        <p className="font-bold text-[var(--text-primary)]">
+                          {ord.totalXof.toLocaleString('fr-FR')} FCFA
+                        </p>
+                        <span
+                          className="text-[10px] font-bold uppercase"
+                          style={{
+                            color: ord.status === 'paid' ? 'var(--status-ok)' : 'var(--status-warn)',
+                          }}
+                        >
+                          {ord.status === 'paid' ? 'Payée' : 'En attente'}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </div>

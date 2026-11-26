@@ -16,6 +16,7 @@ import {
   extractLinkedInPublicProfile,
   extractTextFromUpload,
   formatStructuredCvTextServer,
+  generateAcademyCourseAi,
   HttpError,
   interviewPrepLocally,
   isPrivateOrLocalIpOrHost,
@@ -140,10 +141,30 @@ interface SmartNotificationServer {
   id: string;
   title: string;
   body: string;
-  category: 'application' | 'interview' | 'refusal' | 'job_alert' | 'newsletter' | 'coach' | 'warning';
+  category:
+    | 'application'
+    | 'interview'
+    | 'refusal'
+    | 'job_alert'
+    | 'newsletter'
+    | 'coach'
+    | 'warning'
+    | 'promo_reward'
+    | 'academy'
+    | 'boutique';
   read: boolean;
   createdAt: string;
-  actionView?: 'analysis' | 'recreate' | 'tools' | 'applications' | 'business' | 'settings' | 'admin';
+  actionView?:
+    | 'analysis'
+    | 'recreate'
+    | 'tools'
+    | 'applications'
+    | 'business'
+    | 'settings'
+    | 'admin'
+    | 'academy'
+    | 'missions'
+    | 'boutique';
   meta?: Record<string, string>;
 }
 
@@ -268,6 +289,101 @@ interface RedeemedTransactionRecord {
   redeemedAt: string;
 }
 
+interface PromoTaskSubmissionServer {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorEmail: string;
+  taskType: 'promo_video' | 'promo_poster' | 'social_share';
+  title: string;
+  description: string;
+  socialHandle?: string;
+  externalUrl?: string;
+  mediaFileName?: string;
+  mediaMimeType?: string;
+  mediaUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  rewardGrantedDays?: number;
+  adminFeedback?: string;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+interface AcademyDayModuleServer {
+  day: number;
+  title: string;
+  durationLabel: string;
+  xpReward: number;
+  conceptSummary: string;
+  keyTakeaways: string[];
+  practicalExercise: string;
+  quiz: {
+    question: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  }[];
+  completed: boolean;
+  completedAt?: string;
+}
+
+interface AcademyCourseServer {
+  id: string;
+  skillTopic: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  estimatedOutcome: string;
+  days: AcademyDayModuleServer[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface AcademyStateServer {
+  xpTotal: number;
+  streakDays: number;
+  lastCompletedDate?: string;
+  courses: AcademyCourseServer[];
+}
+
+interface BoutiqueProductServer {
+  id: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  category: 'cv_pack' | 'coaching' | 'linkedin' | 'bundle';
+  priceUsd: number;
+  priceXof: number;
+  imageKey: 'cv_pack' | 'interview_coaching' | 'linkedin_kit' | 'career_bundle';
+  imageUrl: string;
+  features: string[];
+  badge?: string;
+  deliveryType: 'instant_download' | 'session_booking';
+  active: boolean;
+}
+
+interface BoutiqueOrderItemServer {
+  productId: string;
+  title: string;
+  quantity: number;
+  unitPriceXof: number;
+  unitPriceUsd: number;
+}
+
+interface BoutiqueOrderServer {
+  id: string;
+  ownerUid: string;
+  buyerName: string;
+  buyerEmail: string;
+  items: BoutiqueOrderItemServer[];
+  totalXof: number;
+  totalUsd: number;
+  status: 'pending' | 'paid' | 'fulfilled';
+  paymentMode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
+  fedapayTransactionId?: string;
+  sessionId: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
 interface StoreShape {
   users: Record<string, ServerUserRecord>;
   workspaces: Record<
@@ -286,7 +402,93 @@ interface StoreShape {
   abuseIncidents: AbuseIncidentServer[];
   bannedIdentifiers: Record<string, BannedIdentifierRecord>;
   businessClients: Record<string, BusinessClientServer[]>;
+  promoTasks: Record<string, PromoTaskSubmissionServer>;
+  academy: Record<string, AcademyStateServer>;
+  boutiqueProducts: BoutiqueProductServer[];
+  boutiqueOrders: BoutiqueOrderServer[];
 }
+
+const DEFAULT_BOUTIQUE_PRODUCTS: BoutiqueProductServer[] = [
+  {
+    id: 'prod_cv_pack_exec',
+    title: 'Pack Exécutif · 12 Modèles CV ATS & Portfolios',
+    subtitle: 'Formats Word, Figma & PDF haute compatibilité',
+    description:
+      'Une sélection complète de modèles de CV testés sur les systèmes ATS d’entreprises africaines et internationales, accompagnée d’un kit de portfolio professionnel.',
+    category: 'cv_pack',
+    priceUsd: 4.99,
+    priceXof: 3000,
+    imageKey: 'cv_pack',
+    imageUrl: '/src/assets/images/boutique_cv_pack_1795698093736.jpg',
+    features: [
+      '12 designs exécutifs sobres (noir, bleu ciel, anthracite)',
+      'Guide de formulation de résultats chiffrés',
+      'Modèles de lettres de motivation bilingues FR/EN',
+    ],
+    badge: 'Le plus choisi',
+    deliveryType: 'instant_download',
+    active: true,
+  },
+  {
+    id: 'prod_interview_coaching',
+    title: 'Coaching Entretien Individuel (45 min)',
+    subtitle: 'Simulation réelle avec débriefing carrière EVOLYS',
+    description:
+      'Préparez un entretien décisif grâce à une simulation ciblée sur votre offre d’emploi, correction de vos réponses STAR et stratégie de négociation salariale.',
+    category: 'coaching',
+    priceUsd: 9.99,
+    priceXof: 6000,
+    imageKey: 'interview_coaching',
+    imageUrl: '/src/assets/images/boutique_interview_coaching_1795698094363.jpg',
+    features: [
+      'Session visio 1-à-1 de 45 min avec mentor carrière',
+      'Audit oral de votre pitch en 90 secondes',
+      'Plan de réponses personnalisées envoyé par e-mail',
+    ],
+    badge: 'Accompagnement 1-à-1',
+    deliveryType: 'session_booking',
+    active: true,
+  },
+  {
+    id: 'prod_linkedin_kit',
+    title: 'Kit Optimisation Profil LinkedIn & SEO Recruteurs',
+    subtitle: 'Checklists, bannières pro & scripts d’approche',
+    description:
+      'Transformez votre profil LinkedIn en vitrine magnétique pour les chasseurs de têtes grâce aux mots-clés exacts de votre secteur et des modèles de messages.',
+    category: 'linkedin',
+    priceUsd: 3.99,
+    priceXof: 2400,
+    imageKey: 'linkedin_kit',
+    imageUrl: '/src/assets/images/boutique_linkedin_kit_1795698094513.jpg',
+    features: [
+      'Formules d’accroche et titre LinkedIn optimisés',
+      '15 messages de prise de contact recruteur',
+      '5 bannières haute résolution prêtes à l’emploi',
+    ],
+    deliveryType: 'instant_download',
+    active: true,
+  },
+  {
+    id: 'prod_career_bundle',
+    title: 'Coffret Carrière Intégral EVOLYS',
+    subtitle: 'Pack CV + Kit LinkedIn + Coaching Prioritaire',
+    description:
+      'La boîte à outils complète pour accélérer votre recrutement : tous nos modèles exécutifs, l’optimisation LinkedIn et une session individuelle de simulation d’entretien.',
+    category: 'bundle',
+    priceUsd: 14.99,
+    priceXof: 9000,
+    imageKey: 'career_bundle',
+    imageUrl: '/src/assets/images/boutique_career_bundle_1795698094626.jpg',
+    features: [
+      'Accès immédiat au Pack 12 CV + Kit LinkedIn SEO',
+      '1 séance de Coaching Entretien Individuel incluse',
+      'Relecture prioritaire par le pôle EVOLYS',
+    ],
+    badge: 'Économisez 30%',
+    deliveryType: 'session_booking',
+    active: true,
+  },
+];
 
 function getStorePath(): string {
   return path.join(activeDataDir, 'evolys-store.json');
@@ -305,6 +507,10 @@ function createEmptyStore(): StoreShape {
     abuseIncidents: [],
     bannedIdentifiers: {},
     businessClients: {},
+    promoTasks: {},
+    academy: {},
+    boutiqueProducts: [...DEFAULT_BOUTIQUE_PRODUCTS],
+    boutiqueOrders: [],
   };
 }
 
@@ -316,6 +522,7 @@ function readStore(): StoreShape {
     }
     const raw = fs.readFileSync(storePath, 'utf8');
     const parsed = JSON.parse(raw);
+    const savedProducts = Array.isArray(parsed.boutiqueProducts) ? parsed.boutiqueProducts : [];
     return {
       users: parsed.users || {},
       workspaces: parsed.workspaces || {},
@@ -328,6 +535,10 @@ function readStore(): StoreShape {
       abuseIncidents: Array.isArray(parsed.abuseIncidents) ? parsed.abuseIncidents : [],
       bannedIdentifiers: parsed.bannedIdentifiers || {},
       businessClients: parsed.businessClients || {},
+      promoTasks: parsed.promoTasks || {},
+      academy: parsed.academy || {},
+      boutiqueProducts: savedProducts.length > 0 ? savedProducts : [...DEFAULT_BOUTIQUE_PRODUCTS],
+      boutiqueOrders: Array.isArray(parsed.boutiqueOrders) ? parsed.boutiqueOrders : [],
     };
   } catch {
     return createEmptyStore();
@@ -448,7 +659,7 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     lastName: user.lastName,
     email: user.email,
     phone: user.phone,
-    authMethod: 'email_otp' as const,
+    authMethod: 'password' as const,
     locality: user.locality,
     plan: user.plan,
     subscriptionStatus: user.subscriptionStatus,
@@ -866,8 +1077,9 @@ async function generateAdminDossierAndLetter(params: {
 
   try {
     const aiResp = await runResilientJsonAi({
-      systemPrompt: `Tu es l'analyste recrutement senior d'EVOLYS côté Administrateur.
-Génère une fiche d'analyse et de statistiques claire et factuelle pour le recruteur concernant ce candidat et cette offre. N'invente AUCUNE fausse compétence ni faux diplôme.
+      systemPrompt: `Tu es l'analyste recrutement exécutif et coach carrière senior d'EVOLYS (${SUPPORT_EMAIL}).
+Ton objectif est de rédiger une fiche d'analyse et de statistiques ultra-percutante, crédible et stratégique qui met en valeur les atouts réels du candidat pour maximiser ses chances d'être convoqué en entretien par le recruteur, tout en restant 100% fidèle aux faits du CV (n'invente AUCUN faux diplôme, poste ni faux chiffre).
+${params.existingCoverLetter ? '' : "Rédige également une lettre de motivation exceptionnelle, structurée en 3 paragraphes percutants (accroche ciblée sur les enjeux de l'entreprise, preuves concrètes tirées du CV, proposition d'entretien immédiate)."}
 Retourne UNIQUEMENT un objet JSON :
 {
   "overallVerdict": string,
@@ -1825,16 +2037,26 @@ Retourne UNIQUEMENT un JSON : { "isAbuse": boolean, "confidence": integer (0-100
   };
 }
 
+let lastKnownAppOrigin = (process.env.APP_URL || '').trim();
+
 export function createApiApp() {
   const app = express();
   app.use(
     express.json({
-      limit: '20mb',
+      limit: '25mb',
       verify: (req, _res, buf) => {
         (req as Request & { rawBody?: Buffer }).rawBody = buf;
       },
     })
   );
+
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    const resolved = resolveAppOrigin(req);
+    if (resolved && (!lastKnownAppOrigin || lastKnownAppOrigin.includes('localhost'))) {
+      lastKnownAppOrigin = resolved;
+    }
+    next();
+  });
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
@@ -3452,7 +3674,15 @@ Retourne UNIQUEMENT un objet JSON :
       const safeUrl = validateSafeExternalUrl(url);
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
 
-      let scraped = { title: '', company: '', location: '', description: '' };
+      let scraped: {
+        title: string;
+        company: string;
+        location: string;
+        description: string;
+        contactEmail?: string;
+        contactPhone?: string;
+        contactInfo?: string;
+      } = { title: '', company: '', location: '', description: '' };
       try {
         scraped = await scrapeExternalOfferHtml(safeUrl);
       } catch (err) {
@@ -3467,6 +3697,9 @@ Retourne UNIQUEMENT un objet JSON :
             company: groundedOffer.company || scraped.company,
             location: groundedOffer.location || scraped.location,
             description: groundedOffer.description || scraped.description,
+            contactEmail: groundedOffer.contactEmail || scraped.contactEmail,
+            contactPhone: groundedOffer.contactPhone || scraped.contactPhone,
+            contactInfo: groundedOffer.contactInfo || scraped.contactInfo,
           };
         }
       }
@@ -3474,17 +3707,34 @@ Retourne UNIQUEMENT un objet JSON :
       const aiResp = scraped.description
         ? await runResilientJsonAi({
             systemPrompt: `${getLanguageDirective(lang)}
-Extrais les informations structurées de cette offre d'emploi web et retourne UNIQUEMENT un objet JSON :
-{ "jobTitle": string, "company": string, "location": string, "description": string }`,
-            userPrompt: `URL: ${safeUrl}\nTitre détecté: ${scraped.title}\nEntreprise: ${scraped.company}\nLieu: ${scraped.location}\nContenu extrait:\n${scraped.description}`,
+Extrais les informations structurées de cette offre d'emploi web, y compris les coordonnées de contact éventuelles du recruteur, et retourne UNIQUEMENT un objet JSON :
+{ "jobTitle": string, "company": string, "location": string, "description": string, "contactEmail": string, "contactPhone": string, "contactInfo": string }`,
+            userPrompt: `URL: ${safeUrl}\nTitre détecté: ${scraped.title}\nEntreprise: ${scraped.company}\nLieu: ${scraped.location}\nEmail détecté: ${scraped.contactEmail || ''}\nTéléphone détecté: ${scraped.contactPhone || ''}\nContenu extrait:\n${scraped.description}`,
           })
         : null;
+
+      const aiEmail =
+        aiResp?.data?.contactEmail && isValidEmailAddress(String(aiResp.data.contactEmail).trim())
+          ? String(aiResp.data.contactEmail).trim()
+          : '';
+      const resolvedContactEmail = scraped.contactEmail || aiEmail || undefined;
+      const resolvedContactPhone =
+        scraped.contactPhone ||
+        (aiResp?.data?.contactPhone ? String(aiResp.data.contactPhone).trim().slice(0, 60) : '') ||
+        undefined;
+      const resolvedContactInfo =
+        scraped.contactInfo ||
+        (aiResp?.data?.contactInfo ? String(aiResp.data.contactInfo).trim().slice(0, 240) : '') ||
+        ([resolvedContactEmail, resolvedContactPhone].filter(Boolean).join(' · ') || undefined);
 
       res.json({
         jobTitle: String(aiResp?.data?.jobTitle || scraped.title || ''),
         company: String(aiResp?.data?.company || scraped.company || ''),
         location: String(aiResp?.data?.location || scraped.location || ''),
         description: String(aiResp?.data?.description || scraped.description || ''),
+        contactEmail: resolvedContactEmail,
+        contactPhone: resolvedContactPhone,
+        contactInfo: resolvedContactInfo,
         sourceUrl: safeUrl,
       });
     } catch (err) {
@@ -4284,6 +4534,15 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       const bannedCount = Object.keys(store.bannedIdentifiers || {}).length;
       const estimatedMrrUsd = (standardUsers * 0.99 + businessUsers * 2.99).toFixed(2);
 
+      const promoTasks = Object.values(store.promoTasks || {}).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+      const pendingPromoTasksCount = promoTasks.filter((p) => p.status === 'pending').length;
+      const boutiqueProducts = store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS];
+      const boutiqueOrders = (store.boutiqueOrders || []).sort((a, b) =>
+        b.createdAt.localeCompare(a.createdAt)
+      );
+
       res.json({
         stats: {
           totalUsers,
@@ -4302,12 +4561,17 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           abuseIncidentCount,
           warnedUsersCount,
           bannedCount,
+          pendingPromoTasksCount,
+          boutiqueOrdersCount: boutiqueOrders.length,
         },
         users,
         relayApplications,
         companyContacts,
         newsletters: store.newsletters.slice(0, 30),
         abuseIncidents: abuseIncidents.slice(0, 100),
+        promoTasks,
+        boutiqueProducts,
+        boutiqueOrders,
       });
     } catch (err) {
       handleApiError(res, err);
@@ -5040,10 +5304,758 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
+  // --- PROMO MISSIONS & CONTENUS EVOLYS (+1 FREE MONTH ON ADMIN VALIDATION) ---
+  const PROMO_MIME_ALLOWLIST: Record<string, string> = {
+    'image/png': '.png',
+    'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
+    'image/webp': '.webp',
+    'video/mp4': '.mp4',
+    'video/webm': '.webm',
+    'video/quicktime': '.mov',
+  };
+  const PROMO_EXT_MIME: Record<string, string> = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.mp4': 'video/mp4',
+    '.webm': 'video/webm',
+    '.mov': 'video/quicktime',
+  };
+
+  function resolvePromoMediaDir(): string {
+    const dir = path.resolve(activeDataDir, 'promo-media');
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    return dir;
+  }
+
+  app.get('/api/promo-tasks', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const mySubmissions = Object.values(store.promoTasks || {})
+        .filter((item) => item.ownerUid === uid)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      const approvedMonthsCount = mySubmissions.filter((s) => s.status === 'approved').length;
+      res.json({ submissions: mySubmissions, approvedMonthsCount });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/promo-tasks/submit', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      if (!user) {
+        res.status(401).json({ error: 'Compte utilisateur introuvable.' });
+        return;
+      }
+
+      const body = req.body || {};
+      const taskType: PromoTaskSubmissionServer['taskType'] =
+        body.taskType === 'promo_video'
+          ? 'promo_video'
+          : body.taskType === 'promo_poster'
+            ? 'promo_poster'
+            : 'social_share';
+      const title = String(body.title || '').trim().slice(0, 140);
+      const description = String(body.description || '').trim().slice(0, 1200);
+      const socialHandle = String(body.socialHandle || '').trim().slice(0, 120) || undefined;
+      const externalUrl = body.externalUrl ? validateOptionalHttpLink(body.externalUrl) : '';
+
+      if (!title) {
+        res.status(400).json({ error: 'Veuillez donner un titre à votre création ou mission.' });
+        return;
+      }
+
+      let mediaFileName: string | undefined;
+      let mediaMimeType: string | undefined;
+      let mediaUrl: string | undefined;
+
+      if (typeof body.mediaBase64 === 'string' && body.mediaBase64.trim()) {
+        const rawMedia = body.mediaBase64.trim();
+        let detectedMime = String(body.mediaMimeType || '').toLowerCase().trim();
+        let base64Payload = rawMedia;
+        const dataUrlMatch = /^data:([a-zA-Z0-9.+/-]+);base64,(.+)$/.exec(rawMedia);
+        if (dataUrlMatch) {
+          detectedMime = dataUrlMatch[1].toLowerCase();
+          base64Payload = dataUrlMatch[2];
+        }
+        const ext = PROMO_MIME_ALLOWLIST[detectedMime];
+        if (!ext) {
+          res.status(400).json({
+            error: 'Format de média non pris en charge. Utilisez MP4, WEBM, MOV, PNG, JPG ou WEBP.',
+          });
+          return;
+        }
+        const buffer = Buffer.from(base64Payload, 'base64');
+        if (buffer.length === 0 || buffer.length > 15 * 1024 * 1024) {
+          res.status(400).json({
+            error: 'Le fichier média doit être inférieur à 15 Mo (ou partagez un lien public ci-dessous).',
+          });
+          return;
+        }
+
+        const promoDir = resolvePromoMediaDir();
+        const safeName = `promo_${crypto.randomBytes(10).toString('hex')}${ext}`;
+        const destPath = path.resolve(promoDir, safeName);
+        if (!destPath.startsWith(promoDir + path.sep)) {
+          res.status(400).json({ error: 'Chemin de fichier invalide.' });
+          return;
+        }
+        fs.writeFileSync(destPath, buffer);
+        mediaFileName = safeName;
+        mediaMimeType = detectedMime;
+        mediaUrl = `/api/promo-tasks/media/${encodeURIComponent(safeName)}`;
+      }
+
+      if (!mediaUrl && !externalUrl) {
+        res.status(400).json({
+          error: 'Veuillez importer une vidéo/affiche ou coller le lien de votre publication EVOLYS.',
+        });
+        return;
+      }
+
+      const submission: PromoTaskSubmissionServer = {
+        id: `prm_${crypto.randomBytes(8).toString('hex')}`,
+        ownerUid: uid,
+        authorName: `${user.firstName} ${user.lastName}`.trim() || 'Membre EVOLYS',
+        authorEmail: user.email || user.phone || user.identifierKey,
+        taskType,
+        title,
+        description,
+        socialHandle,
+        externalUrl: externalUrl || undefined,
+        mediaFileName,
+        mediaMimeType,
+        mediaUrl,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+
+      store.promoTasks[submission.id] = submission;
+
+      notifyAllAdmins(store, {
+        title: `Nouvelle création promo EVOLYS : ${submission.authorName}`,
+        body: `Mission « ${submission.title} » soumise pour validation (+1 mois gratuit).`,
+        category: 'promo_reward',
+        actionView: 'admin',
+      });
+
+      writeStore(store);
+      realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_promo_task', data: submission });
+
+      res.json({ ok: true, submission });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/promo-tasks/media/:filename', (req: Request, res: Response) => {
+    try {
+      const filename = String(req.params.filename || '').trim();
+      if (!/^[a-zA-Z0-9._-]+$/.test(filename)) {
+        res.status(400).json({ error: 'Nom de fichier invalide.' });
+        return;
+      }
+      const promoDir = resolvePromoMediaDir();
+      const targetPath = path.resolve(promoDir, filename);
+      if (!targetPath.startsWith(promoDir + path.sep) || !fs.existsSync(targetPath)) {
+        res.status(404).json({ error: 'Média introuvable.' });
+        return;
+      }
+      const ext = path.extname(filename).toLowerCase();
+      const mime = PROMO_EXT_MIME[ext];
+      if (!mime) {
+        res.status(403).json({ error: 'Type de fichier refusé.' });
+        return;
+      }
+      res.setHeader('Content-Type', mime);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (req.query.download === '1') {
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      } else {
+        res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+      }
+      fs.createReadStream(targetPath).pipe(res);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post(
+    '/api/admin/promo-tasks/:id/review',
+    requireBearerAuth,
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const taskId = String(req.params.id || '').trim();
+        const decision = req.body?.decision === 'approved' ? 'approved' : req.body?.decision === 'rejected' ? 'rejected' : null;
+        const feedback = String(req.body?.feedback || '').trim().slice(0, 600);
+        if (!decision) {
+          res.status(400).json({ error: 'Décision invalide (approved ou rejected).' });
+          return;
+        }
+
+        const store = readStore();
+        const task = store.promoTasks[taskId];
+        if (!task) {
+          res.status(404).json({ error: 'Soumission promo introuvable.' });
+          return;
+        }
+
+        task.status = decision;
+        task.adminFeedback = feedback || undefined;
+        task.reviewedAt = new Date().toISOString();
+
+        let updatedUser: ReturnType<typeof sanitizeUserResponse> | undefined;
+
+        if (decision === 'approved') {
+          const rewardDays = 30;
+          task.rewardGrantedDays = rewardDays;
+          const user = store.users[task.ownerUid];
+          if (user) {
+            const baseMs = Math.max(Date.now(), new Date(user.trialEndsAt).getTime() || Date.now());
+            const extendedEndsAt = new Date(baseMs + rewardDays * 24 * 60 * 60 * 1000).toISOString();
+            user.trialEndsAt = extendedEndsAt;
+            if (user.plan === 'trial' || user.subscriptionStatus === 'expired' || user.subscriptionStatus === 'canceled') {
+              user.plan = 'standard';
+              user.subscriptionStatus = 'active';
+            }
+            store.users[user.uid] = user;
+            updatedUser = sanitizeUserResponse(user);
+
+            pushNotificationInStore(store, user.uid, {
+              title: 'Mission validée · +1 mois gratuit offert sur EVOLYS !',
+              body: `Bravo ${user.firstName} ! Votre création « ${task.title} » a été approuvée par l’équipe EVOLYS. Vous bénéficiez de 30 jours supplémentaires offerts.${feedback ? ` Mot de l’équipe : ${feedback}` : ''}`,
+              category: 'promo_reward',
+              actionView: 'missions',
+            });
+
+            if (isValidEmailAddress(user.email)) {
+              await sendRelayEmailViaResend({
+                to: [user.email],
+                subject: '[EVOLYS] Bravo ! +1 mois gratuit débloqué sur votre compte',
+                html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+                  <h2 style="color:#0a4d30;">Récompense EVOLYS débloquée (+30 jours)</h2>
+                  <p>Bonjour ${escapeHtml(user.firstName)},</p>
+                  <p>Votre création promotionnelle <strong>« ${escapeHtml(task.title)} »</strong> a été validée par notre équipe !</p>
+                  <p>Votre accès EVOLYS a été prolongé gratuitement d'un mois complet.</p>
+                  ${feedback ? `<p>Note de l'équipe : ${escapeHtml(feedback)}</p>` : ''}
+                  <p style="font-size:12px;color:#666;margin-top:20px;">EVOLYS · ${SUPPORT_EMAIL}</p>
+                </div>`,
+              });
+            }
+          }
+        } else {
+          const user = store.users[task.ownerUid];
+          if (user) {
+            pushNotificationInStore(store, user.uid, {
+              title: 'Votre soumission promo nécessite un ajustement',
+              body: feedback || `Votre création « ${task.title} » n’a pas encore pu être validée. Vous pouvez soumettre une version améliorée depuis l’onglet Missions.`,
+              category: 'promo_reward',
+              actionView: 'missions',
+            });
+          }
+        }
+
+        store.promoTasks[taskId] = task;
+        writeStore(store);
+
+        if (updatedUser) {
+          realtimeBus.emit('event', {
+            targetUid: task.ownerUid,
+            type: 'account_updated',
+            data: updatedUser,
+          });
+        }
+
+        res.json({ ok: true, submission: task, user: updatedUser });
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    }
+  );
+
+  // --- SKILL ACADEMY (DUOLINGO-STYLE PROGRESSIVE SKILL PATHS) ---
+  app.get('/api/academy/state', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const state: AcademyStateServer = store.academy[uid] || {
+        xpTotal: 0,
+        streakDays: 0,
+        courses: [],
+      };
+      res.json({ state });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/generate', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const skillTopic = String(req.body?.skillTopic || '').trim().slice(0, 140);
+      const level =
+        req.body?.level === 'intermediate'
+          ? 'intermediate'
+          : req.body?.level === 'advanced'
+            ? 'advanced'
+            : 'beginner';
+      const lang: 'fr' | 'en' = req.body?.language === 'en' ? 'en' : 'fr';
+
+      if (!skillTopic) {
+        res.status(400).json({ error: 'Veuillez indiquer la compétence à apprendre.' });
+        return;
+      }
+
+      const generated = await generateAcademyCourseAi({
+        skillTopic,
+        targetRole: user?.targetRole || '',
+        locality: user?.locality || '',
+        language: lang,
+      });
+
+      const nowIso = new Date().toISOString();
+      const course: AcademyCourseServer = {
+        id: `acad_${crypto.randomBytes(7).toString('hex')}`,
+        skillTopic: generated.skillTopic,
+        level,
+        estimatedOutcome: generated.summary,
+        days: generated.days.map((d) => ({
+          day: d.day,
+          title: d.title,
+          durationLabel: `${d.durationMin || 5} min`,
+          xpReward: d.xpReward || 25,
+          conceptSummary: d.conceptSummary,
+          keyTakeaways: d.keyTakeaways || [],
+          practicalExercise: d.practicalDrill,
+          quiz: (d.questions || []).map((q) => ({
+            question: q.prompt,
+            options: q.options || [],
+            correctIndex: q.correctIndex ?? 0,
+            explanation: q.explanation || '',
+          })),
+          completed: false,
+        })),
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      const prevState: AcademyStateServer = store.academy[uid] || {
+        xpTotal: 0,
+        streakDays: 0,
+        courses: [],
+      };
+      const nextState: AcademyStateServer = {
+        ...prevState,
+        courses: [course, ...prevState.courses.filter((c) => c.skillTopic.toLowerCase() !== skillTopic.toLowerCase())].slice(0, 12),
+      };
+      store.academy[uid] = nextState;
+      writeStore(store);
+
+      res.json({ course, state: nextState });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/complete-day', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const courseId = String(req.body?.courseId || '').trim();
+      const dayNumber = Number(req.body?.day || 0);
+      const state = store.academy[uid];
+      if (!state) {
+        res.status(404).json({ error: 'Parcours introuvable.' });
+        return;
+      }
+
+      const course = state.courses.find((c) => c.id === courseId);
+      if (!course) {
+        res.status(404).json({ error: 'Cours introuvable.' });
+        return;
+      }
+
+      const dayMod = course.days.find((d) => d.day === dayNumber);
+      if (!dayMod) {
+        res.status(404).json({ error: 'Module journalier introuvable.' });
+        return;
+      }
+
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      let gainedXp = 0;
+
+      if (!dayMod.completed) {
+        dayMod.completed = true;
+        dayMod.completedAt = new Date().toISOString();
+        gainedXp = dayMod.xpReward || 25;
+        state.xpTotal = (state.xpTotal || 0) + gainedXp;
+
+        if (state.lastCompletedDate !== todayStr) {
+          if (state.lastCompletedDate === yesterdayStr) {
+            state.streakDays = (state.streakDays || 0) + 1;
+          } else {
+            state.streakDays = 1;
+          }
+          state.lastCompletedDate = todayStr;
+        }
+        course.updatedAt = new Date().toISOString();
+      }
+
+      store.academy[uid] = state;
+      writeStore(store);
+
+      res.json({ ok: true, gainedXp, course, state });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- EVOLYS BOUTIQUE STOREFRONT & FEDAPAY CHECKOUT ---
+  app.get('/api/boutique/products', (_req: Request, res: Response) => {
+    try {
+      const store = readStore();
+      const products = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).filter(
+        (p) => p.active !== false
+      );
+      res.json({ products });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/boutique/orders', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const orders = (store.boutiqueOrders || [])
+        .filter((o) => o.ownerUid === req.authUid)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      res.json({ orders });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/boutique/checkout', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      if (!user) {
+        res.status(401).json({ error: 'Authentification requise.' });
+        return;
+      }
+
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items : [];
+      if (rawItems.length === 0) {
+        res.status(400).json({ error: 'Votre panier EVOLYS Boutique est vide.' });
+        return;
+      }
+
+      const catalog = store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS];
+      const orderItems: BoutiqueOrderItemServer[] = [];
+      let totalXof = 0;
+      let totalUsd = 0;
+
+      for (const raw of rawItems.slice(0, 20)) {
+        const pid = String(raw?.productId || '').trim();
+        const qty = Math.max(1, Math.min(10, Math.floor(Number(raw?.quantity || 1))));
+        const prod = catalog.find((p) => p.id === pid && p.active !== false);
+        if (!prod) continue;
+        orderItems.push({
+          productId: prod.id,
+          title: prod.title,
+          quantity: qty,
+          unitPriceXof: prod.priceXof,
+          unitPriceUsd: prod.priceUsd,
+        });
+        totalXof += prod.priceXof * qty;
+        totalUsd += prod.priceUsd * qty;
+      }
+
+      if (orderItems.length === 0 || totalXof <= 0) {
+        res.status(400).json({ error: 'Aucun article valide sélectionné.' });
+        return;
+      }
+
+      totalUsd = Number(totalUsd.toFixed(2));
+      const sessionId = `btq_chk_${crypto.randomBytes(10).toString('hex')}`;
+      const orderId = `ord_${crypto.randomBytes(7).toString('hex')}`;
+      const appOrigin = resolveAppOrigin(req, typeof req.body?.successUrl === 'string' ? req.body.successUrl : undefined);
+      const fp = getFedaPayConfig();
+
+      if (fp.configured) {
+        const customerPayload: Record<string, unknown> = {
+          firstname: user.firstName || 'Client',
+          lastname: user.lastName || 'EVOLYS',
+          email: isValidEmailAddress(user.email) ? user.email : 'client@evolys-cv.com',
+        };
+        const normalizedPhone = (user.phone || '').replace(/[^\d+]/g, '');
+        if (normalizedPhone.length >= 8) {
+          customerPayload.phone_number = { number: normalizedPhone, country: 'ci' };
+        }
+
+        const createTxResp = await fetch(`${fp.apiBaseUrl}/transactions`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${fp.secretKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            description: `EVOLYS Boutique : ${orderItems.map((i) => `${i.quantity}x ${i.title}`).join(', ').slice(0, 180)}`,
+            amount: totalXof,
+            currency: { iso: 'XOF' },
+            callback_url: `${appOrigin}/?boutique_session=${encodeURIComponent(sessionId)}`,
+            custom_metadata: {
+              sessionId,
+              orderId,
+              uid,
+              type: 'boutique_order',
+            },
+            customer: customerPayload,
+          }),
+        });
+
+        const txJson = (await createTxResp.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!createTxResp.ok) {
+          throw new Error((txJson.message as string) || 'Erreur lors de l’initialisation FedaPay.');
+        }
+        const txObj = extractFedaPayTxObject(txJson);
+        const txId = txObj.id ? String(txObj.id) : '';
+        if (!txId) {
+          throw new Error('Identifiant de transaction FedaPay absent.');
+        }
+
+        const tokenResp = await fetch(`${fp.apiBaseUrl}/transactions/${encodeURIComponent(txId)}/token`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${fp.secretKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+        const tokenJson = (await tokenResp.json().catch(() => ({}))) as Record<string, unknown>;
+        const nestedV1Token =
+          (tokenJson['v1/token'] as Record<string, unknown> | undefined) ||
+          (tokenJson.v1 as Record<string, unknown> | undefined) ||
+          (typeof tokenJson.token === 'object' ? (tokenJson.token as Record<string, unknown>) : undefined);
+        const checkoutUrl =
+          (typeof tokenJson.url === 'string' && tokenJson.url) ||
+          (typeof nestedV1Token?.url === 'string' && nestedV1Token.url) ||
+          (typeof txObj.payment_url === 'string' && txObj.payment_url) ||
+          '';
+
+        if (!tokenResp.ok || !checkoutUrl) {
+          throw new Error((tokenJson.message as string) || 'Impossible de générer le lien de paiement.');
+        }
+
+        const order: BoutiqueOrderServer = {
+          id: orderId,
+          ownerUid: uid,
+          buyerName: `${user.firstName} ${user.lastName}`.trim(),
+          buyerEmail: user.email || user.phone || '',
+          items: orderItems,
+          totalXof,
+          totalUsd,
+          status: 'pending',
+          paymentMode: fp.environment === 'live' ? 'fedapay_live' : 'fedapay_sandbox',
+          fedapayTransactionId: txId,
+          sessionId,
+          createdAt: new Date().toISOString(),
+        };
+        store.boutiqueOrders = [order, ...(store.boutiqueOrders || [])].slice(0, 300);
+        writeStore(store);
+
+        res.json({
+          mode: order.paymentMode,
+          sessionId,
+          orderId,
+          transactionId: txId,
+          checkoutUrl,
+          totalXof,
+          totalUsd,
+        });
+        return;
+      }
+
+      const order: BoutiqueOrderServer = {
+        id: orderId,
+        ownerUid: uid,
+        buyerName: `${user.firstName} ${user.lastName}`.trim(),
+        buyerEmail: user.email || user.phone || '',
+        items: orderItems,
+        totalXof,
+        totalUsd,
+        status: 'pending',
+        paymentMode: 'sandbox',
+        sessionId,
+        createdAt: new Date().toISOString(),
+      };
+      store.boutiqueOrders = [order, ...(store.boutiqueOrders || [])].slice(0, 300);
+      writeStore(store);
+
+      res.json({
+        mode: 'sandbox',
+        sessionId,
+        orderId,
+        totalXof,
+        totalUsd,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/boutique/confirm-order', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const cleanSessionId = String(req.body?.sessionId || '').trim();
+      const cleanTxId = String(req.body?.transactionId || '').trim();
+      const order = (store.boutiqueOrders || []).find(
+        (o) =>
+          o.ownerUid === uid &&
+          ((cleanSessionId && o.sessionId === cleanSessionId) ||
+            (cleanTxId && o.fedapayTransactionId === cleanTxId))
+      );
+      if (!order) {
+        res.status(404).json({ error: 'Commande EVOLYS Boutique introuvable.' });
+        return;
+      }
+
+      if (order.status === 'paid' || order.status === 'fulfilled') {
+        res.json({ ok: true, order });
+        return;
+      }
+
+      const fp = getFedaPayConfig();
+      const txToCheck = order.fedapayTransactionId || cleanTxId;
+      if (fp.configured && txToCheck) {
+        const txCheck = await fetch(`${fp.apiBaseUrl}/transactions/${encodeURIComponent(txToCheck)}`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${fp.secretKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+        const txJson = (await txCheck.json().catch(() => ({}))) as Record<string, unknown>;
+        if (!txCheck.ok) {
+          res.status(502).json({ error: 'Impossible de vérifier le statut FedaPay.' });
+          return;
+        }
+        const txObj = extractFedaPayTxObject(txJson);
+        const status = String(txObj.status || '').toLowerCase();
+        if (status !== 'approved' && status !== 'transferred') {
+          res.status(402).json({ error: `Paiement en attente (statut : ${status || 'en attente'}).` });
+          return;
+        }
+      }
+
+      order.status = 'paid';
+      order.paidAt = new Date().toISOString();
+      pushNotificationInStore(store, uid, {
+        title: `Commande Boutique EVOLYS confirmée`,
+        body: `Merci pour votre commande (${order.items.map((i) => i.title).join(', ')}). Notre équipe prépare votre accès / rendez-vous.`,
+        category: 'boutique',
+        actionView: 'boutique',
+      });
+      notifyAllAdmins(store, {
+        title: `Nouvelle commande Boutique · ${order.buyerName}`,
+        body: `Montant : ${order.totalXof} FCFA (${order.totalUsd} $) — ${order.items.map((i) => i.title).join(', ')}`,
+        category: 'boutique',
+        actionView: 'admin',
+      });
+      writeStore(store);
+
+      res.json({ ok: true, order });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/boutique/products', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const b = req.body || {};
+      const title = String(b.title || '').trim().slice(0, 140);
+      const subtitle = String(b.subtitle || '').trim().slice(0, 180);
+      const description = String(b.description || '').trim().slice(0, 1000);
+      const category: BoutiqueProductServer['category'] =
+        b.category === 'coaching' || b.category === 'linkedin' || b.category === 'bundle'
+          ? b.category
+          : 'cv_pack';
+      const priceUsd = Math.max(0.5, Number(b.priceUsd || 4.99));
+      const priceXof = Math.max(300, Math.round(Number(b.priceXof || priceUsd * 600)));
+      const imageKey: BoutiqueProductServer['imageKey'] =
+        b.imageKey === 'interview_coaching' || b.imageKey === 'linkedin_kit' || b.imageKey === 'career_bundle'
+          ? b.imageKey
+          : 'cv_pack';
+      const imageMap: Record<BoutiqueProductServer['imageKey'], string> = {
+        cv_pack: '/src/assets/images/boutique_cv_pack_1795698093736.jpg',
+        interview_coaching: '/src/assets/images/boutique_interview_coaching_1795698094363.jpg',
+        linkedin_kit: '/src/assets/images/boutique_linkedin_kit_1795698094513.jpg',
+        career_bundle: '/src/assets/images/boutique_career_bundle_1795698094626.jpg',
+      };
+
+      if (!title) {
+        res.status(400).json({ error: 'Le titre du produit est requis.' });
+        return;
+      }
+
+      const product: BoutiqueProductServer = {
+        id: `prod_${crypto.randomBytes(6).toString('hex')}`,
+        title,
+        subtitle: subtitle || 'Service Carrière EVOLYS',
+        description: description || subtitle || title,
+        category,
+        priceUsd: Number(priceUsd.toFixed(2)),
+        priceXof,
+        imageKey,
+        imageUrl: imageMap[imageKey],
+        features: Array.isArray(b.features)
+          ? b.features.map((f: unknown) => String(f).trim()).filter(Boolean).slice(0, 6)
+          : ['Accompagnement personnalisé EVOLYS'],
+        badge: b.badge ? String(b.badge).trim().slice(0, 40) : undefined,
+        deliveryType: category === 'coaching' || category === 'bundle' ? 'session_booking' : 'instant_download',
+        active: true,
+      };
+
+      store.boutiqueProducts = [product, ...(store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS])];
+      writeStore(store);
+      res.json({ ok: true, product, products: store.boutiqueProducts });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/boutique/products/:id', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const pid = String(req.params.id || '').trim();
+      store.boutiqueProducts = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).filter(
+        (p) => p.id !== pid
+      );
+      writeStore(store);
+      res.json({ ok: true, products: store.boutiqueProducts });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Start background 10-minute auto-dispatch sweep on long-lived Node servers
   if (!process.env.VERCEL) {
     setInterval(() => {
-      void processDueQueuedApplications();
+      void processDueQueuedApplications(lastKnownAppOrigin || process.env.APP_URL || 'https://evolys.app');
     }, 25000);
   }
 

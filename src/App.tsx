@@ -70,21 +70,30 @@ import { ProfileEditorModal } from './components/ProfileEditorModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BusinessWorkspaceView } from './components/BusinessWorkspaceView';
 import { RecruiterFeedbackView } from './components/RecruiterFeedbackView';
+import { SkillAcademyView } from './components/SkillAcademyView';
+import { PromoTasksHub } from './components/PromoTasksHub';
+import { BoutiqueView } from './components/BoutiqueView';
 import {
   AlertTriangle,
   Briefcase,
   Building2,
+  ChevronDown,
   FileCheck2,
   FilePlus2,
   Gauge,
+  Gift,
+  GraduationCap,
   Loader2,
   Lock,
+  Menu,
   Moon,
   Settings,
   ShieldCheck,
+  ShoppingBag,
   SlidersHorizontal,
   Sun,
   UserCheck,
+  X,
 } from 'lucide-react';
 
 type MainView =
@@ -93,6 +102,9 @@ type MainView =
   | 'recreate'
   | 'tools'
   | 'applications'
+  | 'academy'
+  | 'missions'
+  | 'boutique'
   | 'business'
   | 'settings'
   | 'admin';
@@ -189,6 +201,11 @@ export default function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [adminRefreshTick, setAdminRefreshTick] = useState(0);
   const [cvMismatchNotice, setCvMismatchNotice] = useState<string | null>(null);
+  const [openNavDropdown, setOpenNavDropdown] = useState<'cv' | 'jobs' | 'learn' | 'space' | null>(null);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [pendingBoutiqueSessionId, setPendingBoutiqueSessionId] = useState<string | null>(null);
+  const [pendingBoutiqueTxId, setPendingBoutiqueTxId] = useState<string | null>(null);
+  const navRef = useRef<HTMLElement | null>(null);
 
   const [sharedReport, setSharedReport] = useState<{
     report: SharedAtsReport;
@@ -242,6 +259,26 @@ export default function App() {
   useEffect(() => {
     setActiveApiBearerToken(otpBearerToken);
   }, [otpBearerToken]);
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(event.target as Node)) {
+        setOpenNavDropdown(null);
+      }
+    };
+    const handleEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpenNavDropdown(null);
+        setMobileDrawerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
 
   // Restore persistent HttpOnly cookie session, Gmail redirect, LinkedIn OAuth redirect & shared ATS reports
   useEffect(() => {
@@ -397,12 +434,21 @@ export default function App() {
     };
   }, []);
 
-  // Verify returning FedaPay checkout session if present in URL
+  // Verify returning FedaPay checkout session (plan OR boutique order)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    const boutiqueSession = params.get('boutique_session');
     const fedapaySessionId = params.get('fedapay_session') || params.get('checkout_session');
     const fedapayTxId = params.get('id');
     const statusParam = params.get('status');
+
+    if (boutiqueSession) {
+      setPendingBoutiqueSessionId(boutiqueSession);
+      if (fedapayTxId) setPendingBoutiqueTxId(fedapayTxId);
+      setActiveView('boutique');
+      window.history.replaceState({}, document.title, window.location.pathname);
+      return;
+    }
 
     if (
       fedapaySessionId ||
@@ -427,7 +473,7 @@ export default function App() {
 
   // Sync workspace to server whenever history/apps/locality change (via cookie or bearer)
   useEffect(() => {
-    if (currentUser && currentUser.authMethod === 'email_otp') {
+    if (currentUser && (currentUser.authMethod === 'email_otp' || currentUser.authMethod === 'password')) {
       syncWorkspaceDataRequest(otpBearerToken, {
         cvs: history,
         applications,
@@ -504,6 +550,18 @@ export default function App() {
         });
         es.addEventListener('admin_relay_update', () => {
           setAdminRefreshTick((t) => t + 1);
+        });
+        es.addEventListener('admin_promo_task', () => {
+          setAdminRefreshTick((t) => t + 1);
+          void refreshNotifications(true);
+        });
+        es.addEventListener('account_updated', () => {
+          void getMeRequest(otpBearerToken)
+            .then((res) => {
+              if (res?.user) setCurrentUser(res.user);
+            })
+            .catch(() => {});
+          void refreshNotifications(true);
         });
         es.addEventListener('admin_abuse_alert', () => {
           setAdminRefreshTick((t) => t + 1);
@@ -1019,112 +1077,241 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Desktop Single-Line Navigation (shown when signed in) */}
+          {/* Zone 2: Clean Grouped Dropdown Menus (shown when signed in) */}
           {currentUser && (
             <nav
+              ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
-              className="hidden md:flex items-center gap-5 text-sm font-medium text-[var(--text-secondary)]"
+              className="hidden md:flex items-center gap-2 text-sm font-medium text-[var(--text-secondary)]"
             >
-              <button
-                type="button"
-                onClick={() => setActiveView(currentAnalysis ? 'analysis' : 'import')}
-                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'analysis' || activeView === 'import'
-                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                    : ''
-                }`}
-              >
-                {isEn ? 'Audit' : 'Analyse ATS'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (currentAnalysis) {
-                    setRecreateTab('recreate');
-                    setActiveView('recreate');
-                  } else {
-                    setActiveView('import');
-                  }
-                }}
-                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'recreate'
-                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                    : ''
-                }`}
-              >
-                {isEn ? 'Recreate CV' : 'Recréer CV'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (currentAnalysis) {
-                    setActiveView('tools');
-                  } else {
-                    setActiveView('import');
-                  }
-                }}
-                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'tools'
-                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                    : ''
-                }`}
-              >
-                {isEn ? 'Jobs & Prep' : 'Offres & Entretien'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveView('applications')}
-                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'applications'
-                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                    : ''
-                }`}
-              >
-                {isEn ? 'Tracker' : 'Candidatures'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveView('business')}
-                className={`min-h-[40px] inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'business'
-                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                    : ''
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                Business
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveView('settings')}
-                className={`min-h-[40px] flex items-center hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeView === 'settings'
-                    ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
-                    : ''
-                }`}
-              >
-                {isEn ? 'Settings' : 'Réglages'}
-              </button>
-
-              {currentUser.isAdmin && (
+              {/* Menu 1: Espace CV */}
+              <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setActiveView('admin')}
-                  className={`min-h-[40px] inline-flex items-center gap-1.5 hover:text-[var(--text-primary)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeView === 'admin'
-                      ? 'text-[var(--accent-text)] font-semibold border-b-2 border-[var(--accent)]'
+                  onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
+                  aria-expanded={openNavDropdown === 'cv'}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'import' || activeView === 'analysis' || activeView === 'recreate'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                       : ''
                   }`}
                 >
-                  <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  Admin
+                  <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>{isEn ? 'CV Studio' : 'Espace CV'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                 </button>
-              )}
+                {openNavDropdown === 'cv' && (
+                  <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView(currentAnalysis ? 'analysis' : 'import');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'ATS Audit & Score' : 'Analyse ATS & Diagnostic'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (currentAnalysis) {
+                          setRecreateTab('recreate');
+                          setActiveView('recreate');
+                        } else {
+                          setActiveView('import');
+                        }
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <FileCheck2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Recreate CV & Export PDF' : 'Recréer CV & Export PDF'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('import');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Import New CV' : 'Importer un nouveau CV'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Menu 2: Offres & Candidatures */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenNavDropdown((cur) => (cur === 'jobs' ? null : 'jobs'))}
+                  aria-expanded={openNavDropdown === 'jobs'}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'tools' || activeView === 'applications'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                      : ''
+                  }`}
+                >
+                  <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>{isEn ? 'Jobs & Tracker' : 'Offres & Suivi'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+                {openNavDropdown === 'jobs' && (
+                  <div className="absolute left-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOfferToolTab('job-feed');
+                        setActiveView(currentAnalysis ? 'tools' : 'import');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Local Job Feed & Easy Apply' : 'Offres locales & Postuler 1-clic'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOfferToolTab('interview');
+                        setActiveView(currentAnalysis ? 'tools' : 'import');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Cover Letter & Interview Prep' : 'Lettre, Gmail & Entretien'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('applications');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Menu 3: Formation, Missions & Boutique */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenNavDropdown((cur) => (cur === 'learn' ? null : 'learn'))}
+                  aria-expanded={openNavDropdown === 'learn'}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'academy' || activeView === 'missions' || activeView === 'boutique'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                      : ''
+                  }`}
+                >
+                  <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>{isEn ? 'Academy & Shop' : 'Formation & Boutique'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+                {openNavDropdown === 'learn' && (
+                  <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('academy');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'AI Skill Academy (6-Day Path)' : 'Formation IA (Parcours 6 jours)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('missions');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <Gift className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('boutique');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Menu 4: Mon Espace */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setOpenNavDropdown((cur) => (cur === 'space' ? null : 'space'))}
+                  aria-expanded={openNavDropdown === 'space'}
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'business' || activeView === 'settings' || activeView === 'admin'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                      : ''
+                  }`}
+                >
+                  <Settings className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  <span>{isEn ? 'Workspace' : 'Mon Espace'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                </button>
+                {openNavDropdown === 'space' && (
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('business');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Business Agency ($2.99)' : 'Espace Business (2,99 $)'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('settings');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                    >
+                      <Settings className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      {isEn ? 'Settings & Preferences' : 'Réglages & Compte'}
+                    </button>
+                    {currentUser.isAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveView('admin');
+                          setOpenNavDropdown(null);
+                        }}
+                        className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--accent-text)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        Console Admin EVOLYS
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </nav>
           )}
 
@@ -1514,6 +1701,43 @@ export default function App() {
               />
             )}
 
+            {activeView === 'academy' && (
+              <SkillAcademyView
+                language={language}
+                bearerToken={otpBearerToken}
+                analysis={currentAnalysis}
+                targetRole={targetRole}
+              />
+            )}
+
+            {activeView === 'missions' && (
+              <PromoTasksHub
+                language={language}
+                bearerToken={otpBearerToken}
+                currentUser={currentUser}
+                onAccountExtended={() => {
+                  void getMeRequest(otpBearerToken)
+                    .then((res) => {
+                      if (res?.user) setCurrentUser(res.user);
+                    })
+                    .catch(() => {});
+                }}
+              />
+            )}
+
+            {activeView === 'boutique' && (
+              <BoutiqueView
+                language={language}
+                bearerToken={otpBearerToken}
+                pendingCheckoutSessionId={pendingBoutiqueSessionId}
+                pendingTransactionId={pendingBoutiqueTxId}
+                onClearPendingSession={() => {
+                  setPendingBoutiqueSessionId(null);
+                  setPendingBoutiqueTxId(null);
+                }}
+              />
+            )}
+
             {activeView === 'business' && (
               <BusinessWorkspaceView
                 language={language}
@@ -1575,90 +1799,170 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile App Bottom Tab Bar (shown when signed in) */}
+      {/* Mobile App Bottom Tab Bar (Streamlined: 4 clean tabs + Drawer Menu) */}
       {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
-        <nav
-          aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-          className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-1 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
-        >
-          {[
-            {
-              id: 'analysis',
-              label: isEn ? 'Audit' : 'Analyse',
-              icon: Gauge,
-              active: activeView === 'analysis' || activeView === 'import',
-              onClick: () => setActiveView(currentAnalysis ? 'analysis' : 'import'),
-            },
-            {
-              id: 'recreate',
-              label: isEn ? 'Rebuild' : 'Recréer',
-              icon: FileCheck2,
-              active: activeView === 'recreate',
-              onClick: () => {
-                if (currentAnalysis) {
-                  setRecreateTab('recreate');
-                  setActiveView('recreate');
-                } else {
-                  setActiveView('import');
-                }
+        <>
+          <nav
+            aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
+            className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
+          >
+            {[
+              {
+                id: 'analysis',
+                label: isEn ? 'CV' : 'CV ATS',
+                icon: Gauge,
+                active: activeView === 'analysis' || activeView === 'import' || activeView === 'recreate',
+                onClick: () => {
+                  setMobileDrawerOpen(false);
+                  setActiveView(currentAnalysis ? 'analysis' : 'import');
+                },
               },
-            },
-            {
-              id: 'tools',
-              label: isEn ? 'Jobs' : 'Offres',
-              icon: SlidersHorizontal,
-              active: activeView === 'tools',
-              onClick: () => setActiveView(currentAnalysis ? 'tools' : 'import'),
-            },
-            {
-              id: 'applications',
-              label: isEn ? 'Tracker' : 'Suivi',
-              icon: Briefcase,
-              active: activeView === 'applications',
-              onClick: () => setActiveView('applications'),
-            },
-            {
-              id: 'business',
-              label: 'Business',
-              icon: Building2,
-              active: activeView === 'business',
-              onClick: () => setActiveView('business'),
-            },
-            ...(currentUser.isAdmin
-              ? [
+              {
+                id: 'tools',
+                label: isEn ? 'Jobs' : 'Offres',
+                icon: Briefcase,
+                active: activeView === 'tools' || activeView === 'applications',
+                onClick: () => {
+                  setMobileDrawerOpen(false);
+                  setActiveView(currentAnalysis ? 'tools' : 'import');
+                },
+              },
+              {
+                id: 'academy',
+                label: isEn ? 'Academy' : 'Formation',
+                icon: GraduationCap,
+                active: activeView === 'academy',
+                onClick: () => {
+                  setMobileDrawerOpen(false);
+                  setActiveView('academy');
+                },
+              },
+              {
+                id: 'menu',
+                label: isEn ? 'Menu' : 'Menu ▾',
+                icon: Menu,
+                active:
+                  mobileDrawerOpen ||
+                  activeView === 'missions' ||
+                  activeView === 'boutique' ||
+                  activeView === 'business' ||
+                  activeView === 'settings' ||
+                  activeView === 'admin',
+                onClick: () => setMobileDrawerOpen((o) => !o),
+              },
+            ].map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={tab.onClick}
+                  className={`min-w-[60px] min-h-[46px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                    tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {mobileDrawerOpen && (
+            <div className="md:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/50 backdrop-blur-xs">
+              <div className="bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] rounded-t-3xl p-5 pb-20 space-y-2 shadow-2xl max-h-[82vh] overflow-y-auto">
+                <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
+                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                    {isEn ? 'All EVOLYS Sections' : 'Menu EVOLYS'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setMobileDrawerOpen(false)}
+                    className="p-1.5 rounded-lg text-[var(--text-secondary)]"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {[
                   {
-                    id: 'admin',
-                    label: 'Admin',
-                    icon: ShieldCheck,
-                    active: activeView === 'admin',
-                    onClick: () => setActiveView('admin'),
+                    id: 'recreate' as const,
+                    label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
+                    icon: FileCheck2,
+                    run: () => {
+                      if (currentAnalysis) {
+                        setRecreateTab('recreate');
+                        setActiveView('recreate');
+                      } else {
+                        setActiveView('import');
+                      }
+                    },
                   },
-                ]
-              : []),
-            {
-              id: 'settings',
-              label: isEn ? 'Settings' : 'Réglages',
-              icon: Settings,
-              active: activeView === 'settings',
-              onClick: () => setActiveView('settings'),
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={tab.onClick}
-                className={`min-w-[40px] min-h-[44px] flex flex-col items-center justify-center gap-0.5 px-0.5 py-1 rounded-xl text-[9.5px] font-semibold transition-colors whitespace-nowrap ${
-                  tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                  {
+                    id: 'applications' as const,
+                    label: isEn ? 'Applications Tracker' : 'Suivi des candidatures',
+                    icon: Briefcase,
+                    run: () => setActiveView('applications'),
+                  },
+                  {
+                    id: 'missions' as const,
+                    label: isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)',
+                    icon: Gift,
+                    run: () => setActiveView('missions'),
+                  },
+                  {
+                    id: 'boutique' as const,
+                    label: isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS',
+                    icon: ShoppingBag,
+                    run: () => setActiveView('boutique'),
+                  },
+                  {
+                    id: 'business' as const,
+                    label: isEn ? 'Business Agency ($2.99/mo)' : 'Compte Business (2,99 $/mois)',
+                    icon: Building2,
+                    run: () => setActiveView('business'),
+                  },
+                  {
+                    id: 'settings' as const,
+                    label: isEn ? 'Settings & Preferences' : 'Réglages & Préférences',
+                    icon: Settings,
+                    run: () => setActiveView('settings'),
+                  },
+                  ...(currentUser.isAdmin
+                    ? [
+                        {
+                          id: 'admin' as const,
+                          label: 'Console Administrateur EVOLYS',
+                          icon: ShieldCheck,
+                          run: () => setActiveView('admin'),
+                        },
+                      ]
+                    : []),
+                ].map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        item.run();
+                        setMobileDrawerOpen(false);
+                      }}
+                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-left transition-colors ${
+                        activeView === item.id
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       {currentUser && (

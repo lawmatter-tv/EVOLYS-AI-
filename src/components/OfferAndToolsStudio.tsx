@@ -5,6 +5,7 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Download,
@@ -53,6 +54,7 @@ import { formatStructuredCvAsText, normalizeStructuredCv } from '../utils/cvForm
 import { exportCoverLetterToPdf } from '../utils/pdfExport';
 import { createDraftViaGmail, sendApplicationViaGmail } from '../utils/gmail';
 import { GoogleSignInButton } from './GoogleSignInButton';
+import { CollapsibleSection } from './CollapsibleSection';
 
 export type OfferToolTab =
   | 'job-feed'
@@ -158,19 +160,25 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   const [loadingInterview, setLoadingInterview] = useState(false);
   const [revealedStarIds, setRevealedStarIds] = useState<string[]>([]);
 
-  // LinkedIn-style Easy Apply Modal State
+  // LinkedIn-style Easy Apply Modal State (silent auto-filled contact + fast questionnaire)
   const [easyApplyJob, setEasyApplyJob] = useState<{
     company: string;
     jobTitle: string;
     jobLocation: string;
     jobUrl: string;
     jobDescription: string;
+    contactEmail?: string;
+    contactInfo?: string;
   } | null>(null);
   const [easyApplyCompanyEmail, setEasyApplyCompanyEmail] = useState('');
+  const [easyApplyCandidateName, setEasyApplyCandidateName] = useState('');
+  const [easyApplyAvailability, setEasyApplyAvailability] = useState('Immédiate');
+  const [easyApplyMotivation, setEasyApplyMotivation] = useState('');
   const [easyApplyNote, setEasyApplyNote] = useState('');
   const [easyApplyAutoTailor, setEasyApplyAutoTailor] = useState(true);
   const [submittingEasyApply, setSubmittingEasyApply] = useState(false);
   const [easyApplyNotice, setEasyApplyNotice] = useState<string | null>(null);
+  const [tabMenuOpen, setTabMenuOpen] = useState(false);
 
   const [error, setError] = useState<string | null>(null);
   const [businessUpgradeRequired, setBusinessUpgradeRequired] = useState(false);
@@ -241,6 +249,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       if (parsed.jobTitle) setJobTitle(parsed.jobTitle);
       if (parsed.company) setCompanyName(parsed.company);
       if (parsed.description) setJobOfferText(parsed.description);
+      if (parsed.contactEmail) setRecipientEmail(parsed.contactEmail);
       return true;
     } catch (err) {
       setError(
@@ -288,6 +297,9 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     setCompanyName(job.company);
     setJobTitle(job.title);
     setJobOfferText(offerText);
+    if (job.contactEmail) {
+      setRecipientEmail(job.contactEmail);
+    }
     setMatchResult(null);
     setInterviewPrep(null);
     setEmailSubject(
@@ -569,10 +581,17 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     jobLocation?: string;
     jobUrl?: string;
     jobDescription: string;
+    contactEmail?: string;
+    contactInfo?: string;
   }) => {
     setError(null);
     setEasyApplyNotice(null);
-    setEasyApplyCompanyEmail(recipientEmail || '');
+    const resolvedContactEmail = params.contactEmail || recipientEmail || '';
+    if (resolvedContactEmail) setRecipientEmail(resolvedContactEmail);
+    setEasyApplyCompanyEmail(resolvedContactEmail);
+    setEasyApplyCandidateName(resolvedStructuredCv.fullName || '');
+    setEasyApplyAvailability(isEn ? 'Immediate' : 'Immédiate');
+    setEasyApplyMotivation('');
     setEasyApplyNote('');
     setEasyApplyJob({
       company: params.company || (isEn ? 'Target Company' : 'Entreprise ciblée'),
@@ -580,6 +599,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       jobLocation: params.jobLocation || userLocality,
       jobUrl: params.jobUrl || '',
       jobDescription: params.jobDescription || '',
+      contactEmail: resolvedContactEmail || undefined,
+      contactInfo: params.contactInfo,
     });
   };
 
@@ -590,19 +611,25 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     setError(null);
     setBusinessUpgradeRequired(false);
     try {
-      let cvToSend = resolvedStructuredCv;
+      let cvToSend = {
+        ...resolvedStructuredCv,
+        fullName: easyApplyCandidateName.trim() || resolvedStructuredCv.fullName,
+      };
       if (easyApplyAutoTailor && easyApplyJob.jobDescription.trim().length > 20) {
         try {
           const tailored = await tailorCvToOfferRequest({
             extractedText: analysis.extractedText || resolvedCvText,
-            structuredCv: resolvedStructuredCv,
+            structuredCv: cvToSend,
             jobOfferText: easyApplyJob.jobDescription,
             jobTitle: easyApplyJob.jobTitle,
             company: easyApplyJob.company,
             tone: 'evolys-modern',
             language,
           });
-          cvToSend = tailored.cv;
+          cvToSend = {
+            ...tailored.cv,
+            fullName: easyApplyCandidateName.trim() || tailored.cv.fullName,
+          };
         } catch (tailorErr) {
           if ((tailorErr as { code?: string })?.code === 'BUSINESS_PLAN_REQUIRED') {
             throw tailorErr;
@@ -610,6 +637,14 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           // Keep current CV if fast tailoring fails for non-abuse reasons
         }
       }
+
+      const compiledNote = [
+        easyApplyAvailability ? `Disponibilité : ${easyApplyAvailability}` : '',
+        easyApplyMotivation.trim() ? `Motivation : ${easyApplyMotivation.trim()}` : '',
+        easyApplyNote.trim() ? `Note : ${easyApplyNote.trim()}` : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
 
       const res = await easyApplyRequest(bearerToken, {
         company: easyApplyJob.company,
@@ -622,7 +657,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         atsScore: analysis.formatScore,
         cvData: cvToSend,
         coverLetterText: editedLetterText.trim() || undefined,
-        candidateNote: easyApplyNote.trim() || undefined,
+        candidateNote: compiledNote || undefined,
         language,
       });
 
@@ -632,7 +667,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       setEasyApplyNotice(
         isEn
           ? `Easy Apply received! EVOLYS will forward your 3-piece application to ${easyApplyJob.company} within 10 minutes.`
-          : `Candidature simple reçue par EVOLYS ! Votre dossier (CV + Lettre + Fiche IA) sera transmis à ${easyApplyJob.company} dans un délai de 10 min.`
+          : `Candidature simple reçue par EVOLYS ! Votre dossier (CV + Lettre + Fiche IA) sera transmis à ${easyApplyJob.company} dans un délai max de 10 min.`
       );
       setEasyApplyJob(null);
     } catch (err) {
@@ -677,36 +712,66 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl overflow-x-auto no-scrollbar w-full lg:w-auto">
-          {(
-            [
-              { id: 'job-feed', label: isEn ? 'Job Feed' : 'Offres d’emploi', icon: Globe },
-              { id: 'compare-offer', label: isEn ? 'Compare & Adapt' : 'Comparer & Adapter', icon: Target },
-              { id: 'companies', label: isEn ? '5 Giants' : '5 géants', icon: Building2 },
-              { id: 'cover-letter', label: isEn ? 'Letter & Gmail' : 'Lettre & Gmail', icon: Mail },
-              { id: 'interview', label: isEn ? 'Interview Prep' : 'Entretien STAR', icon: MessageSquare },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
+        <div className="relative w-full lg:w-auto">
+          {(() => {
+            const toolTabs = [
+              { id: 'job-feed' as const, label: isEn ? 'Job Feed (Local & Google)' : 'Offres d’emploi locales', icon: Globe },
+              { id: 'compare-offer' as const, label: isEn ? 'Compare & Adapt CV' : 'Comparer & Adapter CV', icon: Target },
+              { id: 'companies' as const, label: isEn ? '5 Target Companies' : '5 entreprises ciblées', icon: Building2 },
+              { id: 'cover-letter' as const, label: isEn ? 'Cover Letter & Gmail' : 'Lettre & Gmail', icon: Mail },
+              { id: 'interview' as const, label: isEn ? 'STAR Interview Prep' : 'Entretien STAR', icon: MessageSquare },
+            ];
+            const currentTool = toolTabs.find((t) => t.id === activeTab) || toolTabs[0];
+            const CurrentIcon = currentTool.icon;
             return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setError(null);
-                  setActiveTab(tab.id);
-                }}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === tab.id
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                {tab.label}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTabMenuOpen((o) => !o)}
+                  aria-expanded={tabMenuOpen}
+                  className="w-full lg:w-auto min-h-[42px] inline-flex items-center justify-between gap-2.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <CurrentIcon className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                    <span>{currentTool.label}</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 text-[var(--text-secondary)] transition-transform ${
+                      tabMenuOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {tabMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-full sm:w-64 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                    {toolTabs.map((tab) => {
+                      const Icon = tab.icon;
+                      const active = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => {
+                            setError(null);
+                            setActiveTab(tab.id);
+                            setTabMenuOpen(false);
+                          }}
+                          className={`w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5 shrink-0 text-[var(--accent-text)]" />
+                          <span>{tab.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
             );
-          })}
+          })()}
         </div>
       </div>
 
@@ -835,14 +900,20 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               </div>
             </form>
 
-            {/* Import External Offer by URL Link OR Direct Pasted Text */}
-            <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  {isEn
-                    ? 'Or import an external offer (by URL link or pasted text)'
-                    : 'Ou importer une offre extérieure (par lien URL ou en collant le texte)'}
-                </p>
+            {/* Collapsible External Offer Importer */}
+            <CollapsibleSection
+              title={
+                isEn
+                  ? 'Import an external job offer (URL link or pasted text)'
+                  : 'Importer une offre extérieure (lien URL ou texte collé)'
+              }
+              metaText={isEn ? 'Optional' : 'Optionnel'}
+              defaultOpen={false}
+              hideLabel={isEn ? 'Hide' : 'Masquer'}
+              showLabel={isEn ? 'Show' : 'Afficher'}
+              className="!p-3.5 !rounded-2xl !bg-[var(--bg-grouped)]"
+            >
+              <div className="pt-2 space-y-3">
                 <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
                   <button
                     type="button"
@@ -867,93 +938,93 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                     {isEn ? 'Paste Offer Text' : 'Coller le texte'}
                   </button>
                 </div>
-              </div>
 
-              {externalImportMode === 'url' ? (
-                <div className="flex flex-col sm:flex-row gap-2.5">
-                  <div className="relative flex-1">
-                    <Link2 className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="url"
-                      value={externalOfferUrl}
-                      onChange={(e) => setExternalOfferUrl(e.target.value)}
-                      placeholder="https://www.jobivoire.ci/offre/... ou https://linkedin.com/jobs/..."
-                      className="w-full min-h-[42px] pl-10 pr-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    disabled={loadingUrlImport || !externalOfferUrl.trim()}
-                    onClick={async () => {
-                      const ok = await handleImportExternalUrl();
-                      if (ok) setActiveTab('compare-offer');
-                    }}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 disabled:opacity-50 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {loadingUrlImport ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <FileEdit className="w-3.5 h-3.5" />
-                    )}
-                    {isEn ? 'Extract Offer & Adapt CV' : 'Importer le lien & Adapter'}
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2.5 p-3.5 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder={isEn ? 'Company (optional)' : 'Entreprise (optionnel)'}
-                      className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
-                    />
-                    <input
-                      type="text"
-                      value={jobTitle}
-                      onChange={(e) => setJobTitle(e.target.value)}
-                      placeholder={isEn ? 'Job title' : 'Intitulé du poste visé'}
-                      className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
-                    />
-                  </div>
-                  <textarea
-                    rows={4}
-                    value={jobOfferText}
-                    onChange={(e) => setJobOfferText(e.target.value)}
-                    placeholder={
-                      isEn
-                        ? 'Paste the full job offer text here (missions, requirements, skills)...'
-                        : 'Collez ici le texte complet de l’offre externe (missions, prérequis, compétences)...'
-                    }
-                    className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
-                  />
-                  <div className="flex flex-wrap gap-2 justify-end">
+                {externalImportMode === 'url' ? (
+                  <div className="flex flex-col sm:flex-row gap-2.5">
+                    <div className="relative flex-1">
+                      <Link2 className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="url"
+                        value={externalOfferUrl}
+                        onChange={(e) => setExternalOfferUrl(e.target.value)}
+                        placeholder="https://www.jobivoire.ci/offre/... ou https://linkedin.com/jobs/..."
+                        className="w-full min-h-[42px] pl-10 pr-3.5 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                      />
+                    </div>
                     <button
                       type="button"
-                      disabled={!jobOfferText.trim()}
-                      onClick={() => setActiveTab('compare-offer')}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl cursor-pointer disabled:opacity-50"
+                      disabled={loadingUrlImport || !externalOfferUrl.trim()}
+                      onClick={async () => {
+                        const ok = await handleImportExternalUrl();
+                        if (ok) setActiveTab('compare-offer');
+                      }}
+                      className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 disabled:opacity-50 rounded-xl cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <Target className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                      {isEn ? 'Analyze Keywords' : 'Analyser les écarts'}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={loadingTailor || !jobOfferText.trim()}
-                      onClick={() => handleTailorCvToOffer()}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
-                    >
-                      {loadingTailor ? (
+                      {loadingUrlImport ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                       ) : (
                         <FileEdit className="w-3.5 h-3.5" />
                       )}
-                      {isEn ? 'Adapt My CV to This Offer' : 'Adapter mon CV à cette offre'}
+                      {isEn ? 'Extract Offer & Adapt CV' : 'Extraire & Adapter'}
                     </button>
                   </div>
-                </div>
-              )}
-            </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={companyName}
+                        onChange={(e) => setCompanyName(e.target.value)}
+                        placeholder={isEn ? 'Company (optional)' : 'Entreprise (optionnel)'}
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                      />
+                      <input
+                        type="text"
+                        value={jobTitle}
+                        onChange={(e) => setJobTitle(e.target.value)}
+                        placeholder={isEn ? 'Job title' : 'Intitulé du poste visé'}
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                      />
+                    </div>
+                    <textarea
+                      rows={4}
+                      value={jobOfferText}
+                      onChange={(e) => setJobOfferText(e.target.value)}
+                      placeholder={
+                        isEn
+                          ? 'Paste the full job offer text here (missions, requirements, skills)...'
+                          : 'Collez ici le texte complet de l’offre externe (missions, prérequis, compétences)...'
+                      }
+                      className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                    />
+                    <div className="flex flex-wrap gap-2 justify-end">
+                      <button
+                        type="button"
+                        disabled={!jobOfferText.trim()}
+                        onClick={() => setActiveTab('compare-offer')}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        <Target className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        {isEn ? 'Analyze Keywords' : 'Analyser les écarts'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingTailor || !jobOfferText.trim()}
+                        onClick={() => handleTailorCvToOffer()}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+                      >
+                        {loadingTailor ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <FileEdit className="w-3.5 h-3.5" />
+                        )}
+                        {isEn ? 'Adapt My CV to This Offer' : 'Adapter mon CV à cette offre'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </CollapsibleSection>
           </div>
 
           {/* Live Job Cards */}
@@ -1052,6 +1123,15 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                             {job.summary || job.description}
                           </p>
+                          {(job.contactEmail || job.contactPhone || job.contactInfo) && (
+                            <p className="text-[11px] font-medium text-[var(--accent-text)] truncate">
+                              {isEn ? 'Extracted recruiter contact:' : 'Contact extrait : '}{' '}
+                              {[job.contactEmail, job.contactPhone, job.contactInfo]
+                                .filter(Boolean)
+                                .slice(0, 2)
+                                .join(' · ')}
+                            </p>
+                          )}
                         </div>
 
                         <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap gap-2">
@@ -1064,6 +1144,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 jobLocation: job.location,
                                 jobUrl: job.url,
                                 jobDescription: job.description || job.summary,
+                                contactEmail: job.contactEmail,
+                                contactInfo: job.contactInfo || job.contactPhone,
                               })
                             }
                             className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
@@ -1282,6 +1364,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   jobLocation: userLocality,
                   jobUrl: externalOfferUrl,
                   jobDescription: jobOfferText,
+                  contactEmail: recipientEmail || undefined,
                 })
               }
               className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
@@ -2007,7 +2090,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           </div>
         </div>
       )}
-      {/* LinkedIn-style EVOLYS Easy Apply Modal */}
+      {/* LinkedIn-style EVOLYS Easy Apply Modal (Auto-filled Contact + Fast Questionnaire) */}
       {easyApplyJob && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
@@ -2016,7 +2099,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         >
           <form
             onSubmit={handleSubmitEasyApply}
-            className="max-w-lg w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl"
+            className="max-w-lg w-full max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -2040,48 +2123,91 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] space-y-1">
+            <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] space-y-1.5">
               <p className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                {isEn
-                  ? 'Automatic 10-minute EVOLYS dispatch'
-                  : 'Envoi supervisé par EVOLYS sous 10 min'}
+                {easyApplyCompanyEmail
+                  ? isEn
+                    ? `Company contact auto-filled (${easyApplyCompanyEmail})`
+                    : `Contact entreprise détecté automatiquement (${easyApplyCompanyEmail})`
+                  : isEn
+                    ? 'Automatic EVOLYS Admin / 10-min AI Relay'
+                    : 'Transmission automatique EVOLYS sous 10 min (evolys.support@icloud.com)'}
               </p>
               <p>
                 {isEn
-                  ? 'EVOLYS prepares your tailored CV, cover letter, AI evaluation sheet, and an interactive recruiter feedback link.'
-                  : 'EVOLYS génère 3 pièces officielles (CV adapté, lettre, fiche d’analyse IA) et les transmet à l’entreprise via evolys.support@icloud.com avec suivi temps réel.'}
+                  ? 'No email re-entry needed. Answer the quick questionnaire below and EVOLYS transmits your tailored CV, cover letter, AI evaluation sheet, and recruiter decision link.'
+                  : 'Aucune adresse à ressaisir : répondez simplement au mini-questionnaire ci-dessous et notre IA envoie votre pack complet (CV adapté + Lettre + Fiche d’analyse & stats de compatibilité).'}
               </p>
             </div>
 
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {isEn ? 'Company / Recruiter Email (optional)' : 'E-mail de l’entreprise / RH (optionnel)'}
+                  {isEn ? 'Your Full Name *' : 'Votre nom complet *'}
                 </label>
                 <input
-                  type="email"
-                  value={easyApplyCompanyEmail}
-                  onChange={(e) => setEasyApplyCompanyEmail(e.target.value)}
-                  placeholder="recrutement@entreprise.com"
-                  className="w-full min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  type="text"
+                  required
+                  value={easyApplyCandidateName}
+                  onChange={(e) => setEasyApplyCandidateName(e.target.value)}
+                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {isEn ? 'Quick Note (optional)' : 'Message rapide / disponibilité (optionnel)'}
+                  {isEn ? 'Availability' : 'Disponibilité'}
+                </label>
+                <select
+                  value={easyApplyAvailability}
+                  onChange={(e) => setEasyApplyAvailability(e.target.value)}
+                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                >
+                  <option value={isEn ? 'Immediate' : 'Immédiate'}>
+                    {isEn ? 'Immediate' : 'Immédiate'}
+                  </option>
+                  <option value={isEn ? '1-month notice' : 'Préavis 1 mois'}>
+                    {isEn ? '1-month notice' : 'Préavis 1 mois'}
+                  </option>
+                  <option value={isEn ? 'To be discussed' : 'À convenir en entretien'}>
+                    {isEn ? 'To be discussed' : 'À convenir en entretien'}
+                  </option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {isEn
+                    ? 'Why this role? (2 short sentences)'
+                    : 'Votre motivation clé pour ce poste (2 phrases) *'}
                 </label>
                 <textarea
                   rows={2}
+                  required
+                  value={easyApplyMotivation}
+                  onChange={(e) => setEasyApplyMotivation(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'I have 3 years delivering web apps matching your stack and can start immediately...'
+                      : 'Fort(e) de mon expérience sur des projets similaires, je peux apporter des résultats rapides à votre équipe...'
+                  }
+                  className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                  {isEn ? 'Additional note (optional)' : 'Précision complémentaire / Prétention (optionnel)'}
+                </label>
+                <input
+                  type="text"
                   value={easyApplyNote}
                   onChange={(e) => setEasyApplyNote(e.target.value)}
                   placeholder={
-                    isEn
-                      ? 'Available immediately, open to on-site or remote...'
-                      : 'Disponible immédiatement, très motivé(e) pour un entretien...'
+                    isEn ? 'Portfolio link or mobility...' : 'Ex : Mobilité Bamako / Télétravail possible...'
                   }
-                  className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
               </div>
 

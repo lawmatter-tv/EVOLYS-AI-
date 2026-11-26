@@ -1939,11 +1939,69 @@ function decodeHtmlEntities(str: string): string {
     .trim();
 }
 
+function extractJobContactDetails(rawText: string, rawHtml = ''): {
+  contactEmail?: string;
+  contactPhone?: string;
+  contactInfo?: string;
+} {
+  const emailCandidates: string[] = [];
+  const mailtoMatches = rawHtml.matchAll(/mailto:([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gi);
+  for (const m of mailtoMatches) {
+    if (m[1]) emailCandidates.push(m[1].toLowerCase());
+  }
+  const textEmails = `${rawText} ${rawHtml}`.match(
+    /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g
+  );
+  if (textEmails) {
+    for (const em of textEmails) {
+      emailCandidates.push(em.toLowerCase());
+    }
+  }
+  const ignoredEmailHosts = [
+    'example.com',
+    'sentry.io',
+    'wixpress.com',
+    'w3.org',
+    'schema.org',
+    'googleusercontent.com',
+    'wordpress.org',
+    'cloudflare.com',
+  ];
+  const contactEmail = emailCandidates.find(
+    (em) =>
+      em.length <= 120 &&
+      !ignoredEmailHosts.some((h) => em.endsWith(`@${h}`) || em.includes(h)) &&
+      !/\.(png|jpg|jpeg|webp|svg|css|js)$/i.test(em)
+  );
+
+  const telMatch =
+    rawHtml.match(/href=["']tel:([^"']+)["']/i)?.[1] ||
+    rawText.match(/(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?){2,5}\d{2,4}/)?.[0] ||
+    '';
+  const cleanPhone = telMatch.replace(/[^\d+\s()-]/g, '').trim();
+  const digitCount = cleanPhone.replace(/\D/g, '').length;
+  const contactPhone = digitCount >= 8 && digitCount <= 16 ? cleanPhone : undefined;
+
+  const infoParts = [
+    contactEmail ? `E-mail : ${contactEmail}` : '',
+    contactPhone ? `Tél : ${contactPhone}` : '',
+  ].filter(Boolean);
+
+  return {
+    ...(contactEmail ? { contactEmail } : {}),
+    ...(contactPhone ? { contactPhone } : {}),
+    ...(infoParts.length > 0 ? { contactInfo: infoParts.join(' · ') } : {}),
+  };
+}
+
 export async function scrapeExternalOfferHtml(url: string): Promise<{
   title: string;
   company: string;
   location: string;
   description: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  contactInfo?: string;
 }> {
   const res = await safeExternalFetch(
     url,
@@ -1965,6 +2023,8 @@ export async function scrapeExternalOfferHtml(url: string): Promise<{
   let ldCompany = '';
   let ldLocation = '';
   let ldDesc = '';
+  let ldEmail = '';
+  let ldPhone = '';
   const ldMatches = html.matchAll(
     /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi
   );
@@ -1979,6 +2039,8 @@ export async function scrapeExternalOfferHtml(url: string): Promise<{
         ) {
           ldTitle = String(item.title || '');
           ldCompany = String(item.hiringOrganization?.name || '');
+          ldEmail = String(item.hiringOrganization?.email || item.applicationContact?.email || '');
+          ldPhone = String(item.hiringOrganization?.telephone || item.applicationContact?.telephone || '');
           ldLocation = String(
             item.jobLocation?.address?.addressLocality ||
               item.jobLocation?.address?.addressCountry ||
@@ -2005,6 +2067,11 @@ export async function scrapeExternalOfferHtml(url: string): Promise<{
       .replace(/<[^>]+>/g, ' ')
   );
 
+  const extractedContacts = extractJobContactDetails(
+    `${ldDesc} ${strippedBody}`,
+    `${html} ${ldEmail} ${ldPhone}`
+  );
+
   return {
     title: decodeHtmlEntities(
       (ldTitle || h1Match?.[1] || titleMatch?.[1] || '').replace(/<[^>]+>/g, '')
@@ -2012,6 +2079,9 @@ export async function scrapeExternalOfferHtml(url: string): Promise<{
     company: decodeHtmlEntities(ldCompany).slice(0, 100),
     location: decodeHtmlEntities(ldLocation).slice(0, 100),
     description: (ldDesc || ogDescMatch?.[1] || strippedBody).slice(0, 4000),
+    contactEmail: ldEmail.includes('@') ? ldEmail.trim().toLowerCase() : extractedContacts.contactEmail,
+    contactPhone: ldPhone.trim() || extractedContacts.contactPhone,
+    contactInfo: extractedContacts.contactInfo,
   };
 }
 
@@ -2627,6 +2697,9 @@ export async function extractExternalOfferWithUrlContext(
   company: string;
   location: string;
   description: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  contactInfo?: string;
 } | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
@@ -2638,12 +2711,12 @@ export async function extractExternalOfferWithUrlContext(
     });
     const prompt = `${
       lang === 'en'
-        ? 'Read the exact job posting at the URL below and extract its real details.'
-        : 'Lis l’offre d’emploi exacte à cette adresse URL et extrais ses informations réelles.'
+        ? 'Read the exact job posting at the URL below and extract all real details including recruiter/application email or phone if shown.'
+        : 'Lis l’offre d’emploi exacte à cette adresse URL et extrais toutes ses informations réelles, y compris l’e-mail ou téléphone de candidature s’il est mentionné.'
     }
 URL: ${url}
 Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
-{ "jobTitle": string, "company": string, "location": string, "description": string }`;
+{ "jobTitle": string, "company": string, "location": string, "description": string, "contactEmail": string, "contactPhone": string, "contactInfo": string }`;
 
     const response = await withTimeout(
       ai.models.generateContent({
@@ -2660,11 +2733,23 @@ Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
     const description = String(parsed.description || '').trim();
     const title = String(parsed.jobTitle || parsed.title || '').trim();
     if (!description && !title) return null;
+    const scanned = extractJobContactDetails(description);
+    const contactEmail = String(parsed.contactEmail || scanned.contactEmail || '').trim();
+    const contactPhone = String(parsed.contactPhone || scanned.contactPhone || '').trim();
+    const contactInfo = String(
+      parsed.contactInfo ||
+        [contactEmail ? `E-mail : ${contactEmail}` : '', contactPhone ? `Tél : ${contactPhone}` : '']
+          .filter(Boolean)
+          .join(' · ')
+    ).trim();
     return {
       title,
       company: String(parsed.company || '').trim(),
       location: String(parsed.location || '').trim(),
       description,
+      ...(contactEmail.includes('@') ? { contactEmail: contactEmail.toLowerCase() } : {}),
+      ...(contactPhone ? { contactPhone } : {}),
+      ...(contactInfo ? { contactInfo } : {}),
     };
   } catch {
     return null;
@@ -2683,6 +2768,9 @@ export interface GroundedJobRecord {
   summary: string;
   description: string;
   url: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  contactInfo?: string;
 }
 
 export async function searchJobsWithGoogleGrounding(
@@ -2718,16 +2806,18 @@ export async function searchJobsWithGoogleGrounding(
       isEn
         ? `Use Google Search to find 8 SPECIFIC, INDIVIDUAL, currently open job posting pages strictly matching the user's profile: "${effectiveQuery}"${topSkillsHint ? ` (Skills: ${topSkillsHint})` : ''} in "${locality}".
 PRIORITY 1 (LOCAL): First search local job boards for "${locality}" using ${localSitesPrompt}.
-PRIORITY 2 (INTERNATIONAL/REMOTE): Only after local offers, include regional/remote offers matching "${effectiveQuery}" on LinkedIn/Indeed/Remotive.`
+PRIORITY 2 (INTERNATIONAL/REMOTE): Only after local offers, include regional/remote offers matching "${effectiveQuery}" on LinkedIn/Indeed/Remotive.
+Extract complete details for every posting: full title, company name, location, detailed responsibilities/requirements description, and any public application contact email/phone/instructions mentioned on the listing.`
         : `Utilise Google Search pour trouver 8 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et ACTIVES correspondant STRICTEMENT au profil candidat : "${effectiveQuery}"${topSkillsHint ? ` (Compétences clés : ${topSkillsHint})` : ''} à "${locality}".
 PRIORITÉ 1 (OFFRES LOCALES ${locality.toUpperCase()}) : Cherche d'abord en priorité sur les sites d'emploi locaux du pays : ${localSitesPrompt}.
-PRIORITÉ 2 (AUTRES / INTERNATIONAL) : Ensuite seulement si pertinent pour compléter, cherche des offres correspondantes au même métier sur LinkedIn / Indeed / télétravail.`
+PRIORITÉ 2 (AUTRES / INTERNATIONAL) : Ensuite seulement si pertinent pour compléter, cherche des offres correspondantes au même métier sur LinkedIn / Indeed / télétravail.
+Extrais TOUTES les informations de chaque annonce : intitulé exact, entreprise, lieu, description complète (missions et prérequis) ainsi que l'e-mail / téléphone / mode de contact de candidature s'il figure dans l'annonce.`
     }
 RÈGLES IMPÉRATIVES :
 1. Chaque offre DOIT correspondre au métier exact "${effectiveQuery}" (ex : si Développeur, uniquement des postes développeur web/mobile/app/logiciel/IT — JAMAIS des postes hors-sujet comme commercial, chauffeur ou comptable).
 2. Chaque champ "url" DOIT pointer DIRECTEMENT vers l'annonce de poste précise (ex: .../offre-..., .../emploi/..., .../jobs/view/..., .../viewjob?jk=...).
 3. INTERDIT : ne retourne JAMAIS l'URL d'une page d'accueil (ex: https://www.malipages.com/ ou https://www.jobivoire.ci/) ni une page de recherche générique (/?s=, /nos-offres?q=, /jobs/search).
-4. N'invente aucune offre ni aucune URL. Retourne uniquement des annonces vérifiées dans les résultats Google Search.
+4. N'invente aucune offre, aucune URL, ni aucune adresse e-mail fictive. Laisse contactEmail vide si aucune adresse réelle n'est trouvée.
 5. Retourne UNIQUEMENT un objet JSON valide :
 {
   "jobs": [
@@ -2740,7 +2830,10 @@ RÈGLES IMPÉRATIVES :
       "publishedAt": string,
       "summary": string,
       "description": string,
-      "url": string
+      "url": string,
+      "contactEmail": string,
+      "contactPhone": string,
+      "contactInfo": string
     }
   ]
 }`;
@@ -2848,6 +2941,18 @@ RÈGLES IMPÉRATIVES :
       const itemLoc = String(item.location || locality);
       const scope = classifyJobScope(candidateUrl, itemLoc, locality, locProfile);
       const relevance = scoreProfileRelevance(title, summary, description, candidateUrl, terms);
+      const scannedContacts = extractJobContactDetails(`${summary} ${description}`);
+      const contactEmailRaw = String(item.contactEmail || scannedContacts.contactEmail || '').trim();
+      const contactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contactEmailRaw)
+        ? contactEmailRaw.toLowerCase()
+        : undefined;
+      const contactPhone = String(item.contactPhone || scannedContacts.contactPhone || '').trim() || undefined;
+      const contactInfo =
+        String(item.contactInfo || '').trim() ||
+        [contactEmail ? `E-mail : ${contactEmail}` : '', contactPhone ? `Tél : ${contactPhone}` : '']
+          .filter(Boolean)
+          .join(' · ') ||
+        undefined;
 
       verifiedJobs.push({
         id: `gs_job_${verifiedJobs.length + 1}`,
@@ -2861,6 +2966,9 @@ RÈGLES IMPÉRATIVES :
         summary: summary || title,
         description: description || `${title} — ${company} (${itemLoc})`,
         url: candidateUrl,
+        ...(contactEmail ? { contactEmail } : {}),
+        ...(contactPhone ? { contactPhone } : {}),
+        ...(contactInfo ? { contactInfo } : {}),
         _rank: (scope === 'local' ? 1000 : 0) + relevance,
       });
     }
@@ -2874,6 +2982,9 @@ RÈGLES IMPÉRATIVES :
             company: '',
             location: '',
             description: '',
+            contactEmail: undefined,
+            contactPhone: undefined,
+            contactInfo: undefined,
           }));
           return { chunk, scraped };
         })
@@ -2918,6 +3029,9 @@ RÈGLES IMPÉRATIVES :
           summary: (scraped.description || bestTitle).slice(0, 240),
           description: scraped.description || `${bestTitle} (${itemLoc}) — Source : ${source}`,
           url: chunk.url,
+          ...(scraped.contactEmail ? { contactEmail: scraped.contactEmail } : {}),
+          ...(scraped.contactPhone ? { contactPhone: scraped.contactPhone } : {}),
+          ...(scraped.contactInfo ? { contactInfo: scraped.contactInfo } : {}),
           _rank: (scope === 'local' ? 1000 : 0) + relevance,
         });
       }
@@ -3216,7 +3330,7 @@ export async function searchWebJobsFallback(
     }
   }
 
-  // Enrich top 4 scraped jobs with real offer page title/company/description
+  // Enrich top 4 scraped jobs with real offer page title/company/description/contacts
   if (scrapedJobs.length > 0) {
     const enrichResults = await Promise.allSettled(
       scrapedJobs.slice(0, 4).map((job) =>
@@ -3228,6 +3342,9 @@ export async function searchWebJobsFallback(
         const info = res.value;
         if (info.company) scrapedJobs[idx].company = info.company;
         if (info.location) scrapedJobs[idx].location = info.location;
+        if (info.contactEmail) scrapedJobs[idx].contactEmail = info.contactEmail;
+        if (info.contactPhone) scrapedJobs[idx].contactPhone = info.contactPhone;
+        if (info.contactInfo) scrapedJobs[idx].contactInfo = info.contactInfo;
         if (info.description && info.description.length > 40) {
           scrapedJobs[idx].summary = info.description.slice(0, 240);
           scrapedJobs[idx].description = info.description.slice(0, 2000);
@@ -3418,4 +3535,434 @@ Return ONLY valid JSON:
     rawText,
   };
 }
+
+// ============================================================================
+// DUOLINGO-STYLE AI SKILL ACADEMY COURSE GENERATOR
+// ============================================================================
+
+export interface GeneratedAcademyCoursePayload {
+  skillTopic: string;
+  levelLabel: string;
+  summary: string;
+  days: Array<{
+    day: number;
+    title: string;
+    durationMin: number;
+    xpReward: number;
+    conceptSummary: string;
+    keyTakeaways: string[];
+    practicalDrill: string;
+    questions: Array<{
+      id: string;
+      prompt: string;
+      options: string[];
+      correctIndex: number;
+      explanation: string;
+    }>;
+  }>;
+}
+
+export async function generateAcademyCourseAi(params: {
+  skillTopic: string;
+  targetRole?: string;
+  locality?: string;
+  structuredCv?: Partial<StructuredCvData> | null;
+  language: 'fr' | 'en';
+}): Promise<GeneratedAcademyCoursePayload> {
+  const isEn = params.language === 'en';
+  const cleanTopic = String(params.skillTopic || '').trim().slice(0, 120) || 'Excel & Analyse de données';
+  const roleLabel =
+    String(params.targetRole || params.structuredCv?.headline || '').trim() ||
+    (isEn ? 'Target Career Role' : 'Votre poste visé');
+  const existingSkills = (params.structuredCv?.skills || []).slice(0, 10).join(', ');
+  const locality = String(params.locality || "Côte d'Ivoire").trim();
+
+  const fallbackCourse: GeneratedAcademyCoursePayload = {
+    skillTopic: cleanTopic,
+    levelLabel: isEn ? '6-Day Adaptive Path' : 'Parcours adaptatif 6 jours',
+    summary: isEn
+      ? `Personalized micro-learning path to master "${cleanTopic}" for ${roleLabel}, anchored to your existing strengths (${existingSkills || 'practical execution'}).`
+      : `Parcours progressif en micro-leçons de 5 min/jour pour maîtriser « ${cleanTopic} » et renforcer votre profil ${roleLabel} sur le marché (${locality}).`,
+    days: [
+      {
+        day: 1,
+        title: isEn ? `Core Foundations of ${cleanTopic}` : `Fondamentaux clés de ${cleanTopic}`,
+        durationMin: 5,
+        xpReward: 25,
+        conceptSummary: isEn
+          ? `Understand the 20% of concepts in ${cleanTopic} that drive 80% of daily impact in ${roleLabel} roles.`
+          : `Maîtrisez les notions essentielles de ${cleanTopic} qui produisent 80 % de l’impact attendu pour un poste de ${roleLabel}.`,
+        keyTakeaways: isEn
+          ? [
+              `Identify how recruiters test ${cleanTopic} in interviews.`,
+              `Connect ${cleanTopic} to measurable deliverables on your CV.`,
+              `Avoid common beginner terminology mistakes.`,
+            ]
+          : [
+              `Identifier ce que les recruteurs attendent concrètement sur ${cleanTopic}.`,
+              `Relier directement ${cleanTopic} à un livrable mesurable sur votre CV.`,
+              `Éviter les erreurs de vocabulaire les plus fréquentes en entretien.`,
+            ],
+        practicalDrill: isEn
+          ? `Write a 2-line concrete example showing where you can apply ${cleanTopic} in ${roleLabel}.`
+          : `Rédigez en 2 lignes un cas d’usage réel de ${cleanTopic} applicable à votre poste de ${roleLabel}.`,
+        questions: [
+          {
+            id: 'd1_q1',
+            prompt: isEn
+              ? `What makes "${cleanTopic}" valuable on a CV for ${roleLabel}?`
+              : `Qu’est-ce qui valorise le plus « ${cleanTopic} » sur un CV pour ${roleLabel} ?`,
+            options: isEn
+              ? [
+                  'Demonstrating concrete deliverables and measurable outcomes',
+                  'Listing the keyword twice without any context',
+                  'Hiding it inside unrelated hobbies',
+                ]
+              : [
+                  'Montrer un livrable concret et un résultat mesurable',
+                  'Répéter le mot-clé sans aucun contexte',
+                  'Le placer uniquement dans la rubrique Loisirs',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Recruiters look for applied skill proof paired with concrete outcomes.'
+              : 'Les recruteurs valident une compétence lorsqu’elle est reliée à une action et un résultat concret.',
+          },
+          {
+            id: 'd1_q2',
+            prompt: isEn
+              ? `What is the best first habit when learning ${cleanTopic}?`
+              : `Quelle est la meilleure méthode pour progresser rapidement sur ${cleanTopic} ?`,
+            options: isEn
+              ? [
+                  'Practice one short real-world task daily for 5–10 minutes',
+                  'Memorize theory for months without practicing',
+                  'Wait until the interview to try it once',
+                ]
+              : [
+                  'Pratiquer un mini-exercice concret 5 à 10 minutes chaque jour',
+                  'Lire uniquement de la théorie sans jamais pratiquer',
+                  'Attendre le jour de l’entretien pour tester',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Consistent short daily practice builds durable fluency.'
+              : 'La pratique quotidienne courte et régulière consolide durablement les réflexes professionnels.',
+          },
+        ],
+      },
+      {
+        day: 2,
+        title: isEn ? `Standard Workflows & Tools` : `Méthodes & Outils professionnels`,
+        durationMin: 6,
+        xpReward: 30,
+        conceptSummary: isEn
+          ? `Adopt repeatable workflows for ${cleanTopic} so your execution stays clean under tight deadlines.`
+          : `Structurez vos étapes de travail avec ${cleanTopic} afin d’être immédiatement opérationnel en entreprise.`,
+        keyTakeaways: isEn
+          ? [
+              'Break problems into clear inputs, steps, and verification checks.',
+              'Document assumptions cleanly for teammates.',
+            ]
+          : [
+              'Découper chaque tâche en données d’entrée, exécution et contrôle qualité.',
+              'Documenter clairement vos livrables pour l’équipe.',
+            ],
+        practicalDrill: isEn
+          ? `Sketch a 3-step checklist you would follow when applying ${cleanTopic}.`
+          : `Créez une checklist en 3 étapes pour réussir une mission typique utilisant ${cleanTopic}.`,
+        questions: [
+          {
+            id: 'd2_q1',
+            prompt: isEn
+              ? 'Why use a structured checklist before delivering work?'
+              : 'Pourquoi utiliser une grille de contrôle avant de livrer un travail ?',
+            options: isEn
+              ? [
+                  'It catches errors early and builds trust with managers',
+                  'It slows down delivery without benefit',
+                  'It replaces testing completely',
+                ]
+              : [
+                  'Elle évite les oublis et renforce la fiabilité auprès du manager',
+                  'Elle fait perdre du temps sans valeur',
+                  'Elle empêche de travailler en équipe',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Systematic verification consistently separates junior work from reliable professionals.'
+              : 'Un contrôle systématique distingue un profil fiable d’un exécutant approximatif.',
+          },
+        ],
+      },
+      {
+        day: 3,
+        title: isEn ? `Real Case Scenario in ${locality}` : `Mise en situation terrain (${locality})`,
+        durationMin: 7,
+        xpReward: 35,
+        conceptSummary: isEn
+          ? `Apply ${cleanTopic} to a realistic workplace constraint faced by companies in ${locality}.`
+          : `Appliquez ${cleanTopic} à un cas concret d’entreprise similaire aux attentes des recruteurs à ${locality}.`,
+        keyTakeaways: isEn
+          ? [
+              'Prioritize speed without breaking accuracy.',
+              'Communicate blockers early with proposed solutions.',
+            ]
+          : [
+              'Arbitrer entre urgence et précision sans dégrader la qualité.',
+              'Proposer des solutions chiffrées lorsque survient un blocage.',
+            ],
+        practicalDrill: isEn
+          ? `Prepare a 60-second STAR story involving ${cleanTopic}.`
+          : `Préparez une réponse STAR de 60 secondes illustrant votre usage de ${cleanTopic}.`,
+        questions: [
+          {
+            id: 'd3_q1',
+            prompt: isEn
+              ? 'When facing a tight deadline on a task, what should you communicate first?'
+              : 'Face à un délai serré, quelle posture professionnelle adopter en priorité ?',
+            options: isEn
+              ? [
+                  'Propose a prioritized plan covering core deliverables first',
+                  'Stay silent until the deadline passes',
+                  'Skip quality checks completely',
+                ]
+              : [
+                  'Proposer un plan priorisé livrant d’abord l’essentiel validé',
+                  'Attendre que l’échéance passe sans prévenir',
+                  'Livrer sans aucune vérification',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Proactive prioritization shows ownership and reliability.'
+              : 'Prioriser et prévenir tôt démontre votre sens des responsabilités.',
+          },
+        ],
+      },
+      {
+        day: 4,
+        title: isEn ? `Quality, Metrics & Optimization` : `Qualité, Indicateurs & Optimisation`,
+        durationMin: 6,
+        xpReward: 40,
+        conceptSummary: isEn
+          ? `Measure the performance of your work with ${cleanTopic} using clear indicators.`
+          : `Apprenez à mesurer l’efficacité de vos actions liées à ${cleanTopic} avec des indicateurs concrets.`,
+        keyTakeaways: isEn
+          ? [
+              'Track time saved, error reduction, or revenue/quality gains.',
+              'Turn results into strong CV bullet points.',
+            ]
+          : [
+              'Mesurer le temps gagné, les erreurs évitées ou la satisfaction obtenue.',
+              'Transformer ces gains en puces percutantes sur votre CV.',
+            ],
+        practicalDrill: isEn
+          ? `Identify 2 KPIs relevant to ${cleanTopic} in ${roleLabel}.`
+          : `Listez 2 indicateurs (KPI) pertinents pour suivre la réussite sur ${cleanTopic}.`,
+        questions: [
+          {
+            id: 'd4_q1',
+            prompt: isEn
+              ? 'Which CV bullet sounds strongest to an ATS and recruiter?'
+              : 'Quelle formulation convainc le mieux un recruteur et un logiciel ATS ?',
+            options: isEn
+              ? [
+                  'Action verb + tool/skill used + concrete impact',
+                  'Single noun listed with no context',
+                  'Vague claim like "hard worker"',
+                ]
+              : [
+                  'Verbe d’action + compétence/outil + résultat concret',
+                  'Un mot isolé sans précision',
+                  'Une formule générique comme « très motivé »',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Action + context + outcome maximizes ATS relevance and recruiter confidence.'
+              : 'Action + contexte + impact maximise à la fois le score ATS et l’intérêt du recruteur.',
+          },
+        ],
+      },
+      {
+        day: 5,
+        title: isEn ? `Technical Interview Defense` : `Défense en entretien technique`,
+        durationMin: 7,
+        xpReward: 45,
+        conceptSummary: isEn
+          ? `Answer tough recruiter follow-up questions about ${cleanTopic} with calm structure.`
+          : `Répondez avec aisance aux questions pièges d’entretien portant sur ${cleanTopic}.`,
+        keyTakeaways: isEn
+          ? [
+              'State the context clearly, explain your choice, and cite lessons learned.',
+              'Admit gaps honestly while showing how you verify solutions.',
+            ]
+          : [
+              'Expliquer vos choix techniques avec clarté et recul.',
+              'Montrer comment vous vérifiez et corrigez rapidement une erreur.',
+            ],
+        practicalDrill: isEn
+          ? `Say aloud how you explain ${cleanTopic} to a non-technical manager.`
+          : `Expliquez simplement ${cleanTopic} en 3 phrases comme face à un directeur non technique.`,
+        questions: [
+          {
+            id: 'd5_q1',
+            prompt: isEn
+              ? 'If an interviewer asks about a feature you have not used yet, what is best?'
+              : 'Si un recruteur vous interroge sur un point précis que vous maîtrisez moins, que répondre ?',
+            options: isEn
+              ? [
+                  'Be honest, relate it to what you know, and explain how you’d ramp up quickly',
+                  'Invent experience you do not have',
+                  'Change the subject completely',
+                ]
+              : [
+                  'Rester honnête, relier à un acquis proche et expliquer comment monter en compétence vite',
+                  'Inventer une fausse expérience',
+                  'Éviter la question sans répondre',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Honesty plus structured problem-solving builds far more trust than bluffing.'
+              : 'L’honnêteté combinée à une méthode d’apprentissage rapide rassure fortement le recruteur.',
+          },
+        ],
+      },
+      {
+        day: 6,
+        title: isEn ? `Final Mastery Challenge & CV Integration` : `Défi final & Intégration CV`,
+        durationMin: 8,
+        xpReward: 60,
+        conceptSummary: isEn
+          ? `Synthesize everything from Days 1–5 and update your CV and pitch confidently.`
+          : `Validez l’ensemble de votre parcours sur ${cleanTopic} et intégrez votre maîtrise dans votre CV EVOLYS.`,
+        keyTakeaways: isEn
+          ? [
+              `Ready to showcase ${cleanTopic} in interviews and on your EVOLYS CV.`,
+              'Maintain momentum by practicing weekly.',
+            ]
+          : [
+              `Compétence ${cleanTopic} prête à être valorisée en entretien et sur votre CV EVOLYS.`,
+              'Conservez votre série quotidienne pour débloquer d’autres compétences clés.',
+            ],
+        practicalDrill: isEn
+          ? `Add "${cleanTopic}" to your CV skills and prepare a portfolio/example note.`
+          : `Ajoutez « ${cleanTopic} » dans vos compétences CV et préparez un exemple concret prêt à présenter.`,
+        questions: [
+          {
+            id: 'd6_q1',
+            prompt: isEn
+              ? `Congratulations! What is the best final step after finishing this ${cleanTopic} sprint?`
+              : `Bravo ! Quelle est la dernière étape idéale après ce parcours sur ${cleanTopic} ?`,
+            options: isEn
+              ? [
+                  'Update your CV & apply to a matching local job offer on EVOLYS',
+                  'Never mention the skill again',
+                  'Delete your progress',
+                ]
+              : [
+                  'Mettre à jour votre CV et postuler à une offre adaptée sur EVOLYS',
+                  'Ne jamais valoriser cette compétence',
+                  'Oublier les exercices pratiques',
+                ],
+            correctIndex: 0,
+            explanation: isEn
+              ? 'Turning new skills directly into targeted applications converts learning into interviews.'
+              : 'Transformer immédiatement votre montée en compétence en candidature ciblée maximise vos chances d’entretien.',
+          },
+        ],
+      },
+    ],
+  };
+
+  try {
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: `Tu es le concepteur pédagogique d'EVOLYS Académie (format micro-learning ludique type Duolingo).
+${isEn ? 'Respond strictly in English.' : 'Réponds strictement en français clair, motivant et concret.'}
+Crée un parcours progressif de 6 jours adapté au profil réel du candidat pour maîtriser la compétence demandée.
+Chaque jour doit contenir une explication ultra-concise, 2 à 3 points clés, un mini-exercice pratique de 5 minutes, et 2 questions de quiz QCM avec la bonne réponse (correctIndex 0, 1 ou 2) et une explication pédagogique.
+Retourne UNIQUEMENT un objet JSON valide :
+{
+  "skillTopic": string,
+  "levelLabel": string,
+  "summary": string,
+  "days": [
+    {
+      "day": integer (1..6),
+      "title": string,
+      "durationMin": integer (4..10),
+      "xpReward": integer (25..60),
+      "conceptSummary": string,
+      "keyTakeaways": string[],
+      "practicalDrill": string,
+      "questions": [
+        {
+          "id": string,
+          "prompt": string,
+          "options": [string, string, string],
+          "correctIndex": integer (0..2),
+          "explanation": string
+        }
+      ]
+    }
+  ]
+}`,
+      userPrompt: `Compétence à apprendre: ${cleanTopic}
+Poste visé: ${roleLabel}
+Localité: ${locality}
+Compétences actuelles sur le CV: ${existingSkills || 'Profil général'}`,
+    });
+
+    if (aiResp?.data && Array.isArray(aiResp.data.days) && aiResp.data.days.length >= 4) {
+      const normalizedDays = aiResp.data.days.slice(0, 6).map((d: Record<string, unknown>, idx: number) => {
+        const fallbackDay = fallbackCourse.days[idx] || fallbackCourse.days[0];
+        const rawQuestions = Array.isArray(d.questions) ? d.questions : [];
+        const cleanQuestions = rawQuestions
+          .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === 'object'))
+          .slice(0, 3)
+          .map((q, qIdx) => {
+            const opts = Array.isArray(q.options)
+              ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
+              : [];
+            const validOpts = opts.length >= 2 ? opts : fallbackDay.questions[0].options;
+            const rawIdx = Number(q.correctIndex ?? 0);
+            const safeIdx =
+              Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < validOpts.length ? rawIdx : 0;
+            return {
+              id: String(q.id || `d${idx + 1}_q${qIdx + 1}`),
+              prompt: String(q.prompt || fallbackDay.questions[0].prompt).trim(),
+              options: validOpts,
+              correctIndex: safeIdx,
+              explanation: String(q.explanation || fallbackDay.questions[0].explanation).trim(),
+            };
+          });
+
+        return {
+          day: idx + 1,
+          title: String(d.title || fallbackDay.title).trim(),
+          durationMin: Math.max(3, Math.min(15, Number(d.durationMin || fallbackDay.durationMin))),
+          xpReward: Math.max(20, Math.min(80, Number(d.xpReward || fallbackDay.xpReward))),
+          conceptSummary: String(d.conceptSummary || fallbackDay.conceptSummary).trim(),
+          keyTakeaways:
+            Array.isArray(d.keyTakeaways) && d.keyTakeaways.length > 0
+              ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 4)
+              : fallbackDay.keyTakeaways,
+          practicalDrill: String(d.practicalDrill || fallbackDay.practicalDrill).trim(),
+          questions: cleanQuestions.length > 0 ? cleanQuestions : fallbackDay.questions,
+        };
+      });
+
+      return {
+        skillTopic: String(aiResp.data.skillTopic || cleanTopic).trim(),
+        levelLabel: String(aiResp.data.levelLabel || fallbackCourse.levelLabel).trim(),
+        summary: String(aiResp.data.summary || fallbackCourse.summary).trim(),
+        days: normalizedDays,
+      };
+    }
+  } catch {
+    // Use deterministic rich fallback
+  }
+
+  return fallbackCourse;
+}
+
 

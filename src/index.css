@@ -76,6 +76,10 @@
   html,
   body {
     overflow-x: hidden;
+    touch-action: manipulation;
+    overscroll-behavior-y: contain;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   body {
@@ -87,14 +91,22 @@
     transition: background-color 180ms ease, color 180ms ease;
   }
 
+  button,
+  a,
+  label,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
   input,
   textarea,
   select {
     color: var(--text-primary);
+    touch-action: manipulation;
   }
 
-  @media (max-width: 639px) {
-    input,
+  @media (max-width: 767px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
     textarea,
     select {
       font-size: 16px;

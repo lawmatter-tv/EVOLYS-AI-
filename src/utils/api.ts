@@ -1,7 +1,11 @@
 import {
+  AcademyCourse,
+  AcademyState,
   AccountModerationStatus,
   AdminOverviewPayload,
   AppLanguage,
+  BoutiqueOrder,
+  BoutiqueProduct,
   BusinessClientRecord,
   CandidateApplication,
   CompanyCompatibilityResult,
@@ -15,6 +19,8 @@ import {
   LineFeedbackItem,
   NewsletterCampaign,
   ParsedExternalOfferResult,
+  PromoTaskSubmission,
+  PromoTaskType,
   RecreatedCvResult,
   RecruiterFeedbackPayload,
   RelayApplicationRecord,
@@ -1012,6 +1018,148 @@ export function submitRecruiterFeedbackRequest(
   return requestJson(`/api/recruiter/feedback/${encodeURIComponent(token)}`, {
     body: payload,
     timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+// --- Promo Missions & Free Month Rewards ---
+export function fetchMyPromoTasksRequest(
+  bearerToken?: string | null
+): Promise<{ submissions: PromoTaskSubmission[]; approvedMonthsCount: number }> {
+  return requestJson('/api/promo-tasks', { method: 'GET', bearerToken });
+}
+
+export function submitPromoTaskRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    taskType: PromoTaskType;
+    title: string;
+    description: string;
+    socialHandle?: string;
+    externalUrl?: string;
+    mediaBase64?: string;
+    mediaMimeType?: string;
+  }
+): Promise<{ ok: boolean; submission: PromoTaskSubmission }> {
+  return requestJson('/api/promo-tasks/submit', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function adminReviewPromoTaskRequest(
+  bearerToken: string | null | undefined,
+  taskId: string,
+  payload: { decision: 'approved' | 'rejected'; feedback?: string }
+): Promise<{ ok: boolean; submission: PromoTaskSubmission; user?: UserAccountProfile }> {
+  return requestJson(`/api/admin/promo-tasks/${encodeURIComponent(taskId)}/review`, {
+    body: payload,
+    bearerToken,
+  });
+}
+
+// --- Skill Academy (Duolingo-style Training Paths) ---
+export function fetchAcademyStateRequest(
+  bearerToken?: string | null
+): Promise<{ state: AcademyState }> {
+  return requestJson('/api/academy/state', { method: 'GET', bearerToken });
+}
+
+export function generateAcademyCourseRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    skillTopic: string;
+    level: 'beginner' | 'intermediate' | 'advanced';
+    language?: AppLanguage;
+  }
+): Promise<{ course: AcademyCourse; state: AcademyState }> {
+  return requestJson('/api/academy/generate', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function completeAcademyDayRequest(
+  bearerToken: string | null | undefined,
+  payload: { courseId: string; day: number }
+): Promise<{ ok: boolean; gainedXp: number; course: AcademyCourse; state: AcademyState }> {
+  return requestJson('/api/academy/complete-day', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+// --- EVOLYS Boutique Storefront & FedaPay Checkout ---
+export function fetchBoutiqueProductsRequest(): Promise<{ products: BoutiqueProduct[] }> {
+  return requestJson('/api/boutique/products', { method: 'GET' });
+}
+
+export function fetchBoutiqueOrdersRequest(
+  bearerToken?: string | null
+): Promise<{ orders: BoutiqueOrder[] }> {
+  return requestJson('/api/boutique/orders', { method: 'GET', bearerToken });
+}
+
+export function checkoutBoutiqueCartRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    items: { productId: string; quantity: number }[];
+    successUrl?: string;
+  }
+): Promise<{
+  mode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
+  sessionId: string;
+  orderId: string;
+  transactionId?: string;
+  checkoutUrl?: string;
+  totalXof: number;
+  totalUsd: number;
+}> {
+  return requestJson('/api/boutique/checkout', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function confirmBoutiqueOrderRequest(
+  bearerToken: string | null | undefined,
+  payload: { sessionId?: string; transactionId?: string }
+): Promise<{ ok: boolean; order: BoutiqueOrder }> {
+  return requestJson('/api/boutique/confirm-order', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function adminAddBoutiqueProductRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    title: string;
+    subtitle?: string;
+    description?: string;
+    category: BoutiqueProduct['category'];
+    priceUsd: number;
+    priceXof: number;
+    imageKey: BoutiqueProduct['imageKey'];
+    features?: string[];
+    badge?: string;
+  }
+): Promise<{ ok: boolean; product: BoutiqueProduct; products: BoutiqueProduct[] }> {
+  return requestJson('/api/admin/boutique/products', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function adminDeleteBoutiqueProductRequest(
+  bearerToken: string | null | undefined,
+  productId: string
+): Promise<{ ok: boolean; products: BoutiqueProduct[] }> {
+  return requestJson(`/api/admin/boutique/products/${encodeURIComponent(productId)}`, {
+    method: 'DELETE',
+    bearerToken,
   });
 }
 

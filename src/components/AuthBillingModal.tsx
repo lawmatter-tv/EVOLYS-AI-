@@ -13,24 +13,14 @@ import {
 } from 'lucide-react';
 import { AppLanguage, SubscriptionPlan, UserAccountProfile } from '../types';
 import {
-  AuthProvidersStatus,
   BillingProviderStatus,
-  bridgeSupabaseSessionRequest,
   confirmCheckoutSessionRequest,
   createCheckoutSessionRequest,
-  getAuthProvidersStatusRequest,
   getBillingProviderStatusRequest,
   loginAccountRequest,
   registerAccountRequest,
   sanitizeHttpUrl,
-  sendResendEmailOtpRequest,
-  verifyResendEmailOtpRequest,
 } from '../utils/api';
-import {
-  isSupabaseConfigured,
-  sendSupabaseEmailOtp,
-  verifySupabaseEmailOtp,
-} from '../lib/supabaseAuth';
 
 interface AuthBillingModalProps {
   isOpen: boolean;
@@ -66,19 +56,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const isEn = language === 'en';
   const [tab, setTab] = useState<'account' | 'billing'>(initialTab);
   const [selectedPlan, setSelectedPlan] = useState<'standard' | 'business'>(initialPlanChoice);
-  const [authMode, setAuthMode] = useState<'register' | 'login' | 'email_otp'>('register');
+  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
-
-  const [otpEmail, setOtpEmail] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpToken, setOtpToken] = useState<string | null>(null);
-  const [otpSent, setOtpSent] = useState(false);
-  const [providersStatus, setProvidersStatus] = useState<AuthProvidersStatus | null>(null);
 
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
   const [sandboxSession, setSandboxSession] = useState<{
@@ -104,9 +88,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       if (defaultLocality) setLocality(defaultLocality);
       getBillingProviderStatusRequest()
         .then((status) => setProviderStatus(status))
-        .catch(() => {});
-      getAuthProvidersStatusRequest()
-        .then((st) => setProvidersStatus(st))
         .catch(() => {});
     }
   }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
@@ -160,77 +141,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     } catch (err: unknown) {
       const eObj = err as Error;
       setError(eObj.message || 'Identifiants incorrects.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSendEmailOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-    try {
-      if (isSupabaseConfigured()) {
-        await sendSupabaseEmailOtp(otpEmail);
-        setOtpToken('supabase');
-        setOtpSent(true);
-        setNotice(
-          isEn
-            ? `A 6-digit OTP code was sent to ${otpEmail} via Supabase.`
-            : `Un code OTP à 6 chiffres vient d’être envoyé à ${otpEmail}.`
-        );
-      } else {
-        const res = await sendResendEmailOtpRequest({ email: otpEmail, firstName });
-        setOtpToken(res.otpToken);
-        setOtpSent(true);
-        setNotice(
-          isEn
-            ? `Verification code sent to ${res.maskedEmail}.`
-            : `Code de vérification envoyé à ${res.maskedEmail}.`
-        );
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Impossible d’envoyer le code OTP.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoading(true);
-    setError(null);
-    try {
-      if (otpToken === 'supabase' && isSupabaseConfigured()) {
-        const session = await verifySupabaseEmailOtp(otpEmail, otpCode);
-        if (!session?.access_token) {
-          throw new Error('Code OTP invalide ou expiré.');
-        }
-        const bridged = await bridgeSupabaseSessionRequest({
-          accessToken: session.access_token,
-          locality,
-        });
-        await onOtpLoginSuccess(bridged.user, bridged.token, true);
-      } else if (otpToken) {
-        const res = await verifyResendEmailOtpRequest({
-          otpToken,
-          otpCode,
-          firstName,
-          lastName,
-          locality,
-        });
-        await onOtpLoginSuccess(res.user, res.token, true);
-      }
-      setOtpSent(false);
-      setOtpCode('');
-      setNotice(
-        isEn
-          ? 'Email verified! Your 3-day free trial is active.'
-          : 'E-mail vérifié ! Votre essai gratuit de 3 jours est actif.'
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Code OTP invalide.');
     } finally {
       setLoading(false);
     }
@@ -506,7 +416,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       setAuthMode('register');
                       setError(null);
                     }}
-                    className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
                       authMode === 'register'
                         ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                         : 'text-[var(--text-secondary)]'
@@ -520,27 +430,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       setAuthMode('login');
                       setError(null);
                     }}
-                    className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
                       authMode === 'login'
                         ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                         : 'text-[var(--text-secondary)]'
                     }`}
                   >
                     {isEn ? 'Sign In' : 'Se connecter'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthMode('email_otp');
-                      setError(null);
-                    }}
-                    className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
-                      authMode === 'email_otp'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {isEn ? 'Email OTP' : 'Code OTP E-mail'}
                   </button>
                 </div>
 
@@ -632,71 +528,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       {isEn ? 'Sign In' : 'Se connecter'}
                     </button>
                   </form>
-                )}
-
-                {authMode === 'email_otp' && (
-                  <div className="space-y-3">
-                    {!isSupabaseConfigured() && !providersStatus?.emailOtpConfigured && (
-                      <p className="text-[11px] text-[var(--text-secondary)] p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
-                        {isEn
-                          ? 'Email OTP uses Supabase Auth or Resend. Or use instant 1-click "Create Account" right now with zero wait.'
-                          : 'Le code OTP e-mail utilise Supabase Auth ou Resend. Sinon, « Créer un compte » en 1 clic fonctionne immédiatement sans attente.'}
-                      </p>
-                    )}
-                    {!otpSent ? (
-                      <form onSubmit={handleSendEmailOtp} className="space-y-3">
-                        <input
-                          type="email"
-                          required
-                          value={otpEmail}
-                          onChange={(e) => setOtpEmail(e.target.value)}
-                          placeholder={isEn ? 'Your email address *' : 'Votre adresse e-mail *'}
-                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-                        />
-                        <button
-                          type="submit"
-                          disabled={loading || !otpEmail.trim()}
-                          className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-60"
-                        >
-                          {loading ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <KeyRound className="w-4 h-4" />
-                          )}
-                          {isEn ? 'Send 6-digit OTP code' : 'Envoyer le code OTP par e-mail'}
-                        </button>
-                      </form>
-                    ) : (
-                      <form onSubmit={handleVerifyEmailOtp} className="space-y-3">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={6}
-                          required
-                          value={otpCode}
-                          onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, ''))}
-                          placeholder="000000"
-                          className="w-full min-h-[46px] px-4 py-2 text-center text-lg tracking-[0.35em] font-mono-tabular font-bold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-                        />
-                        <div className="flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setOtpSent(false)}
-                            className="min-h-[40px] px-3 text-xs text-[var(--text-secondary)] cursor-pointer"
-                          >
-                            {isEn ? 'Change email' : 'Changer e-mail'}
-                          </button>
-                          <button
-                            type="submit"
-                            disabled={loading || otpCode.length !== 6}
-                            className="flex-1 min-h-[42px] px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-60"
-                          >
-                            {isEn ? 'Verify & Sign In' : 'Valider le code OTP'}
-                          </button>
-                        </div>
-                      </form>
-                    )}
-                  </div>
                 )}
               </div>
             )}

@@ -21,7 +21,17 @@ interface NotificationsCenterProps {
   onMarkRead: (id?: string, all?: boolean) => Promise<void>;
   onGenerateAiTip: () => Promise<void>;
   onNavigateView: (
-    view: 'analysis' | 'recreate' | 'tools' | 'applications' | 'business' | 'settings' | 'admin'
+    view:
+      | 'analysis'
+      | 'recreate'
+      | 'tools'
+      | 'applications'
+      | 'academy'
+      | 'missions'
+      | 'boutique'
+      | 'business'
+      | 'settings'
+      | 'admin'
   ) => void;
 }
 

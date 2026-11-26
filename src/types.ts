@@ -183,6 +183,9 @@ export interface JobListingItem {
   description: string;
   url: string;
   scope?: 'local' | 'international';
+  contactEmail?: string;
+  contactPhone?: string;
+  contactInfo?: string;
 }
 
 export interface JobSearchResult {
@@ -199,6 +202,9 @@ export interface ParsedExternalOfferResult {
   location: string;
   description: string;
   sourceUrl: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  contactInfo?: string;
 }
 
 export type ApplicationStatus = 'a_envoyer' | 'envoye' | 'entretien' | 'offre' | 'refus';
@@ -300,7 +306,7 @@ export interface SavedCvHistoryItem {
   recreated?: RecreatedCvResult;
 }
 
-export type AuthMethod = 'google' | 'apple' | 'email_otp';
+export type AuthMethod = 'password' | 'google' | 'apple' | 'email_otp';
 export type SubscriptionPlan = 'trial' | 'standard' | 'business' | 'premium';
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired' | 'canceled';
 export type AccountModerationStatus = 'active' | 'warned' | 'suspended' | 'deleted';
@@ -337,7 +343,10 @@ export type NotificationCategory =
   | 'job_alert'
   | 'newsletter'
   | 'coach'
-  | 'warning';
+  | 'warning'
+  | 'promo_reward'
+  | 'academy'
+  | 'boutique';
 
 export interface SmartNotification {
   id: string;
@@ -352,6 +361,9 @@ export interface SmartNotification {
     | 'tools'
     | 'applications'
     | 'business'
+    | 'academy'
+    | 'missions'
+    | 'boutique'
     | 'settings'
     | 'admin';
   meta?: {
@@ -446,6 +458,106 @@ export interface AdminUserOverview {
   isAdmin: boolean;
 }
 
+export type PromoTaskType = 'promo_video' | 'promo_poster' | 'social_share';
+
+export interface PromoTaskSubmission {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorEmail: string;
+  taskType: PromoTaskType;
+  title: string;
+  description: string;
+  socialHandle?: string;
+  externalUrl?: string;
+  mediaFileName?: string;
+  mediaMimeType?: string;
+  mediaUrl?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  adminFeedback?: string;
+  rewardMonthsGranted?: number;
+  createdAt: string;
+  reviewedAt?: string;
+}
+
+export interface AcademyDayModule {
+  day: number;
+  title: string;
+  durationLabel: string;
+  xpReward: number;
+  conceptSummary: string;
+  keyTakeaways: string[];
+  practicalExercise: string;
+  quiz: {
+    question: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  }[];
+  completed: boolean;
+  completedAt?: string;
+}
+
+export interface AcademyCourse {
+  id: string;
+  skillTopic: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  estimatedOutcome: string;
+  days: AcademyDayModule[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AcademyState {
+  xpTotal: number;
+  streakDays: number;
+  lastCompletedDate?: string;
+  courses: AcademyCourse[];
+}
+
+export type BoutiqueProductCategory = 'cv_pack' | 'coaching' | 'linkedin' | 'bundle';
+export type BoutiqueProductImageKey = 'cv_pack' | 'interview_coaching' | 'linkedin_kit' | 'career_bundle';
+
+export interface BoutiqueProduct {
+  id: string;
+  title: string;
+  subtitle?: string;
+  description: string;
+  category: BoutiqueProductCategory;
+  badge?: string;
+  features: string[];
+  deliveryType?: 'instant_download' | 'session_booking';
+  priceUsd: number;
+  priceXof: number;
+  imageUrl?: string;
+  imageKey: BoutiqueProductImageKey;
+  active?: boolean;
+}
+
+export interface BoutiqueOrderItem {
+  productId: string;
+  title: string;
+  quantity: number;
+  unitPriceXof: number;
+  unitPriceUsd: number;
+}
+
+export interface BoutiqueOrder {
+  id: string;
+  ownerUid: string;
+  buyerName: string;
+  buyerEmail: string;
+  items: BoutiqueOrderItem[];
+  totalXof: number;
+  totalUsd: number;
+  status: 'pending' | 'paid' | 'fulfilled';
+  paymentMode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
+  sessionId: string;
+  fedapayTransactionId?: string;
+  createdAt: string;
+  paidAt?: string;
+}
+
 export interface AdminOverviewPayload {
   stats: {
     totalUsers: number;
@@ -463,6 +575,8 @@ export interface AdminOverviewPayload {
     abuseIncidentCount: number;
     warnedUsersCount: number;
     bannedCount: number;
+    pendingPromoTasksCount?: number;
+    boutiqueOrdersCount?: number;
     estimatedMrrUsd: string;
   };
   users: AdminUserOverview[];
@@ -470,5 +584,9 @@ export interface AdminOverviewPayload {
   companyContacts: CompanyContact[];
   newsletters: NewsletterCampaign[];
   abuseIncidents: AbuseIncidentRecord[];
+  promoTasks?: PromoTaskSubmission[];
+  boutiqueProducts?: BoutiqueProduct[];
+  boutiqueOrders?: BoutiqueOrder[];
 }
+
 

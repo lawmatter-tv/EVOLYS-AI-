@@ -37,6 +37,7 @@ import {
 } from 'recharts';
 import { AppLanguage, CvAnalysisResult } from '../types';
 import { createAtsShareLinkRequest } from '../utils/api';
+import { CollapsibleSection } from './CollapsibleSection';
 import { ScoreGauge } from './ScoreGauge';
 
 export type WorkspaceToolTarget =
@@ -914,38 +915,40 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
       </motion.section>
 
       {/* Missing Keywords Visual Section (Role-Based + 1-Click Auto-Insert into Raw CV Text) */}
-      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-7 space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-              <Tag className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
-                  {isEn ? 'Missing Industry Keywords' : 'Mots-clés manquants (Poste visé)'}
-                </h2>
-                <span className="font-mono-tabular text-xs font-bold px-2.5 py-0.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                  {keywordAnalysis.coveragePct}% {isEn ? 'covered' : 'couverts'}
-                </span>
-              </div>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                {targetRole.trim()
-                  ? isEn
-                    ? `Recommended ATS keywords for "${targetRole.trim()}". Click any keyword to auto-insert it into your raw CV text.`
-                    : `Mots-clés standards recommandés pour « ${targetRole.trim()} ». Cliquez pour les insérer automatiquement dans votre CV brut.`
-                  : isEn
-                    ? 'Industry-standard ATS keywords. Click any missing keyword to insert it directly into your raw CV text.'
-                    : 'Mots-clés ATS recommandés. Cliquez sur un mot-clé manquant pour l’ajouter directement au texte brut de votre CV.'}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+      <CollapsibleSection
+        title={isEn ? 'Missing Industry Keywords' : 'Mots-clés manquants (Poste visé)'}
+        metaText={`${keywordAnalysis.coveragePct}% ${isEn ? 'covered' : 'couverts'}`}
+        subtitle={
+          targetRole.trim()
+            ? isEn
+              ? `Recommended ATS keywords for "${targetRole.trim()}". Click any keyword to insert it.`
+              : `Mots-clés recommandés pour « ${targetRole.trim()} ». Cliquez pour insérer.`
+            : isEn
+              ? 'Industry-standard ATS keywords to boost match score.'
+              : 'Mots-clés ATS recommandés pour augmenter votre score.'
+        }
+        icon={<Tag className="w-4 h-4" />}
+        defaultOpen={false}
+        hideLabel={isEn ? 'Hide' : 'Masquer'}
+        showLabel={isEn ? 'Show' : 'Afficher'}
+        headerAction={
+          <button
+            type="button"
+            disabled={isReanalyzing}
+            onClick={onReanalyzeWithRole}
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isReanalyzing ? 'animate-spin' : ''}`} />
+            {isEn ? 'Refresh' : 'Actualiser'}
+          </button>
+        }
+      >
+        <div className="space-y-4 pt-3">
+          <div className="flex items-center justify-end">
             <button
               type="button"
               onClick={() => setShowRawCvPreview((v) => !v)}
-              className="min-h-[38px] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl cursor-pointer"
+              className="min-h-[34px] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl cursor-pointer"
             >
               {showRawCvPreview
                 ? isEn
@@ -955,168 +958,152 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                   ? 'View raw CV text'
                   : 'Voir texte brut'}
             </button>
-            <button
-              type="button"
-              disabled={isReanalyzing}
-              onClick={onReanalyzeWithRole}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isReanalyzing ? 'animate-spin' : ''}`} />
-              {isEn ? 'Refresh ATS Audit' : 'Actualiser l’audit'}
-            </button>
           </div>
-        </div>
 
-        {/* Coverage progress bar */}
-        <div className="w-full h-2 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-          <div
-            className="h-full bg-[var(--accent)] transition-all duration-300"
-            style={{ width: `${keywordAnalysis.coveragePct}%` }}
-          />
-        </div>
-
-        {lastAddedKeyword && (
-          <div
-            className="p-3 rounded-xl text-xs font-medium flex items-center justify-between gap-2"
-            style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }}
-          >
-            <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              {isEn
-                ? `"${lastAddedKeyword}" inserted into your raw CV text and skills list.`
-                : `« ${lastAddedKeyword} » inséré dans votre texte brut du CV et vos compétences.`}
-            </span>
-            <button
-              type="button"
-              onClick={onReanalyzeWithRole}
-              disabled={isReanalyzing}
-              className="underline font-bold cursor-pointer shrink-0"
-            >
-              {isEn ? 'Recalculate score' : 'Recalculer le score'}
-            </button>
+          <div className="w-full h-2 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+            <div
+              className="h-full bg-[var(--accent)] transition-all duration-300"
+              style={{ width: `${keywordAnalysis.coveragePct}%` }}
+            />
           </div>
-        )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Missing clickable chips */}
-          <div className="lg:col-span-7 p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-3">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-warn)]">
-                {isEn
-                  ? `Missing Keywords (${keywordAnalysis.missing.length}) — Click to Insert`
-                  : `À insérer (${keywordAnalysis.missing.length}) — Cliquer pour ajouter`}
-              </p>
-            </div>
-
-            {keywordAnalysis.missing.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {keywordAnalysis.missing.map((kw) => (
-                  <button
-                    key={kw}
-                    type="button"
-                    onClick={() => handleQuickInsertKeyword(kw)}
-                    className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--accent)] hover:text-white border border-[var(--border-strong)] hover:border-[var(--accent)] rounded-xl transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5 shrink-0" />
-                    <span>{kw}</span>
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs font-medium text-[var(--status-ok)] flex items-center gap-1.5">
+          {lastAddedKeyword && (
+            <div
+              className="p-3 rounded-xl text-xs font-medium flex items-center justify-between gap-2"
+              style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }}
+            >
+              <span className="inline-flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 {isEn
-                  ? 'All suggested industry keywords are already present in your CV!'
-                  : 'Tous les mots-clés recommandés pour ce poste sont déjà présents sur votre CV !'}
-              </p>
-            )}
-
-            <form onSubmit={handleAddCustomKeyword} className="flex items-center gap-2 pt-1">
-              <input
-                type="text"
-                value={customKeyword}
-                onChange={(e) => setCustomKeyword(e.target.value)}
-                placeholder={
-                  isEn
-                    ? 'Add another keyword (e.g. ISO 9001, SAP)...'
-                    : 'Ajouter un autre mot-clé (ex : ISO 9001, SAP)...'
-                }
-                className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
-              />
-              <button
-                type="submit"
-                disabled={!customKeyword.trim()}
-                className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer disabled:opacity-40"
-              >
-                {isEn ? 'Insert' : 'Insérer'}
-              </button>
-            </form>
-          </div>
-
-          {/* Present keywords */}
-          <div className="lg:col-span-5 p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-3">
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-ok)]">
-              {isEn
-                ? `Detected on CV (${keywordAnalysis.present.length})`
-                : `Déjà détectés (${keywordAnalysis.present.length})`}
-            </p>
-            {keywordAnalysis.present.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {keywordAnalysis.present.map((kw) => (
-                  <span
-                    key={kw}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-                  >
-                    <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-ok)' }} />
-                    <span>{kw}</span>
-                  </span>
-                ))}
-              </div>
-            ) : (
-              <p className="text-xs text-[var(--text-secondary)]">
-                {isEn
-                  ? 'Click any missing keyword on the left to add it to your raw CV.'
-                  : 'Cliquez sur un mot-clé à gauche pour l’ajouter à votre CV brut.'}
-              </p>
-            )}
-          </div>
-        </div>
-
-        {showRawCvPreview && (
-          <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-2">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-[var(--text-primary)]">
-                {isEn ? 'Updated Raw CV Text' : 'Texte brut du CV mis à jour'}
-              </p>
-              <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                {analysis.extractedText.length} {isEn ? 'chars' : 'caractères'}
+                  ? `"${lastAddedKeyword}" inserted into your raw CV text and skills list.`
+                  : `« ${lastAddedKeyword} » inséré dans votre texte brut du CV et vos compétences.`}
               </span>
+              <button
+                type="button"
+                onClick={onReanalyzeWithRole}
+                disabled={isReanalyzing}
+                className="underline font-bold cursor-pointer shrink-0"
+              >
+                {isEn ? 'Recalculate score' : 'Recalculer le score'}
+              </button>
             </div>
-            <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)] font-mono-tabular">
-              {analysis.extractedText}
-            </pre>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Missing clickable chips */}
+            <div className="lg:col-span-7 p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-3">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-warn)]">
+                  {isEn
+                    ? `Missing Keywords (${keywordAnalysis.missing.length}) — Click to Insert`
+                    : `À insérer (${keywordAnalysis.missing.length}) — Cliquer pour ajouter`}
+                </p>
+              </div>
+
+              {keywordAnalysis.missing.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {keywordAnalysis.missing.map((kw) => (
+                    <button
+                      key={kw}
+                      type="button"
+                      onClick={() => handleQuickInsertKeyword(kw)}
+                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--accent)] hover:text-white border border-[var(--border-strong)] hover:border-[var(--accent)] rounded-xl transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5 shrink-0" />
+                      <span>{kw}</span>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs font-medium text-[var(--status-ok)] flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  {isEn
+                    ? 'All suggested industry keywords are already present in your CV!'
+                    : 'Tous les mots-clés recommandés pour ce poste sont déjà présents sur votre CV !'}
+                </p>
+              )}
+
+              <form onSubmit={handleAddCustomKeyword} className="flex items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={customKeyword}
+                  onChange={(e) => setCustomKeyword(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Add another keyword (e.g. ISO 9001, SAP)...'
+                      : 'Ajouter un autre mot-clé (ex : ISO 9001, SAP)...'
+                  }
+                  className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+                />
+                <button
+                  type="submit"
+                  disabled={!customKeyword.trim()}
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer disabled:opacity-40"
+                >
+                  {isEn ? 'Insert' : 'Insérer'}
+                </button>
+              </form>
+            </div>
+
+            {/* Present keywords */}
+            <div className="lg:col-span-5 p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-ok)]">
+                {isEn
+                  ? `Detected on CV (${keywordAnalysis.present.length})`
+                  : `Déjà détectés (${keywordAnalysis.present.length})`}
+              </p>
+              {keywordAnalysis.present.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {keywordAnalysis.present.map((kw) => (
+                    <span
+                      key={kw}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-ok)' }} />
+                      <span>{kw}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'Click any missing keyword on the left to add it to your raw CV.'
+                    : 'Cliquez sur un mot-clé à gauche pour l’ajouter à votre CV brut.'}
+                </p>
+              )}
+            </div>
           </div>
-        )}
-      </section>
+
+          {showRawCvPreview && (
+            <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-2">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-[var(--text-primary)]">
+                  {isEn ? 'Updated Raw CV Text' : 'Texte brut du CV mis à jour'}
+                </p>
+                <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                  {analysis.extractedText.length} {isEn ? 'chars' : 'caractères'}
+                </span>
+              </div>
+              <pre className="max-h-52 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-secondary)] font-mono-tabular">
+                {analysis.extractedText}
+              </pre>
+            </div>
+          )}
+        </div>
+      </CollapsibleSection>
 
       {/* Main Diagnostic Columns */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Score ATS + Quick Wins */}
         <div className="lg:col-span-5 space-y-6">
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--text-primary)]">Score ATS</h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5 font-mono-tabular">
-                  Format {analysis.formatScore}/100 · {analysis.formatVerdict}
-                </p>
-              </div>
-              <span className="text-xs font-semibold text-[var(--accent-text)] font-mono-tabular">
-                +{analysis.potentialGainPoints} pts
-              </span>
-            </div>
-
-            <div className="mt-4 p-3.5 bg-[var(--accent-soft)] rounded-xl">
+          <CollapsibleSection
+            title="Score ATS"
+            metaText={`Format ${analysis.formatScore}/100 · +${analysis.potentialGainPoints} pts`}
+            defaultOpen={false}
+            hideLabel={isEn ? 'Hide' : 'Masquer'}
+            showLabel={isEn ? 'Show' : 'Afficher'}
+          >
+            <div className="mt-3 p-3.5 bg-[var(--accent-soft)] rounded-xl">
               <p className="text-xs font-semibold text-[var(--accent-text)]">
                 {isEn
                   ? `Improvement potential: up to +${analysis.potentialGainPoints} pts`
@@ -1174,18 +1161,16 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 </>
               )}
             </button>
-          </section>
+          </CollapsibleSection>
 
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
-            <h2 className="text-lg font-bold text-[var(--text-primary)]">
-              {isEn ? 'Quick Wins' : 'Gains rapides'}
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-              {isEn
-                ? 'Fastest point gains to apply first.'
-                : 'Les gains de points les plus rapides à appliquer.'}
-            </p>
-            <div className="mt-4 divide-y divide-[var(--border-hairline)]">
+          <CollapsibleSection
+            title={isEn ? 'Quick Wins' : 'Gains rapides'}
+            metaText={`${analysis.quickWins.length}`}
+            defaultOpen
+            hideLabel={isEn ? 'Hide' : 'Masquer'}
+            showLabel={isEn ? 'Show' : 'Afficher'}
+          >
+            <div className="mt-3 divide-y divide-[var(--border-hairline)]">
               {analysis.quickWins.map((qw) => (
                 <div key={qw.id} className="py-3 first:pt-0 last:pb-0 flex items-start gap-3">
                   <span className="font-mono-tabular text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] px-2 py-1 rounded-md shrink-0">
@@ -1207,27 +1192,18 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             >
               {isEn ? 'Apply & recreate CV' : 'Appliquer et recréer le CV'}
             </button>
-          </section>
+          </CollapsibleSection>
         </div>
 
         {/* Right: Content Score + Action Dock */}
         <div className="lg:col-span-7 space-y-6">
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                  {isEn ? 'Content Score' : 'Score de contenu'}
-                </h2>
-                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
-                  {isEn
-                    ? 'Writing clarity & measurable impact independently of layout.'
-                    : 'Qualité rédactionnelle et impact — indépendamment de la mise en page.'}
-                </p>
-              </div>
-              <span className="font-mono-tabular text-sm font-bold text-[var(--text-primary)]">
-                {analysis.contentScore}/100
-              </span>
-            </div>
+          <CollapsibleSection
+            title={isEn ? 'Content Score' : 'Score de contenu'}
+            metaText={`${analysis.contentScore}/100`}
+            defaultOpen={false}
+            hideLabel={isEn ? 'Hide' : 'Masquer'}
+            showLabel={isEn ? 'Show' : 'Afficher'}
+          >
 
             <div className="mt-4 border border-[var(--border-hairline)] rounded-2xl">
               <button
@@ -1314,13 +1290,16 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 ))}
               </div>
             </div>
-          </section>
+          </CollapsibleSection>
 
           {/* 7-Tool Action Dock */}
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
-            <h2 className="text-lg font-bold text-[var(--text-primary)]">
-              {isEn ? 'Improve, Tailor & Apply' : 'Améliorer, adapter et postuler'}
-            </h2>
+          <CollapsibleSection
+            title={isEn ? 'Improve, Tailor & Apply' : 'Améliorer, adapter et postuler'}
+            metaText="7 outils"
+            defaultOpen
+            hideLabel={isEn ? 'Hide' : 'Masquer'}
+            showLabel={isEn ? 'Show' : 'Afficher'}
+          >
             <div className="mt-4 divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-2xl overflow-hidden">
               {[
                 {
@@ -1404,7 +1383,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 );
               })}
             </div>
-          </section>
+          </CollapsibleSection>
         </div>
       </div>
     </div>

@@ -20,6 +20,7 @@ import {
   importLinkedInUrlRequest,
   LinkedInProfilePayload,
 } from '../utils/api';
+import { CollapsibleSection } from './CollapsibleSection';
 
 interface ImportLandingProps {
   language: AppLanguage;
@@ -742,13 +743,16 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
           </div>
         </section>
 
-        {/* Secondary Column: How it works & Recent Sessions */}
-        <aside className="lg:col-span-5 space-y-6">
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
-            <h2 className="text-base font-bold text-[var(--text-primary)]">
-              {isEn ? 'How it works' : 'Comment ça marche'}
-            </h2>
-            <ol className="mt-4 divide-y divide-[var(--border-hairline)]">
+        {/* Secondary Column: Collapsible How it works & Recent Sessions */}
+        <aside className="lg:col-span-5 space-y-5">
+          <CollapsibleSection
+            title={isEn ? 'How it works' : 'Comment ça marche'}
+            metaText="3 étapes"
+            defaultOpen={false}
+            hideLabel={isEn ? 'Hide' : 'Masquer'}
+            showLabel={isEn ? 'Show' : 'Afficher'}
+          >
+            <ol className="mt-3 divide-y divide-[var(--border-hairline)]">
               {[
                 {
                   step: '1',
@@ -774,7 +778,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     : 'Rien n’est inventé : 100 % fidèle au parcours réel.',
                 },
               ].map((item) => (
-                <li key={item.step} className="py-3.5 first:pt-0 last:pb-0 flex items-start gap-3.5">
+                <li key={item.step} className="py-3 first:pt-0 last:pb-0 flex items-start gap-3.5">
                   <span className="w-7 h-7 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] font-mono-tabular text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
                     {item.step}
                   </span>
@@ -786,7 +790,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               ))}
             </ol>
 
-            <div className="mt-5 pt-4 border-t border-[var(--border-hairline)] space-y-2">
+            <div className="mt-4 pt-3 border-t border-[var(--border-hairline)] space-y-2">
               {capabilities.map((cap) => (
                 <div key={cap} className="flex items-center gap-2.5 text-xs text-[var(--text-secondary)]">
                   <CheckCircle2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
@@ -794,20 +798,18 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                 </div>
               ))}
             </div>
-          </section>
+          </CollapsibleSection>
 
           {/* Saved Sessions */}
           {history.length > 0 && (
-            <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
-              <div className="flex items-center justify-between mb-3">
-                <h2 className="text-base font-bold text-[var(--text-primary)]">
-                  {isEn ? 'Recent CV Sessions' : 'CV récents'}
-                </h2>
-                <span className="text-xs font-mono-tabular text-[var(--text-secondary)]">
-                  {history.length}
-                </span>
-              </div>
-              <div className="divide-y divide-[var(--border-hairline)]">
+            <CollapsibleSection
+              title={isEn ? 'Recent CV Sessions' : 'CV récents'}
+              metaText={`${history.length}`}
+              defaultOpen
+              hideLabel={isEn ? 'Hide' : 'Masquer'}
+              showLabel={isEn ? 'Show' : 'Afficher'}
+            >
+              <div className="divide-y divide-[var(--border-hairline)] pt-2">
                 {history.slice(0, 4).map((item) => (
                   <button
                     key={item.id}
@@ -828,7 +830,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                   </button>
                 ))}
               </div>
-            </section>
+            </CollapsibleSection>
           )}
         </aside>
       </div>
