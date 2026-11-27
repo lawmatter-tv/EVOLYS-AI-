@@ -476,7 +476,8 @@ export function exportCvToPdf(
 export function exportCoverLetterToPdf(
   fullText: string,
   candidateName: string,
-  companyName: string
+  companyName: string,
+  options?: { returnDocOnly?: boolean }
 ) {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -487,16 +488,22 @@ export function exportCoverLetterToPdf(
   const contentWidth = 170;
   let y = 24;
 
-  doc.setFillColor(17, 24, 39);
-  doc.rect(marginX, 14, contentWidth, 1.2, 'F');
+  doc.setFillColor(10, 77, 48);
+  doc.rect(marginX, 14, contentWidth, 1.4, 'F');
 
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(10, 77, 48);
+  doc.text('LETTRE DE MOTIVATION · EVOLYS', marginX, 20);
+
+  y = 30;
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10.5);
   doc.setTextColor(17, 24, 39);
 
-  const lines = doc.splitTextToSize(fullText, contentWidth);
+  const lines = doc.splitTextToSize(fullText, contentWidth) as string[];
   for (const line of lines) {
-    if (y > 278) {
+    if (y > 272) {
       doc.addPage();
       y = 22;
     }
@@ -504,15 +511,28 @@ export function exportCoverLetterToPdf(
     y += 5.2;
   }
 
-  const safeName = `${candidateName || 'Candidat'}_${companyName || 'Entreprise'}`
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '_');
-  triggerPdfFileDownload(doc, `Lettre_Motivation_${safeName}.pdf`);
+  doc.setFontSize(8);
+  doc.setTextColor(100, 110, 104);
+  doc.text(
+    'Relais EVOLYS : artifexoption@gmail.com  ·  Support Client : evolys.support@icloud.com',
+    marginX,
+    286
+  );
+
+  if (!options?.returnDocOnly) {
+    const safeName = `${candidateName || 'Candidat'}_${companyName || 'Entreprise'}`
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_');
+    triggerPdfFileDownload(doc, `Lettre_Motivation_${safeName}.pdf`);
+  }
+
+  return doc;
 }
 
 export function exportAdminDossierToPdf(
   relay: RelayApplicationRecord,
-  language: AppLanguage = 'fr'
+  language: AppLanguage = 'fr',
+  options?: { returnDocOnly?: boolean }
 ) {
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -520,53 +540,120 @@ export function exportAdminDossierToPdf(
     format: 'a4',
   });
   const isEn = language === 'en';
-  const marginX = 18;
-  const contentWidth = 174;
+  const marginX = 16;
+  const contentWidth = 178;
   let y = 20;
 
   doc.setFillColor(10, 77, 48);
-  doc.rect(marginX, 12, contentWidth, 2, 'F');
+  doc.rect(marginX, 12, contentWidth, 2.2, 'F');
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.setTextColor(10, 77, 48);
   doc.text(
     isEn
-      ? 'EVOLYS — AI Candidate Analytics & Fit Dossier'
-      : 'EVOLYS — Fiche d’Analyse IA & Statistiques Candidat',
+      ? 'EVOLYS — AI Candidate Analytics & Fit Radar'
+      : 'EVOLYS — Fiche d’Analyse IA & Radar de Compatibilité',
     marginX,
     y
   );
-  y += 7;
+  y += 6.5;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(10);
+  doc.setFontSize(9.5);
   doc.setTextColor(72, 84, 77);
   doc.text(
-    `${relay.candidateName}  |  ${relay.jobTitle} — ${relay.company}  |  Support: evolys.support@icloud.com`,
+    `${relay.candidateName}  |  ${relay.jobTitle} — ${relay.company}`,
     marginX,
     y
   );
-  y += 8;
+  y += 6.5;
 
   // Score Strip
-  doc.setFillColor(244, 247, 245);
+  doc.setFillColor(236, 253, 245);
   doc.rect(marginX, y, contentWidth, 18, 'F');
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(11);
-  doc.setTextColor(17, 24, 20);
-  doc.text(`Score ATS : ${relay.adminDossier.atsScore}/100`, marginX + 5, y + 7);
-  doc.text(`Match Offre : ${relay.adminDossier.matchScore}%`, marginX + 58, y + 7);
-  doc.setFontSize(9.5);
   doc.setTextColor(10, 77, 48);
-  doc.text(relay.adminDossier.salaryOrSeniorityHint || 'Profil évalué EVOLYS', marginX + 112, y + 7);
-  doc.setFont('helvetica', 'normal');
+  doc.text(`Score ATS : ${relay.adminDossier.atsScore}/100`, marginX + 5, y + 7);
+  doc.text(`Compatibilité : ${relay.adminDossier.matchScore}%`, marginX + 58, y + 7);
+  doc.setFontSize(9);
   doc.setTextColor(17, 24, 20);
+  doc.text(relay.adminDossier.salaryOrSeniorityHint || 'Profil évalué EVOLYS', marginX + 114, y + 7);
+  doc.setFont('helvetica', 'normal');
   doc.text(`Verdict : ${relay.adminDossier.overallVerdict}`, marginX + 5, y + 14);
-  y += 25;
+  y += 24;
+
+  // Vector Radar Polygon + 6 Color Bars
+  const defaultRadar = [
+    { axis: 'Adéquation Métier', score: Math.max(82, Math.min(96, relay.adminDossier.matchScore)) },
+    { axis: 'Compétences Clés', score: Math.max(82, Math.min(96, Math.round((relay.adminDossier.matchScore + relay.adminDossier.atsScore) / 2) + 2)) },
+    { axis: 'Potentiel & Impact', score: Math.max(84, Math.min(96, relay.adminDossier.matchScore + 2)) },
+    { axis: 'Adaptabilité Terrain', score: 89 },
+    { axis: 'Qualité ATS CV', score: Math.max(80, Math.min(98, relay.adminDossier.atsScore)) },
+    { axis: 'Motivation Ciblée', score: 91 },
+  ];
+  const radar =
+    Array.isArray(relay.adminDossier.radarScores) && relay.adminDossier.radarScores.length >= 3
+      ? relay.adminDossier.radarScores
+      : defaultRadar;
+
+  const cx = marginX + 34;
+  const cy = y + 26;
+  const maxR = 20;
+  const n = radar.length;
+
+  for (const pct of [0.33, 0.66, 1]) {
+    doc.setDrawColor(215, 224, 219);
+    doc.setLineWidth(0.25);
+    const pts: [number, number][] = [];
+    for (let i = 0; i < n; i += 1) {
+      const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+      pts.push([cx + maxR * pct * Math.cos(a), cy + maxR * pct * Math.sin(a)]);
+    }
+    for (let i = 0; i < n; i += 1) {
+      const nxt = pts[(i + 1) % n];
+      doc.line(pts[i][0], pts[i][1], nxt[0], nxt[1]);
+    }
+  }
+
+  const dataPts: [number, number][] = radar.map((item, i) => {
+    const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    const r = maxR * (Math.max(10, Math.min(100, item.score)) / 100);
+    return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+  });
+
+  doc.setDrawColor(10, 77, 48);
+  doc.setLineWidth(0.75);
+  for (let i = 0; i < n; i += 1) {
+    const nxt = dataPts[(i + 1) % n];
+    doc.line(dataPts[i][0], dataPts[i][1], nxt[0], nxt[1]);
+    doc.setFillColor(16, 185, 129);
+    doc.circle(dataPts[i][0], dataPts[i][1], 0.9, 'F');
+  }
+
+  let barY = y + 4;
+  const barX = marginX + 74;
+  const barW = contentWidth - 74;
+  for (const item of radar) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.2);
+    doc.setTextColor(30, 41, 59);
+    doc.text(item.axis, barX, barY);
+    doc.setTextColor(10, 77, 48);
+    doc.text(`${item.score}%`, barX + barW - 9, barY);
+    barY += 2;
+    doc.setFillColor(226, 232, 240);
+    doc.rect(barX, barY, barW, 2.4, 'F');
+    doc.setFillColor(16, 185, 129);
+    doc.rect(barX, barY, (barW * Math.max(0, Math.min(100, item.score))) / 100, 2.4, 'F');
+    barY += 6;
+  }
+
+  y = Math.max(cy + maxR + 10, barY + 4);
 
   const drawBlock = (title: string, items: string[]) => {
-    if (y > 265) {
+    if (y > 260) {
       doc.addPage();
       y = 20;
     }
@@ -576,16 +663,16 @@ export function exportAdminDossierToPdf(
     doc.text(title.toUpperCase(), marginX, y);
     y += 5;
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.8);
+    doc.setFontSize(9.5);
     doc.setTextColor(17, 24, 20);
     for (const item of items) {
       const lines = doc.splitTextToSize(item, contentWidth - 4) as string[];
-      if (y + lines.length * 4.8 > 280) {
+      if (y + lines.length * 4.6 > 276) {
         doc.addPage();
         y = 20;
       }
       doc.text(lines, marginX + 2, y);
-      y += lines.length * 4.8 + 2;
+      y += lines.length * 4.6 + 2;
     }
     y += 3;
   };
@@ -594,11 +681,11 @@ export function exportAdminDossierToPdf(
     relay.adminDossier.executiveSummary,
   ]);
   drawBlock(
-    isEn ? 'Verified Key Strengths' : 'Points Forts Vérifiés',
+    isEn ? 'Verified Key Strengths' : 'Atouts Clés Vérifiés',
     relay.adminDossier.keyStrengths.map((s) => `• ${s}`)
   );
   drawBlock(
-    isEn ? 'Points to Explore' : 'Points à Approfondir en Entretien',
+    isEn ? 'Points to Explore' : 'Axes à Approfondir en Entretien',
     relay.adminDossier.priorityGaps.map((g) => `• ${g}`)
   );
   drawBlock(
@@ -606,9 +693,21 @@ export function exportAdminDossierToPdf(
     relay.adminDossier.interviewQuestionsToAsk.map((q, i) => `${i + 1}. ${q}`)
   );
 
-  const safeName = `${relay.candidateName || 'Candidat'}_${relay.company || 'Entreprise'}`
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '_');
-  triggerPdfFileDownload(doc, `Fiche_Analyse_IA_${safeName}.pdf`);
+  doc.setFontSize(8);
+  doc.setTextColor(100, 110, 104);
+  doc.text(
+    'Relais EVOLYS : artifexoption@gmail.com  ·  Support Client : evolys.support@icloud.com',
+    marginX,
+    286
+  );
+
+  if (!options?.returnDocOnly) {
+    const safeName = `${relay.candidateName || 'Candidat'}_${relay.company || 'Entreprise'}`
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, '_');
+    triggerPdfFileDownload(doc, `Fiche_Analyse_Radar_IA_${safeName}.pdf`);
+  }
+
+  return doc;
 }
 

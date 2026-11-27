@@ -1939,7 +1939,172 @@ function decodeHtmlEntities(str: string): string {
     .trim();
 }
 
-function extractJobContactDetails(rawText: string, rawHtml = ''): {
+const JOB_PORTAL_HOSTS = [
+  'emploi.ci',
+  'emploi.sn',
+  'emploisenegal.com',
+  'emploi.ml',
+  'malipages.com',
+  'anpe-mali.org',
+  'koulouba.com',
+  'malijet.com',
+  'educarriere.ci',
+  'emploi.educarriere.ci',
+  'jobivoire.ci',
+  'emploirapide.net',
+  'agenceemploijeunes.ci',
+  'senjob.com',
+  'emploiburkina.com',
+  'emploi.cm',
+  'emploibenin.com',
+  'emploitogo.com',
+  'emploiguinee.com',
+  'nigeremploi.com',
+  'rekrute.com',
+  'emploi.ma',
+  'tanitjobs.com',
+  'keejob.com',
+  'reliefweb.int',
+  'remotive.com',
+  'arbeitnow.com',
+  'indeed.com',
+  'linkedin.com',
+  'welcometothejungle.com',
+  'hellowork.com',
+  'glassdoor.com',
+  'francetravail.fr',
+  'jobbank.gc.ca',
+  'guichetemplois.gc.ca',
+  'evolys.app',
+  'evolys-cv.com',
+];
+
+const PORTAL_NAMES_LOWER = new Set([
+  'emploi.ci',
+  'emploici',
+  'emploi.sn',
+  'emploisenegal',
+  'emploisénégal',
+  'emploi.ml',
+  'malipages',
+  'malipages emploi',
+  'anpe mali',
+  'koulouba',
+  'malijet',
+  'educarriere',
+  'educarriere ci',
+  'emploi educarriere',
+  'jobivoire',
+  'emploi rapide net',
+  'emploirapide',
+  'agence emploi jeunes',
+  'emploi jeunes ci',
+  'senjob',
+  'emploiburkina',
+  'emploi cameroun',
+  'emploibenin',
+  'emploitogo',
+  'emploiguinee',
+  'nigeremploi',
+  'rekrute',
+  'emploi.ma',
+  'tanitjobs',
+  'keejob',
+  'reliefweb',
+  'remotive',
+  'arbeitnow',
+  'indeed',
+  'linkedin',
+  'linkedin jobs',
+  'welcome to the jungle',
+  'hellowork',
+  'glassdoor',
+  'france travail',
+  'guichet-emplois ca',
+  'google search',
+  'offre en ligne',
+]);
+
+function isPortalName(rawName: string): boolean {
+  const norm = normalizeAsciiLower(rawName).replace(/\s+/g, ' ').trim();
+  if (!norm || norm.length < 2) return true;
+  if (PORTAL_NAMES_LOWER.has(norm)) return true;
+  return JOB_PORTAL_HOSTS.some((h) => {
+    const cleanHost = h.replace(/^www\./, '');
+    return norm === cleanHost || norm === cleanHost.split('.')[0] || norm.includes(cleanHost);
+  });
+}
+
+export function isPortalEmailAddress(email: string, jobUrl = ''): boolean {
+  const lower = email.trim().toLowerCase();
+  const atIdx = lower.indexOf('@');
+  if (atIdx < 0) return true;
+  const domain = lower.slice(atIdx + 1);
+  if (JOB_PORTAL_HOSTS.some((h) => domain === h || domain.endsWith(`.${h}`) || domain.includes(h.split('.')[0] + '.'))) {
+    return true;
+  }
+  if (jobUrl) {
+    try {
+      const host = new URL(jobUrl).hostname.toLowerCase().replace(/^www\./, '');
+      const baseHost = host.split('.').slice(-2).join('.');
+      if (
+        (domain === host || domain === baseHost) &&
+        JOB_PORTAL_HOSTS.some((h) => host.includes(h))
+      ) {
+        return true;
+      }
+    } catch {
+      // Ignore malformed jobUrl
+    }
+  }
+  return false;
+}
+
+export function sanitizeEmployerCompanyName(params: {
+  rawCompany?: string;
+  title?: string;
+  description?: string;
+  source?: string;
+  jobUrl?: string;
+}): string {
+  const cleanRaw = String(params.rawCompany || '').replace(/\s+/g, ' ').trim();
+  if (cleanRaw && !isPortalName(cleanRaw)) {
+    return cleanRaw.slice(0, 100);
+  }
+
+  const title = String(params.title || '').replace(/\s+/g, ' ').trim();
+  const desc = String(params.description || '').replace(/\s+/g, ' ').trim();
+  const source = String(params.source || '').trim() || (params.jobUrl ? detectJobBoardSource(params.jobUrl) : 'Portail emploi');
+
+  const patterns: RegExp[] = [
+    /(?:Entreprise|Soci[ée]t[ée]|Employeur|Organisation|Recruteur|Company|Employer|Client)\s*[:–-]\s*([A-ZÀ-ÖØ-Ý0-9][A-Za-zÀ-ÿ0-9&'.,\s-]{1,65}?)(?:\s*(?:recrute|recherche|bas[ée]|à|,|\||-|–|\n|$))/i,
+    /\b([A-ZÀ-ÖØ-Ý][A-Za-zÀ-ÿ0-9&'.]{1,28}(?:\s+[A-ZÀ-ÖØ-Ý][A-Za-zÀ-ÿ0-9&'.]{1,24}){0,3})\s+(?:recrute|recherche\s+(?:un|une|des)|hires|is\s+hiring)\b/,
+    /(?:\bchez\b|\bat\b)\s+([A-ZÀ-ÖØ-Ý][A-Za-zÀ-ÿ0-9&'.\s-]{2,48}?)(?:\s*(?:\(|,|\||-|–|$))/i,
+    /\s[-–|]\s([A-ZÀ-ÖØ-Ý][A-Za-zÀ-ÿ0-9&'.\s]{2,48})$/,
+  ];
+
+  for (const hay of [title, desc.slice(0, 700)]) {
+    if (!hay) continue;
+    for (const rx of patterns) {
+      const m = hay.match(rx);
+      if (m?.[1]) {
+        const candidate = m[1].replace(/[.,;:\-]+$/, '').trim();
+        if (
+          candidate.length >= 2 &&
+          candidate.length <= 75 &&
+          !isPortalName(candidate) &&
+          !/^(CDI|CDD|Stage|Remote|Bamako|Abidjan|Dakar|Mali|Côte d'Ivoire|Sénégal|France)$/i.test(candidate)
+        ) {
+          return candidate;
+        }
+      }
+    }
+  }
+
+  return `Entreprise qui recrute (via ${source})`;
+}
+
+function extractJobContactDetails(rawText: string, rawHtml = '', jobUrl = ''): {
   contactEmail?: string;
   contactPhone?: string;
   contactInfo?: string;
@@ -1967,12 +2132,16 @@ function extractJobContactDetails(rawText: string, rawHtml = ''): {
     'wordpress.org',
     'cloudflare.com',
   ];
-  const contactEmail = emailCandidates.find(
+  const validCandidates = Array.from(new Set(emailCandidates)).filter(
     (em) =>
       em.length <= 120 &&
       !ignoredEmailHosts.some((h) => em.endsWith(`@${h}`) || em.includes(h)) &&
+      !isPortalEmailAddress(em, jobUrl) &&
       !/\.(png|jpg|jpeg|webp|svg|css|js)$/i.test(em)
   );
+  const contactEmail =
+    validCandidates.find((em) => /^(recrut|rh|hr|talent|career|emploi|jobs|candidat)/i.test(em)) ||
+    validCandidates[0];
 
   const telMatch =
     rawHtml.match(/href=["']tel:([^"']+)["']/i)?.[1] ||
@@ -2069,17 +2238,30 @@ export async function scrapeExternalOfferHtml(url: string): Promise<{
 
   const extractedContacts = extractJobContactDetails(
     `${ldDesc} ${strippedBody}`,
-    `${html} ${ldEmail} ${ldPhone}`
+    `${html} ${ldEmail} ${ldPhone}`,
+    url
   );
 
+  const cleanTitle = decodeHtmlEntities(
+    (ldTitle || h1Match?.[1] || titleMatch?.[1] || '').replace(/<[^>]+>/g, '')
+  ).slice(0, 140);
+  const cleanDesc = (ldDesc || ogDescMatch?.[1] || strippedBody).slice(0, 4000);
+  const resolvedCompany = sanitizeEmployerCompanyName({
+    rawCompany: decodeHtmlEntities(ldCompany),
+    title: cleanTitle,
+    description: cleanDesc,
+    source: detectJobBoardSource(url),
+    jobUrl: url,
+  });
+  const safeLdEmail =
+    ldEmail.includes('@') && !isPortalEmailAddress(ldEmail, url) ? ldEmail.trim().toLowerCase() : undefined;
+
   return {
-    title: decodeHtmlEntities(
-      (ldTitle || h1Match?.[1] || titleMatch?.[1] || '').replace(/<[^>]+>/g, '')
-    ).slice(0, 140),
-    company: decodeHtmlEntities(ldCompany).slice(0, 100),
+    title: cleanTitle,
+    company: resolvedCompany,
     location: decodeHtmlEntities(ldLocation).slice(0, 100),
-    description: (ldDesc || ogDescMatch?.[1] || strippedBody).slice(0, 4000),
-    contactEmail: ldEmail.includes('@') ? ldEmail.trim().toLowerCase() : extractedContacts.contactEmail,
+    description: cleanDesc,
+    contactEmail: safeLdEmail || extractedContacts.contactEmail,
     contactPhone: ldPhone.trim() || extractedContacts.contactPhone,
     contactInfo: extractedContacts.contactInfo,
   };
@@ -2711,8 +2893,8 @@ export async function extractExternalOfferWithUrlContext(
     });
     const prompt = `${
       lang === 'en'
-        ? 'Read the exact job posting at the URL below and extract all real details including recruiter/application email or phone if shown.'
-        : 'Lis l’offre d’emploi exacte à cette adresse URL et extrais toutes ses informations réelles, y compris l’e-mail ou téléphone de candidature s’il est mentionné.'
+        ? 'Read the exact job posting at the URL below and extract the REAL HIRING ORGANIZATION name (NEVER the job board name like emploi.ci, MaliPages, LinkedIn, Educarriere) and the real employer application email if shown (NEVER the job board support email).'
+        : 'Lis l’offre d’emploi exacte à cette adresse URL et extrais le VRAI NOM DE L’ENTREPRISE QUI RECRUTE (JAMAIS le nom du site d’annonces comme emploi.ci, MaliPages, LinkedIn ou Educarriere) ainsi que le vrai e-mail du recruteur s’il est mentionné (JAMAIS l’adresse contact du portail).'
     }
 URL: ${url}
 Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
@@ -2733,8 +2915,12 @@ Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
     const description = String(parsed.description || '').trim();
     const title = String(parsed.jobTitle || parsed.title || '').trim();
     if (!description && !title) return null;
-    const scanned = extractJobContactDetails(description);
-    const contactEmail = String(parsed.contactEmail || scanned.contactEmail || '').trim();
+    const scanned = extractJobContactDetails(description, '', url);
+    const rawEmail = String(parsed.contactEmail || '').trim().toLowerCase();
+    const contactEmail =
+      rawEmail.includes('@') && !isPortalEmailAddress(rawEmail, url)
+        ? rawEmail
+        : scanned.contactEmail || '';
     const contactPhone = String(parsed.contactPhone || scanned.contactPhone || '').trim();
     const contactInfo = String(
       parsed.contactInfo ||
@@ -2742,12 +2928,19 @@ Retourne UNIQUEMENT un objet JSON valide (sans texte autour) :
           .filter(Boolean)
           .join(' · ')
     ).trim();
+    const cleanCompany = sanitizeEmployerCompanyName({
+      rawCompany: String(parsed.company || ''),
+      title,
+      description,
+      source: detectJobBoardSource(url),
+      jobUrl: url,
+    });
     return {
       title,
-      company: String(parsed.company || '').trim(),
+      company: cleanCompany,
       location: String(parsed.location || '').trim(),
       description,
-      ...(contactEmail.includes('@') ? { contactEmail: contactEmail.toLowerCase() } : {}),
+      ...(contactEmail.includes('@') ? { contactEmail } : {}),
       ...(contactPhone ? { contactPhone } : {}),
       ...(contactInfo ? { contactInfo } : {}),
     };
@@ -2804,20 +2997,20 @@ export async function searchJobsWithGoogleGrounding(
 
     const prompt = `${
       isEn
-        ? `Use Google Search to find 8 SPECIFIC, INDIVIDUAL, currently open job posting pages strictly matching the user's profile: "${effectiveQuery}"${topSkillsHint ? ` (Skills: ${topSkillsHint})` : ''} in "${locality}".
-PRIORITY 1 (LOCAL): First search local job boards for "${locality}" using ${localSitesPrompt}.
-PRIORITY 2 (INTERNATIONAL/REMOTE): Only after local offers, include regional/remote offers matching "${effectiveQuery}" on LinkedIn/Indeed/Remotive.
-Extract complete details for every posting: full title, company name, location, detailed responsibilities/requirements description, and any public application contact email/phone/instructions mentioned on the listing.`
-        : `Utilise Google Search pour trouver 8 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et ACTIVES correspondant STRICTEMENT au profil candidat : "${effectiveQuery}"${topSkillsHint ? ` (Compétences clés : ${topSkillsHint})` : ''} à "${locality}".
-PRIORITÉ 1 (OFFRES LOCALES ${locality.toUpperCase()}) : Cherche d'abord en priorité sur les sites d'emploi locaux du pays : ${localSitesPrompt}.
-PRIORITÉ 2 (AUTRES / INTERNATIONAL) : Ensuite seulement si pertinent pour compléter, cherche des offres correspondantes au même métier sur LinkedIn / Indeed / télétravail.
-Extrais TOUTES les informations de chaque annonce : intitulé exact, entreprise, lieu, description complète (missions et prérequis) ainsi que l'e-mail / téléphone / mode de contact de candidature s'il figure dans l'annonce.`
+        ? `Use Google Search to find 8 SPECIFIC, INDIVIDUAL, currently open job posting pages in the candidate's professional environment: "${effectiveQuery}"${topSkillsHint ? ` (Skills: ${topSkillsHint})` : ''} in "${locality}".
+PRIORITY 1 (LOCAL + LINKEDIN LOCAL): Search local job portals for "${locality}" (${localSitesPrompt}) AND LinkedIn Jobs (site:linkedin.com/jobs/view "${effectiveQuery}" "${locality}").
+PRIORITY 2 (PROFILE ENVIRONMENT FALLBACK): Even if exact match < 33%, ALWAYS include closely related opportunities in "${locality}" or LinkedIn/Indeed/Remote matching the candidate's domain and transferable skills.
+Extract complete details: exact job title, REAL HIRING COMPANY NAME (NEVER put the portal name like emploi.ci, MaliPages, Educarriere, LinkedIn in "company"), location, detailed description, and ONLY the hiring company's direct email/phone if shown (NEVER put portal emails like contact@emploi.ci).`
+        : `Utilise Google Search pour trouver 8 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et ACTIVES dans l'environnement professionnel du candidat : "${effectiveQuery}"${topSkillsHint ? ` (Compétences clés : ${topSkillsHint})` : ''} à "${locality}".
+PRIORITÉ 1 (PORTAILS LOCAUX ${locality.toUpperCase()} + LINKEDIN) : Cherche en priorité sur les sites d'emploi locaux du pays (${localSitesPrompt}) ET sur LinkedIn Jobs (site:linkedin.com/jobs/view "${effectiveQuery}" "${locality}").
+PRIORITÉ 2 (ENVIRONNEMENT DU PROFIL) : Même si la correspondance stricte est < 33%, retourne TOUJOURS des offres compatibles avec le domaine et l'environnement du candidat (postes voisins, juniors ou connexes sur LinkedIn / portails locaux).
+Extrais TOUTES les informations réelles : intitulé exact, VRAI NOM DE L'ENTREPRISE QUI RECRUTE (ex: Orange Bank, MTN, Wave — JAMAIS le nom du site d'emploi comme emploi.ci, MaliPages, Educarriere ou LinkedIn), lieu, description complète, et UNIQUEMENT l'e-mail direct de l'entreprise s'il figure dans l'annonce (JAMAIS l'e-mail du portail).`
     }
 RÈGLES IMPÉRATIVES :
-1. Chaque offre DOIT correspondre au métier exact "${effectiveQuery}" (ex : si Développeur, uniquement des postes développeur web/mobile/app/logiciel/IT — JAMAIS des postes hors-sujet comme commercial, chauffeur ou comptable).
-2. Chaque champ "url" DOIT pointer DIRECTEMENT vers l'annonce de poste précise (ex: .../offre-..., .../emploi/..., .../jobs/view/..., .../viewjob?jk=...).
-3. INTERDIT : ne retourne JAMAIS l'URL d'une page d'accueil (ex: https://www.malipages.com/ ou https://www.jobivoire.ci/) ni une page de recherche générique (/?s=, /nos-offres?q=, /jobs/search).
-4. N'invente aucune offre, aucune URL, ni aucune adresse e-mail fictive. Laisse contactEmail vide si aucune adresse réelle n'est trouvée.
+1. Chaque champ "url" DOIT pointer DIRECTEMENT vers l'annonce précise (ex: .../offre-..., .../emploi/..., .../jobs/view/..., .../viewjob?jk=...).
+2. INTERDIT : ne retourne JAMAIS l'URL d'une page d'accueil ni une page de recherche générique (/?s=, /nos-offres?q=, /jobs/search).
+3. Le champ "company" doit être le nom de l'organisation qui recrute (ex: Orange Bank). S'il n'est pas cité, n'y mets JAMAIS "emploi.ci", "LinkedIn" ou "MaliPages".
+4. N'invente aucune URL ni adresse e-mail fictive. Laisse contactEmail vide si l'e-mail propre de l'entreprise n'apparaît pas.
 5. Retourne UNIQUEMENT un objet JSON valide :
 {
   "jobs": [
@@ -2900,12 +3093,13 @@ RÈGLES IMPÉRATIVES :
     );
 
     const usedUrls = new Set<string>();
-    const verifiedJobs: Array<GroundedJobRecord & { _rank: number }> = [];
+    const strictJobs: Array<GroundedJobRecord & { _rank: number }> = [];
+    const envFallbackJobs: Array<GroundedJobRecord & { _rank: number }> = [];
 
     for (let i = 0; i < Math.min(parsedJobs.length, 12); i++) {
       const item = parsedJobs[i];
       const title = String(item.title || '').trim();
-      const company = String(item.company || '').trim();
+      const rawCompany = String(item.company || '').trim();
       const summary = String(item.summary || '').trim();
       const description = String(item.description || summary).trim();
 
@@ -2913,7 +3107,7 @@ RÈGLES IMPÉRATIVES :
       let candidateUrl =
         settledUrl && settledUrl.status === 'fulfilled' ? settledUrl.value : '';
       if (!isSpecificJobOfferUrl(candidateUrl)) {
-        const normTitle = `${title} ${company}`.toLowerCase();
+        const normTitle = `${title} ${rawCompany}`.toLowerCase();
         const matchingChunk = verifiedChunkLinks.find(
           (ch) =>
             !usedUrls.has(ch.url) &&
@@ -2924,53 +3118,73 @@ RÈGLES IMPÉRATIVES :
       }
 
       if (!isSpecificJobOfferUrl(candidateUrl) || usedUrls.has(candidateUrl)) continue;
-      if (
-        !isJobRelevantToQuery(
-          `${title} ${candidateUrl}`,
-          effectiveQuery,
-          locality,
-          profileContext,
-          `${summary} ${description}`
-        )
-      ) {
-        continue;
-      }
+      const isStrictMatch = isJobRelevantToQuery(
+        `${title} ${candidateUrl}`,
+        effectiveQuery,
+        locality,
+        profileContext,
+        `${summary} ${description}`
+      );
 
       usedUrls.add(candidateUrl);
       const source = String(item.source || '').trim() || detectJobBoardSource(candidateUrl);
       const itemLoc = String(item.location || locality);
       const scope = classifyJobScope(candidateUrl, itemLoc, locality, locProfile);
       const relevance = scoreProfileRelevance(title, summary, description, candidateUrl, terms);
-      const scannedContacts = extractJobContactDetails(`${summary} ${description}`);
-      const contactEmailRaw = String(item.contactEmail || scannedContacts.contactEmail || '').trim();
-      const contactEmail = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contactEmailRaw)
-        ? contactEmailRaw.toLowerCase()
-        : undefined;
+      const scannedContacts = extractJobContactDetails(`${summary} ${description}`, '', candidateUrl);
+      const contactEmailRaw = String(item.contactEmail || '').trim().toLowerCase();
+      const safeAiEmail =
+        /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(contactEmailRaw) && !isPortalEmailAddress(contactEmailRaw, candidateUrl)
+          ? contactEmailRaw
+          : undefined;
+      const contactEmail = safeAiEmail || scannedContacts.contactEmail;
       const contactPhone = String(item.contactPhone || scannedContacts.contactPhone || '').trim() || undefined;
       const contactInfo =
-        String(item.contactInfo || '').trim() ||
         [contactEmail ? `E-mail : ${contactEmail}` : '', contactPhone ? `Tél : ${contactPhone}` : '']
           .filter(Boolean)
           .join(' · ') ||
         undefined;
 
-      verifiedJobs.push({
-        id: `gs_job_${verifiedJobs.length + 1}`,
+      const resolvedCompany = sanitizeEmployerCompanyName({
+        rawCompany,
+        title,
+        description: `${summary} ${description}`,
+        source,
+        jobUrl: candidateUrl,
+      });
+
+      const jobRec: GroundedJobRecord & { _rank: number } = {
+        id: `gs_job_${strictJobs.length + envFallbackJobs.length + 1}`,
         title: title.slice(0, 120),
-        company: company || source,
+        company: resolvedCompany,
         location: itemLoc,
         source,
         scope,
         contractType: String(item.contractType || (isEn ? 'Full-time / Contract' : 'CDI / CDD')),
         publishedAt: isEn ? 'Direct Google Result' : 'Offre directe Google',
         summary: summary || title,
-        description: description || `${title} — ${company} (${itemLoc})`,
+        description: description || `${title} — ${resolvedCompany} (${itemLoc})`,
         url: candidateUrl,
         ...(contactEmail ? { contactEmail } : {}),
         ...(contactPhone ? { contactPhone } : {}),
         ...(contactInfo ? { contactInfo } : {}),
-        _rank: (scope === 'local' ? 1000 : 0) + relevance,
-      });
+        _rank: (scope === 'local' ? 1000 : 0) + (source === 'LinkedIn' ? 120 : 0) + relevance,
+      };
+
+      if (isStrictMatch) {
+        strictJobs.push(jobRec);
+      } else {
+        envFallbackJobs.push(jobRec);
+      }
+    }
+
+    const verifiedJobs = [...strictJobs];
+    if (verifiedJobs.length < 4 && envFallbackJobs.length > 0) {
+      envFallbackJobs.sort((a, b) => b._rank - a._rank);
+      for (const ej of envFallbackJobs) {
+        if (verifiedJobs.length >= 6) break;
+        verifiedJobs.push(ej);
+      }
     }
 
     const remainingChunks = verifiedChunkLinks.filter((ch) => !usedUrls.has(ch.url));
@@ -2995,15 +3209,14 @@ RÈGLES IMPÉRATIVES :
         const { chunk, scraped } = res.value;
         const bestTitle = (scraped.title || chunk.title || '').trim();
         if (!bestTitle) continue;
-        if (
-          !isJobRelevantToQuery(
-            `${bestTitle} ${chunk.url}`,
-            effectiveQuery,
-            locality,
-            profileContext,
-            scraped.description
-          )
-        ) {
+        const strict = isJobRelevantToQuery(
+          `${bestTitle} ${chunk.url}`,
+          effectiveQuery,
+          locality,
+          profileContext,
+          scraped.description
+        );
+        if (!strict && verifiedJobs.length >= 4) {
           continue;
         }
         const source = detectJobBoardSource(chunk.url);
@@ -3016,11 +3229,18 @@ RÈGLES IMPÉRATIVES :
           chunk.url,
           terms
         );
+        const resolvedCompany = sanitizeEmployerCompanyName({
+          rawCompany: scraped.company,
+          title: bestTitle,
+          description: scraped.description,
+          source,
+          jobUrl: chunk.url,
+        });
         usedUrls.add(chunk.url);
         verifiedJobs.push({
           id: `gs_chunk_${verifiedJobs.length + 1}`,
           title: bestTitle.slice(0, 120),
-          company: scraped.company || source,
+          company: resolvedCompany,
           location: itemLoc,
           source,
           scope,
@@ -3032,7 +3252,7 @@ RÈGLES IMPÉRATIVES :
           ...(scraped.contactEmail ? { contactEmail: scraped.contactEmail } : {}),
           ...(scraped.contactPhone ? { contactPhone: scraped.contactPhone } : {}),
           ...(scraped.contactInfo ? { contactInfo: scraped.contactInfo } : {}),
-          _rank: (scope === 'local' ? 1000 : 0) + relevance,
+          _rank: (scope === 'local' ? 1000 : 0) + (strict ? 500 : 0) + relevance,
         });
       }
     }
@@ -3269,7 +3489,63 @@ export async function searchWebJobsFallback(
     }
   }
 
-  // 4. International / Remote JSON board (Remotive) strictly filtered to match user's role/skills
+  // 4. LinkedIn Public Guest Jobs Guest Search API (real active postings)
+  if (scrapedJobs.length < 10) {
+    try {
+      const liUrl = `https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search?keywords=${encodeURIComponent(
+        effectiveQuery
+      )}&location=${encodeURIComponent(locality)}&start=0`;
+      const r = await safeExternalFetch(liUrl, { headers }, 5500);
+      if (r.ok) {
+        const liHtml = await r.text();
+        const cardMatches = [...liHtml.matchAll(/<li[\s\S]*?<\/li>/gi)].slice(0, 12);
+        for (const cardMatch of cardMatches) {
+          const card = cardMatch[0];
+          const urlMatch = card.match(/href=["'](https?:\/\/[^"']*linkedin\.com\/jobs\/view\/[^"'?]+)/i);
+          const titleMatch = card.match(/class=["'][^"']*base-search-card__title[^"']*["'][^>]*>([\s\S]*?)<\/h3>/i);
+          const compMatch = card.match(/class=["'][^"']*base-search-card__subtitle[^"']*["'][^>]*>([\s\S]*?)<\/a>/i) ||
+            card.match(/class=["'][^"']*base-search-card__subtitle[^"']*["'][^>]*>([\s\S]*?)<\/h4>/i);
+          const locMatch = card.match(/class=["'][^"']*job-search-card__location[^"']*["'][^>]*>([\s\S]*?)<\/span>/i);
+
+          const fullUrl = urlMatch?.[1]?.trim() || '';
+          const title = decodeHtmlEntities((titleMatch?.[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          const companyRaw = decodeHtmlEntities((compMatch?.[1] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          const itemLoc = decodeHtmlEntities((locMatch?.[1] || locality).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+
+          if (!fullUrl || !title || seenUrls.has(fullUrl) || !isSpecificJobOfferUrl(fullUrl)) continue;
+          seenUrls.add(fullUrl);
+          const strict = isJobRelevantToQuery(`${title} ${fullUrl}`, effectiveQuery, locality, profileContext);
+          const scope = classifyJobScope(fullUrl, itemLoc, locality, locProfile);
+          const resolvedCompany = sanitizeEmployerCompanyName({
+            rawCompany: companyRaw,
+            title,
+            description: `${title} — ${companyRaw} (${itemLoc})`,
+            source: 'LinkedIn',
+            jobUrl: fullUrl,
+          });
+          scrapedJobs.push({
+            id: `direct_li_${scrapedJobs.length + 1}`,
+            title: title.slice(0, 120),
+            company: resolvedCompany,
+            location: itemLoc || locality,
+            source: 'LinkedIn',
+            scope,
+            contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD',
+            publishedAt: isEn ? 'LinkedIn Jobs' : 'Offre LinkedIn',
+            summary: `${title} — ${resolvedCompany} (${itemLoc || locality})`,
+            description: `${title} chez ${resolvedCompany} (${itemLoc || locality}) — Source : LinkedIn`,
+            url: fullUrl,
+            _rank: (scope === 'local' ? 1000 : 0) + (strict ? 500 : 120) + scoreProfileRelevance(title, '', '', fullUrl, terms),
+          });
+          if (scrapedJobs.length >= 12) break;
+        }
+      }
+    } catch {
+      // Continue cleanly to Remotive if LinkedIn guest endpoint blocks or times out
+    }
+  }
+
+  // 5. International / Remote JSON board (Remotive) with relaxed fallback to guarantee profile-environment offers
   if (scrapedJobs.length < 10) {
     try {
       const remotiveParams = new URLSearchParams({ limit: '25' });
@@ -3302,16 +3578,24 @@ export async function searchWebJobsFallback(
           const cleanDesc = decodeHtmlEntities(
             String(job.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
           );
-          if (!isJobRelevantToQuery(`${title} ${url}`, effectiveQuery, locality, profileContext, cleanDesc)) {
+          const strict = isJobRelevantToQuery(`${title} ${url}`, effectiveQuery, locality, profileContext, cleanDesc);
+          if (!strict && scrapedJobs.length >= 4) {
             continue;
           }
           seenUrls.add(url);
           const itemLoc = String(job.candidate_required_location || 'Remote / International');
           const scope = classifyJobScope(url, itemLoc, locality, locProfile);
+          const resolvedCompany = sanitizeEmployerCompanyName({
+            rawCompany: String(job.company_name || ''),
+            title,
+            description: cleanDesc,
+            source: 'Remotive',
+            jobUrl: url,
+          });
           scrapedJobs.push({
             id: `direct_rem_${scrapedJobs.length + 1}`,
             title: title.slice(0, 120),
-            company: String(job.company_name || 'Remotive'),
+            company: resolvedCompany,
             location: itemLoc,
             source: 'Remotive',
             scope,
@@ -3320,7 +3604,7 @@ export async function searchWebJobsFallback(
             summary: cleanDesc.slice(0, 240) || title,
             description: cleanDesc.slice(0, 2000) || title,
             url,
-            _rank: (scope === 'local' ? 1000 : 0) + scoreProfileRelevance(title, cleanDesc, '', url, terms),
+            _rank: (scope === 'local' ? 1000 : 0) + (strict ? 500 : 50) + scoreProfileRelevance(title, cleanDesc, '', url, terms),
           });
           if (scrapedJobs.length >= 10) break;
         }
@@ -3330,17 +3614,23 @@ export async function searchWebJobsFallback(
     }
   }
 
-  // Enrich top 4 scraped jobs with real offer page title/company/description/contacts
+  // Enrich top 6 scraped jobs with real hiring company, location, description, and direct employer email (never portal name/email)
   if (scrapedJobs.length > 0) {
     const enrichResults = await Promise.allSettled(
-      scrapedJobs.slice(0, 4).map((job) =>
+      scrapedJobs.slice(0, 6).map((job) =>
         scrapeExternalOfferHtml(job.url).catch(() => null)
       )
     );
     enrichResults.forEach((res, idx) => {
       if (res.status === 'fulfilled' && res.value) {
         const info = res.value;
-        if (info.company) scrapedJobs[idx].company = info.company;
+        scrapedJobs[idx].company = sanitizeEmployerCompanyName({
+          rawCompany: info.company || scrapedJobs[idx].company,
+          title: info.title || scrapedJobs[idx].title,
+          description: info.description || scrapedJobs[idx].description,
+          source: scrapedJobs[idx].source,
+          jobUrl: scrapedJobs[idx].url,
+        });
         if (info.location) scrapedJobs[idx].location = info.location;
         if (info.contactEmail) scrapedJobs[idx].contactEmail = info.contactEmail;
         if (info.contactPhone) scrapedJobs[idx].contactPhone = info.contactPhone;
@@ -3349,8 +3639,25 @@ export async function searchWebJobsFallback(
           scrapedJobs[idx].summary = info.description.slice(0, 240);
           scrapedJobs[idx].description = info.description.slice(0, 2000);
         }
+      } else {
+        scrapedJobs[idx].company = sanitizeEmployerCompanyName({
+          rawCompany: scrapedJobs[idx].company,
+          title: scrapedJobs[idx].title,
+          description: scrapedJobs[idx].description,
+          source: scrapedJobs[idx].source,
+          jobUrl: scrapedJobs[idx].url,
+        });
       }
     });
+    for (let i = 6; i < scrapedJobs.length; i += 1) {
+      scrapedJobs[i].company = sanitizeEmployerCompanyName({
+        rawCompany: scrapedJobs[i].company,
+        title: scrapedJobs[i].title,
+        description: scrapedJobs[i].description,
+        source: scrapedJobs[i].source,
+        jobUrl: scrapedJobs[i].url,
+      });
+    }
   }
 
   scrapedJobs.sort((a, b) => b._rank - a._rank);
@@ -3540,6 +3847,14 @@ Return ONLY valid JSON:
 // DUOLINGO-STYLE AI SKILL ACADEMY COURSE GENERATOR
 // ============================================================================
 
+export interface GeneratedAcademyInteractiveStep {
+  title: string;
+  visualType: 'concept' | 'workflow' | 'checklist' | 'pitch';
+  detail: string;
+  actionPrompt: string;
+  revealAnswer: string;
+}
+
 export interface GeneratedAcademyCoursePayload {
   skillTopic: string;
   levelLabel: string;
@@ -3552,6 +3867,7 @@ export interface GeneratedAcademyCoursePayload {
     conceptSummary: string;
     keyTakeaways: string[];
     practicalDrill: string;
+    interactiveSteps?: GeneratedAcademyInteractiveStep[];
     questions: Array<{
       id: string;
       prompt: string;
@@ -3876,10 +4192,13 @@ export async function generateAcademyCourseAi(params: {
 
   try {
     const aiResp = await runResilientJsonAi({
-      systemPrompt: `Tu es le concepteur pédagogique d'EVOLYS Académie (format micro-learning ludique type Duolingo).
+      systemPrompt: `Tu es le concepteur pédagogique d'EVOLYS Académie (format micro-learning ludique et interactif type Duolingo).
 ${isEn ? 'Respond strictly in English.' : 'Réponds strictement en français clair, motivant et concret.'}
 Crée un parcours progressif de 6 jours adapté au profil réel du candidat pour maîtriser la compétence demandée.
-Chaque jour doit contenir une explication ultra-concise, 2 à 3 points clés, un mini-exercice pratique de 5 minutes, et 2 questions de quiz QCM avec la bonne réponse (correctIndex 0, 1 ou 2) et une explication pédagogique.
+Chaque jour doit contenir :
+1. Une explication concise et des points clés.
+2. 3 cartes d'apprentissage interactives ("interactiveSteps") avec une question de réflexion ("actionPrompt") et une réponse à révéler ("revealAnswer").
+3. Un mini-quiz QCM de 2 questions ("questions") avec la bonne réponse (correctIndex 0, 1 ou 2) et une explication pédagogique.
 Retourne UNIQUEMENT un objet JSON valide :
 {
   "skillTopic": string,
@@ -3894,6 +4213,15 @@ Retourne UNIQUEMENT un objet JSON valide :
       "conceptSummary": string,
       "keyTakeaways": string[],
       "practicalDrill": string,
+      "interactiveSteps": [
+        {
+          "title": string,
+          "visualType": "concept" | "workflow" | "checklist" | "pitch",
+          "detail": string,
+          "actionPrompt": string,
+          "revealAnswer": string
+        }
+      ],
       "questions": [
         {
           "id": string,
@@ -3911,6 +4239,47 @@ Poste visé: ${roleLabel}
 Localité: ${locality}
 Compétences actuelles sur le CV: ${existingSkills || 'Profil général'}`,
     });
+
+    const buildDefaultStepsForDay = (d: {
+      title: string;
+      conceptSummary: string;
+      keyTakeaways: string[];
+      practicalDrill: string;
+    }): GeneratedAcademyInteractiveStep[] => [
+      {
+        title: isEn ? '1. Visual Concept' : '1. Notion essentielle',
+        visualType: 'concept',
+        detail: d.conceptSummary,
+        actionPrompt: isEn
+          ? `Before tapping: how does ${cleanTopic} create direct impact for ${roleLabel}?`
+          : `Réflexe terrain : pourquoi ${cleanTopic} fait-il la différence sur un poste de ${roleLabel} ?`,
+        revealAnswer: d.keyTakeaways[0] || d.conceptSummary,
+      },
+      {
+        title: isEn ? '2. Field Method' : '2. Méthode pratique',
+        visualType: 'workflow',
+        detail: d.keyTakeaways.slice(0, 2).join(' · '),
+        actionPrompt: isEn
+          ? 'Which mistake should you avoid first in an interview or task?'
+          : 'Quelle erreur fréquente faut-il éviter en pratique ou face au recruteur ?',
+        revealAnswer:
+          d.keyTakeaways[1] ||
+          (isEn
+            ? 'Always connect the method to a verifiable deliverable.'
+            : 'Toujours relier votre méthode à un livrable précis et vérifiable.'),
+      },
+      {
+        title: isEn ? '3. Action Challenge' : '3. Mini-défi EVOLYS',
+        visualType: 'pitch',
+        detail: d.practicalDrill,
+        actionPrompt: isEn
+          ? 'Tap to reveal an example phrasing for your CV or interview.'
+          : 'Touchez pour révéler une formulation prête pour votre CV ou entretien.',
+        revealAnswer: isEn
+          ? `Applied ${cleanTopic} in ${roleLabel} workflows to improve execution clarity and measurable quality.`
+          : `Application opérationnelle de ${cleanTopic} sur les missions clés (${roleLabel}) avec livrables structurés.`,
+      },
+    ];
 
     if (aiResp?.data && Array.isArray(aiResp.data.days) && aiResp.data.days.length >= 4) {
       const normalizedDays = aiResp.data.days.slice(0, 6).map((d: Record<string, unknown>, idx: number) => {
@@ -3936,17 +4305,46 @@ Compétences actuelles sur le CV: ${existingSkills || 'Profil général'}`,
             };
           });
 
+        const cleanTakeaways =
+          Array.isArray(d.keyTakeaways) && d.keyTakeaways.length > 0
+            ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 4)
+            : fallbackDay.keyTakeaways;
+        const cleanConcept = String(d.conceptSummary || fallbackDay.conceptSummary).trim();
+        const cleanDrill = String(d.practicalDrill || fallbackDay.practicalDrill).trim();
+        const cleanTitle = String(d.title || fallbackDay.title).trim();
+
+        const rawSteps = Array.isArray(d.interactiveSteps) ? d.interactiveSteps : [];
+        const cleanSteps: GeneratedAcademyInteractiveStep[] = rawSteps
+          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
+          .slice(0, 4)
+          .map((s) => ({
+            title: String(s.title || cleanTitle).trim().slice(0, 100),
+            visualType:
+              s.visualType === 'workflow' || s.visualType === 'checklist' || s.visualType === 'pitch'
+                ? s.visualType
+                : 'concept',
+            detail: String(s.detail || cleanConcept).trim().slice(0, 400),
+            actionPrompt: String(s.actionPrompt || cleanDrill).trim().slice(0, 260),
+            revealAnswer: String(s.revealAnswer || cleanTakeaways[0] || cleanConcept).trim().slice(0, 320),
+          }));
+
         return {
           day: idx + 1,
-          title: String(d.title || fallbackDay.title).trim(),
+          title: cleanTitle,
           durationMin: Math.max(3, Math.min(15, Number(d.durationMin || fallbackDay.durationMin))),
           xpReward: Math.max(20, Math.min(80, Number(d.xpReward || fallbackDay.xpReward))),
-          conceptSummary: String(d.conceptSummary || fallbackDay.conceptSummary).trim(),
-          keyTakeaways:
-            Array.isArray(d.keyTakeaways) && d.keyTakeaways.length > 0
-              ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 4)
-              : fallbackDay.keyTakeaways,
-          practicalDrill: String(d.practicalDrill || fallbackDay.practicalDrill).trim(),
+          conceptSummary: cleanConcept,
+          keyTakeaways: cleanTakeaways,
+          practicalDrill: cleanDrill,
+          interactiveSteps:
+            cleanSteps.length > 0
+              ? cleanSteps
+              : buildDefaultStepsForDay({
+                  title: cleanTitle,
+                  conceptSummary: cleanConcept,
+                  keyTakeaways: cleanTakeaways,
+                  practicalDrill: cleanDrill,
+                }),
           questions: cleanQuestions.length > 0 ? cleanQuestions : fallbackDay.questions,
         };
       });
@@ -3962,7 +4360,43 @@ Compétences actuelles sur le CV: ${existingSkills || 'Profil général'}`,
     // Use deterministic rich fallback
   }
 
-  return fallbackCourse;
+  return {
+    ...fallbackCourse,
+    days: fallbackCourse.days.map((d) => ({
+      ...d,
+      interactiveSteps: [
+        {
+          title: isEn ? '1. Visual Concept' : '1. Notion essentielle',
+          visualType: 'concept',
+          detail: d.conceptSummary,
+          actionPrompt: isEn
+            ? `Tap to check why "${cleanTopic}" matters in ${roleLabel}`
+            : `Touchez pour découvrir l'impact clé de « ${cleanTopic} » en entreprise`,
+          revealAnswer: d.keyTakeaways[0] || d.conceptSummary,
+        },
+        {
+          title: isEn ? '2. Pro Workflow' : '2. Réflexe professionnel',
+          visualType: 'workflow',
+          detail: d.keyTakeaways.slice(0, 2).join(' · '),
+          actionPrompt: isEn
+            ? 'Reveal the pro tip interviewers appreciate most'
+            : 'Révéler l’astuce qui rassure immédiatement un recruteur',
+          revealAnswer: d.keyTakeaways[1] || d.practicalDrill,
+        },
+        {
+          title: isEn ? '3. Action Challenge' : '3. Mise en pratique rapide',
+          visualType: 'pitch',
+          detail: d.practicalDrill,
+          actionPrompt: isEn
+            ? 'Reveal an example statement ready for your CV'
+            : 'Révéler un exemple concret prêt à réutiliser en entretien',
+          revealAnswer: isEn
+            ? `Applied ${cleanTopic} on core ${roleLabel} tasks with documented outcomes.`
+            : `Mise en œuvre structurée de ${cleanTopic} sur les missions clés (${roleLabel}).`,
+        },
+      ],
+    })),
+  };
 }
 
 

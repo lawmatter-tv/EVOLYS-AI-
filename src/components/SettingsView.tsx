@@ -5,9 +5,11 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Copy,
   CreditCard,
   Globe,
   HelpCircle,
+  Mail,
   MapPin,
   Moon,
   Palette,
@@ -67,11 +69,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const isEn = language === 'en';
   const [confirmClear, setConfirmClear] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
+  const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [pushPerm, setPushPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
       : 'default'
   );
+
+  const handleCopyEmail = (addr: string) => {
+    try {
+      void navigator.clipboard.writeText(addr);
+      setCopiedEmail(addr);
+      setTimeout(() => setCopiedEmail(null), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
 
   const planLabel = currentUser
     ? currentUser.plan === 'business' || currentUser.plan === 'premium'
@@ -451,6 +464,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </button>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      {/* Support Client EVOLYS & Contacts Officiels */}
+      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:px-6 space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+            <Mail className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-sm font-bold text-[var(--text-primary)]">
+              {isEn ? 'EVOLYS Client Support' : 'Support Client EVOLYS'}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {isEn
+                ? 'Need help with your account, billing or applications?'
+                : 'Une question sur votre compte, un paiement FedaPay ou une candidature ?'}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+              {isEn ? 'Official Support' : 'Support Client Officiel'}
+            </p>
+            <p className="text-xs font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
+              evolys.support@icloud.com
+            </p>
+            <div className="flex items-center gap-2 pt-1">
+              <a
+                href="mailto:evolys.support@icloud.com?subject=Support%20Client%20EVOLYS"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)]"
+              >
+                <Mail className="w-3.5 h-3.5" />
+                {isEn ? 'Contact' : 'Écrire au support'}
+              </a>
+              <button
+                type="button"
+                onClick={() => handleCopyEmail('evolys.support@icloud.com')}
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+              >
+                {copiedEmail === 'evolys.support@icloud.com' ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )}
+                {copiedEmail === 'evolys.support@icloud.com' ? (isEn ? 'Copied' : 'Copié') : isEn ? 'Copy' : 'Copier'}
+              </button>
+            </div>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+              {isEn ? 'Employer Application Relay' : 'Adresse Envoi Candidatures'}
+            </p>
+            <p className="text-xs font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
+              artifexoption@gmail.com
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {isEn
+                ? 'Used by EVOLYS to dispatch your 3-file dossier to employers.'
+                : 'Utilisée par EVOLYS pour transmettre vos 3 pièces officielles aux entreprises.'}
+            </p>
           </div>
         </div>
       </section>

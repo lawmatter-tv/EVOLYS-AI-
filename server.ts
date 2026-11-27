@@ -36,6 +36,10 @@ async function startServer() {
             .replace(
               'else throw new SendBeforeConnectError("invoke was called before connect");',
               'else return;'
+            )
+            .replace(
+              'const socket = new WebSocket(socketUrl, "vite-ping");',
+              'return false; const socket = null;'
             );
           res.status(200).type('application/javascript').send(code);
           return;

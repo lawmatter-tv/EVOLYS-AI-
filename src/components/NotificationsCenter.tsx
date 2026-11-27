@@ -5,6 +5,7 @@ import {
   CalendarPlus,
   CheckCheck,
   Loader2,
+  Trash2,
   X,
   Zap,
 } from 'lucide-react';
@@ -19,6 +20,8 @@ interface NotificationsCenterProps {
   notifications: SmartNotification[];
   unreadCount: number;
   onMarkRead: (id?: string, all?: boolean) => Promise<void>;
+  onDeleteNotification: (id: string) => Promise<void>;
+  onClearAllNotifications: () => Promise<void>;
   onGenerateAiTip: () => Promise<void>;
   onNavigateView: (
     view:
@@ -40,6 +43,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
   notifications,
   unreadCount,
   onMarkRead,
+  onDeleteNotification,
+  onClearAllNotifications,
   onGenerateAiTip,
   onNavigateView,
 }) => {
@@ -126,8 +131,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                 {unreadCount > 0
                   ? `${unreadCount} ${isEn ? 'unread' : 'non lue(s)'}`
                   : isEn
-                    ? 'All caught up'
-                    : 'Tout est à jour'}
+                    ? 'All caught up · Auto-cleaned every 30d'
+                    : 'Tout est à jour · Auto-nettoyage à 30 j'}
               </p>
             </div>
             <div className="flex items-center gap-1.5">
@@ -139,6 +144,18 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
                   {isEn ? 'Read all' : 'Tout lire'}
+                </button>
+              )}
+              {notifications.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void onClearAllNotifications()}
+                  title={isEn ? 'Delete all notifications' : 'Supprimer toutes les notifications'}
+                  className="min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  {isEn ? 'Clear all' : 'Tout supprimer'}
                 </button>
               )}
               <button
@@ -202,14 +219,28 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                       >
                         {badge.label}
                       </span>
-                      <span className="text-[10px] font-mono-tabular text-[var(--text-tertiary)]">
-                        {new Date(item.createdAt).toLocaleString(isEn ? 'en-US' : 'fr-FR', {
-                          day: '2-digit',
-                          month: 'short',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono-tabular text-[var(--text-tertiary)]">
+                          {new Date(item.createdAt).toLocaleString(isEn ? 'en-US' : 'fr-FR', {
+                            day: '2-digit',
+                            month: 'short',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void onDeleteNotification(item.id);
+                          }}
+                          title={isEn ? 'Delete notification' : 'Supprimer cette notification'}
+                          aria-label={isEn ? 'Delete notification' : 'Supprimer cette notification'}
+                          className="min-w-[26px] min-h-[26px] inline-flex items-center justify-center rounded-md text-[var(--text-tertiary)] hover:text-[var(--status-err)] hover:bg-[var(--status-err-bg)] cursor-pointer transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
 
                     <button

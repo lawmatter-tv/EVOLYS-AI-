@@ -215,6 +215,11 @@ export type RelayApplicationStatus =
   | 'interview_invited'
   | 'declined';
 
+export interface AdminRadarScoreItem {
+  axis: string;
+  score: number;
+}
+
 export interface AdminStatsDossier {
   atsScore: number;
   matchScore: number;
@@ -224,6 +229,7 @@ export interface AdminStatsDossier {
   priorityGaps: string[];
   interviewQuestionsToAsk: string[];
   salaryOrSeniorityHint: string;
+  radarScores?: AdminRadarScoreItem[];
   generatedAt: string;
 }
 
@@ -480,6 +486,14 @@ export interface PromoTaskSubmission {
   reviewedAt?: string;
 }
 
+export interface AcademyInteractiveStep {
+  title: string;
+  detail: string;
+  actionPrompt: string;
+  revealAnswer: string;
+  visualType?: 'concept' | 'checklist' | 'scenario';
+}
+
 export interface AcademyDayModule {
   day: number;
   title: string;
@@ -488,6 +502,7 @@ export interface AcademyDayModule {
   conceptSummary: string;
   keyTakeaways: string[];
   practicalExercise: string;
+  interactiveSteps?: AcademyInteractiveStep[];
   quiz: {
     question: string;
     options: string[];

@@ -112,17 +112,28 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
   }
 
   if (!appData) {
+    const isDeletedNotice =
+      Boolean(error && (error.includes('supprimée par le candidat') || error.includes('retirée')));
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
         <div
-          className="p-5 rounded-2xl border text-sm font-medium"
+          className="p-6 rounded-3xl border space-y-2"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
             borderColor: 'var(--status-err)',
           }}
         >
-          {error || 'Dossier introuvable.'}
+          <XCircle className="w-8 h-8 mx-auto" />
+          <p className="text-sm font-bold">
+            {isDeletedNotice ? 'Lien recruteur expiré' : 'Dossier introuvable'}
+          </p>
+          <p className="text-xs leading-relaxed">
+            {error || 'Dossier introuvable.'}
+          </p>
+          <p className="text-[11px] opacity-85 pt-1">
+            Support EVOLYS : {supportEmail}
+          </p>
         </div>
         <button
           type="button"
@@ -142,7 +153,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
             <ShieldCheck className="w-4 h-4" />
-            Portail Recruteur EVOLYS · {supportEmail}
+            Portail Recruteur EVOLYS · Support : {supportEmail}
           </div>
           <span className="text-xs font-mono-tabular px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold">
             ATS {appData.atsScore}/100 · Match {appData.matchScore}%

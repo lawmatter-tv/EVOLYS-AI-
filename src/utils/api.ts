@@ -766,6 +766,25 @@ export function markNotificationsReadRequest(
   return requestJson('/api/notifications/read', { body: payload, bearerToken });
 }
 
+export function deleteNotificationRequest(
+  bearerToken: string | null | undefined,
+  notifId: string
+): Promise<{ ok: boolean; notifications: SmartNotification[]; unreadCount: number }> {
+  return requestJson(`/api/notifications/${encodeURIComponent(notifId)}`, {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
+export function clearNotificationsRequest(
+  bearerToken: string | null | undefined
+): Promise<{ ok: boolean; notifications: SmartNotification[]; unreadCount: number }> {
+  return requestJson('/api/notifications', {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
 export function generateAiTipNotificationRequest(
   bearerToken: string | null | undefined,
   payload: { targetRole?: string; locality?: string; language: AppLanguage }
@@ -798,6 +817,16 @@ export function easyApplyRequest(
     body: payload,
     bearerToken,
     timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function deleteApplicationRelayRequest(
+  bearerToken: string | null | undefined,
+  appId: string
+): Promise<{ ok: boolean; deletedRelayId: string | null; expiredRecruiterLink: boolean }> {
+  return requestJson(`/api/applications/${encodeURIComponent(appId)}`, {
+    method: 'DELETE',
+    bearerToken,
   });
 }
 
@@ -902,12 +931,41 @@ export function adminDispatchApplicationRequest(
   deliveredViaResend: boolean;
   feedbackUrl: string;
   supportSender: string;
+  clientSupportEmail?: string;
 }> {
   return requestJson(`/api/admin/applications/${encodeURIComponent(relayId)}/dispatch`, {
     body: payload,
     bearerToken,
     timeoutMs: DEFAULT_TIMEOUT_MS,
   });
+}
+
+export async function downloadAdminRelayFileBlob(
+  bearerToken: string | null | undefined,
+  relayId: string,
+  piece: 'cv' | 'letter' | 'dossier-pdf' | 'dossier-html'
+): Promise<{ blob: Blob; filename: string }> {
+  const headers: Record<string, string> = {};
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  const resp = await fetch(
+    `/api/admin/applications/${encodeURIComponent(relayId)}/files/${encodeURIComponent(piece)}`,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+    }
+  );
+  if (!resp.ok) {
+    throw new Error(`Téléchargement impossible (${resp.status}).`);
+  }
+  const disp = resp.headers.get('Content-Disposition') || '';
+  const match = /filename="([^"]+)"/.exec(disp);
+  const defaultExt = piece === 'dossier-html' ? 'html' : 'pdf';
+  const filename = match ? match[1] : `EVOLYS_${piece}.${defaultExt}`;
+  const blob = await resp.blob();
+  return { blob, filename };
 }
 
 export function adminToggleAutoDispatchRequest(
@@ -1163,4 +1221,10 @@ export function adminDeleteBoutiqueProductRequest(
   });
 }
 
-
+export function fetchAppVersionRequest(): Promise<{
+  version: string;
+  launchDate: string;
+  launchLabel: string;
+}> {
+  return requestJson('/api/app-version', { method: 'GET', timeoutMs: 8000 });
+}

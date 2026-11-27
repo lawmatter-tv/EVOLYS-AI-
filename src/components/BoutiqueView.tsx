@@ -254,36 +254,52 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
       )}
 
       {/* Segmented Category Filter */}
-      <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit overflow-x-auto no-scrollbar max-w-full">
-        {(
-          [
-            { id: 'all', label: isEn ? 'All Items' : 'Tout voir' },
-            { id: 'cv_pack', label: isEn ? 'CV Packs' : 'Packs CV' },
-            { id: 'coaching', label: 'Coaching 1-à-1' },
-            { id: 'linkedin', label: 'Kit LinkedIn' },
-            { id: 'bundle', label: isEn ? 'Bundles' : 'Coffrets' },
-          ] as const
-        ).map((cat) => (
-          <button
-            key={cat.id}
-            type="button"
-            onClick={() => setCategoryFilter(cat.id)}
-            className={`min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
-              categoryFilter === cat.id
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
-      </div>
+      {products.length > 0 && (
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit overflow-x-auto no-scrollbar max-w-full">
+          {(
+            [
+              { id: 'all', label: isEn ? 'All Items' : 'Tout voir' },
+              { id: 'cv_pack', label: isEn ? 'CV Packs' : 'Packs CV' },
+              { id: 'coaching', label: 'Coaching 1-à-1' },
+              { id: 'linkedin', label: 'Kit LinkedIn' },
+              { id: 'bundle', label: isEn ? 'Bundles' : 'Coffrets' },
+            ] as const
+          ).map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setCategoryFilter(cat.id)}
+              className={`min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer transition-colors ${
+                categoryFilter === cat.id
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              {cat.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Product Grid */}
       {loading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
           <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-text)]" />
           {isEn ? 'Loading Boutique...' : 'Chargement de la boutique EVOLYS...'}
+        </div>
+      ) : filteredProducts.length === 0 ? (
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2.5">
+          <ShoppingBag className="w-9 h-9 text-[var(--accent-text)] mx-auto" />
+          <h2 className="text-base font-bold text-[var(--text-primary)]">
+            {isEn
+              ? 'EVOLYS Boutique in preparation'
+              : 'Boutique EVOLYS en préparation'}
+          </h2>
+          <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
+            {isEn
+              ? 'No items have been published yet. Official career packs and coaching services will appear here once added by the EVOLYS team.'
+              : 'Aucun produit publié pour le moment. Les ressources et services officiels apparaîtront ici dès leur mise en ligne par l’administrateur EVOLYS.'}
+          </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
