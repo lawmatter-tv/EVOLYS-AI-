@@ -15,7 +15,9 @@ import {
 import {
   analyzeCvRequest,
   bridgeSupabaseSessionRequest,
+  clearNotificationsRequest,
   confirmCheckoutSessionRequest,
+  deleteNotificationRequest,
   fetchNotificationsRequest,
   fetchSharedAtsRequest,
   fetchWorkspaceDataRequest,
@@ -1373,6 +1375,16 @@ export default function App() {
                     setNotifications((prev) =>
                       prev.map((n) => (all || n.id === id ? { ...n, read: true } : n))
                     );
+                  }}
+                  onDeleteNotification={async (id) => {
+                    const res = await deleteNotificationRequest(otpBearerToken, id);
+                    setNotifications(res.notifications);
+                    setUnreadCount(res.unreadCount);
+                  }}
+                  onClearAllNotifications={async () => {
+                    const res = await clearNotificationsRequest(otpBearerToken);
+                    setNotifications(res.notifications);
+                    setUnreadCount(res.unreadCount);
                   }}
                   onGenerateAiTip={async () => {
                     const res = await generateAiTipNotificationRequest(otpBearerToken, {

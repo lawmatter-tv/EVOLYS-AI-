@@ -325,24 +325,33 @@ interface PromoTaskSubmissionServer {
 
 interface AcademyDayModuleServer {
   day: number;
+  unitOrder?: number;
+  unitTitle?: string;
+  unitDescription?: string;
   title: string;
   durationLabel: string;
   xpReward: number;
+  objective?: string;
   conceptSummary: string;
+  example?: string;
   keyTakeaways: string[];
   practicalExercise: string;
+  recap?: string;
   interactiveSteps?: {
     id: string;
     title: string;
-    visualType: 'concept' | 'checklist' | 'comparison' | 'scenario' | 'example';
+    visualType: 'concept' | 'checklist' | 'comparison' | 'scenario' | 'example' | 'workflow' | 'pitch';
     body: string;
     promptQuestion?: string;
     revealAnswer?: string;
   }[];
   quiz: {
+    id?: string;
+    type?: 'mcq' | 'scenario' | 'error_spotting' | 'best_step' | 'true_false';
     question: string;
     options: string[];
     correctIndex: number;
+    hint?: string;
     explanation: string;
   }[];
   completed: boolean;
@@ -353,7 +362,10 @@ interface AcademyCourseServer {
   id: string;
   skillTopic: string;
   level: 'beginner' | 'intermediate' | 'advanced';
+  goal?: string;
+  estimatedDuration?: string;
   estimatedOutcome: string;
+  masteryChecklist?: string[];
   days: AcademyDayModuleServer[];
   createdAt: string;
   updatedAt: string;
@@ -5867,6 +5879,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           : req.body?.level === 'advanced'
             ? 'advanced'
             : 'beginner';
+      const goal = String(req.body?.goal || '').trim().slice(0, 180);
       const lang: 'fr' | 'en' = req.body?.language === 'en' ? 'en' : 'fr';
 
       if (!skillTopic) {
@@ -5874,10 +5887,17 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         return;
       }
 
+      const latestSavedCv = (store.workspaces[uid]?.cvs?.[0] || null) as {
+        analysis?: { structuredCv?: Record<string, unknown> };
+      } | null;
+
       const generated = await generateAcademyCourseAi({
         skillTopic,
+        level,
+        goal,
         targetRole: user?.targetRole || '',
         locality: user?.locality || '',
+        structuredCv: latestSavedCv?.analysis?.structuredCv || null,
         language: lang,
       });
 
@@ -5886,15 +5906,24 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         id: `acad_${crypto.randomBytes(7).toString('hex')}`,
         skillTopic: generated.skillTopic,
         level,
+        goal: goal || undefined,
+        estimatedDuration: generated.estimatedDuration,
         estimatedOutcome: generated.summary,
+        masteryChecklist: generated.masteryChecklist || [],
         days: generated.days.map((d) => ({
           day: d.day,
+          unitOrder: d.unitOrder,
+          unitTitle: d.unitTitle,
+          unitDescription: d.unitDescription,
           title: d.title,
-          durationLabel: `${d.durationMin || 5} min`,
+          durationLabel: `${d.durationMin || 6} min`,
           xpReward: d.xpReward || 25,
+          objective: d.objective,
           conceptSummary: d.conceptSummary,
+          example: d.example,
           keyTakeaways: d.keyTakeaways || [],
           practicalExercise: d.practicalDrill,
+          recap: d.recap,
           interactiveSteps: (d.interactiveSteps || []).map((st) => ({
             id: st.id,
             title: st.title,
@@ -5904,9 +5933,12 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             revealAnswer: st.revealAnswer,
           })),
           quiz: (d.questions || []).map((q) => ({
+            id: q.id,
+            type: q.type,
             question: q.prompt,
             options: q.options || [],
             correctIndex: q.correctIndex ?? 0,
+            hint: q.hint || '',
             explanation: q.explanation || '',
           })),
           completed: false,

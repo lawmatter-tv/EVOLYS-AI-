@@ -1,25 +1,35 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Award,
   BookOpen,
+  Check,
   CheckCircle2,
-  Eye,
+  Crown,
   Flame,
   GraduationCap,
+  Heart,
+  HelpCircle,
   Loader2,
   Lock,
   Play,
-  Sparkles,
+  Plus,
+  RotateCcw,
+  Star,
+  Target,
   Trophy,
   Volume2,
   VolumeX,
+  X,
   XCircle,
+  Zap,
 } from 'lucide-react';
 import {
   AcademyCourse,
+  AcademyDayModule,
   AcademyInteractiveStep,
+  AcademyQuizQuestion,
   AcademyState,
   AppLanguage,
   CvAnalysisResult,
@@ -46,64 +56,182 @@ interface SkillAcademyViewProps {
   targetRole?: string;
 }
 
+type QuizCheckStatus = 'none' | 'correct' | 'wrong';
+type ArenaPhase = 'teaching' | 'quiz' | 'completed';
+
+const MAX_HEARTS = 5;
+
+const PRESET_COMPETENCIES = [
+  {
+    id: 'excel',
+    labelFr: 'Excel & Analyse de données',
+    labelEn: 'Excel & Data Analysis',
+    catFr: 'Bureautique & Pilotage',
+    catEn: 'Spreadsheets & Analytics',
+    color: '#16a34a',
+  },
+  {
+    id: 'design',
+    labelFr: 'Design graphique & UI',
+    labelEn: 'Graphic & UI Design',
+    catFr: 'Création visuelle',
+    catEn: 'Visual Design',
+    color: '#0284c7',
+  },
+  {
+    id: 'speaking',
+    labelFr: 'Prise de parole & Pitch',
+    labelEn: 'Public Speaking & Pitch',
+    catFr: 'Communication',
+    catEn: 'Communication',
+    color: '#d97706',
+  },
+  {
+    id: 'video',
+    labelFr: 'Montage vidéo & Contenu',
+    labelEn: 'Video Editing & Content',
+    catFr: 'Média & Storytelling',
+    catEn: 'Media & Storytelling',
+    color: '#9333ea',
+  },
+  {
+    id: 'code',
+    labelFr: 'Programmation & Automatisation',
+    labelEn: 'Programming & Automation',
+    catFr: 'Tech & Développement',
+    catEn: 'Tech & Engineering',
+    color: '#0f766e',
+  },
+  {
+    id: 'marketing',
+    labelFr: 'Marketing digital & Vente',
+    labelEn: 'Digital Marketing & Sales',
+    catFr: 'Croissance & Business',
+    catEn: 'Growth & Business',
+    color: '#e11d48',
+  },
+];
+
+// Lingo-inspired Coach Mascot SVG (original EVOLYS geometric owl/mentor crest, non-branded)
+const CoachAvatarSvg: React.FC<{ mood?: 'guide' | 'happy' | 'retry'; size?: number }> = ({
+  mood = 'guide',
+  size = 56,
+}) => {
+  const accentFill = mood === 'retry' ? '#ef4444' : '#58CC02';
+  const darkFill = mood === 'retry' ? '#b91c1c' : '#46A302';
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <circle cx="32" cy="34" r="24" fill={accentFill} />
+      <path d="M12 36c0 12 9 20 20 20s20-8 20-20H12z" fill={darkFill} opacity="0.28" />
+      <circle cx="24" cy="29" r="6.5" fill="#ffffff" />
+      <circle cx="40" cy="29" r="6.5" fill="#ffffff" />
+      <circle cx="25" cy="29" r="3.2" fill="#1e293b" />
+      <circle cx="41" cy="29" r="3.2" fill="#1e293b" />
+      <polygon points="32,33 28.5,38 35.5,38" fill="#fbbf24" />
+      {mood === 'happy' && (
+        <path
+          d="M24 43c2.5 3.2 5.5 4.5 8 4.5s5.5-1.3 8-4.5"
+          stroke="#ffffff"
+          strokeWidth="2.8"
+          strokeLinecap="round"
+        />
+      )}
+      {mood === 'retry' && (
+        <path
+          d="M26 45c2-1.8 4-2.5 6-2.5s4 .7 6 2.5"
+          stroke="#ffffff"
+          strokeWidth="2.6"
+          strokeLinecap="round"
+        />
+      )}
+      <path d="M18 17l7-5 7 4 7-4 7 5" stroke={darkFill} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+};
+
 const StepVisualIllustration: React.FC<{
   visualType: AcademyInteractiveStep['visualType'];
 }> = ({ visualType }) => {
   if (visualType === 'checklist') {
     return (
-      <svg viewBox="0 0 88 88" className="w-16 h-16 shrink-0" aria-hidden="true">
+      <svg viewBox="0 0 88 88" className="w-14 h-14 shrink-0" aria-hidden="true">
         <rect x="8" y="8" width="72" height="72" rx="18" fill="var(--accent-soft)" />
-        <rect x="22" y="24" width="44" height="10" rx="5" fill="var(--accent)" opacity="0.9" />
-        <rect x="22" y="40" width="36" height="8" rx="4" fill="var(--accent)" opacity="0.55" />
-        <rect x="22" y="54" width="40" height="8" rx="4" fill="var(--accent)" opacity="0.35" />
-        <circle cx="66" cy="64" r="10" fill="#10b981" />
+        <rect x="22" y="24" width="44" height="10" rx="5" fill="#58CC02" opacity="0.9" />
+        <rect x="22" y="40" width="36" height="8" rx="4" fill="#58CC02" opacity="0.55" />
+        <rect x="22" y="54" width="40" height="8" rx="4" fill="#58CC02" opacity="0.35" />
+        <circle cx="66" cy="64" r="10" fill="#1CB0F6" />
         <path d="M62 64l3 3 5-6" stroke="#fff" strokeWidth="2.4" fill="none" strokeLinecap="round" />
       </svg>
     );
   }
-  if (visualType === 'comparison') {
+  if (visualType === 'example' || visualType === 'comparison') {
     return (
-      <svg viewBox="0 0 88 88" className="w-16 h-16 shrink-0" aria-hidden="true">
+      <svg viewBox="0 0 88 88" className="w-14 h-14 shrink-0" aria-hidden="true">
         <rect x="8" y="8" width="72" height="72" rx="18" fill="var(--accent-soft)" />
-        <rect x="18" y="24" width="22" height="40" rx="6" fill="#94a3b8" opacity="0.45" />
-        <rect x="48" y="18" width="22" height="46" rx="6" fill="var(--accent)" />
+        <rect x="18" y="26" width="22" height="38" rx="6" fill="#94a3b8" opacity="0.45" />
+        <rect x="48" y="18" width="22" height="46" rx="6" fill="#58CC02" />
         <path d="M25 46l8 8m0-8l-8 8" stroke="#ef4444" strokeWidth="2.5" strokeLinecap="round" />
         <path d="M54 41l4 4 7-8" stroke="#fff" strokeWidth="2.5" fill="none" strokeLinecap="round" />
       </svg>
     );
   }
-  if (visualType === 'scenario') {
+  if (visualType === 'scenario' || visualType === 'pitch') {
     return (
-      <svg viewBox="0 0 88 88" className="w-16 h-16 shrink-0" aria-hidden="true">
+      <svg viewBox="0 0 88 88" className="w-14 h-14 shrink-0" aria-hidden="true">
         <rect x="8" y="8" width="72" height="72" rx="18" fill="var(--accent-soft)" />
-        <circle cx="34" cy="36" r="12" fill="var(--accent)" opacity="0.85" />
-        <path d="M18 64c2-9 9-14 16-14s14 5 16 14" fill="var(--accent)" opacity="0.55" />
-        <rect x="48" y="22" width="26" height="18" rx="6" fill="#10b981" />
+        <circle cx="34" cy="36" r="12" fill="#1CB0F6" opacity="0.9" />
+        <path d="M18 64c2-9 9-14 16-14s14 5 16 14" fill="#1CB0F6" opacity="0.55" />
+        <rect x="48" y="22" width="26" height="18" rx="6" fill="#58CC02" />
         <circle cx="56" cy="31" r="2" fill="#fff" />
         <circle cx="62" cy="31" r="2" fill="#fff" />
         <circle cx="68" cy="31" r="2" fill="#fff" />
       </svg>
     );
   }
-  if (visualType === 'example') {
-    return (
-      <svg viewBox="0 0 88 88" className="w-16 h-16 shrink-0" aria-hidden="true">
-        <rect x="8" y="8" width="72" height="72" rx="18" fill="var(--accent-soft)" />
-        <polygon points="44,18 51,33 68,35 55,46 59,63 44,54 29,63 33,46 20,35 37,33" fill="var(--accent)" />
-        <circle cx="44" cy="43" r="6" fill="#fff" />
-      </svg>
-    );
-  }
   return (
-    <svg viewBox="0 0 88 88" className="w-16 h-16 shrink-0" aria-hidden="true">
+    <svg viewBox="0 0 88 88" className="w-14 h-14 shrink-0" aria-hidden="true">
       <rect x="8" y="8" width="72" height="72" rx="18" fill="var(--accent-soft)" />
-      <circle cx="44" cy="36" r="14" fill="var(--accent)" />
-      <rect x="36" y="54" width="16" height="5" rx="2.5" fill="var(--accent)" opacity="0.7" />
-      <rect x="39" y="62" width="10" height="4" rx="2" fill="var(--accent)" opacity="0.5" />
+      <circle cx="44" cy="36" r="14" fill="#58CC02" />
+      <rect x="36" y="54" width="16" height="5" rx="2.5" fill="#58CC02" opacity="0.7" />
+      <rect x="39" y="62" width="10" height="4" rx="2" fill="#58CC02" opacity="0.5" />
       <path d="M39 36l4 4 7-8" stroke="#fff" strokeWidth="2.5" fill="none" strokeLinecap="round" />
     </svg>
   );
 };
+
+// Eight-step repeating sinusoidal horizontal offset from Duolingo Clone LessonButton
+function getPathOffsetPx(index: number): number {
+  const cycleIndex = index % 8;
+  let indentationLevel = 0;
+  if (cycleIndex <= 2) {
+    indentationLevel = cycleIndex;
+  } else if (cycleIndex <= 4) {
+    indentationLevel = 4 - cycleIndex;
+  } else if (cycleIndex <= 6) {
+    indentationLevel = 4 - cycleIndex;
+  } else {
+    indentationLevel = cycleIndex - 8;
+  }
+  return indentationLevel * 42;
+}
+
+const CONFETTI_SPECS = [
+  { x: '-140px', y: '-80px', bg: '#58CC02', delay: '0ms' },
+  { x: '-90px', y: '-120px', bg: '#1CB0F6', delay: '60ms' },
+  { x: '-35px', y: '-135px', bg: '#FF9600', delay: '110ms' },
+  { x: '35px', y: '-135px', bg: '#58CC02', delay: '40ms' },
+  { x: '95px', y: '-115px', bg: '#FACC15', delay: '90ms' },
+  { x: '145px', y: '-75px', bg: '#1CB0F6', delay: '130ms' },
+  { x: '-110px', y: '-40px', bg: '#F43F5E', delay: '80ms' },
+  { x: '115px', y: '-35px', bg: '#FACC15', delay: '150ms' },
+];
 
 export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   language,
@@ -114,103 +242,217 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const isEn = language === 'en';
   const [state, setState] = useState<AcademyState>({ xpTotal: 0, streakDays: 0, courses: [] });
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
-  const [selectedDayNum, setSelectedDayNum] = useState<number>(1);
   const [loading, setLoading] = useState(true);
-  const [generating, setGenerating] = useState(false);
-  const [completing, setCompleting] = useState(false);
+  const [showCreator, setShowCreator] = useState(false);
 
+  // Course creation state
   const [skillTopic, setSkillTopic] = useState('');
+  const [learningGoal, setLearningGoal] = useState('');
   const [level, setLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
+  const [generating, setGenerating] = useState(false);
+  const [genStage, setGenStage] = useState<0 | 1 | 2>(0);
+  const [error, setError] = useState<string | null>(null);
 
-  // Duolingo-style 2-phase workshop state
-  const [lessonPhase, setLessonPhase] = useState<'lesson' | 'quiz'>('lesson');
-  const [lessonStepIdx, setLessonStepIdx] = useState(0);
-  const [revealedSteps, setRevealedSteps] = useState<Record<string, boolean>>({});
+  // Sound toggle
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isAcademySoundMuted());
 
-  const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
-  const [quizSubmitted, setQuizSubmitted] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [rewardBanner, setRewardBanner] = useState<string | null>(null);
+  // Focused Lesson / Quiz Arena state
+  const [arenaDayNum, setArenaDayNum] = useState<number | null>(null);
+  const [arenaPhase, setArenaPhase] = useState<ArenaPhase>('teaching');
+  const [teachIndex, setTeachIndex] = useState(0);
+  const [revealedSteps, setRevealedSteps] = useState<Record<string, boolean>>({});
+  const [quizIndex, setQuizIndex] = useState(0);
+  const [selectedOption, setSelectedOption] = useState<number | undefined>(undefined);
+  const [quizStatus, setQuizStatus] = useState<QuizCheckStatus>('none');
+  const [hearts, setHearts] = useState<number>(MAX_HEARTS);
+  const [firstTryCorrectCount, setFirstTryCorrectCount] = useState<number>(0);
+  const [hadMistakeOnCurrentQ, setHadMistakeOnCurrentQ] = useState<boolean>(false);
+  const [completing, setCompleting] = useState(false);
+  const [lastGainedXp, setLastGainedXp] = useState<number>(0);
+  const [completionError, setCompletionError] = useState<string | null>(null);
 
-  const suggestedSkills = [
-    ...(analysis?.contentIssues?.slice(0, 2).map((c) => c.title) || []),
-    targetRole ? `${targetRole} — Entretien & Pratique` : '',
-    'Excel & Analyse de données',
-    'Python & Automatisation IA',
-    'Anglais Professionnel Recrutement',
-    'Gestion de projet Agile',
-    'Marketing Digital & Vente',
-  ]
-    .filter(Boolean)
-    .slice(0, 6);
+  // CV-derived suggestions combined with preset competency tiles
+  const cvSuggestedSkills = useMemo(() => {
+    const items: string[] = [];
+    if (analysis?.contentIssues?.length) {
+      for (const issue of analysis.contentIssues.slice(0, 2)) {
+        if (issue.title) items.push(issue.title);
+      }
+    }
+    if (targetRole && targetRole.trim()) {
+      items.push(`${targetRole.trim()} — ${isEn ? 'Practice & Mastery' : 'Pratique & Maîtrise'}`);
+    }
+    return items;
+  }, [analysis, targetRole, isEn]);
 
   useEffect(() => {
+    let mounted = true;
     setLoading(true);
     fetchAcademyStateRequest(bearerToken)
       .then((res) => {
+        if (!mounted) return;
         setState(res.state);
         if (res.state.courses.length > 0) {
-          const first = res.state.courses[0];
-          setActiveCourseId(first.id);
-          const nextOpen = first.days.find((d) => !d.completed)?.day || 1;
-          setSelectedDayNum(nextOpen);
+          setActiveCourseId((prev) => prev || res.state.courses[0].id);
+          setShowCreator(false);
+        } else {
+          setShowCreator(true);
         }
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (mounted) setShowCreator(true);
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
   }, [bearerToken]);
 
-  const activeCourse: AcademyCourse | undefined = state.courses.find(
-    (c) => c.id === activeCourseId
-  );
-  const activeDay = activeCourse?.days.find((d) => d.day === selectedDayNum) || activeCourse?.days[0];
+  // Stepwise generation progress indicator while waiting on AI response
+  useEffect(() => {
+    if (!generating) {
+      setGenStage(0);
+      return;
+    }
+    setGenStage(0);
+    const t1 = window.setTimeout(() => setGenStage(1), 1600);
+    const t2 = window.setTimeout(() => setGenStage(2), 3600);
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [generating]);
 
-  const interactiveSteps: AcademyInteractiveStep[] = useMemo(() => {
-    if (!activeDay) return [];
-    if (Array.isArray(activeDay.interactiveSteps) && activeDay.interactiveSteps.length > 0) {
-      return activeDay.interactiveSteps;
+  const activeCourse: AcademyCourse | undefined = useMemo(
+    () => state.courses.find((c) => c.id === activeCourseId) || state.courses[0],
+    [state.courses, activeCourseId]
+  );
+
+  // Group lessons into Units cleanly (supports older courses lacking unitOrder)
+  const units = useMemo(() => {
+    if (!activeCourse) return [];
+    const map = new Map<
+      number,
+      {
+        unitOrder: number;
+        unitTitle: string;
+        unitDescription: string;
+        days: AcademyDayModule[];
+      }
+    >();
+    activeCourse.days.forEach((d, idx) => {
+      const order = d.unitOrder ?? (idx < 3 ? 1 : 2);
+      const defaultTitle =
+        order === 1
+          ? isEn
+            ? 'Unit 1 · Foundations & Core Habits'
+            : 'Unité 1 · Fondamentaux & Réflexes clés'
+          : isEn
+            ? 'Unit 2 · Applied Cases & Mastery'
+            : 'Unité 2 · Pratique appliquée & Maîtrise';
+      const defaultDesc =
+        order === 1
+          ? isEn
+            ? `Build reliable fundamentals and daily reflexes for ${activeCourse.skillTopic}.`
+            : `Posez des bases solides et les bons réflexes sur ${activeCourse.skillTopic}.`
+          : isEn
+            ? `Apply ${activeCourse.skillTopic} on real cases, KPIs, and job-ready deliverables.`
+            : `Mettez ${activeCourse.skillTopic} en pratique sur des cas réels et livrables pro.`;
+      if (!map.has(order)) {
+        map.set(order, {
+          unitOrder: order,
+          unitTitle: d.unitTitle || defaultTitle,
+          unitDescription: d.unitDescription || defaultDesc,
+          days: [],
+        });
+      }
+      map.get(order)!.days.push(d);
+    });
+    return Array.from(map.values()).sort((a, b) => a.unitOrder - b.unitOrder);
+  }, [activeCourse, isEn]);
+
+  const activeDayModule = useMemo(
+    () => activeCourse?.days.find((d) => d.day === arenaDayNum) || null,
+    [activeCourse, arenaDayNum]
+  );
+
+  // Build normalized teaching cards with fallback for legacy courses
+  const teachingCards: AcademyInteractiveStep[] = useMemo(() => {
+    if (!activeDayModule) return [];
+    if (Array.isArray(activeDayModule.interactiveSteps) && activeDayModule.interactiveSteps.length > 0) {
+      return activeDayModule.interactiveSteps.map((st, idx) => ({
+        ...st,
+        id: st.id || `step_${activeDayModule.day}_${idx}`,
+        body: st.body || activeDayModule.conceptSummary,
+      }));
     }
     return [
       {
-        id: 'step_concept',
-        title: isEn ? '1. Key Visual Concept' : '1. Concept visuel clé',
+        id: `step_${activeDayModule.day}_1`,
+        title: isEn ? '1. Core Concept & Objective' : '1. Objectif & Notion clé',
         visualType: 'concept',
-        body: activeDay.conceptSummary,
+        body: [activeDayModule.objective, activeDayModule.conceptSummary].filter(Boolean).join('\n\n'),
         promptQuestion: isEn
-          ? 'How does this apply directly to your next job application?'
-          : 'Quel réflexe retenir pour briller devant un recruteur ?',
-        revealAnswer: activeDay.keyTakeaways[0] || activeDay.conceptSummary,
+          ? 'Tap to see the key takeaway to remember'
+          : 'Touchez pour révéler le point essentiel à retenir',
+        revealAnswer: activeDayModule.keyTakeaways[0] || activeDayModule.conceptSummary,
       },
       {
-        id: 'step_checklist',
-        title: isEn ? '2. Essential Action Points' : '2. Points d’action essentiels',
-        visualType: 'checklist',
-        body: activeDay.keyTakeaways.map((pt, i) => `${i + 1}. ${pt}`).join('\n'),
+        id: `step_${activeDayModule.day}_2`,
+        title: isEn ? '2. Concrete Example & Checklist' : '2. Exemple & Points d’action',
+        visualType: 'example',
+        body: [
+          activeDayModule.example,
+          activeDayModule.keyTakeaways.map((pt) => `• ${pt}`).join('\n'),
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
         promptQuestion: isEn
-          ? 'Tap to reveal the concrete tip behind this checklist'
-          : 'Appuyez pour révéler l’astuce pratique à appliquer aujourd’hui',
+          ? 'Tap to check the common pitfall to avoid'
+          : 'Touchez pour révéler le piège à éviter',
         revealAnswer:
-          activeDay.keyTakeaways[1] ||
-          activeDay.keyTakeaways[0] ||
-          (isEn ? 'Practice for 10 minutes using real CV data.' : 'Appliquez ce point 10 min sur un cas réel.'),
+          activeDayModule.keyTakeaways[1] ||
+          activeDayModule.keyTakeaways[0] ||
+          activeDayModule.practicalExercise,
       },
       {
-        id: 'step_drill',
-        title: isEn ? '3. Interactive 10-Min Challenge' : '3. Mise en situation pratique',
+        id: `step_${activeDayModule.day}_3`,
+        title: isEn ? '3. Practical Application & Recap' : '3. Application pratique & Synthèse',
         visualType: 'scenario',
-        body: activeDay.practicalExercise,
+        body: [activeDayModule.practicalExercise, activeDayModule.recap].filter(Boolean).join('\n\n'),
         promptQuestion: isEn
-          ? 'Ready to unlock the validation quiz?'
-          : 'Cliquez pour vérifier l’objectif avant le Mini-Quiz',
-        revealAnswer: isEn
-          ? 'Goal checked! Continue to the mini-quiz below to earn your XP.'
-          : 'Objectif compris ! Passez maintenant au Mini-Quiz pour gagner vos XP.',
+          ? 'Ready to launch the interactive challenges?'
+          : 'Touchez pour vérifier votre repère avant les défis quiz',
+        revealAnswer:
+          activeDayModule.recap ||
+          (isEn
+            ? 'Great! Continue to the interactive challenges below.'
+            : 'Parfait ! Passez maintenant aux défis interactifs pour gagner vos XP.'),
       },
     ];
-  }, [activeDay, isEn]);
+  }, [activeDayModule, isEn]);
 
-  const currentStep = interactiveSteps[lessonStepIdx] || interactiveSteps[0];
+  const activeQuestions: AcademyQuizQuestion[] = useMemo(
+    () => activeDayModule?.quiz || [],
+    [activeDayModule]
+  );
+
+  const currentQuestion = activeQuestions[quizIndex];
+  const currentTeachCard = teachingCards[teachIndex];
+
+  // Progress bar across teaching cards + quiz challenges
+  const arenaProgressPct = useMemo(() => {
+    if (!activeDayModule) return 0;
+    if (arenaPhase === 'completed') return 100;
+    const totalUnits = teachingCards.length + Math.max(1, activeQuestions.length);
+    if (arenaPhase === 'teaching') {
+      return Math.max(8, Math.round(((teachIndex + 1) / totalUnits) * 100));
+    }
+    const answeredUnits = teachingCards.length + quizIndex + (quizStatus === 'correct' ? 1 : 0);
+    return Math.min(99, Math.round((answeredUnits / totalUnits) * 100));
+  }, [activeDayModule, arenaPhase, teachIndex, teachingCards.length, quizIndex, activeQuestions.length, quizStatus]);
 
   const handleToggleMute = () => {
     const next = !soundMuted;
@@ -225,635 +467,1326 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     if (!cleanTopic) {
       setError(
         isEn
-          ? 'Enter a skill you want to learn or pick one below.'
-          : 'Indiquez la compétence que vous souhaitez maîtriser ou choisissez une suggestion.'
+          ? 'Please enter the skill you want to master or pick one of the suggestions.'
+          : 'Indiquez la compétence que vous souhaitez maîtriser ou choisissez un exemple ci-dessous.'
       );
       return;
     }
     playTapSound();
     setGenerating(true);
     setError(null);
-    setRewardBanner(null);
     try {
       const res = await generateAcademyCourseRequest(bearerToken, {
         skillTopic: cleanTopic,
         level,
+        goal: learningGoal.trim() || undefined,
         language,
       });
       setState(res.state);
       setActiveCourseId(res.course.id);
-      setSelectedDayNum(1);
-      setLessonPhase('lesson');
-      setLessonStepIdx(0);
-      setRevealedSteps({});
-      setQuizAnswers({});
-      setQuizSubmitted(false);
+      setShowCreator(false);
       setSkillTopic('');
+      setLearningGoal('');
       playSuccessChime();
     } catch (err) {
       playErrorTone();
-      setError(err instanceof Error ? err.message : 'Erreur lors de la création du parcours.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not generate course. Please try again.'
+            : 'Impossible de créer ce parcours pour le moment. Réessayez.'
+      );
     } finally {
       setGenerating(false);
     }
   };
 
-  const handleSelectDay = (dayNum: number) => {
+  const openLessonArena = useCallback((dayNum: number) => {
     playTapSound();
-    setSelectedDayNum(dayNum);
-    setLessonPhase('lesson');
-    setLessonStepIdx(0);
+    setArenaDayNum(dayNum);
+    setArenaPhase('teaching');
+    setTeachIndex(0);
     setRevealedSteps({});
-    setQuizAnswers({});
-    setQuizSubmitted(false);
-    setRewardBanner(null);
-    setError(null);
-  };
+    setQuizIndex(0);
+    setSelectedOption(undefined);
+    setQuizStatus('none');
+    setHearts(MAX_HEARTS);
+    setFirstTryCorrectCount(0);
+    setHadMistakeOnCurrentQ(false);
+    setLastGainedXp(0);
+    setCompletionError(null);
+  }, []);
 
-  const handleValidateDayQuiz = async () => {
-    if (!activeCourse || !activeDay) return;
-    if (Object.keys(quizAnswers).length < activeDay.quiz.length) {
-      playErrorTone();
-      setError(
-        isEn
-          ? 'Answer all mini-quiz questions before validating this step.'
-          : 'Répondez aux questions du mini-quiz pour valider cette étape.'
-      );
-      return;
-    }
-    setQuizSubmitted(true);
-    setError(null);
+  const closeLessonArena = useCallback(() => {
+    playTapSound();
+    setArenaDayNum(null);
+  }, []);
 
-    const correctCount = activeDay.quiz.filter(
-      (q, idx) => quizAnswers[idx] === q.correctIndex
-    ).length;
-
-    if (correctCount === 0) {
-      playErrorTone();
-      setError(
-        isEn
-          ? 'Review the explanations above and retry at least one correct answer to unlock the next day.'
-          : 'Relisez les explications ci-dessus et validez au moins une bonne réponse pour débloquer le jour suivant.'
-      );
-      return;
-    }
-
+  const finishLessonAndSync = useCallback(async () => {
+    if (!activeCourse || !activeDayModule) return;
+    setArenaPhase('completed');
+    playFanfare();
     setCompleting(true);
+    setCompletionError(null);
     try {
       const res = await completeAcademyDayRequest(bearerToken, {
         courseId: activeCourse.id,
-        day: activeDay.day,
+        day: activeDayModule.day,
       });
       setState(res.state);
-      playFanfare();
-      setRewardBanner(
-        res.gainedXp > 0
-          ? isEn
-            ? `Step ${activeDay.day} mastered! +${res.gainedXp} XP earned (${res.state.streakDays}-day streak).`
-            : `Jour ${activeDay.day} validé ! +${res.gainedXp} XP gagnés · Série de ${res.state.streakDays} jour(s).`
-          : isEn
-            ? `Step ${activeDay.day} reviewed!`
-            : `Révision du Jour ${activeDay.day} enregistrée !`
-      );
+      setLastGainedXp(res.gainedXp);
     } catch (err) {
-      playErrorTone();
-      setError(err instanceof Error ? err.message : 'Impossible de valider cette étape.');
+      setCompletionError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not save progress to server.'
+            : 'Erreur lors de la sauvegarde de la progression.'
+      );
     } finally {
       setCompleting(false);
     }
+  }, [activeCourse, activeDayModule, bearerToken, isEn]);
+
+  // 2-Phase Check -> Feedback -> Next / Retry handler (faithful to Duolingo Lingo quiz.tsx)
+  const handleQuizPrimaryAction = useCallback(() => {
+    if (!currentQuestion) return;
+
+    if (quizStatus === 'wrong') {
+      playTapSound();
+      setQuizStatus('none');
+      setSelectedOption(undefined);
+      return;
+    }
+
+    if (quizStatus === 'correct') {
+      playTapSound();
+      if (quizIndex + 1 >= activeQuestions.length) {
+        void finishLessonAndSync();
+      } else {
+        setQuizIndex((prev) => prev + 1);
+        setSelectedOption(undefined);
+        setQuizStatus('none');
+        setHadMistakeOnCurrentQ(false);
+      }
+      return;
+    }
+
+    // status === 'none' -> Check!
+    if (selectedOption === undefined) return;
+    if (selectedOption === currentQuestion.correctIndex) {
+      playSuccessChime();
+      setQuizStatus('correct');
+      if (!hadMistakeOnCurrentQ) {
+        setFirstTryCorrectCount((c) => c + 1);
+      }
+    } else {
+      playErrorTone();
+      setQuizStatus('wrong');
+      setHadMistakeOnCurrentQ(true);
+      setHearts((h) => Math.max(0, h - 1));
+    }
+  }, [
+    currentQuestion,
+    quizStatus,
+    quizIndex,
+    activeQuestions.length,
+    finishLessonAndSync,
+    selectedOption,
+    hadMistakeOnCurrentQ,
+  ]);
+
+  // Keyboard support: 1-4 for options, Enter for Check/Continue/Retry (guarded against input fields)
+  useEffect(() => {
+    if (arenaDayNum === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        closeLessonArena();
+        return;
+      }
+
+      if (arenaPhase === 'teaching') {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          playTapSound();
+          if (teachIndex + 1 < teachingCards.length) {
+            setTeachIndex((i) => i + 1);
+          } else {
+            setArenaPhase('quiz');
+          }
+        }
+        return;
+      }
+
+      if (arenaPhase === 'quiz' && currentQuestion) {
+        const num = Number(e.key);
+        if (
+          quizStatus === 'none' &&
+          Number.isInteger(num) &&
+          num >= 1 &&
+          num <= currentQuestion.options.length
+        ) {
+          e.preventDefault();
+          playTapSound();
+          setSelectedOption(num - 1);
+          return;
+        }
+        if (e.key === 'Enter') {
+          if (quizStatus === 'none' && selectedOption === undefined) return;
+          e.preventDefault();
+          handleQuizPrimaryAction();
+        }
+        return;
+      }
+
+      if (arenaPhase === 'completed' && e.key === 'Enter') {
+        e.preventDefault();
+        closeLessonArena();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    arenaDayNum,
+    arenaPhase,
+    teachIndex,
+    teachingCards.length,
+    currentQuestion,
+    quizStatus,
+    selectedOption,
+    handleQuizPrimaryAction,
+    closeLessonArena,
+  ]);
+
+  // Helper: find next unlocked unfinished lesson across course
+  const nextActiveDay = useMemo(() => {
+    if (!activeCourse) return undefined;
+    return activeCourse.days.find((d) => !d.completed) || activeCourse.days[0];
+  }, [activeCourse]);
+
+  const completedCount = useMemo(
+    () => (activeCourse ? activeCourse.days.filter((d) => d.completed).length : 0),
+    [activeCourse]
+  );
+
+  const levelBadgeLabel = (lvl: AcademyCourse['level']) => {
+    if (isEn) return lvl === 'advanced' ? 'Advanced' : lvl === 'intermediate' ? 'Intermediate' : 'Beginner';
+    return lvl === 'advanced' ? 'Avancé' : lvl === 'intermediate' ? 'Intermédiaire' : 'Débutant';
   };
 
-  const totalProgressUnits = interactiveSteps.length + 1;
-  const completedProgressUnits =
-    lessonPhase === 'quiz' ? interactiveSteps.length + (quizSubmitted ? 1 : 0.4) : lessonStepIdx + 1;
-  const stepProgressPct = Math.min(100, Math.round((completedProgressUnits / totalProgressUnits) * 100));
+  const quizTypeLabel = (type?: AcademyQuizQuestion['type']) => {
+    if (isEn) {
+      if (type === 'scenario') return 'Workplace Scenario';
+      if (type === 'error_spotting') return 'Spot the Mistake';
+      if (type === 'best_step') return 'Choose the Best Step';
+      if (type === 'true_false') return 'True or False';
+      return 'Competency Check';
+    }
+    if (type === 'scenario') return 'Mise en situation';
+    if (type === 'error_spotting') return 'Repérer l’erreur';
+    if (type === 'best_step') return 'Meilleur réflexe';
+    if (type === 'true_false') return 'Vrai ou Faux';
+    return 'Validation pratique';
+  };
 
-  return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
-      {/* Gamified Header Bar */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <p className="text-xs font-semibold text-[var(--accent-text)]">
-            {isEn ? 'EVOLYS Skill Academy · Interactive Micro-Learning' : 'Formation IA EVOLYS · Cours Interactifs & Quiz'}
-          </p>
-          <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
-            {isEn
-              ? 'Master In-Demand Skills in 10 Minutes a Day'
-              : 'Apprenez n’importe quelle compétence en 10 min par jour'}
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-            {isEn
-              ? 'Phase 1: Interactive visual lessons with tap-to-reveal cards -> Phase 2: Validation Quiz & XP rewards.'
-              : 'Phase 1 : Cours interactif visuel carte par carte -> Phase 2 : Mini-Quiz avec effets sonores et XP.'}
-          </p>
-        </div>
+  const accuracyPct =
+    activeQuestions.length > 0
+      ? Math.max(0, Math.round((firstTryCorrectCount / activeQuestions.length) * 100))
+      : 100;
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+  // ============================================================================
+  // RENDER: DEDICATED FOCUSED LESSON & QUIZ ARENA (Lingo Fullscreen Rhythm)
+  // ============================================================================
+  if (arenaDayNum !== null && activeCourse && activeDayModule) {
+    return (
+      <div className="fixed inset-0 z-50 bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col">
+        {/* Arena Header: Close X + Progress Bar + Mute + Hearts */}
+        <header className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 pt-4 sm:pt-7 pb-3 flex items-center justify-between gap-4 sm:gap-6 shrink-0">
           <button
             type="button"
-            onClick={handleToggleMute}
-            aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
-            className="min-h-[44px] px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)]"
+            onClick={closeLessonArena}
+            aria-label={isEn ? 'Exit lesson' : 'Quitter la leçon'}
+            className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
           >
-            {soundMuted ? <VolumeX className="w-4 h-4 text-[var(--text-secondary)]" /> : <Volume2 className="w-4 h-4 text-[var(--accent-text)]" />}
-            <span>{soundMuted ? (isEn ? 'Muted' : 'Son coupé') : isEn ? 'Sound On' : 'Son actif'}</span>
+            <X className="w-6 h-6" />
           </button>
 
-          <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex items-center gap-2.5">
-            <Flame className="w-5 h-5 text-amber-500" />
-            <div>
-              <p className="text-[11px] text-[var(--text-secondary)]">{isEn ? 'Streak' : 'Série'}</p>
-              <p className="text-base font-bold font-mono-tabular text-[var(--text-primary)]">
-                {state.streakDays} {isEn ? 'd' : 'j'}
-              </p>
+          {/* Animated Duolingo Progress Bar */}
+          <div className="flex-1 h-4 rounded-full bg-[var(--bg-elevated)] overflow-hidden relative" role="progressbar" aria-valuenow={arenaProgressPct} aria-valuemin={0} aria-valuemax={100}>
+            <div
+              className="h-full rounded-full bg-[#58CC02] transition-all duration-300 relative"
+              style={{ width: `${arenaProgressPct}%` }}
+            >
+              <div className="absolute inset-x-2 top-1 h-1 rounded-full bg-white/30" />
             </div>
           </div>
 
-          <div className="px-4 py-2.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex items-center gap-2.5">
-            <Trophy className="w-5 h-5 text-[var(--accent-text)]" />
-            <div>
-              <p className="text-[11px] text-[var(--text-secondary)]">XP Total</p>
-              <p className="text-base font-bold font-mono-tabular text-[var(--text-primary)]">
-                {state.xpTotal} XP
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Course Generator Form */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 space-y-4">
-        <form onSubmit={(e) => void handleGenerateCourse(e)} className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-6 relative">
-            <GraduationCap className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={skillTopic}
-              onChange={(e) => setSkillTopic(e.target.value)}
-              placeholder={
-                isEn
-                  ? 'Skill to master (e.g. Power BI, React, Accounting, Negotiation)...'
-                  : 'Compétence à apprendre (ex : Power BI, React, Comptabilité OHADA, Négociation)...'
-              }
-              className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-            />
-          </div>
-          <div className="md:col-span-3">
-            <select
-              value={level}
-              onChange={(e) =>
-                setLevel(
-                  e.target.value === 'intermediate'
-                    ? 'intermediate'
-                    : e.target.value === 'advanced'
-                      ? 'advanced'
-                      : 'beginner'
-                )
-              }
-              className="w-full min-h-[44px] px-3 py-2 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-            >
-              <option value="beginner">{isEn ? 'Level: Beginner' : 'Niveau : Débutant'}</option>
-              <option value="intermediate">{isEn ? 'Level: Intermediate' : 'Niveau : Intermédiaire'}</option>
-              <option value="advanced">{isEn ? 'Level: Advanced' : 'Niveau : Avancé'}</option>
-            </select>
-          </div>
-          <div className="md:col-span-3">
+          <div className="flex items-center gap-3 shrink-0">
             <button
-              type="submit"
-              disabled={generating}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
-            >
-              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-              {generating
-                ? isEn
-                  ? 'Building 6-day path...'
-                  : 'Création du parcours...'
-                : isEn
-                  ? 'Start Learning Path'
-                  : 'Créer mon parcours'}
-            </button>
-          </div>
-        </form>
-
-        {/* Suggested Skill Buttons */}
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs text-[var(--text-secondary)]">
-            {isEn ? 'Quick ideas:' : 'Suggestions rapides :'}
-          </span>
-          {suggestedSkills.map((sk) => (
-            <button
-              key={sk}
               type="button"
-              disabled={generating}
-              onClick={() => void handleGenerateCourse(undefined, sk)}
-              className="px-3 py-1 text-xs font-medium bg-[var(--bg-grouped)] hover:border-[var(--accent)] border border-[var(--border-hairline)] rounded-lg text-[var(--text-primary)] cursor-pointer transition-colors"
+              onClick={handleToggleMute}
+              aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
+              className="w-9 h-9 rounded-xl border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              + {sk}
+              {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-[#58CC02]" />}
             </button>
-          ))}
-        </div>
-      </div>
 
-      {error && (
-        <div
-          role="alert"
-          className="p-4 rounded-2xl border text-xs sm:text-sm font-medium flex items-center gap-2"
-          style={{
-            backgroundColor: 'var(--status-err-bg)',
-            color: 'var(--status-err)',
-            borderColor: 'var(--status-err)',
-          }}
-        >
-          <XCircle className="w-4 h-4 shrink-0" />
-          <span>{error}</span>
-        </div>
-      )}
-
-      {rewardBanner && (
-        <div
-          className="p-4 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center gap-2"
-          style={{
-            backgroundColor: 'var(--status-ok-bg)',
-            color: 'var(--status-ok)',
-            borderColor: 'var(--status-ok)',
-          }}
-        >
-          <Award className="w-4 h-4 shrink-0" />
-          <span>{rewardBanner}</span>
-        </div>
-      )}
-
-      {/* Existing Course Tabs */}
-      {state.courses.length > 0 && (
-        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-          {state.courses.map((course) => {
-            const done = course.days.filter((d) => d.completed).length;
-            const active = course.id === activeCourse?.id;
-            return (
-              <button
-                key={course.id}
-                type="button"
-                onClick={() => {
-                  setActiveCourseId(course.id);
-                  const firstOpen = course.days.find((d) => !d.completed)?.day || 1;
-                  handleSelectDay(firstOpen);
-                }}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                    : 'bg-[var(--bg-surface)] text-[var(--text-primary)] border-[var(--border-hairline)]'
-                }`}
-              >
-                {course.skillTopic} · {done}/{course.days.length}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Main 2-Zone Learning Sandbox */}
-      {loading ? (
-        <div className="py-12 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
-          <Loader2 className="w-5 h-5 animate-spin text-[var(--accent-text)]" />
-          {isEn ? 'Loading your Skill Academy...' : 'Chargement de votre académie EVOLYS...'}
-        </div>
-      ) : !activeCourse ? (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-8 text-center space-y-2">
-          <BookOpen className="w-8 h-8 text-[var(--accent-text)] mx-auto" />
-          <h2 className="text-base font-bold text-[var(--text-primary)]">
-            {isEn ? 'No active learning path yet' : 'Aucun parcours actif pour le moment'}
-          </h2>
-          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-            {isEn
-              ? 'Type any professional skill above or pick a suggestion to unlock your interactive 6-day progressive path.'
-              : 'Saisissez une compétence ci-dessus (ou cliquez sur une suggestion) pour générer votre premier parcours progressif en 6 jours.'}
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Zone: Winding Duolingo-Style Node Path */}
-          <div className="lg:col-span-4 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-4">
-            <div>
-              <h2 className="text-sm font-bold text-[var(--text-primary)]">{activeCourse.skillTopic}</h2>
-              <p className="text-xs text-[var(--text-secondary)] mt-0.5">{activeCourse.estimatedOutcome}</p>
-            </div>
-
-            <div className="space-y-3 py-2">
-              {activeCourse.days.map((dayItem, idx) => {
-                const prevDone = idx === 0 || activeCourse.days[idx - 1].completed;
-                const isUnlocked = prevDone || dayItem.completed;
-                const isSelected = activeDay?.day === dayItem.day;
-                const offsetClass = idx % 2 === 0 ? 'mr-auto' : 'ml-auto';
-                return (
-                  <div key={dayItem.day} className="flex flex-col">
-                    <button
-                      type="button"
-                      disabled={!isUnlocked}
-                      onClick={() => handleSelectDay(dayItem.day)}
-                      className={`w-[88%] ${offsetClass} p-3.5 rounded-2xl border text-left transition-all flex items-center gap-3 ${
-                        isSelected
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] ring-1 ring-[var(--accent)] cursor-pointer'
-                          : dayItem.completed
-                            ? 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] hover:border-[var(--accent)] cursor-pointer'
-                            : isUnlocked
-                              ? 'bg-[var(--bg-surface)] border-[var(--border-hairline)] hover:border-[var(--accent)] cursor-pointer'
-                              : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] opacity-55 cursor-not-allowed'
-                      }`}
-                    >
-                      <span
-                        className="w-9 h-9 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
-                        style={
-                          dayItem.completed
-                            ? { backgroundColor: 'var(--status-ok)', color: '#fff' }
-                            : isSelected
-                              ? { backgroundColor: 'var(--accent)', color: '#fff' }
-                              : undefined
-                        }
-                      >
-                        {dayItem.completed ? (
-                          <CheckCircle2 className="w-4 h-4" />
-                        ) : !isUnlocked ? (
-                          <Lock className="w-4 h-4" />
-                        ) : (
-                          dayItem.day
-                        )}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
-                          {isEn ? `Day ${dayItem.day}` : `Jour ${dayItem.day}`} · {dayItem.durationLabel} · +{dayItem.xpReward} XP
-                        </p>
-                        <p className="text-xs font-bold text-[var(--text-primary)] truncate">
-                          {dayItem.title}
-                        </p>
-                      </div>
-                    </button>
-                  </div>
-                );
-              })}
+            <div
+              className="flex items-center gap-1.5 font-bold text-rose-500 font-mono-tabular"
+              title={isEn ? 'Remaining hearts this session' : 'Cœurs restants sur cette session'}
+            >
+              <Heart className="w-6 h-6 fill-rose-500 text-rose-500" />
+              <span className="text-base">{hearts}</span>
             </div>
           </div>
+        </header>
 
-          {/* Right Zone: Interactive 2-Phase Lesson + Quiz */}
-          {activeDay && (
-            <div className="lg:col-span-8 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-7 space-y-6">
-              {/* Top Step Progress Bar + Phase Switcher */}
-              <div className="space-y-3 pb-4 border-b border-[var(--border-hairline)]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs font-semibold text-[var(--accent-text)]">
-                      {isEn ? `Day ${activeDay.day}` : `Jour ${activeDay.day}`} · {activeDay.durationLabel} · +{activeDay.xpReward} XP
+        {/* Arena Main Content */}
+        <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-8 flex flex-col">
+          <div className="w-full max-w-2xl mx-auto my-auto space-y-6">
+            {arenaPhase === 'teaching' && currentTeachCard && (
+              <div className="space-y-6 animate-evolys-enter">
+                <div className="space-y-1">
+                  <p className="text-xs font-semibold text-[#58CC02]">
+                    {isEn ? `Lesson ${activeDayModule.day}` : `Leçon ${activeDayModule.day}`} ·{' '}
+                    {teachIndex + 1}/{teachingCards.length} · {activeDayModule.durationLabel}
+                  </p>
+                  <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] leading-snug">
+                    {activeDayModule.title}
+                  </h1>
+                </div>
+
+                {/* Coach Speech Bubble */}
+                <div className="flex items-start gap-3 sm:gap-4">
+                  <CoachAvatarSvg mood="guide" size={56} />
+                  <div className="relative flex-1 px-4 py-3.5 rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] text-sm text-[var(--text-primary)] leading-relaxed">
+                    <p className="font-bold mb-1 text-[var(--text-primary)]">{currentTeachCard.title}</p>
+                    <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line">
+                      {currentTeachCard.body}
                     </p>
-                    <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] mt-0.5">
-                      {activeDay.title}
-                    </h2>
-                  </div>
-
-                  <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setLessonPhase('lesson');
-                      }}
-                      className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                        lessonPhase === 'lesson'
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {isEn ? '1. Interactive Lesson' : '1. Cours interactif'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setLessonPhase('quiz');
-                      }}
-                      className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer ${
-                        lessonPhase === 'quiz'
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)]'
-                      }`}
-                    >
-                      {isEn ? '2. Mini-Quiz' : '2. Mini-Quiz'}
-                    </button>
                   </div>
                 </div>
 
-                {/* Duolingo-style Progress Bar */}
-                <div className="space-y-1">
-                  <div className="h-2.5 w-full rounded-full bg-[var(--bg-grouped)] overflow-hidden">
-                    <div
-                      className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
-                      style={{ width: `${stepProgressPct}%` }}
-                    />
+                {/* Tactile Concept & Reveal Card */}
+                <div className="p-5 rounded-2xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] space-y-4">
+                  <div className="flex items-center gap-4">
+                    <StepVisualIllustration visualType={currentTeachCard.visualType} />
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                        {isEn ? 'Coach Reflection Cue' : 'Réflexe à vérifier'}
+                      </p>
+                      <p className="text-sm font-bold text-[var(--text-primary)]">
+                        {currentTeachCard.promptQuestion}
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)] flex items-center justify-between">
-                    <span>
-                      {lessonPhase === 'lesson'
-                        ? isEn
-                          ? `Lesson Card ${lessonStepIdx + 1}/${interactiveSteps.length}`
-                          : `Carte ${lessonStepIdx + 1}/${interactiveSteps.length}`
-                        : isEn
-                          ? 'Validation Quiz'
-                          : 'Phase Mini-Quiz'}
-                    </span>
-                    <span>{stepProgressPct}%</span>
-                  </p>
+
+                  {currentTeachCard.revealAnswer && (
+                    <div>
+                      {!revealedSteps[currentTeachCard.id] ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playRevealSound();
+                            setRevealedSteps((p) => ({ ...p, [currentTeachCard.id]: true }));
+                          }}
+                          className="min-h-[42px] px-4 py-2 rounded-xl border-2 border-b-4 border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60 text-[#1899D6] dark:text-sky-300 text-xs font-bold active:border-b-2 cursor-pointer transition-all"
+                        >
+                          {isEn ? 'Reveal Coach Solution' : 'Révéler la réponse du coach'}
+                        </button>
+                      ) : (
+                        <div className="p-3.5 rounded-xl border-2 border-[#58CC02] bg-[#D7FFB8] dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200 text-xs sm:text-sm font-semibold leading-relaxed">
+                          {currentTeachCard.revealAnswer}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
+            )}
 
-              {lessonPhase === 'lesson' && currentStep ? (
-                <div className="space-y-5">
-                  {/* Step Card with Inline SVG Illustration */}
-                  <div className="p-5 rounded-3xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-                      <StepVisualIllustration visualType={currentStep.visualType} />
-                      <div className="space-y-1.5 flex-1">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                          <Sparkles className="w-3.5 h-3.5" />
-                          {isEn ? 'Interactive Step' : 'Étape interactive'} {lessonStepIdx + 1}
+            {arenaPhase === 'quiz' && currentQuestion && (
+              <div className="space-y-6 animate-evolys-enter">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
+                    <span>
+                      {quizTypeLabel(currentQuestion.type)} · {isEn ? 'Challenge' : 'Défi'} {quizIndex + 1}/
+                      {activeQuestions.length}
+                    </span>
+                    <span className="font-mono-tabular">+{activeDayModule.xpReward} XP</span>
+                  </div>
+                  <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] leading-snug">
+                    {currentQuestion.question}
+                  </h2>
+                </div>
+
+                {/* Friendly Coach Bubble Framing */}
+                <div className="flex items-center gap-3">
+                  <CoachAvatarSvg
+                    mood={quizStatus === 'correct' ? 'happy' : quizStatus === 'wrong' ? 'retry' : 'guide'}
+                    size={48}
+                  />
+                  <div className="px-4 py-2.5 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs sm:text-sm text-[var(--text-secondary)]">
+                    {quizStatus === 'none'
+                      ? isEn
+                        ? 'Select the best answer card (or press keys 1–4), then click Check.'
+                        : 'Choisis la meilleure carte réponse (ou touche 1–4), puis clique sur Vérifier.'
+                      : quizStatus === 'wrong'
+                        ? isEn
+                          ? 'Not quite! Read the hint below and try another choice.'
+                          : 'Pas tout à fait ! Lis l’indice ci-dessous et réessaie.'
+                        : isEn
+                          ? 'Spot on! Ready for the next challenge.'
+                          : 'Bien joué ! Passe à l’étape suivante.'}
+                  </div>
+                </div>
+
+                {/* Responsive Tactile Selectable Cards */}
+                <div
+                  className={
+                    currentQuestion.options.length <= 2 ||
+                    currentQuestion.options.some((o) => o.length > 52)
+                      ? 'grid grid-cols-1 gap-3'
+                      : 'grid grid-cols-1 sm:grid-cols-2 gap-3'
+                  }
+                >
+                  {currentQuestion.options.map((opt, idx) => {
+                    const isSelected = selectedOption === idx;
+                    const isCorrectVisual = isSelected && quizStatus === 'correct';
+                    const isWrongVisual = isSelected && quizStatus === 'wrong';
+                    const isDisabled = quizStatus !== 'none';
+
+                    let cardClasses =
+                      'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]';
+                    let badgeClasses =
+                      'border-[var(--border-strong)] text-[var(--text-secondary)]';
+
+                    if (isSelected && quizStatus === 'none') {
+                      cardClasses =
+                        'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60 text-[#1899D6] dark:text-sky-200';
+                      badgeClasses = 'border-[#1CB0F6] text-[#1899D6] dark:text-sky-300';
+                    } else if (isCorrectVisual) {
+                      cardClasses =
+                        'border-[#58CC02] bg-[#D7FFB8] dark:bg-emerald-950/60 text-emerald-900 dark:text-emerald-200';
+                      badgeClasses = 'border-[#58CC02] text-[#46A302] dark:text-emerald-300';
+                    } else if (isWrongVisual) {
+                      cardClasses =
+                        'border-[#EA2B2B] bg-[#FFDFE0] dark:bg-rose-950/60 text-rose-900 dark:text-rose-200';
+                      badgeClasses = 'border-[#EA2B2B] text-[#EA2B2B] dark:text-rose-300';
+                    }
+
+                    return (
+                      <button
+                        key={idx}
+                        type="button"
+                        disabled={isDisabled}
+                        onClick={() => {
+                          if (isDisabled) return;
+                          playTapSound();
+                          setSelectedOption(idx);
+                        }}
+                        aria-pressed={isSelected}
+                        className={`w-full min-h-[58px] p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all ${
+                          isDisabled ? 'cursor-default' : 'cursor-pointer active:border-b-2 active:translate-y-[1px]'
+                        } ${cardClasses}`}
+                      >
+                        <span className="text-xs sm:text-sm font-semibold leading-snug flex-1">
+                          {opt}
                         </span>
-                        <h3 className="text-base sm:text-lg font-bold text-[var(--text-primary)]">
-                          {currentStep.title}
-                        </h3>
-                      </div>
+                        <span
+                          className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center text-xs font-bold shrink-0 font-mono-tabular ${badgeClasses}`}
+                        >
+                          {isCorrectVisual ? (
+                            <Check className="w-4 h-4 stroke-[3]" />
+                          ) : isWrongVisual ? (
+                            <X className="w-4 h-4 stroke-[3]" />
+                          ) : (
+                            idx + 1
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {arenaPhase === 'completed' && (
+              <div className="relative text-center space-y-6 py-4">
+                {/* Subtle celebratory confetti burst honoring prefers-reduced-motion */}
+                <div className="pointer-events-none absolute left-1/2 top-14 -translate-x-1/2" aria-hidden="true">
+                  {CONFETTI_SPECS.map((c, idx) => (
+                    <span
+                      key={idx}
+                      className="block w-2.5 h-2.5 rounded-sm motion-reduce:hidden"
+                      style={{
+                        backgroundColor: c.bg,
+                        transform: `translate(${c.x}, ${c.y})`,
+                        opacity: 0.85,
+                        transition: `transform 600ms cubic-bezier(0.16,1,0.3,1) ${c.delay}`,
+                      }}
+                    />
+                  ))}
+                </div>
+
+                <div className="flex flex-col items-center gap-3">
+                  <div className="w-20 h-20 rounded-3xl bg-[#FFF5D6] dark:bg-amber-950/50 border-2 border-b-4 border-amber-400 flex items-center justify-center">
+                    <Trophy className="w-10 h-10 text-amber-500" />
+                  </div>
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)]">
+                    {isEn ? 'Lesson Complete!' : 'Leçon terminée !'}
+                  </h1>
+                  <p className="text-sm text-[var(--text-secondary)] max-w-md">
+                    {isEn
+                      ? `You completed "${activeDayModule.title}". Consistency builds real mastery.`
+                      : `Tu as terminé « ${activeDayModule.title} ». Ta progression est enregistrée !`}
+                  </p>
+                </div>
+
+                {/* Lingo Result Cards: XP + Accuracy/Hearts */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md mx-auto">
+                  <div className="rounded-2xl bg-[#FF9600] p-0.5 border-2 border-[#FF9600]">
+                    <div className="py-1.5 text-center text-white font-bold text-xs uppercase tracking-wider">
+                      {isEn ? 'Total XP' : 'Points XP'}
                     </div>
-
-                    <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed whitespace-pre-line">
-                      {currentStep.body}
-                    </p>
-
-                    {currentStep.promptQuestion && currentStep.revealAnswer && (
-                      <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-2.5">
-                        <p className="text-xs font-bold text-[var(--text-primary)]">
-                          {currentStep.promptQuestion}
-                        </p>
-                        {!revealedSteps[currentStep.id] ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playRevealSound();
-                              setRevealedSteps((prev) => ({ ...prev, [currentStep.id]: true }));
-                            }}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            {isEn ? 'Tap to reveal solution' : 'Appuyer pour révéler la réponse'}
-                          </button>
-                        ) : (
-                          <div className="p-3 rounded-xl bg-[var(--status-ok-bg)] text-[var(--status-ok)] text-xs font-medium leading-relaxed">
-                            {currentStep.revealAnswer}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    <div className="rounded-xl bg-[var(--bg-surface)] py-5 px-4 flex items-center justify-center gap-2 text-xl font-extrabold text-[#FF9600] font-mono-tabular">
+                      <Zap className="w-6 h-6 fill-[#FF9600]" />
+                      {completing
+                        ? '...'
+                        : lastGainedXp > 0
+                          ? `+${lastGainedXp} XP`
+                          : isEn
+                            ? 'Reviewed'
+                            : 'Révisé'}
+                    </div>
                   </div>
 
-                  {/* Card Navigation Controls */}
-                  <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="rounded-2xl bg-[#58CC02] p-0.5 border-2 border-[#58CC02]">
+                    <div className="py-1.5 text-center text-white font-bold text-xs uppercase tracking-wider">
+                      {isEn ? 'Accuracy & Hearts' : 'Précision & Cœurs'}
+                    </div>
+                    <div className="rounded-xl bg-[var(--bg-surface)] py-5 px-4 flex items-center justify-center gap-3 text-xl font-extrabold text-[#58CC02] font-mono-tabular">
+                      <span>{accuracyPct}%</span>
+                      <span className="inline-flex items-center gap-1 text-rose-500 text-base">
+                        <Heart className="w-5 h-5 fill-rose-500" />
+                        {hearts}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Practical Recap */}
+                <div className="p-4 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-left max-w-lg mx-auto space-y-1.5">
+                  <p className="text-xs font-bold text-[#46A302] dark:text-emerald-400">
+                    {isEn ? 'Takeaway & Next Action' : 'À retenir & Action concrète'}
+                  </p>
+                  <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
+                    {activeDayModule.recap || activeDayModule.practicalExercise}
+                  </p>
+                </div>
+
+                {completionError && (
+                  <p className="text-xs font-semibold text-rose-600">{completionError}</p>
+                )}
+              </div>
+            )}
+          </div>
+        </main>
+
+        {/* Pinned Two-Phase Bottom Footer */}
+        <footer
+          className={`w-full border-t-2 transition-colors shrink-0 ${
+            arenaPhase === 'quiz' && quizStatus === 'correct'
+              ? 'bg-[#D7FFB8] dark:bg-emerald-950/90 border-emerald-300 dark:border-emerald-800'
+              : arenaPhase === 'quiz' && quizStatus === 'wrong'
+                ? 'bg-[#FFDFE0] dark:bg-rose-950/90 border-rose-300 dark:border-rose-800'
+                : 'bg-[var(--bg-surface)] border-[var(--border-hairline)]'
+          }`}
+        >
+          <div className="max-w-[1140px] mx-auto px-4 sm:px-10 py-4 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {/* Left Feedback / Navigation */}
+            <div className="flex-1 min-w-0">
+              {arenaPhase === 'teaching' && (
+                <div className="flex items-center gap-3">
+                  {teachIndex > 0 ? (
                     <button
                       type="button"
-                      disabled={lessonStepIdx === 0}
                       onClick={() => {
                         playTapSound();
-                        setLessonStepIdx((i) => Math.max(0, i - 1));
+                        setTeachIndex((i) => Math.max(0, i - 1));
                       }}
-                      className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--bg-grouped)] text-[var(--text-primary)] disabled:opacity-40 cursor-pointer"
+                      className="min-h-[46px] px-5 py-2.5 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] active:border-b-2 inline-flex items-center gap-2 cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4" />
                       {isEn ? 'Previous' : 'Précédent'}
                     </button>
+                  ) : (
+                    <p className="text-xs text-[var(--text-secondary)] hidden sm:block">
+                      {isEn ? 'Read the concept card, then press Continue.' : 'Parcours les cartes puis lance les défis.'}
+                    </p>
+                  )}
+                </div>
+              )}
 
-                    {lessonStepIdx < interactiveSteps.length - 1 ? (
+              {arenaPhase === 'quiz' && quizStatus === 'none' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound();
+                    setArenaPhase('teaching');
+                  }}
+                  className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  {isEn ? 'Review lesson cards' : 'Revoir la leçon'}
+                </button>
+              )}
+
+              {arenaPhase === 'quiz' && quizStatus === 'correct' && currentQuestion && (
+                <div className="flex items-start gap-3 text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="w-7 h-7 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-extrabold text-base sm:text-lg">
+                      {isEn ? 'Nicely done!' : 'Excellent !'}
+                    </p>
+                    <p className="text-xs sm:text-sm font-medium leading-snug">
+                      {currentQuestion.explanation}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {arenaPhase === 'quiz' && quizStatus === 'wrong' && currentQuestion && (
+                <div className="flex items-start gap-3 text-rose-700 dark:text-rose-300">
+                  <XCircle className="w-7 h-7 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-extrabold text-base sm:text-lg">
+                      {isEn ? 'Try again!' : 'Essaie encore !'}
+                    </p>
+                    <p className="text-xs sm:text-sm font-medium leading-snug">
+                      {currentQuestion.hint ||
+                        (isEn
+                          ? 'Think about which option creates clear, verifiable impact.'
+                          : 'Cherche la réponse qui apporte une preuve concrète et mesurable.')}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {arenaPhase === 'completed' && (
+                <button
+                  type="button"
+                  onClick={() => openLessonArena(activeDayModule.day)}
+                  className="min-h-[46px] px-5 py-2.5 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  {isEn ? 'Practice again' : 'Refaire la leçon'}
+                </button>
+              )}
+            </div>
+
+            {/* Right Primary Action Button */}
+            <div className="shrink-0">
+              {arenaPhase === 'teaching' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound();
+                    if (teachIndex + 1 < teachingCards.length) {
+                      setTeachIndex((i) => i + 1);
+                    } else {
+                      playSuccessChime();
+                      setArenaPhase('quiz');
+                    }
+                  }}
+                  className="w-full sm:w-auto min-w-[160px] min-h-[48px] px-6 py-3 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
+                >
+                  {teachIndex + 1 < teachingCards.length
+                    ? isEn
+                      ? 'Continue'
+                      : 'Continuer'
+                    : isEn
+                      ? 'Start Challenges'
+                      : 'Lancer les défis'}
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+              )}
+
+              {arenaPhase === 'quiz' && (
+                <button
+                  type="button"
+                  disabled={quizStatus === 'none' && selectedOption === undefined}
+                  onClick={handleQuizPrimaryAction}
+                  className={`w-full sm:w-auto min-w-[160px] min-h-[48px] px-7 py-3 rounded-xl font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-all ${
+                    quizStatus === 'wrong'
+                      ? 'bg-[#EA2B2B] hover:bg-[#d82323] border-b-4 border-[#B91C1C] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
+                      : quizStatus === 'correct'
+                        ? 'bg-[#58CC02] hover:bg-[#52BF02] border-b-4 border-[#46A302] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
+                        : selectedOption === undefined
+                          ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-b-4 border-slate-300 dark:border-slate-700 cursor-not-allowed'
+                          : 'bg-[#58CC02] hover:bg-[#52BF02] border-b-4 border-[#46A302] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
+                  }`}
+                >
+                  {quizStatus === 'wrong'
+                    ? isEn
+                      ? 'Retry'
+                      : 'Réessayer'
+                    : quizStatus === 'correct'
+                      ? isEn
+                        ? 'Continue'
+                        : 'Continuer'
+                      : isEn
+                        ? 'Check'
+                        : 'Vérifier'}
+                </button>
+              )}
+
+              {arenaPhase === 'completed' && (
+                <button
+                  type="button"
+                  disabled={completing}
+                  onClick={closeLessonArena}
+                  className="w-full sm:w-auto min-w-[190px] min-h-[48px] px-7 py-3 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
+                >
+                  {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {isEn ? 'Continue Path' : 'Continuer le parcours'}
+                </button>
+              )}
+            </div>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // RENDER: LOADING OR ENTRY / LEARNING PATH DASHBOARD
+  // ============================================================================
+  if (loading) {
+    return (
+      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-16 flex flex-col items-center justify-center gap-3 text-sm text-[var(--text-secondary)]">
+        <Loader2 className="w-7 h-7 animate-spin text-[#58CC02]" />
+        <p>{isEn ? 'Loading your Skill Academy...' : 'Chargement de votre espace Formation...'}</p>
+      </div>
+    );
+  }
+
+  const showOnboardingScreen = showCreator || !activeCourse;
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
+      {/* Top Action & Stats Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] flex items-center justify-center text-white shrink-0">
+            <GraduationCap className="w-5 h-5" />
+          </div>
+          <div>
+            <h1 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
+              {isEn ? 'Skill Academy' : 'Formation Compétences'}
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {isEn
+                ? 'Interactive daily path · Bite-sized lessons & mastery challenges'
+                : 'Parcours interactif progressif · Leçons guidées & défis pratiques'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleToggleMute}
+            aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
+            className="min-h-[42px] px-3 py-2 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)] cursor-pointer active:border-b-2"
+          >
+            {soundMuted ? (
+              <VolumeX className="w-4 h-4 text-[var(--text-secondary)]" />
+            ) : (
+              <Volume2 className="w-4 h-4 text-[#58CC02]" />
+            )}
+            <span className="hidden sm:inline">{soundMuted ? (isEn ? 'Muted' : 'Son coupé') : isEn ? 'Sound' : 'Son'}</span>
+          </button>
+
+          <div className="min-h-[42px] px-3.5 py-1.5 rounded-xl border-2 border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-2">
+            <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
+            <span className="text-sm font-extrabold font-mono-tabular text-[var(--text-primary)]">
+              {state.streakDays} {isEn ? 'd' : 'j'}
+            </span>
+          </div>
+
+          <div className="min-h-[42px] px-3.5 py-1.5 rounded-xl border-2 border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-2">
+            <Zap className="w-4 h-4 text-[#FF9600] fill-[#FF9600]" />
+            <span className="text-sm font-extrabold font-mono-tabular text-[var(--text-primary)]">
+              {state.xpTotal} XP
+            </span>
+          </div>
+
+          {activeCourse && (
+            <button
+              type="button"
+              onClick={() => {
+                playTapSound();
+                setShowCreator((prev) => !prev);
+                setError(null);
+              }}
+              className="min-h-[42px] px-4 py-2 rounded-xl border-2 border-b-4 border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/50 text-[#1899D6] dark:text-sky-300 text-xs font-extrabold inline-flex items-center gap-1.5 active:border-b-2 cursor-pointer"
+            >
+              {showOnboardingScreen ? <ArrowLeft className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+              <span>
+                {showOnboardingScreen
+                  ? isEn
+                    ? 'Back to Path'
+                    : 'Voir mon parcours'
+                  : isEn
+                    ? 'New Skill'
+                    : 'Nouvelle compétence'}
+              </span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* ======================================================================== */}
+      {/* SCREEN 1: IMMEDIATE ENTRY / SKILL DEFINITION SCREEN                      */}
+      {/* ======================================================================== */}
+      {showOnboardingScreen ? (
+        <div className="max-w-3xl mx-auto space-y-6 animate-evolys-enter">
+          <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-8 space-y-6">
+            <div className="flex items-start gap-4">
+              <CoachAvatarSvg mood="guide" size={60} />
+              <div className="space-y-1">
+                <h2 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] leading-tight">
+                  {isEn
+                    ? 'What skill do you want to master?'
+                    : 'Quelle compétence veux-tu maîtriser ?'}
+                </h2>
+                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'State any practical skill and your level. AI builds a progressive path with interactive lessons and real-case challenges.'
+                    : 'Saisis n’importe quelle compétence pratique et ton niveau. L’IA génère ton parcours progressif avec leçons guidées et défis quiz.'}
+                </p>
+              </div>
+            </div>
+
+            {generating ? (
+              /* Reassuring AI Generation Loader */
+              <div className="p-6 rounded-2xl border-2 border-[#58CC02]/40 bg-[#D7FFB8]/30 dark:bg-emerald-950/30 space-y-4">
+                <div className="flex items-center gap-3">
+                  <Loader2 className="w-6 h-6 animate-spin text-[#58CC02] shrink-0" />
+                  <div>
+                    <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                      {isEn
+                        ? 'Building your personalized learning path...'
+                        : 'Création de ton parcours personnalisé en cours...'}
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {isEn
+                        ? 'Tailoring units, practical drills, and competency checks.'
+                        : 'Adaptation aux objectifs, exemples réels et défis interactifs.'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  {[
+                    isEn ? '1. Analyzing competency & profile context' : '1. Analyse de la compétence & de ton profil',
+                    isEn ? '2. Organizing progressive units & lessons' : '2. Organisation des unités & leçons progressives',
+                    isEn ? '3. Preparing practical drills & quiz challenges' : '3. Préparation des exercices & défis quiz',
+                  ].map((label, idx) => {
+                    const active = genStage === idx;
+                    const done = genStage > idx;
+                    return (
+                      <div key={label} className="flex items-center gap-2.5 text-xs font-semibold">
+                        <span
+                          className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                            done
+                              ? 'bg-[#58CC02] text-white'
+                              : active
+                                ? 'bg-[#1CB0F6] text-white'
+                                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {done ? <Check className="w-3 h-3" /> : idx + 1}
+                        </span>
+                        <span className={done || active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}>
+                          {label}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={(e) => void handleGenerateCourse(e)} className="space-y-5">
+                <div className="space-y-2">
+                  <label htmlFor="acad-skill-input" className="text-xs font-bold text-[var(--text-secondary)]">
+                    {isEn ? 'Competency to learn' : 'Compétence souhaitée'}
+                  </label>
+                  <input
+                    id="acad-skill-input"
+                    type="text"
+                    value={skillTopic}
+                    onChange={(e) => setSkillTopic(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'e.g. Excel Pivot Tables, Graphic Design, Public Speaking...'
+                        : 'Ex : Excel avancé, Design graphique, Prise de parole, React...'
+                    }
+                    className="w-full min-h-[48px] px-4 py-2.5 text-sm font-medium bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[#58CC02] rounded-2xl"
+                  />
+                </div>
+
+                {/* Level Selector + Optional Goal */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <span className="text-xs font-bold text-[var(--text-secondary)] block">
+                      {isEn ? 'Current Level' : 'Ton niveau actuel'}
+                    </span>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          { id: 'beginner', fr: 'Débutant', en: 'Beginner' },
+                          { id: 'intermediate', fr: 'Intermédiaire', en: 'Intermediate' },
+                          { id: 'advanced', fr: 'Avancé', en: 'Advanced' },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = level === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              playTapSound();
+                              setLevel(opt.id);
+                            }}
+                            className={`min-h-[42px] px-2 py-2 rounded-xl border-2 border-b-4 text-xs font-bold cursor-pointer transition-all ${
+                              selected
+                                ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60 text-[#1899D6] dark:text-sky-300'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                            }`}
+                          >
+                            {isEn ? opt.en : opt.fr}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label htmlFor="acad-goal-input" className="text-xs font-bold text-[var(--text-secondary)] block">
+                      {isEn ? 'Learning goal (optional)' : 'Objectif précis (optionnel)'}
+                    </label>
+                    <input
+                      id="acad-goal-input"
+                      type="text"
+                      value={learningGoal}
+                      onChange={(e) => setLearningGoal(e.target.value)}
+                      placeholder={
+                        isEn
+                          ? 'e.g. Pass technical interview next week'
+                          : 'Ex : Réussir un entretien ou automatiser mes tableaux'
+                      }
+                      className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-hairline)] focus:border-[#58CC02] rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-2xl border-2 border-rose-400 bg-[#FFDFE0] dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 text-xs sm:text-sm font-semibold flex items-center gap-2"
+                  >
+                    <XCircle className="w-4 h-4 shrink-0" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  className="w-full min-h-[50px] px-6 py-3 rounded-2xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  {isEn ? 'Generate My Course' : 'Créer mon parcours'}
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Clickable Competency Cards Grid (Lingo /courses/list pattern) */}
+          <div className="space-y-3">
+            <p className="text-xs font-bold text-[var(--text-secondary)]">
+              {isEn ? 'Or choose a popular competency to start immediately:' : 'Ou clique sur une compétence populaire pour démarrer :'}
+            </p>
+
+            {cvSuggestedSkills.length > 0 && (
+              <div className="flex flex-wrap gap-2 pb-1">
+                {cvSuggestedSkills.map((sk) => (
+                  <button
+                    key={sk}
+                    type="button"
+                    disabled={generating}
+                    onClick={() => void handleGenerateCourse(undefined, sk)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[#58CC02]/60 bg-[#D7FFB8]/40 dark:bg-emerald-950/40 text-xs font-bold text-[var(--text-primary)] hover:border-[#58CC02] cursor-pointer transition-all"
+                  >
+                    {isEn ? 'Recommended from CV:' : 'Conseillé pour ton CV :'} {sk}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {PRESET_COMPETENCIES.map((preset) => {
+                const title = isEn ? preset.labelEn : preset.labelFr;
+                const cat = isEn ? preset.catEn : preset.catFr;
+                const isSelected = skillTopic.trim().toLowerCase() === title.toLowerCase();
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={generating}
+                    onClick={() => {
+                      playTapSound();
+                      setSkillTopic(title);
+                    }}
+                    className={`p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all cursor-pointer active:border-b-2 ${
+                      isSelected
+                        ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60'
+                        : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-extrabold text-sm shrink-0"
+                        style={{ backgroundColor: preset.color }}
+                      >
+                        {title.charAt(0).toUpperCase()}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                          {title}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] truncate">{cat}</p>
+                      </div>
+                    </div>
+                    {isSelected && (
+                      <span className="w-6 h-6 rounded-md bg-[#1CB0F6] text-white flex items-center justify-center shrink-0">
+                        <Check className="w-4 h-4 stroke-[3]" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ====================================================================== */
+        /* SCREEN 2: DUOLINGO-STYLE COURSE OVERVIEW + WINDING LEARNING PATH       */
+        /* ====================================================================== */
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* LEFT / MAIN ZONE: Unit Banners & 8-Step Winding Path */}
+          <div className="lg:col-span-8 space-y-10">
+            {/* Course Switcher Bar (if user created multiple skills) */}
+            {state.courses.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+                {state.courses.map((c) => {
+                  const active = c.id === activeCourse.id;
+                  const done = c.days.filter((d) => d.completed).length;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setActiveCourseId(c.id);
+                      }}
+                      className={`min-h-[40px] px-4 py-2 rounded-xl border-2 border-b-4 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                        active
+                          ? 'bg-[#58CC02] border-[#46A302] text-white'
+                          : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]'
+                      }`}
+                    >
+                      {c.skillTopic} · {done}/{c.days.length}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Units & Winding Nodes */}
+            {units.map((unit) => {
+              const firstOpenInUnit = unit.days.find((d) => !d.completed) || unit.days[0];
+              return (
+                <section key={unit.unitOrder} className="space-y-6">
+                  {/* Lingo Colored Unit Banner */}
+                  <div className="w-full rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <h2 className="text-lg sm:text-xl font-extrabold leading-snug">
+                        {unit.unitTitle}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-white/90 leading-relaxed max-w-xl">
+                        {unit.unitDescription}
+                      </p>
+                    </div>
+                    {firstOpenInUnit && (
                       <button
                         type="button"
-                        onClick={() => {
-                          playTapSound();
-                          setLessonStepIdx((i) => Math.min(interactiveSteps.length - 1, i + 1));
-                        }}
-                        className="min-h-[42px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white cursor-pointer"
+                        onClick={() => openLessonArena(firstOpenInUnit.day)}
+                        className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-white/40 border-b-4 text-white text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer active:border-b-2"
                       >
-                        {isEn ? 'Next Card' : 'Carte suivante'}
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          playSuccessChime();
-                          setLessonPhase('quiz');
-                        }}
-                        className="min-h-[42px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white cursor-pointer"
-                      >
-                        <Trophy className="w-4 h-4" />
-                        {isEn ? 'Start Mini-Quiz' : 'Passer au Mini-Quiz'}
+                        <BookOpen className="w-4 h-4" />
+                        <span>
+                          {firstOpenInUnit.completed
+                            ? isEn
+                              ? 'Review'
+                              : 'Réviser'
+                            : isEn
+                              ? 'Continue'
+                              : 'Continuer'}
+                        </span>
                       </button>
                     )}
                   </div>
-                </div>
-              ) : (
-                /* Interactive Phase 2: Mini-Quiz */
-                <div className="space-y-4">
-                  <div className="space-y-4">
-                    {activeDay.quiz.map((q, qIdx) => {
-                      const chosen = quizAnswers[qIdx];
+
+                  {/* Winding Path Nodes */}
+                  <div className="flex flex-col items-center py-4 space-y-5 relative">
+                    {unit.days.map((dayItem, idx) => {
+                      const globalIndex = activeCourse.days.findIndex((d) => d.day === dayItem.day);
+                      const prevDone =
+                        globalIndex <= 0 || Boolean(activeCourse.days[globalIndex - 1]?.completed);
+                      const isUnlocked = prevDone || dayItem.completed;
+                      const isCurrent =
+                        nextActiveDay?.day === dayItem.day && !dayItem.completed && isUnlocked;
+                      const isLastNode = globalIndex === activeCourse.days.length - 1;
+                      const offsetPx = getPathOffsetPx(idx);
+
+                      const IconComp = dayItem.completed
+                        ? Check
+                        : isLastNode
+                          ? Crown
+                          : !isUnlocked
+                            ? Lock
+                            : Star;
+
+                      const ringRadius = 46;
+                      const ringCircumference = 2 * Math.PI * ringRadius;
+                      // Active node displays partial motivational progress ring; unlocked pending = 25%
+                      const ringProgress = dayItem.completed ? 100 : isCurrent ? 30 : 0;
+                      const dashOffset = ringCircumference * (1 - ringProgress / 100);
+
                       return (
                         <div
-                          key={qIdx}
-                          className="p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-3"
+                          key={dayItem.day}
+                          className="relative flex flex-col items-center"
+                          style={{ transform: `translateX(${offsetPx}px)` }}
                         >
-                          <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
-                            {qIdx + 1}. {q.question}
-                          </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            {q.options.map((opt, oIdx) => {
-                              const selected = chosen === oIdx;
-                              const isCorrect = oIdx === q.correctIndex;
-                              let stateStyle: React.CSSProperties | undefined;
-                              if (quizSubmitted && selected) {
-                                stateStyle = isCorrect
-                                  ? {
-                                      backgroundColor: 'var(--status-ok-bg)',
-                                      borderColor: 'var(--status-ok)',
-                                      color: 'var(--status-ok)',
-                                    }
-                                  : {
-                                      backgroundColor: 'var(--status-err-bg)',
-                                      borderColor: 'var(--status-err)',
-                                      color: 'var(--status-err)',
-                                    };
-                              }
-                              return (
-                                <button
-                                  key={oIdx}
-                                  type="button"
-                                  onClick={() => {
-                                    playTapSound();
-                                    setQuizSubmitted(false);
-                                    setQuizAnswers((prev) => ({ ...prev, [qIdx]: oIdx }));
-                                  }}
-                                  style={stateStyle}
-                                  className={`min-h-[42px] px-3.5 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer ${
-                                    selected && !quizSubmitted
-                                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)] font-semibold'
-                                      : !quizSubmitted
-                                        ? 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--accent)]'
-                                        : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                                  }`}
-                                >
-                                  {opt}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {quizSubmitted && (
-                            <p className="text-xs text-[var(--text-secondary)] pt-1">
-                              <strong>{isEn ? 'Explanation:' : 'Explication :'}</strong> {q.explanation}
-                            </p>
+                          {/* Floating "Démarrer" cue above current node */}
+                          {isCurrent && (
+                            <div className="mb-2 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-[#58CC02] font-extrabold text-xs uppercase tracking-wider shadow-sm animate-bounce relative z-10">
+                              {isEn ? 'Start' : 'Démarrer'}
+                              <div className="w-2.5 h-2.5 bg-[var(--bg-surface)] border-r-2 border-b-2 border-[var(--border-strong)] rotate-45 absolute -bottom-[7px] left-1/2 -translate-x-1/2" />
+                            </div>
                           )}
+
+                          {/* 102px SVG Progress Ring around 70px Circular Node */}
+                          <div className="relative w-[102px] h-[102px] flex items-center justify-center">
+                            {isCurrent && (
+                              <svg
+                                width="102"
+                                height="102"
+                                viewBox="0 0 102 102"
+                                className="absolute inset-0 -rotate-90 pointer-events-none"
+                                aria-hidden="true"
+                              >
+                                <circle
+                                  cx="51"
+                                  cy="51"
+                                  r={ringRadius}
+                                  fill="none"
+                                  stroke="var(--bg-elevated)"
+                                  strokeWidth="7"
+                                />
+                                <circle
+                                  cx="51"
+                                  cy="51"
+                                  r={ringRadius}
+                                  fill="none"
+                                  stroke="#58CC02"
+                                  strokeWidth="7"
+                                  strokeLinecap="round"
+                                  strokeDasharray={ringCircumference}
+                                  strokeDashoffset={dashOffset}
+                                />
+                              </svg>
+                            )}
+
+                            <button
+                              type="button"
+                              disabled={!isUnlocked}
+                              onClick={() => openLessonArena(dayItem.day)}
+                              aria-label={`${isEn ? 'Lesson' : 'Leçon'} ${dayItem.day}: ${dayItem.title}`}
+                              className={`w-[70px] h-[70px] rounded-full flex items-center justify-center transition-all relative ${
+                                !isUnlocked
+                                  ? 'bg-[var(--bg-elevated)] border-b-[6px] border-[var(--border-strong)] text-[var(--text-tertiary)] opacity-75 cursor-not-allowed'
+                                  : dayItem.completed
+                                    ? 'bg-[#58CC02] hover:bg-[#52BF02] border-b-[6px] border-[#46A302] text-white cursor-pointer active:border-b-0 active:translate-y-1'
+                                    : 'bg-[#58CC02] hover:bg-[#52BF02] border-b-[6px] border-[#46A302] text-white cursor-pointer active:border-b-0 active:translate-y-1 shadow-md'
+                              }`}
+                            >
+                              <IconComp
+                                className={`w-7 h-7 ${
+                                  dayItem.completed || isCurrent ? 'stroke-[2.75]' : 'stroke-2'
+                                }`}
+                              />
+                            </button>
+                          </div>
+
+                          {/* Concise Caption beneath Node */}
+                          <button
+                            type="button"
+                            disabled={!isUnlocked}
+                            onClick={() => openLessonArena(dayItem.day)}
+                            className={`mt-1 max-w-[200px] text-center ${
+                              isUnlocked ? 'cursor-pointer hover:underline' : 'cursor-not-allowed opacity-60'
+                            }`}
+                          >
+                            <p className="text-xs font-bold text-[var(--text-primary)] leading-tight">
+                              {dayItem.day}. {dayItem.title}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)]">
+                              {dayItem.durationLabel} · +{dayItem.xpReward} XP
+                            </p>
+                          </button>
                         </div>
                       );
                     })}
                   </div>
+                </section>
+              );
+            })}
 
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setLessonPhase('lesson');
-                      }}
-                      className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold rounded-xl bg-[var(--bg-grouped)] text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <ArrowLeft className="w-4 h-4" />
-                      {isEn ? 'Review Lesson' : 'Revoir le cours'}
-                    </button>
+            {/* AI Draft Transparency Notice */}
+            <p className="text-[11px] text-[var(--text-tertiary)] text-center pt-2">
+              {isEn
+                ? 'Practice curriculum generated by EVOLYS AI as an adaptive training guide — does not replace formal accreditation.'
+                : 'Parcours d’entraînement généré par l’IA EVOLYS pour la pratique quotidienne (guide pédagogique sans valeur de diplôme officiel).'}
+            </p>
+          </div>
 
-                    <button
-                      type="button"
-                      disabled={completing}
-                      onClick={() => void handleValidateDayQuiz()}
-                      className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
-                    >
-                      {completing ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4" />
-                      )}
-                      {activeDay.completed
-                        ? isEn
-                          ? 'Re-check & Save'
-                          : 'Revalider l’étape'
-                        : isEn
-                          ? `Validate Day ${activeDay.day} (+${activeDay.xpReward} XP)`
-                          : `Valider le Jour ${activeDay.day} (+${activeDay.xpReward} XP)`}
-                    </button>
-                  </div>
+          {/* RIGHT SIDE RAIL: Course Overview, Progress & Mastery Checklist */}
+          <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
+            {/* Course Overview Card */}
+            <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-4">
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                  {levelBadgeLabel(activeCourse.level)}
+                  {activeCourse.estimatedDuration ? ` · ${activeCourse.estimatedDuration}` : ''}
+                </p>
+                <h2 className="text-lg font-extrabold text-[var(--text-primary)] leading-snug">
+                  {activeCourse.skillTopic}
+                </h2>
+                {activeCourse.goal && (
+                  <p className="text-xs text-[#1899D6] dark:text-sky-300 font-semibold flex items-center gap-1.5">
+                    <Target className="w-3.5 h-3.5 shrink-0" />
+                    <span>{activeCourse.goal}</span>
+                  </p>
+                )}
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {activeCourse.estimatedOutcome}
+                </p>
+              </div>
+
+              {/* Overall Completion Progress */}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between text-xs font-bold">
+                  <span className="text-[var(--text-secondary)]">
+                    {isEn ? 'Course Progress' : 'Avancement'}
+                  </span>
+                  <span className="font-mono-tabular text-[#58CC02]">
+                    {completedCount}/{activeCourse.days.length} {isEn ? 'lessons' : 'leçons'}
+                  </span>
                 </div>
+                <div className="h-3 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-[#58CC02] transition-all duration-300"
+                    style={{
+                      width: `${Math.round((completedCount / Math.max(1, activeCourse.days.length)) * 100)}%`,
+                    }}
+                  />
+                </div>
+              </div>
+
+              {nextActiveDay && (
+                <button
+                  type="button"
+                  onClick={() => openLessonArena(nextActiveDay.day)}
+                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-xs uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
+                >
+                  <Play className="w-4 h-4 fill-white" />
+                  {nextActiveDay.completed
+                    ? isEn
+                      ? 'Review Course'
+                      : 'Réviser le parcours'
+                    : isEn
+                      ? `Continue: Lesson ${nextActiveDay.day}`
+                      : `Continuer : Leçon ${nextActiveDay.day}`}
+                </button>
               )}
             </div>
-          )}
+
+            {/* Mastery Rubric / Checklist */}
+            {Array.isArray(activeCourse.masteryChecklist) && activeCourse.masteryChecklist.length > 0 && (
+              <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Award className="w-4 h-4 text-[#58CC02]" />
+                  <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                    {isEn ? 'Mastery Checklist' : 'Grille de maîtrise'}
+                  </h3>
+                </div>
+                <ul className="space-y-2">
+                  {activeCourse.masteryChecklist.map((item, idx) => {
+                    const checked = completedCount >= Math.min(activeCourse.days.length, idx + 2);
+                    return (
+                      <li key={idx} className="flex items-start gap-2.5 text-xs text-[var(--text-secondary)]">
+                        <span
+                          className={`w-4 h-4 rounded flex items-center justify-center shrink-0 mt-0.5 ${
+                            checked
+                              ? 'bg-[#58CC02] text-white'
+                              : 'border border-[var(--border-strong)] bg-[var(--bg-grouped)]'
+                          }`}
+                        >
+                          {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                        </span>
+                        <span className={checked ? 'text-[var(--text-primary)] font-medium' : ''}>{item}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {/* Quick Summary Info Card */}
+            <div className="bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-2 text-xs text-[var(--text-secondary)]">
+              <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
+                <HelpCircle className="w-4 h-4 text-[#1CB0F6]" />
+                <span>{isEn ? 'Keyboard & Flow Tips' : 'Astuces d’entraînement'}</span>
+              </div>
+              <p className="leading-relaxed">
+                {isEn
+                  ? 'Inside any lesson, press keys 1–4 to pick a card and Enter to check or continue. Completed lessons remain open for practice anytime.'
+                  : 'Pendant un défi, utilise les touches 1 à 4 pour choisir une carte et Entrée pour vérifier. Les leçons validées restent révisables à tout moment.'}
+              </p>
+            </div>
+          </aside>
         </div>
       )}
     </div>

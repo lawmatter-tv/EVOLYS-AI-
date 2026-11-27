@@ -1128,6 +1128,7 @@ export function generateAcademyCourseRequest(
   payload: {
     skillTopic: string;
     level: 'beginner' | 'intermediate' | 'advanced';
+    goal?: string;
     language?: AppLanguage;
   }
 ): Promise<{ course: AcademyCourse; state: AcademyState }> {

@@ -3848,38 +3848,53 @@ Return ONLY valid JSON:
 // ============================================================================
 
 export interface GeneratedAcademyInteractiveStep {
+  id: string;
   title: string;
-  visualType: 'concept' | 'workflow' | 'checklist' | 'pitch';
-  detail: string;
-  actionPrompt: string;
+  visualType: 'concept' | 'checklist' | 'comparison' | 'scenario' | 'example' | 'workflow' | 'pitch';
+  body: string;
+  promptQuestion: string;
   revealAnswer: string;
+}
+
+export interface GeneratedAcademyQuizQuestion {
+  id: string;
+  type: 'mcq' | 'scenario' | 'error_spotting' | 'best_step' | 'true_false';
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  hint: string;
+  explanation: string;
 }
 
 export interface GeneratedAcademyCoursePayload {
   skillTopic: string;
   levelLabel: string;
+  estimatedDuration: string;
   summary: string;
+  masteryChecklist: string[];
   days: Array<{
     day: number;
+    unitOrder: number;
+    unitTitle: string;
+    unitDescription: string;
     title: string;
     durationMin: number;
     xpReward: number;
+    objective: string;
     conceptSummary: string;
+    example: string;
     keyTakeaways: string[];
     practicalDrill: string;
-    interactiveSteps?: GeneratedAcademyInteractiveStep[];
-    questions: Array<{
-      id: string;
-      prompt: string;
-      options: string[];
-      correctIndex: number;
-      explanation: string;
-    }>;
+    recap: string;
+    interactiveSteps: GeneratedAcademyInteractiveStep[];
+    questions: GeneratedAcademyQuizQuestion[];
   }>;
 }
 
 export async function generateAcademyCourseAi(params: {
   skillTopic: string;
+  level?: 'beginner' | 'intermediate' | 'advanced';
+  goal?: string;
   targetRole?: string;
   locality?: string;
   structuredCv?: Partial<StructuredCvData> | null;
@@ -3887,472 +3902,1171 @@ export async function generateAcademyCourseAi(params: {
 }): Promise<GeneratedAcademyCoursePayload> {
   const isEn = params.language === 'en';
   const cleanTopic = String(params.skillTopic || '').trim().slice(0, 120) || 'Excel & Analyse de données';
+  const level = params.level || 'beginner';
+  const cleanGoal = String(params.goal || '').trim().slice(0, 180);
   const roleLabel =
     String(params.targetRole || params.structuredCv?.headline || '').trim() ||
     (isEn ? 'Target Career Role' : 'Votre poste visé');
   const existingSkills = (params.structuredCv?.skills || []).slice(0, 10).join(', ');
   const locality = String(params.locality || "Côte d'Ivoire").trim();
 
+  const levelDisplay = isEn
+    ? level === 'advanced'
+      ? 'Advanced'
+      : level === 'intermediate'
+        ? 'Intermediate'
+        : 'Beginner'
+    : level === 'advanced'
+      ? 'Avancé'
+      : level === 'intermediate'
+        ? 'Intermédiaire'
+        : 'Débutant';
+
+  const unit1Title = isEn ? 'Unit 1 · Core Foundations & Habits' : 'Unité 1 · Fondamentaux & Réflexes clés';
+  const unit1Desc = isEn
+    ? `Master essential concepts, reliable workflows, and practical basics of ${cleanTopic}.`
+    : `Maîtrisez les notions essentielles, les bons réflexes et les bases concrètes de ${cleanTopic}.`;
+  const unit2Title = isEn ? 'Unit 2 · Applied Practice & Field Mastery' : 'Unité 2 · Pratique appliquée & Maîtrise terrain';
+  const unit2Desc = isEn
+    ? `Solve realistic workplace cases, track KPIs, and showcase ${cleanTopic} with confidence.`
+    : `Résolvez des cas réels, mesurez vos résultats et valorisez ${cleanTopic} en poste ou en entretien.`;
+
+  const mkQ = (
+    id: string,
+    type: GeneratedAcademyQuizQuestion['type'],
+    prompt: string,
+    options: string[],
+    correctIndex: number,
+    hint: string,
+    explanation: string
+  ): GeneratedAcademyQuizQuestion => ({
+    id,
+    type,
+    prompt,
+    options,
+    correctIndex,
+    hint,
+    explanation,
+  });
+
+  const fallbackDays: GeneratedAcademyCoursePayload['days'] = [
+    {
+      day: 1,
+      unitOrder: 1,
+      unitTitle: unit1Title,
+      unitDescription: unit1Desc,
+      title: isEn ? `Core Foundations of ${cleanTopic}` : `Fondamentaux clés de ${cleanTopic}`,
+      durationMin: 6,
+      xpReward: 25,
+      objective: isEn
+        ? `Identify how ${cleanTopic} drives measurable value in real ${roleLabel} tasks.`
+        : `Identifier comment ${cleanTopic} génère un impact mesurable sur un poste de ${roleLabel}.`,
+      conceptSummary: isEn
+        ? `Understand the essential 20% of ${cleanTopic} that produces 80% of daily results without getting lost in theory.`
+        : `Maîtrisez les 20 % essentiels de ${cleanTopic} qui produisent 80 % de l’impact attendu au quotidien.`,
+      example: isEn
+        ? `Example: Instead of writing "Knows ${cleanTopic}", write "Applied ${cleanTopic} to deliver weekly reports 35% faster".`
+        : `Exemple : Plutôt que « Notions en ${cleanTopic} », montrez « Utilisation de ${cleanTopic} pour fiabiliser le suivi hebdomadaire (-35 % d’erreurs) ».`,
+      keyTakeaways: isEn
+        ? [
+            `Connect ${cleanTopic} directly to concrete deliverables.`,
+            `Master the core vocabulary used by practitioners.`,
+            `Practice 10 minutes daily on realistic exercises.`,
+          ]
+        : [
+            `Relier directement ${cleanTopic} à un livrable concret et vérifiable.`,
+            `Utiliser le vocabulaire métier précis sans jargon inutile.`,
+            `Pratiquer chaque jour sur un micro-cas réel plutôt qu’en théorie pure.`,
+          ],
+      practicalDrill: isEn
+        ? `Write down one concrete deliverable you can produce this week using ${cleanTopic}.`
+        : `Notez en 2 lignes un livrable concret que vous pouvez produire cette semaine grâce à ${cleanTopic}.`,
+      recap: isEn
+        ? `Focus on action + deliverable + measurable effect whenever practicing ${cleanTopic}.`
+        : `Retenez la règle d’or : action claire + livrable structuré + résultat mesurable sur ${cleanTopic}.`,
+      interactiveSteps: [],
+      questions: [
+        mkQ(
+          'd1_q1',
+          'scenario',
+          isEn
+            ? `What proves real mastery of "${cleanTopic}" to a hiring manager for ${roleLabel}?`
+            : `Qu’est-ce qui prouve le mieux votre maîtrise de « ${cleanTopic} » face à un responsable ?`,
+          isEn
+            ? [
+                'Showing a concrete deliverable and measurable outcome',
+                'Repeating the skill name three times on top of your CV',
+                'Reading a manual once without practicing',
+                'Listing the skill under personal hobbies',
+              ]
+            : [
+                'Présenter un livrable concret accompagné d’un résultat mesurable',
+                'Répéter le mot-clé trois fois sans exemple',
+                'Lire un cours complet sans jamais pratiquer',
+                'Placer la compétence uniquement dans vos loisirs',
+              ],
+          0,
+          isEn
+            ? 'Think about what builds trust fastest: proof of execution or simple claims.'
+            : 'Indice : demandez-vous ce qui rassure le plus un recruteur entre une affirmation et une preuve concrète.',
+          isEn
+            ? 'Decision-makers trust applied evidence paired with clear outcomes over bare keyword claims.'
+            : 'Une compétence devient crédible dès qu’elle s’appuie sur un livrable réel et un résultat chiffré.'
+        ),
+        mkQ(
+          'd1_q2',
+          'best_step',
+          isEn
+            ? `When starting ${cleanTopic} from scratch, which habit creates the fastest durable progress?`
+            : `Pour progresser vite sur ${cleanTopic} dès aujourd’hui, quelle habitude est la plus efficace ?`,
+          isEn
+            ? [
+                'Complete one focused 10-minute practical task every day',
+                'Wait until an urgent deadline forces you to improvise',
+                'Memorize abstract definitions for two months first',
+                'Copy outputs without understanding how they work',
+              ]
+            : [
+                'Réaliser un mini-exercice concret de 10 minutes chaque jour',
+                'Attendre une urgence professionnelle pour improviser',
+                'Apprendre uniquement des définitions par cœur pendant des semaines',
+                'Copier des modèles sans comprendre les étapes',
+              ],
+          0,
+          isEn
+            ? 'Consider short daily repetition vs passive reading or waiting.'
+            : 'Indice : la régularité sur de vrais mini-cas l’emporte toujours sur la théorie passive.',
+          isEn
+            ? 'Short, consistent daily execution wires practical reflexes quickly.'
+            : 'Une pratique courte et régulière ancre durablement les réflexes opérationnels.'
+        ),
+        mkQ(
+          'd1_q3',
+          'error_spotting',
+          isEn
+            ? `Spot the mistake a beginner often makes when presenting ${cleanTopic} in an interview:`
+            : `Repérez l’erreur fréquente à éviter lorsqu’on parle de ${cleanTopic} en entretien :`,
+          isEn
+            ? [
+                'Using vague claims like "I know everything" without giving a single example',
+                'Explaining the context, steps taken, and final result clearly',
+                'Showing a quick portfolio sample or structured process',
+                'Asking clarifying questions about team expectations',
+              ]
+            : [
+                'Affirmer « je maîtrise parfaitement » sans pouvoir citer le moindre cas concret',
+                'Expliquer le contexte, la méthode suivie et le résultat obtenu',
+                'Montrer une réalisation ou une checklist claire',
+                'Vérifier les attentes précises de l’équipe',
+              ],
+          0,
+          isEn
+            ? 'Look for the option that lacks verifiable evidence.'
+            : 'Indice : repérez l’attitude qui manque de précision et de crédibilité.',
+          isEn
+            ? 'Overclaiming without concrete proof immediately raises doubts; clear examples earn trust.'
+            : 'Les affirmations floues sans exemple fragilisent votre crédibilité ; un cas simple bien expliqué convainc.'
+        ),
+        mkQ(
+          'd1_q4',
+          'true_false',
+          isEn
+            ? `True or false: You should always connect ${cleanTopic} to a specific problem it solves for the team.`
+            : `Vrai ou faux : il faut toujours relier ${cleanTopic} au problème concret qu’elle permet de résoudre.`,
+          isEn
+            ? [
+                'True — solving real problems makes the skill immediately valuable',
+                'False — technical buzzwords alone are enough',
+              ]
+            : [
+                'Vrai — résoudre un besoin concret donne toute sa valeur à la compétence',
+                'Faux — les mots techniques seuls suffisent',
+              ],
+          0,
+          isEn
+            ? 'Ask yourself why companies invest in this skill in the first place.'
+            : 'Indice : pourquoi une entreprise recherche-t-elle cette compétence ?',
+          isEn
+            ? 'Correct! Skills matter because they solve operational problems faster or better.'
+            : 'Exact ! Une compétence prend sa valeur quand elle répond directement à un besoin concret.'
+        ),
+      ],
+    },
+    {
+      day: 2,
+      unitOrder: 1,
+      unitTitle: unit1Title,
+      unitDescription: unit1Desc,
+      title: isEn ? `Structured Workflows & Tools` : `Méthodes & Outils professionnels`,
+      durationMin: 6,
+      xpReward: 30,
+      objective: isEn
+        ? `Follow a repeatable 3-step workflow (Inputs → Execution → Quality Check) in ${cleanTopic}.`
+        : `Appliquer une méthode reproductible en 3 étapes (Entrées → Exécution → Contrôle) sur ${cleanTopic}.`,
+      conceptSummary: isEn
+        ? `Reliable professionals never rely on memory alone: they break ${cleanTopic} tasks into clean inputs, structured steps, and verification checks.`
+        : `Les profils fiables ne se fient pas au hasard : ils découpent chaque tâche de ${cleanTopic} en données d’entrée, exécution propre et contrôle qualité.`,
+      example: isEn
+        ? `Example: Before sending a ${cleanTopic} deliverable, run a 60-second verification checklist covering accuracy, formatting, and objective.`
+        : `Exemple : Avant de livrer un travail sur ${cleanTopic}, vérifiez en 60 secondes : complétude des données, cohérence et lisibilité.`,
+      keyTakeaways: isEn
+        ? [
+            'Validate inputs before starting work to avoid rework.',
+            'Use naming and structure conventions teammates can follow.',
+            'Run a quick quality checklist before delivery.',
+          ]
+        : [
+            'Vérifier les données de départ avant de commencer pour éviter les reprises.',
+            'Structurer ses fichiers et livrables de façon lisible pour toute l’équipe.',
+            'Systématiser une relecture rapide avant chaque envoi.',
+          ],
+      practicalDrill: isEn
+        ? `Draft a 3-point pre-delivery checklist tailored to ${cleanTopic}.`
+        : `Écrivez une checklist de contrôle en 3 points adaptée à un livrable ${cleanTopic}.`,
+      recap: isEn
+        ? 'Clean inputs + structured execution + quick QA = dependable output under deadlines.'
+        : 'Entrées propres + méthode structurée + relecture finale = fiabilité reconnue même sous pression.',
+      interactiveSteps: [],
+      questions: [
+        mkQ(
+          'd2_q1',
+          'best_step',
+          isEn
+            ? `Before starting a ${cleanTopic} assignment, what is the smartest first move?`
+            : `Avant de lancer une tâche complexe sur ${cleanTopic}, quel est le premier réflexe pro ?`,
+          isEn
+            ? [
+                'Verify the requirements, expected format, and input data quality',
+                'Start rushing immediately and fix mistakes at the very end',
+                'Guess what the manager wants without checking',
+                'Skip organizing your workspace or files',
+              ]
+            : [
+                'Clarifier l’objectif attendu, le format final et la qualité des données de départ',
+                'Démarrer dans la précipitation sans lire les consignes',
+                'Deviner le besoin sans poser de question si un point est flou',
+                'Travailler dans un fichier non structuré',
+              ],
+          0,
+          isEn
+            ? 'Preventing downstream rework starts right at step one.'
+            : 'Indice : comment éviter de devoir tout recommencer à la fin ?',
+          isEn
+            ? 'Checking goals and inputs upfront avoids 80% of costly rework later.'
+            : 'Clarifier les attentes et les données dès le départ évite la majorité des erreurs tardives.'
+        ),
+        mkQ(
+          'd2_q2',
+          'mcq',
+          isEn
+            ? 'Why do experienced practitioners keep a brief verification checklist before shipping?'
+            : 'Pourquoi les professionnels expérimentés gardent-ils une grille de contrôle avant livraison ?',
+          isEn
+            ? [
+                'It catches subtle errors early and builds stakeholder trust',
+                'It doubles the time spent without improving quality',
+                'It replaces learning the core skill',
+                'It makes collaboration harder',
+              ]
+            : [
+                'Elle repère les oublis tôt et renforce la confiance des managers',
+                'Elle fait perdre du temps sans aucun gain de qualité',
+                'Elle dispense de connaître son métier',
+                'Elle bloque la collaboration en équipe',
+              ],
+          0,
+          isEn
+            ? 'Think about consistency and trust when delivering work to others.'
+            : 'Indice : quel effet a une livraison sans faute sur la confiance d’un manager ?',
+          isEn
+            ? 'A 1-minute quality gate consistently separates dependable profiles from careless execution.'
+            : 'Une minute de contrôle rigoureux suffit souvent à éliminer les petites erreurs qui coûtent cher.'
+        ),
+        mkQ(
+          'd2_q3',
+          'error_spotting',
+          isEn
+            ? 'Which habit creates friction when collaborating on a shared deliverable?'
+            : 'Quelle pratique complique inutilement le travail d’équipe sur un livrable partagé ?',
+          isEn
+            ? [
+                'Saving cryptic files like "final_v2_ok_realfinal" with no notes',
+                'Using clear titles, version dates, and a brief summary',
+                'Highlighting key assumptions cleanly for reviewers',
+                'Testing the output on a small sample first',
+              ]
+            : [
+                'Nommer les fichiers « final_v2_def_ok » sans explication',
+                'Utiliser des titres clairs et noter les hypothèses clés',
+                'Résumer l’essentiel dans un message synthétique',
+                'Tester son travail sur un échantillon avant diffusion',
+              ],
+          0,
+          isEn
+            ? 'Look for the practice that creates confusion for a teammate opening your work.'
+            : 'Indice : imaginez un collègue devant reprendre votre dossier demain matin.',
+          isEn
+            ? 'Clear naming and concise notes save your teammates time and reflect professional rigor.'
+            : 'Un nommage clair et des notes brèves facilitent la reprise par toute l’équipe.'
+        ),
+        mkQ(
+          'd2_q4',
+          'scenario',
+          isEn
+            ? 'You finish a task 20 minutes early. What adds the most value before submitting?'
+            : 'Vous terminez une tâche 20 minutes en avance. Que faire avant d’envoyer ?',
+          isEn
+            ? [
+                'Verify key numbers/requirements and write a 2-line summary of takeaways',
+                'Send immediately without checking spelling or formatting',
+                'Delete your notes so no one sees your method',
+                'Add unrelated extras not requested',
+              ]
+            : [
+                'Relire les points critiques et ajouter un résumé clair en 2 lignes',
+                'Envoyer tout de suite sans aucune relecture',
+                'Ajouter des éléments hors sujet non demandés',
+                'Supprimer toute trace de votre démarche',
+              ],
+          0,
+          isEn
+            ? 'Consider what helps the recipient understand and validate your work fastest.'
+            : 'Indice : comment aider votre destinataire à valider votre travail en un coup d’œil ?',
+          isEn
+            ? 'A fast QA check plus an executive summary turns good work into standout work.'
+            : 'Une relecture ciblée accompagnée d’un court résumé valorise immédiatement votre professionnalisme.'
+        ),
+      ],
+    },
+    {
+      day: 3,
+      unitOrder: 1,
+      unitTitle: unit1Title,
+      unitDescription: unit1Desc,
+      title: isEn ? `Real Case Scenario (${locality})` : `Mise en situation terrain (${locality})`,
+      durationMin: 7,
+      xpReward: 35,
+      objective: isEn
+        ? `Handle real deadlines and stakeholder priorities when applying ${cleanTopic}.`
+        : `Gérer les priorités et imprévus réels lors de l’utilisation de ${cleanTopic}.`,
+      conceptSummary: isEn
+        ? `Workplace reality brings tight timelines and incomplete info. Prioritizing core value while communicating clearly keeps ${cleanTopic} delivery on track.`
+        : `Sur le terrain, les délais sont souvent serrés et les consignes incomplètes. Prioriser l’essentiel tout en communiquant vite fait toute la différence.`,
+      example: isEn
+        ? `Example: "I can deliver the validated core analysis by 2 PM today and add secondary breakdowns by 5 PM — does that priority order work?"`
+        : `Exemple : « Je peux livrer les indicateurs prioritaires validés à 14h, puis le détail secondaire à 17h : cet ordre vous convient-il ? »`,
+      keyTakeaways: isEn
+        ? [
+            'Protect accuracy on critical items first when time is tight.',
+            'Flag blockers early alongside a concrete alternative.',
+            'Frame your experience in Situation–Action–Result (STAR) format.',
+          ]
+        : [
+            'Sécuriser d’abord la qualité du noyau prioritaire quand le délai presse.',
+            'Alerter tôt sur un blocage en proposant déjà une solution concrète.',
+            'Structurer vos récits d’expérience en format STAR (Situation, Action, Résultat).',
+          ],
+      practicalDrill: isEn
+        ? `Prepare a 45-second STAR example showing how you solve a bottleneck with ${cleanTopic}.`
+        : `Formulez un cas STAR de 45 secondes montrant comment vous résolvez un blocage avec ${cleanTopic}.`,
+      recap: isEn
+        ? 'Ownership means communicating early, prioritizing impact, and never silently missing quality bars.'
+        : 'Être fiable, c’est prioriser l’essentiel, prévenir tôt et proposer des options claires.',
+      interactiveSteps: [],
+      questions: [
+        mkQ(
+          'd3_q1',
+          'scenario',
+          isEn
+            ? 'A manager asks for a complex deliverable in half the usual time. What is your best response?'
+            : 'Un manager demande un livrable complet dans un délai réduit de moitié. Quelle réaction adopter ?',
+          isEn
+            ? [
+                'Propose a phased delivery: validated core insights first, extra details second',
+                'Say yes silently and send an unverified draft late',
+                'Refuse immediately without proposing alternatives',
+                'Skip quality checks completely to finish fast',
+              ]
+            : [
+                'Proposer une livraison en 2 temps : noyau essentiel validé d’abord, compléments ensuite',
+                'Dire oui puis rendre un brouillon erroné en retard',
+                'Refuser sèchement sans aucune proposition',
+                'Supprimer toute vérification pour aller vite',
+              ],
+          0,
+          isEn
+            ? 'Balance realism, quality, and helpfulness.'
+            : 'Indice : comment concilier délai court, qualité et esprit de solution ?',
+          isEn
+            ? 'Phased prioritization protects critical quality while meeting urgent decision deadlines.'
+            : 'Prioriser par phases sécurise l’essentiel dans les temps tout en démontrant votre sens des responsabilités.'
+        ),
+        mkQ(
+          'd3_q2',
+          'mcq',
+          isEn
+            ? `If a required input file for ${cleanTopic} is missing key data, what should you do?`
+            : `Il manque une donnée importante pour avancer sur ${cleanTopic}. Quel est le bon réflexe ?`,
+          isEn
+            ? [
+                'Notify the owner promptly, state what is missing, and suggest a workaround',
+                'Wait silently for three days until someone notices',
+                'Invent approximate numbers without telling anyone',
+                'Abandon the entire task',
+              ]
+            : [
+                'Signaler précisément ce qui manque et proposer une piste de contournement',
+                'Attendre trois jours sans rien dire',
+                'Inventer des chiffres approximatifs sans prévenir',
+                'Laisser le dossier bloqué sans suivi',
+              ],
+          0,
+          isEn
+            ? 'Never guess silently or stall without communicating.'
+            : 'Indice : la transparence proactive évite les retards et les erreurs graves.',
+          isEn
+            ? 'Clear escalation paired with a solution keeps teams moving without sacrificing integrity.'
+            : 'Prévenir rapidement avec une proposition précise montre votre maturité professionnelle.'
+        ),
+        mkQ(
+          'd3_q3',
+          'best_step',
+          isEn
+            ? 'In the STAR interview framework, which part proves your real contribution most clearly?'
+            : 'Dans une réponse d’entretien en format STAR, quelle partie prouve le mieux votre valeur ajoutée ?',
+          isEn
+            ? [
+                'Action + quantified Result showing what changed because of your work',
+                'Spending 4 minutes describing general company history',
+                'Complaining about difficult teammates',
+                'Listing only your job title',
+              ]
+            : [
+                'Vos Actions concrètes suivies du Résultat mesuré grâce à votre travail',
+                'Décrire le contexte général pendant 4 minutes sans parler de vos actions',
+                'Critiquer les anciens collègues',
+                'Citer uniquement l’intitulé du poste',
+              ],
+          0,
+          isEn
+            ? 'Focus on what YOU actually did and the concrete difference it produced.'
+            : 'Indice : le recruteur veut savoir ce que VOUS avez fait et quel impact cela a eu.',
+          isEn
+            ? 'Specific actions tied to measurable results make your story memorable and credible.'
+            : 'Actions précises + résultat concret permettent au recruteur de projeter votre efficacité.'
+        ),
+        mkQ(
+          'd3_q4',
+          'true_false',
+          isEn
+            ? 'True or false: Flagging a realistic constraint early with options earns more trust than making unrealistic promises.'
+            : 'Vrai ou faux : signaler tôt une contrainte réelle avec des options inspire plus confiance qu’une promesse irréaliste.',
+          isEn
+            ? [
+                'True — reliability comes from honest forecasts and clear options',
+                'False — always promise everything even when impossible',
+              ]
+            : [
+                'Vrai — la fiabilité repose sur des engagements réalistes et des solutions',
+                'Faux — il faut toujours tout promettre même sans délai suffisant',
+              ],
+          0,
+          isEn
+            ? 'Think long-term trust with managers and clients.'
+            : 'Indice : qu’est-ce qui construit une réputation durable en entreprise ?',
+          isEn
+            ? 'Exact! Transparent communication paired with solutions is the hallmark of trusted professionals.'
+            : 'Exact ! Annoncer tôt avec des solutions permet à l’équipe de s’adapter sereinement.'
+        ),
+      ],
+    },
+    {
+      day: 4,
+      unitOrder: 2,
+      unitTitle: unit2Title,
+      unitDescription: unit2Desc,
+      title: isEn ? `Quality, Metrics & Optimization` : `Qualité, Indicateurs & Optimisation`,
+      durationMin: 6,
+      xpReward: 40,
+      objective: isEn
+        ? `Measure the impact of ${cleanTopic} using clear KPIs and translate gains into strong proof.`
+        : `Mesurer l’efficacité de ${cleanTopic} via des KPI simples et transformer vos gains en preuves CV.`,
+      conceptSummary: isEn
+        ? `What gets measured improves. Learning to track time saved, error drops, or quality gains turns ${cleanTopic} into undeniable career leverage.`
+        : `Ce qui se mesure s’améliore : suivre le temps gagné, les erreurs évitées ou la qualité obtenue transforme ${cleanTopic} en argument carrière imparable.`,
+      example: isEn
+        ? `Example: Tracking weekly processing time dropped turnaround from 3 hours to 45 minutes (-75%) via standardized ${cleanTopic} templates.`
+        : `Exemple : Grâce à un modèle structuré sur ${cleanTopic}, le délai de traitement est passé de 3h à 45 min (-75 %).`,
+      keyTakeaways: isEn
+        ? [
+            'Pick 1–2 simple KPIs (time saved, accuracy rate, completion speed).',
+            'Benchmark before vs after when improving a workflow.',
+            'Write CV bullets as: Action verb + Skill/Tool + Quantified Result.',
+          ]
+        : [
+            'Choisir 1 à 2 KPI simples (temps gagné, taux d’erreur évité, délai).',
+            'Comparer l’avant et l’après pour objectiver vos progrès.',
+            'Formuler vos réalisations selon : Verbe d’action + Outil + Impact mesuré.',
+          ],
+      practicalDrill: isEn
+        ? `Identify 2 metrics that prove high-quality execution of ${cleanTopic} in ${roleLabel}.`
+        : `Identifiez 2 indicateurs précis pour évaluer votre réussite sur ${cleanTopic}.`,
+      recap: isEn
+        ? 'Concrete numbers speak louder than adjectives on CVs and in performance reviews.'
+        : 'Les résultats chiffrés ou observables parlent toujours plus fort que les adjectifs.',
+      interactiveSteps: [],
+      questions: [
+        mkQ(
+          'd4_q1',
+          'mcq',
+          isEn
+            ? 'Which CV achievement line scores highest with both ATS scanners and human recruiters?'
+            : 'Quelle ligne de CV convainc le mieux un ATS et un recruteur ?',
+          isEn
+            ? [
+                `Optimized ${cleanTopic} reporting workflow, cutting weekly prep time by 40%`,
+                `Dynamic and motivated team player`,
+                `${cleanTopic} knowledge`,
+                `Responsible for various daily tasks`,
+              ]
+            : [
+                `Structuré le suivi ${cleanTopic}, réduisant de 40 % le temps de préparation hebdomadaire`,
+                `Personne dynamique et très motivée`,
+                `Connaissances en ${cleanTopic}`,
+                `Chargé de diverses tâches quotidiennes`,
+              ],
+          0,
+          isEn
+            ? 'Look for specific action + skill context + measurable result.'
+            : 'Indice : cherchez la phrase qui associe verbe d’action, contexte et résultat concret.',
+          isEn
+            ? 'Action + context + measurable impact demonstrates real capability immediately.'
+            : 'Action + contexte + gain mesuré démontre instantanément votre valeur opérationnelle.'
+        ),
+        mkQ(
+          'd4_q2',
+          'best_step',
+          isEn
+            ? 'Before automating or optimizing a recurring process, what should you establish first?'
+            : 'Avant d’optimiser un processus récurrent, quelle étape est indispensable ?',
+          isEn
+            ? [
+                'Measure the current baseline (time, error rate, bottlenecks)',
+                'Change ten things randomly at once without tracking',
+                'Delete the existing workflow before testing the new one',
+                'Avoid asking the people who actually use it',
+              ]
+            : [
+                'Mesurer la situation actuelle (temps passé, points de blocage, erreurs)',
+                'Tout modifier au hasard sans point de comparaison',
+                'Supprimer l’ancienne méthode avant d’avoir testé la nouvelle',
+                'Ignorer les retours des utilisateurs finaux',
+              ],
+          0,
+          isEn
+            ? 'How can you prove improvement if you never measured the starting point?'
+            : 'Indice : comment prouver un progrès sans point de départ mesuré ?',
+          isEn
+            ? 'A clear baseline lets you verify real improvement and quantify your contribution.'
+            : 'Une mesure de référence avant/après permet de prouver objectivement le gain obtenu.'
+        ),
+        mkQ(
+          'd4_q3',
+          'error_spotting',
+          isEn
+            ? 'Spot the flaw in this optimization claim: "New process is 100% better."'
+            : 'Repérez la faiblesse de cette phrase : « Ma nouvelle méthode est 100 % meilleure. »',
+          isEn
+            ? [
+                'It uses a vague percentage with no metric, unit, or timeframe',
+                'It shows measurable turnaround reduction',
+                'It explains which bottleneck was removed',
+                'It states how quality was verified',
+              ]
+            : [
+                'Elle annonce un chiffre flou sans indicateur précis ni unité de mesure',
+                'Elle précise l’indicateur mesuré avant et après',
+                'Elle décrit la cause du gain de temps',
+                'Elle explique comment la qualité a été contrôlée',
+              ],
+          0,
+          isEn
+            ? 'Every metric needs a clear unit (hours saved, fewer defects, faster response).'
+            : 'Indice : un bon indicateur précise toujours QUOI a changé et dans quelle mesure.',
+          isEn
+            ? 'Specific metrics (minutes saved, errors reduced) are believable; vague percentages look invented.'
+            : 'Préciser l’unité (minutes gagnées, erreurs évitées) rend votre résultat crédible.'
+        ),
+        mkQ(
+          'd4_q4',
+          'scenario',
+          isEn
+            ? 'After improving a task, errors dropped while speed increased. How do you preserve those gains?'
+            : 'Votre optimisation a réduit les erreurs tout en accélérant le travail. Comment pérenniser ce gain ?',
+          isEn
+            ? [
+                'Turn the improved steps into a simple reusable template or guide',
+                'Keep the improvement secret so no one else can replicate it',
+                'Stop checking results altogether',
+                'Go back to the old manual habit',
+              ]
+            : [
+                'Transformer les étapes gagnantes en modèle ou guide réutilisable',
+                'Garder la méthode secrète sans rien documenter',
+                'Ne plus jamais contrôler la qualité',
+                'Revenir aux anciennes habitudes manuelles',
+              ],
+          0,
+          isEn
+            ? 'Good processes scale when documented clearly.'
+            : 'Indice : comment rendre une bonne pratique durable pour vous et votre équipe ?',
+          isEn
+            ? 'Documenting a lightweight template locks in quality gains across future projects.'
+            : 'Standardiser un modèle simple permet de reproduire le succès à chaque mission.'
+        ),
+      ],
+    },
+    {
+      day: 5,
+      unitOrder: 2,
+      unitTitle: unit2Title,
+      unitDescription: unit2Desc,
+      title: isEn ? `Technical Defense & Applied Case` : `Cas avancé & Défense en entretien`,
+      durationMin: 7,
+      xpReward: 45,
+      objective: isEn
+        ? `Defend decisions, handle unfamiliar edge cases, and explain ${cleanTopic} clearly to non-specialists.`
+        : `Justifier vos choix, gérer les imprévus et expliquer ${cleanTopic} avec clarté devant un décideur.`,
+      conceptSummary: isEn
+        ? `Seniority isn't knowing every detail by heart—it's explaining trade-offs clearly, testing edge cases, and handling gaps with structured honesty.`
+        : `La maîtrise professionnelle ne consiste pas à tout savoir par cœur, mais à justifier ses choix, anticiper les cas limites et rester structuré face à l’inconnu.`,
+      example: isEn
+        ? `Example: "I haven't used that exact plugin yet, but I solved the same workflow challenge using X and would validate Y in my first week."`
+        : `Exemple : « Je n’ai pas encore utilisé ce module précis, mais j’ai résolu le même besoin via X et je sais exactement comment le vérifier dès la première semaine. »`,
+      keyTakeaways: isEn
+        ? [
+            'Explain trade-offs simply without hiding behind jargon.',
+            'Handle unknown questions honestly + show transferability.',
+            'Prepare 1 troubleshooting example showing calm debugging.',
+          ]
+        : [
+            'Vulgariser vos choix techniques en montrant l’intérêt métier.',
+            'Répondre honnêtement sur un point inconnu en montrant votre méthode d’adaptation.',
+            'Avoir 1 exemple de problème résolu calmement prêt à partager.',
+          ],
+      practicalDrill: isEn
+        ? `Explain how ${cleanTopic} helps a non-technical director in 3 clear sentences.`
+        : `Expliquez l’utilité de ${cleanTopic} à un directeur non technique en 3 phrases claires.`,
+      recap: isEn
+        ? 'Clarity under questioning + honest problem-solving = strong interview impression.'
+        : 'Clarté d’explication + méthode face à l’imprévu = confiance immédiate en entretien.',
+      interactiveSteps: [],
+      questions: [
+        mkQ(
+          'd5_q1',
+          'scenario',
+          isEn
+            ? 'An interviewer asks about a specific sub-tool you have not used yet. What builds the most trust?'
+            : 'Un recruteur vous interroge sur une variante précise que vous n’avez jamais pratiquée. Quelle posture choisir ?',
+          isEn
+            ? [
+                'Acknowledge honestly, connect to similar tools you used, and explain how you’d ramp up',
+                'Bluff confidently and hope they do not ask follow-up questions',
+                'Change the topic abruptly',
+                'Say you cannot learn new tools',
+              ]
+            : [
+                'Rester honnête, relier à un outil proche déjà maîtrisé et expliquer votre plan de prise en main',
+                'Inventer une expérience fictive en espérant qu’il ne creuse pas',
+                'Changer brusquement de sujet',
+                'Dire que ce point ne vous intéresse pas',
+              ],
+          0,
+          isEn
+            ? 'Interviewers test integrity and learning agility together.'
+            : 'Indice : un recruteur préfère la transparence structurée au bluff.',
+          isEn
+            ? 'Honesty paired with transferable logic demonstrates adaptability and trustworthiness.'
+            : 'Allier honnêteté et capacité de transfert prouve que vous montez vite en compétence.'
+        ),
+        mkQ(
+          'd5_q2',
+          'best_step',
+          isEn
+            ? 'When explaining a technical choice to a non-technical stakeholder, what should lead your answer?'
+            : 'Pour expliquer un choix technique à un dirigeant non spécialiste, par quoi commencer ?',
+          isEn
+            ? [
+                'The business outcome (speed, cost, reliability) before technical mechanics',
+                'Ten minutes of low-level acronyms',
+                'Saying "it is too complicated to explain"',
+                'Ignoring their question',
+              ]
+            : [
+                'L’impact concret (temps gagné, fiabilité, coût) avant les détails techniques',
+                'Une liste d’acronymes techniques sans explication',
+                'Dire « c’est trop technique pour vous »',
+                'Répondre à côté de sa préoccupation',
+              ],
+          0,
+          isEn
+            ? 'Speak in terms of outcomes the decision-maker cares about.'
+            : 'Indice : qu’est-ce qui intéresse en premier un décideur ?',
+          isEn
+            ? 'Leading with practical business impact bridges technical skill and leadership communication.'
+            : 'Commencer par le bénéfice concret montre que vous comprenez les enjeux de l’entreprise.'
+        ),
+        mkQ(
+          'd5_q3',
+          'error_spotting',
+          isEn
+            ? 'Identify the weak troubleshooting reflex when something breaks in production or on a deadline:'
+            : 'Repérez le mauvais réflexe face à une erreur bloquante juste avant un rendu :',
+          isEn
+            ? [
+                'Making random edits everywhere without isolating the root cause',
+                'Reproducing the issue on a copy and checking inputs step by step',
+                'Reviewing the most recent change first',
+                'Verifying the fix before re-delivering',
+              ]
+            : [
+                'Modifier plusieurs éléments au hasard sans isoler la cause réelle',
+                'Tester sur une copie et vérifier les étapes une par une',
+                'Contrôler d’abord la dernière modification effectuée',
+                'Valider le correctif avant de renvoyer le fichier',
+              ],
+          0,
+          isEn
+            ? 'Calm isolation beats panic edits every time.'
+            : 'Indice : comment éviter d’aggraver un bug sous l’effet de la précipitation ?',
+          isEn
+            ? 'Isolating variables systematically fixes issues faster and prevents cascading mistakes.'
+            : 'Isoler la cause étape par étape résout le problème plus vite sans créer de nouvelles erreurs.'
+        ),
+        mkQ(
+          'd5_q4',
+          'true_false',
+          isEn
+            ? 'True or false: Asking smart clarifying questions before solving a case demonstrates stronger competence than rushing blindly.'
+            : 'Vrai ou faux : poser 2 bonnes questions de cadrage avant d’agir démontre plus de maîtrise que se précipiter.',
+          isEn
+            ? [
+                'True — framing the right problem prevents wasted effort',
+                'False — always start working before understanding constraints',
+              ]
+            : [
+                'Vrai — bien cadrer le besoin évite de partir dans la mauvaise direction',
+                'Faux — il faut agir vite même sans comprendre les contraintes',
+              ],
+          0,
+          isEn
+            ? 'Senior practitioners verify constraints before building.'
+            : 'Indice : mieux vaut avancer vite dans la bonne direction ou courir à l’aveugle ?',
+          isEn
+            ? 'Correct! Smart framing questions show strategic thinking and reduce errors.'
+            : 'Exact ! Cadrer le besoin montre votre recul stratégique et évite les faux pas.'
+        ),
+      ],
+    },
+    {
+      day: 6,
+      unitOrder: 2,
+      unitTitle: unit2Title,
+      unitDescription: unit2Desc,
+      title: isEn ? `Final Capstone & CV Integration` : `Projet final & Intégration CV`,
+      durationMin: 8,
+      xpReward: 60,
+      objective: isEn
+        ? `Synthesize ${cleanTopic} mastery into a concrete portfolio proof and targeted job application.`
+        : `Synthétiser votre maîtrise de ${cleanTopic} en preuve portfolio et candidature ciblée EVOLYS.`,
+      conceptSummary: isEn
+        ? `You completed the full ${cleanTopic} trajectory. Now convert your skills into visible proof on your CV, pitch, and next live job application.`
+        : `Vous avez parcouru toutes les étapes sur ${cleanTopic}. Transformez maintenant cet acquis en preuve visible sur votre CV et vos candidatures.`,
+      example: isEn
+        ? `Capstone: Combine your 3-step workflow, 2 KPIs, and 45-sec STAR story into a single showcase summary for ${roleLabel}.`
+        : `Défi final : Assemblez votre checklist, vos 2 KPI et votre récit STAR en un résumé prêt pour votre profil ${roleLabel}.`,
+      keyTakeaways: isEn
+        ? [
+            `Add concrete "${cleanTopic}" proof bullets to your EVOLYS CV.`,
+            'Use your 45-second STAR example in interviews.',
+            'Keep momentum with weekly real-world practice.',
+          ]
+        : [
+            `Ajouter des réalisations concrètes sur « ${cleanTopic} » dans votre CV EVOLYS.`,
+            'Réutiliser votre cas STAR de 45 secondes dès votre prochain entretien.',
+            'Entretenir vos acquis chaque semaine sur des cas réels.',
+          ],
+      practicalDrill: isEn
+        ? `Update your CV skills & headline with ${cleanTopic} and apply to one matched offer.`
+        : `Intégrez « ${cleanTopic} » dans votre CV EVOLYS avec 1 preuve concrète et ciblez une offre adaptée.`,
+      recap: isEn
+        ? `Training complete! Apply ${cleanTopic} directly inside EVOLYS CV tailoring and job applications.`
+        : `Parcours validé ! Valorisez dès maintenant ${cleanTopic} dans vos candidatures EVOLYS.`,
+      interactiveSteps: [],
+      questions: [
+        mkQ(
+          'd6_q1',
+          'best_step',
+          isEn
+            ? `Now that you completed this ${cleanTopic} path, what turns learning into real career results fastest?`
+            : `Maintenant que vous maîtrisez ce parcours sur ${cleanTopic}, quelle action produit le plus vite des résultats ?`,
+          isEn
+            ? [
+                'Update your CV with concrete proof bullets and apply to matched roles',
+                'Wait six months before updating your CV',
+                'Keep your progress completely private and never mention it',
+                'Stop practicing entirely',
+              ]
+            : [
+                'Mettre à jour votre CV avec des preuves concrètes et postuler à des offres ciblées',
+                'Attendre plusieurs mois avant d’actualiser votre CV',
+                'Ne jamais mentionner cette compétence en entretien',
+                'Arrêter toute mise en pratique',
+              ],
+          0,
+          isEn
+            ? 'Visibility + targeted action converts skills into interviews.'
+            : 'Indice : une compétence non visible sur le CV ne génère pas d’entretiens.',
+          isEn
+            ? 'Updating your CV and applying right away converts fresh skill fluency into interviews.'
+            : 'Transformer tout de suite vos acquis en lignes percutantes sur le CV maximise vos entretiens.'
+        ),
+        mkQ(
+          'd6_q2',
+          'scenario',
+          isEn
+            ? `For a final ${cleanTopic} capstone check, what makes a mini-portfolio item convincing in 30 seconds?`
+            : `Pour votre mini-projet final sur ${cleanTopic}, qu’est-ce qui convainc en 30 secondes ?`,
+          isEn
+            ? [
+                'Problem solved + process followed + verifiable before/after outcome',
+                '20 pages of unformatted raw notes',
+                'Copying a generic definition from the internet',
+                'Leaving out the final result',
+              ]
+            : [
+                'Problème traité + démarche claire + résultat concret avant/après',
+                'Vingt pages de notes brutes sans synthèse',
+                'Copier une définition générale sans exemple personnel',
+                'Oublier d’indiquer le résultat obtenu',
+              ],
+          0,
+          isEn
+            ? 'Recruiters scan quickly: clarity beats volume.'
+            : 'Indice : un recruteur lit vite ; la clarté l’emporte sur la longueur.',
+          isEn
+            ? 'Problem → Process → Result lets any reviewer grasp your capability in seconds.'
+            : 'Problème → Démarche → Résultat permet à n’importe quel recruteur de mesurer votre niveau.'
+        ),
+        mkQ(
+          'd6_q3',
+          'mcq',
+          isEn
+            ? 'Which combination matches a complete mastery checklist for a professional competency?'
+            : 'Quel ensemble reflète une vraie maîtrise opérationnelle d’une compétence ?',
+          isEn
+            ? [
+                'Reliable workflow, quality verification, measurable results, and clear explanation',
+                'Memorizing buzzwords without ever finishing a task',
+                'Avoiding feedback from peers or managers',
+                'Skipping testing on final deliverables',
+              ]
+            : [
+                'Méthode fiable, contrôle qualité, résultats mesurables et explication claire',
+                'Réciter des termes techniques sans jamais produire de livrable',
+                'Éviter tout retour critique sur son travail',
+                'Livrer sans vérifier le résultat final',
+              ],
+          0,
+          isEn
+            ? 'Mastery combines execution quality, verification, and clear communication.'
+            : 'Indice : la maîtrise réunit méthode, rigueur, résultats et clarté.',
+          isEn
+            ? 'Together, execution, QA, metrics, and clear communication define true professional readiness.'
+            : 'Méthode, contrôle, preuves concrètes et pédagogie forment le socle complet de la maîtrise.'
+        ),
+        mkQ(
+          'd6_q4',
+          'true_false',
+          isEn
+            ? 'True or false: Revisiting earlier modules and practicing real mini-tasks locks in long-term retention.'
+            : 'Vrai ou faux : réviser les modules précédents et pratiquer des mini-cas ancre vos acquis durablement.',
+          isEn
+            ? [
+                'True — active recall and spaced practice keep skills sharp',
+                'False — once is enough forever',
+              ]
+            : [
+                'Vrai — la révision active et la pratique régulière maintiennent un haut niveau',
+                'Faux — une seule lecture suffit pour toujours',
+              ],
+          0,
+          isEn
+            ? 'Think about how muscles and professional skills stay sharp.'
+            : 'Indice : comment garde-t-on un réflexe professionnel toujours prêt ?',
+          isEn
+            ? 'Exactly! Spaced review and applied practice keep you interview-ready every week.'
+            : 'Exact ! Revenir sur les exercices clés garde vos réflexes affûtés jour après jour.'
+        ),
+      ],
+    },
+  ];
+
+  const buildStepsForDay = (d: {
+    title: string;
+    objective: string;
+    conceptSummary: string;
+    example: string;
+    keyTakeaways: string[];
+    practicalDrill: string;
+    recap: string;
+  }): GeneratedAcademyInteractiveStep[] => [
+    {
+      id: 'step_concept',
+      title: isEn ? '1. Core Concept & Objective' : '1. Objectif & Notion clé',
+      visualType: 'concept',
+      body: `${d.objective}\n\n${d.conceptSummary}`,
+      promptQuestion: isEn
+        ? `Why does this step matter directly for ${cleanTopic}?`
+        : `Pourquoi cette notion fait-elle la différence sur ${cleanTopic} ?`,
+      revealAnswer: d.keyTakeaways[0] || d.conceptSummary,
+    },
+    {
+      id: 'step_example',
+      title: isEn ? '2. Concrete Example & Checklist' : '2. Exemple concret & Réflexes',
+      visualType: 'example',
+      body: `${d.example}\n\n• ${d.keyTakeaways.slice(0, 3).join('\n• ')}`,
+      promptQuestion: isEn
+        ? 'Tap to see the key pitfall to avoid at this stage'
+        : 'Touchez pour révéler le piège à éviter à cette étape',
+      revealAnswer:
+        d.keyTakeaways[1] ||
+        (isEn
+          ? 'Verify your inputs and connect your output to a measurable goal.'
+          : 'Vérifiez vos données de départ et reliez chaque livrable à un résultat clair.'),
+    },
+    {
+      id: 'step_practice',
+      title: isEn ? '3. Guided Practice & Recap' : '3. Pratique guidée & Synthèse',
+      visualType: 'scenario',
+      body: `${d.practicalDrill}\n\n${d.recap}`,
+      promptQuestion: isEn
+        ? 'Tap to check your readiness cue before the quiz'
+        : 'Touchez pour révéler le repère clé avant les défis quiz',
+      revealAnswer: d.recap,
+    },
+  ];
+
   const fallbackCourse: GeneratedAcademyCoursePayload = {
     skillTopic: cleanTopic,
-    levelLabel: isEn ? '6-Day Adaptive Path' : 'Parcours adaptatif 6 jours',
+    levelLabel: isEn ? `${levelDisplay} · 2 Units` : `${levelDisplay} · 2 Unités`,
+    estimatedDuration: isEn ? '~40 min · 6 lessons' : '~40 min · 6 leçons',
     summary: isEn
-      ? `Personalized micro-learning path to master "${cleanTopic}" for ${roleLabel}, anchored to your existing strengths (${existingSkills || 'practical execution'}).`
-      : `Parcours progressif en micro-leçons de 5 min/jour pour maîtriser « ${cleanTopic} » et renforcer votre profil ${roleLabel} sur le marché (${locality}).`,
-    days: [
-      {
-        day: 1,
-        title: isEn ? `Core Foundations of ${cleanTopic}` : `Fondamentaux clés de ${cleanTopic}`,
-        durationMin: 5,
-        xpReward: 25,
-        conceptSummary: isEn
-          ? `Understand the 20% of concepts in ${cleanTopic} that drive 80% of daily impact in ${roleLabel} roles.`
-          : `Maîtrisez les notions essentielles de ${cleanTopic} qui produisent 80 % de l’impact attendu pour un poste de ${roleLabel}.`,
-        keyTakeaways: isEn
-          ? [
-              `Identify how recruiters test ${cleanTopic} in interviews.`,
-              `Connect ${cleanTopic} to measurable deliverables on your CV.`,
-              `Avoid common beginner terminology mistakes.`,
-            ]
-          : [
-              `Identifier ce que les recruteurs attendent concrètement sur ${cleanTopic}.`,
-              `Relier directement ${cleanTopic} à un livrable mesurable sur votre CV.`,
-              `Éviter les erreurs de vocabulaire les plus fréquentes en entretien.`,
-            ],
-        practicalDrill: isEn
-          ? `Write a 2-line concrete example showing where you can apply ${cleanTopic} in ${roleLabel}.`
-          : `Rédigez en 2 lignes un cas d’usage réel de ${cleanTopic} applicable à votre poste de ${roleLabel}.`,
-        questions: [
-          {
-            id: 'd1_q1',
-            prompt: isEn
-              ? `What makes "${cleanTopic}" valuable on a CV for ${roleLabel}?`
-              : `Qu’est-ce qui valorise le plus « ${cleanTopic} » sur un CV pour ${roleLabel} ?`,
-            options: isEn
-              ? [
-                  'Demonstrating concrete deliverables and measurable outcomes',
-                  'Listing the keyword twice without any context',
-                  'Hiding it inside unrelated hobbies',
-                ]
-              : [
-                  'Montrer un livrable concret et un résultat mesurable',
-                  'Répéter le mot-clé sans aucun contexte',
-                  'Le placer uniquement dans la rubrique Loisirs',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Recruiters look for applied skill proof paired with concrete outcomes.'
-              : 'Les recruteurs valident une compétence lorsqu’elle est reliée à une action et un résultat concret.',
-          },
-          {
-            id: 'd1_q2',
-            prompt: isEn
-              ? `What is the best first habit when learning ${cleanTopic}?`
-              : `Quelle est la meilleure méthode pour progresser rapidement sur ${cleanTopic} ?`,
-            options: isEn
-              ? [
-                  'Practice one short real-world task daily for 5–10 minutes',
-                  'Memorize theory for months without practicing',
-                  'Wait until the interview to try it once',
-                ]
-              : [
-                  'Pratiquer un mini-exercice concret 5 à 10 minutes chaque jour',
-                  'Lire uniquement de la théorie sans jamais pratiquer',
-                  'Attendre le jour de l’entretien pour tester',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Consistent short daily practice builds durable fluency.'
-              : 'La pratique quotidienne courte et régulière consolide durablement les réflexes professionnels.',
-          },
+      ? `Progressive competency path for "${cleanTopic}" (${levelDisplay})${cleanGoal ? ` focused on: ${cleanGoal}` : ''}, adapted for ${roleLabel}.`
+      : `Parcours progressif pour maîtriser « ${cleanTopic} » (niveau ${levelDisplay})${cleanGoal ? ` — objectif : ${cleanGoal}` : ''}, adapté au profil ${roleLabel}.`,
+    masteryChecklist: isEn
+      ? [
+          `Apply ${cleanTopic} using a repeatable 3-step workflow`,
+          `Spot and fix common execution mistakes before delivery`,
+          `Measure quality with at least 2 clear operational metrics`,
+          `Explain a concrete ${cleanTopic} achievement using the STAR method`,
+        ]
+      : [
+          `Appliquer ${cleanTopic} avec une méthode fiable en 3 étapes`,
+          `Repérer et corriger les erreurs fréquentes avant livraison`,
+          `Mesurer l’impact avec au moins 2 indicateurs concrets`,
+          `Présenter une réalisation ${cleanTopic} convaincante en format STAR`,
         ],
-      },
-      {
-        day: 2,
-        title: isEn ? `Standard Workflows & Tools` : `Méthodes & Outils professionnels`,
-        durationMin: 6,
-        xpReward: 30,
-        conceptSummary: isEn
-          ? `Adopt repeatable workflows for ${cleanTopic} so your execution stays clean under tight deadlines.`
-          : `Structurez vos étapes de travail avec ${cleanTopic} afin d’être immédiatement opérationnel en entreprise.`,
-        keyTakeaways: isEn
-          ? [
-              'Break problems into clear inputs, steps, and verification checks.',
-              'Document assumptions cleanly for teammates.',
-            ]
-          : [
-              'Découper chaque tâche en données d’entrée, exécution et contrôle qualité.',
-              'Documenter clairement vos livrables pour l’équipe.',
-            ],
-        practicalDrill: isEn
-          ? `Sketch a 3-step checklist you would follow when applying ${cleanTopic}.`
-          : `Créez une checklist en 3 étapes pour réussir une mission typique utilisant ${cleanTopic}.`,
-        questions: [
-          {
-            id: 'd2_q1',
-            prompt: isEn
-              ? 'Why use a structured checklist before delivering work?'
-              : 'Pourquoi utiliser une grille de contrôle avant de livrer un travail ?',
-            options: isEn
-              ? [
-                  'It catches errors early and builds trust with managers',
-                  'It slows down delivery without benefit',
-                  'It replaces testing completely',
-                ]
-              : [
-                  'Elle évite les oublis et renforce la fiabilité auprès du manager',
-                  'Elle fait perdre du temps sans valeur',
-                  'Elle empêche de travailler en équipe',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Systematic verification consistently separates junior work from reliable professionals.'
-              : 'Un contrôle systématique distingue un profil fiable d’un exécutant approximatif.',
-          },
-        ],
-      },
-      {
-        day: 3,
-        title: isEn ? `Real Case Scenario in ${locality}` : `Mise en situation terrain (${locality})`,
-        durationMin: 7,
-        xpReward: 35,
-        conceptSummary: isEn
-          ? `Apply ${cleanTopic} to a realistic workplace constraint faced by companies in ${locality}.`
-          : `Appliquez ${cleanTopic} à un cas concret d’entreprise similaire aux attentes des recruteurs à ${locality}.`,
-        keyTakeaways: isEn
-          ? [
-              'Prioritize speed without breaking accuracy.',
-              'Communicate blockers early with proposed solutions.',
-            ]
-          : [
-              'Arbitrer entre urgence et précision sans dégrader la qualité.',
-              'Proposer des solutions chiffrées lorsque survient un blocage.',
-            ],
-        practicalDrill: isEn
-          ? `Prepare a 60-second STAR story involving ${cleanTopic}.`
-          : `Préparez une réponse STAR de 60 secondes illustrant votre usage de ${cleanTopic}.`,
-        questions: [
-          {
-            id: 'd3_q1',
-            prompt: isEn
-              ? 'When facing a tight deadline on a task, what should you communicate first?'
-              : 'Face à un délai serré, quelle posture professionnelle adopter en priorité ?',
-            options: isEn
-              ? [
-                  'Propose a prioritized plan covering core deliverables first',
-                  'Stay silent until the deadline passes',
-                  'Skip quality checks completely',
-                ]
-              : [
-                  'Proposer un plan priorisé livrant d’abord l’essentiel validé',
-                  'Attendre que l’échéance passe sans prévenir',
-                  'Livrer sans aucune vérification',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Proactive prioritization shows ownership and reliability.'
-              : 'Prioriser et prévenir tôt démontre votre sens des responsabilités.',
-          },
-        ],
-      },
-      {
-        day: 4,
-        title: isEn ? `Quality, Metrics & Optimization` : `Qualité, Indicateurs & Optimisation`,
-        durationMin: 6,
-        xpReward: 40,
-        conceptSummary: isEn
-          ? `Measure the performance of your work with ${cleanTopic} using clear indicators.`
-          : `Apprenez à mesurer l’efficacité de vos actions liées à ${cleanTopic} avec des indicateurs concrets.`,
-        keyTakeaways: isEn
-          ? [
-              'Track time saved, error reduction, or revenue/quality gains.',
-              'Turn results into strong CV bullet points.',
-            ]
-          : [
-              'Mesurer le temps gagné, les erreurs évitées ou la satisfaction obtenue.',
-              'Transformer ces gains en puces percutantes sur votre CV.',
-            ],
-        practicalDrill: isEn
-          ? `Identify 2 KPIs relevant to ${cleanTopic} in ${roleLabel}.`
-          : `Listez 2 indicateurs (KPI) pertinents pour suivre la réussite sur ${cleanTopic}.`,
-        questions: [
-          {
-            id: 'd4_q1',
-            prompt: isEn
-              ? 'Which CV bullet sounds strongest to an ATS and recruiter?'
-              : 'Quelle formulation convainc le mieux un recruteur et un logiciel ATS ?',
-            options: isEn
-              ? [
-                  'Action verb + tool/skill used + concrete impact',
-                  'Single noun listed with no context',
-                  'Vague claim like "hard worker"',
-                ]
-              : [
-                  'Verbe d’action + compétence/outil + résultat concret',
-                  'Un mot isolé sans précision',
-                  'Une formule générique comme « très motivé »',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Action + context + outcome maximizes ATS relevance and recruiter confidence.'
-              : 'Action + contexte + impact maximise à la fois le score ATS et l’intérêt du recruteur.',
-          },
-        ],
-      },
-      {
-        day: 5,
-        title: isEn ? `Technical Interview Defense` : `Défense en entretien technique`,
-        durationMin: 7,
-        xpReward: 45,
-        conceptSummary: isEn
-          ? `Answer tough recruiter follow-up questions about ${cleanTopic} with calm structure.`
-          : `Répondez avec aisance aux questions pièges d’entretien portant sur ${cleanTopic}.`,
-        keyTakeaways: isEn
-          ? [
-              'State the context clearly, explain your choice, and cite lessons learned.',
-              'Admit gaps honestly while showing how you verify solutions.',
-            ]
-          : [
-              'Expliquer vos choix techniques avec clarté et recul.',
-              'Montrer comment vous vérifiez et corrigez rapidement une erreur.',
-            ],
-        practicalDrill: isEn
-          ? `Say aloud how you explain ${cleanTopic} to a non-technical manager.`
-          : `Expliquez simplement ${cleanTopic} en 3 phrases comme face à un directeur non technique.`,
-        questions: [
-          {
-            id: 'd5_q1',
-            prompt: isEn
-              ? 'If an interviewer asks about a feature you have not used yet, what is best?'
-              : 'Si un recruteur vous interroge sur un point précis que vous maîtrisez moins, que répondre ?',
-            options: isEn
-              ? [
-                  'Be honest, relate it to what you know, and explain how you’d ramp up quickly',
-                  'Invent experience you do not have',
-                  'Change the subject completely',
-                ]
-              : [
-                  'Rester honnête, relier à un acquis proche et expliquer comment monter en compétence vite',
-                  'Inventer une fausse expérience',
-                  'Éviter la question sans répondre',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Honesty plus structured problem-solving builds far more trust than bluffing.'
-              : 'L’honnêteté combinée à une méthode d’apprentissage rapide rassure fortement le recruteur.',
-          },
-        ],
-      },
-      {
-        day: 6,
-        title: isEn ? `Final Mastery Challenge & CV Integration` : `Défi final & Intégration CV`,
-        durationMin: 8,
-        xpReward: 60,
-        conceptSummary: isEn
-          ? `Synthesize everything from Days 1–5 and update your CV and pitch confidently.`
-          : `Validez l’ensemble de votre parcours sur ${cleanTopic} et intégrez votre maîtrise dans votre CV EVOLYS.`,
-        keyTakeaways: isEn
-          ? [
-              `Ready to showcase ${cleanTopic} in interviews and on your EVOLYS CV.`,
-              'Maintain momentum by practicing weekly.',
-            ]
-          : [
-              `Compétence ${cleanTopic} prête à être valorisée en entretien et sur votre CV EVOLYS.`,
-              'Conservez votre série quotidienne pour débloquer d’autres compétences clés.',
-            ],
-        practicalDrill: isEn
-          ? `Add "${cleanTopic}" to your CV skills and prepare a portfolio/example note.`
-          : `Ajoutez « ${cleanTopic} » dans vos compétences CV et préparez un exemple concret prêt à présenter.`,
-        questions: [
-          {
-            id: 'd6_q1',
-            prompt: isEn
-              ? `Congratulations! What is the best final step after finishing this ${cleanTopic} sprint?`
-              : `Bravo ! Quelle est la dernière étape idéale après ce parcours sur ${cleanTopic} ?`,
-            options: isEn
-              ? [
-                  'Update your CV & apply to a matching local job offer on EVOLYS',
-                  'Never mention the skill again',
-                  'Delete your progress',
-                ]
-              : [
-                  'Mettre à jour votre CV et postuler à une offre adaptée sur EVOLYS',
-                  'Ne jamais valoriser cette compétence',
-                  'Oublier les exercices pratiques',
-                ],
-            correctIndex: 0,
-            explanation: isEn
-              ? 'Turning new skills directly into targeted applications converts learning into interviews.'
-              : 'Transformer immédiatement votre montée en compétence en candidature ciblée maximise vos chances d’entretien.',
-          },
-        ],
-      },
-    ],
+    days: fallbackDays.map((d) => ({
+      ...d,
+      interactiveSteps: buildStepsForDay(d),
+    })),
   };
 
   try {
     const aiResp = await runResilientJsonAi({
-      systemPrompt: `Tu es le concepteur pédagogique d'EVOLYS Académie (format micro-learning ludique et interactif type Duolingo).
-${isEn ? 'Respond strictly in English.' : 'Réponds strictement en français clair, motivant et concret.'}
-Crée un parcours progressif de 6 jours adapté au profil réel du candidat pour maîtriser la compétence demandée.
-Chaque jour doit contenir :
-1. Une explication concise et des points clés.
-2. 3 cartes d'apprentissage interactives ("interactiveSteps") avec une question de réflexion ("actionPrompt") et une réponse à révéler ("revealAnswer").
-3. Un mini-quiz QCM de 2 questions ("questions") avec la bonne réponse (correctIndex 0, 1 ou 2) et une explication pédagogique.
+      systemPrompt: `Tu es le concepteur pédagogique d'EVOLYS Académie (format micro-learning ludique et interactif inspiré de Duolingo, adapté aux compétences professionnelles concrètes).
+${isEn ? 'Respond strictly in English.' : 'Réponds strictement en français clair, concret, structuré et motivant.'}
+Note importante : ce parcours est un guide d'entraînement pratique personnalisé (ne jamais promettre de certification officielle ou diplôme d'État).
+Crée un parcours progressif en 2 Unités (Unité 1 = jours 1 à 3 Fondamentaux & Méthode, Unité 2 = jours 4 à 6 Pratique appliquée & Maîtrise terrain), soit 6 leçons progressives adaptées au niveau (${levelDisplay}) et au profil du candidat.
+Chaque leçon doit contenir :
+- unitOrder (1 pour jours 1-3, 2 pour jours 4-6), unitTitle, unitDescription
+- objective (objectif mesurable)
+- conceptSummary (explication concise), example (cas réel concret), practicalDrill (exercice pratique), recap (synthèse courte)
+- interactiveSteps (3 cartes pédagogiques avec title, visualType, body, promptQuestion, revealAnswer)
+- questions : EXACTEMENT 4 défis quiz testant la compétence (mix de "mcq", "scenario", "error_spotting", "best_step", "true_false"), avec distracteurs plausibles, "hint" (indice utile en cas d'erreur sans donner directement la réponse) et "explanation" (explication courte et positive).
+
 Retourne UNIQUEMENT un objet JSON valide :
 {
   "skillTopic": string,
   "levelLabel": string,
+  "estimatedDuration": string,
   "summary": string,
+  "masteryChecklist": string[],
   "days": [
     {
       "day": integer (1..6),
+      "unitOrder": integer (1..2),
+      "unitTitle": string,
+      "unitDescription": string,
       "title": string,
-      "durationMin": integer (4..10),
+      "durationMin": integer (5..10),
       "xpReward": integer (25..60),
+      "objective": string,
       "conceptSummary": string,
+      "example": string,
       "keyTakeaways": string[],
       "practicalDrill": string,
+      "recap": string,
       "interactiveSteps": [
         {
+          "id": string,
           "title": string,
-          "visualType": "concept" | "workflow" | "checklist" | "pitch",
-          "detail": string,
-          "actionPrompt": string,
+          "visualType": "concept" | "example" | "checklist" | "scenario" | "comparison",
+          "body": string,
+          "promptQuestion": string,
           "revealAnswer": string
         }
       ],
       "questions": [
         {
           "id": string,
+          "type": "mcq" | "scenario" | "error_spotting" | "best_step" | "true_false",
           "prompt": string,
-          "options": [string, string, string],
-          "correctIndex": integer (0..2),
+          "options": string[],
+          "correctIndex": integer,
+          "hint": string,
           "explanation": string
         }
       ]
     }
   ]
 }`,
-      userPrompt: `Compétence à apprendre: ${cleanTopic}
-Poste visé: ${roleLabel}
-Localité: ${locality}
-Compétences actuelles sur le CV: ${existingSkills || 'Profil général'}`,
+      userPrompt: `Compétence à maîtriser : ${cleanTopic}
+Niveau choisi : ${levelDisplay}
+${cleanGoal ? `Objectif personnel déclaré : ${cleanGoal}\n` : ''}Poste visé : ${roleLabel}
+Localité : ${locality}
+Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalent'}`,
     });
-
-    const buildDefaultStepsForDay = (d: {
-      title: string;
-      conceptSummary: string;
-      keyTakeaways: string[];
-      practicalDrill: string;
-    }): GeneratedAcademyInteractiveStep[] => [
-      {
-        title: isEn ? '1. Visual Concept' : '1. Notion essentielle',
-        visualType: 'concept',
-        detail: d.conceptSummary,
-        actionPrompt: isEn
-          ? `Before tapping: how does ${cleanTopic} create direct impact for ${roleLabel}?`
-          : `Réflexe terrain : pourquoi ${cleanTopic} fait-il la différence sur un poste de ${roleLabel} ?`,
-        revealAnswer: d.keyTakeaways[0] || d.conceptSummary,
-      },
-      {
-        title: isEn ? '2. Field Method' : '2. Méthode pratique',
-        visualType: 'workflow',
-        detail: d.keyTakeaways.slice(0, 2).join(' · '),
-        actionPrompt: isEn
-          ? 'Which mistake should you avoid first in an interview or task?'
-          : 'Quelle erreur fréquente faut-il éviter en pratique ou face au recruteur ?',
-        revealAnswer:
-          d.keyTakeaways[1] ||
-          (isEn
-            ? 'Always connect the method to a verifiable deliverable.'
-            : 'Toujours relier votre méthode à un livrable précis et vérifiable.'),
-      },
-      {
-        title: isEn ? '3. Action Challenge' : '3. Mini-défi EVOLYS',
-        visualType: 'pitch',
-        detail: d.practicalDrill,
-        actionPrompt: isEn
-          ? 'Tap to reveal an example phrasing for your CV or interview.'
-          : 'Touchez pour révéler une formulation prête pour votre CV ou entretien.',
-        revealAnswer: isEn
-          ? `Applied ${cleanTopic} in ${roleLabel} workflows to improve execution clarity and measurable quality.`
-          : `Application opérationnelle de ${cleanTopic} sur les missions clés (${roleLabel}) avec livrables structurés.`,
-      },
-    ];
 
     if (aiResp?.data && Array.isArray(aiResp.data.days) && aiResp.data.days.length >= 4) {
       const normalizedDays = aiResp.data.days.slice(0, 6).map((d: Record<string, unknown>, idx: number) => {
-        const fallbackDay = fallbackCourse.days[idx] || fallbackCourse.days[0];
+        const fb = fallbackCourse.days[idx] || fallbackCourse.days[0];
         const rawQuestions = Array.isArray(d.questions) ? d.questions : [];
-        const cleanQuestions = rawQuestions
+        const parsedQuestions: GeneratedAcademyQuizQuestion[] = rawQuestions
           .filter((q): q is Record<string, unknown> => Boolean(q && typeof q === 'object'))
-          .slice(0, 3)
+          .slice(0, 5)
           .map((q, qIdx) => {
+            const fbQ = fb.questions[qIdx] || fb.questions[0];
             const opts = Array.isArray(q.options)
               ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
               : [];
-            const validOpts = opts.length >= 2 ? opts : fallbackDay.questions[0].options;
+            const validOpts = opts.length >= 2 ? opts : fbQ.options;
             const rawIdx = Number(q.correctIndex ?? 0);
             const safeIdx =
               Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < validOpts.length ? rawIdx : 0;
+            const qType =
+              q.type === 'scenario' ||
+              q.type === 'error_spotting' ||
+              q.type === 'best_step' ||
+              q.type === 'true_false'
+                ? q.type
+                : 'mcq';
             return {
               id: String(q.id || `d${idx + 1}_q${qIdx + 1}`),
-              prompt: String(q.prompt || fallbackDay.questions[0].prompt).trim(),
+              type: qType,
+              prompt: String(q.prompt || fbQ.prompt).trim(),
               options: validOpts,
               correctIndex: safeIdx,
-              explanation: String(q.explanation || fallbackDay.questions[0].explanation).trim(),
+              hint: String(q.hint || fbQ.hint).trim(),
+              explanation: String(q.explanation || fbQ.explanation).trim(),
             };
           });
+
+        // Guarantee 4 competency questions per lesson
+        const mergedQuestions = [...parsedQuestions];
+        while (mergedQuestions.length < 4 && mergedQuestions.length < fb.questions.length) {
+          mergedQuestions.push(fb.questions[mergedQuestions.length]);
+        }
 
         const cleanTakeaways =
           Array.isArray(d.keyTakeaways) && d.keyTakeaways.length > 0
             ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 4)
-            : fallbackDay.keyTakeaways;
-        const cleanConcept = String(d.conceptSummary || fallbackDay.conceptSummary).trim();
-        const cleanDrill = String(d.practicalDrill || fallbackDay.practicalDrill).trim();
-        const cleanTitle = String(d.title || fallbackDay.title).trim();
+            : fb.keyTakeaways;
+        const cleanTitle = String(d.title || fb.title).trim();
+        const cleanObjective = String(d.objective || fb.objective).trim();
+        const cleanConcept = String(d.conceptSummary || fb.conceptSummary).trim();
+        const cleanExample = String(d.example || fb.example).trim();
+        const cleanDrill = String(d.practicalDrill || fb.practicalDrill).trim();
+        const cleanRecap = String(d.recap || fb.recap).trim();
+        const unitOrder = Number(d.unitOrder) === 2 || idx >= 3 ? 2 : 1;
+        const unitTitle = String(d.unitTitle || (unitOrder === 2 ? unit2Title : unit1Title)).trim();
+        const unitDescription = String(
+          d.unitDescription || (unitOrder === 2 ? unit2Desc : unit1Desc)
+        ).trim();
 
         const rawSteps = Array.isArray(d.interactiveSteps) ? d.interactiveSteps : [];
         const cleanSteps: GeneratedAcademyInteractiveStep[] = rawSteps
           .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
           .slice(0, 4)
-          .map((s) => ({
+          .map((s, sIdx) => ({
+            id: String(s.id || `d${idx + 1}_s${sIdx + 1}`),
             title: String(s.title || cleanTitle).trim().slice(0, 100),
             visualType:
-              s.visualType === 'workflow' || s.visualType === 'checklist' || s.visualType === 'pitch'
+              s.visualType === 'checklist' ||
+              s.visualType === 'comparison' ||
+              s.visualType === 'scenario' ||
+              s.visualType === 'example' ||
+              s.visualType === 'workflow' ||
+              s.visualType === 'pitch'
                 ? s.visualType
                 : 'concept',
-            detail: String(s.detail || cleanConcept).trim().slice(0, 400),
-            actionPrompt: String(s.actionPrompt || cleanDrill).trim().slice(0, 260),
+            body: String(s.body || s.detail || cleanConcept).trim().slice(0, 480),
+            promptQuestion: String(s.promptQuestion || s.actionPrompt || cleanDrill).trim().slice(0, 260),
             revealAnswer: String(s.revealAnswer || cleanTakeaways[0] || cleanConcept).trim().slice(0, 320),
           }));
 
         return {
           day: idx + 1,
+          unitOrder,
+          unitTitle,
+          unitDescription,
           title: cleanTitle,
-          durationMin: Math.max(3, Math.min(15, Number(d.durationMin || fallbackDay.durationMin))),
-          xpReward: Math.max(20, Math.min(80, Number(d.xpReward || fallbackDay.xpReward))),
+          durationMin: Math.max(4, Math.min(15, Number(d.durationMin || fb.durationMin))),
+          xpReward: Math.max(20, Math.min(80, Number(d.xpReward || fb.xpReward))),
+          objective: cleanObjective,
           conceptSummary: cleanConcept,
+          example: cleanExample,
           keyTakeaways: cleanTakeaways,
           practicalDrill: cleanDrill,
+          recap: cleanRecap,
           interactiveSteps:
             cleanSteps.length > 0
               ? cleanSteps
-              : buildDefaultStepsForDay({
+              : buildStepsForDay({
                   title: cleanTitle,
+                  objective: cleanObjective,
                   conceptSummary: cleanConcept,
+                  example: cleanExample,
                   keyTakeaways: cleanTakeaways,
                   practicalDrill: cleanDrill,
+                  recap: cleanRecap,
                 }),
-          questions: cleanQuestions.length > 0 ? cleanQuestions : fallbackDay.questions,
+          questions: mergedQuestions.length > 0 ? mergedQuestions : fb.questions,
         };
       });
+
+      const cleanMastery =
+        Array.isArray(aiResp.data.masteryChecklist) && aiResp.data.masteryChecklist.length > 0
+          ? aiResp.data.masteryChecklist.map((m) => String(m || '').trim()).filter(Boolean).slice(0, 5)
+          : fallbackCourse.masteryChecklist;
 
       return {
         skillTopic: String(aiResp.data.skillTopic || cleanTopic).trim(),
         levelLabel: String(aiResp.data.levelLabel || fallbackCourse.levelLabel).trim(),
+        estimatedDuration: String(aiResp.data.estimatedDuration || fallbackCourse.estimatedDuration).trim(),
         summary: String(aiResp.data.summary || fallbackCourse.summary).trim(),
+        masteryChecklist: cleanMastery,
         days: normalizedDays,
       };
     }
@@ -4360,43 +5074,7 @@ Compétences actuelles sur le CV: ${existingSkills || 'Profil général'}`,
     // Use deterministic rich fallback
   }
 
-  return {
-    ...fallbackCourse,
-    days: fallbackCourse.days.map((d) => ({
-      ...d,
-      interactiveSteps: [
-        {
-          title: isEn ? '1. Visual Concept' : '1. Notion essentielle',
-          visualType: 'concept',
-          detail: d.conceptSummary,
-          actionPrompt: isEn
-            ? `Tap to check why "${cleanTopic}" matters in ${roleLabel}`
-            : `Touchez pour découvrir l'impact clé de « ${cleanTopic} » en entreprise`,
-          revealAnswer: d.keyTakeaways[0] || d.conceptSummary,
-        },
-        {
-          title: isEn ? '2. Pro Workflow' : '2. Réflexe professionnel',
-          visualType: 'workflow',
-          detail: d.keyTakeaways.slice(0, 2).join(' · '),
-          actionPrompt: isEn
-            ? 'Reveal the pro tip interviewers appreciate most'
-            : 'Révéler l’astuce qui rassure immédiatement un recruteur',
-          revealAnswer: d.keyTakeaways[1] || d.practicalDrill,
-        },
-        {
-          title: isEn ? '3. Action Challenge' : '3. Mise en pratique rapide',
-          visualType: 'pitch',
-          detail: d.practicalDrill,
-          actionPrompt: isEn
-            ? 'Reveal an example statement ready for your CV'
-            : 'Révéler un exemple concret prêt à réutiliser en entretien',
-          revealAnswer: isEn
-            ? `Applied ${cleanTopic} on core ${roleLabel} tasks with documented outcomes.`
-            : `Mise en œuvre structurée de ${cleanTopic} sur les missions clés (${roleLabel}).`,
-        },
-      ],
-    })),
-  };
+  return fallbackCourse;
 }
 
 

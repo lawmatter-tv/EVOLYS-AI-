@@ -487,28 +487,40 @@ export interface PromoTaskSubmission {
 }
 
 export interface AcademyInteractiveStep {
+  id: string;
   title: string;
-  detail: string;
-  actionPrompt: string;
-  revealAnswer: string;
-  visualType?: 'concept' | 'checklist' | 'scenario';
+  visualType: 'concept' | 'checklist' | 'comparison' | 'scenario' | 'example' | 'workflow' | 'pitch';
+  body: string;
+  promptQuestion?: string;
+  revealAnswer?: string;
+}
+
+export interface AcademyQuizQuestion {
+  id?: string;
+  type?: 'mcq' | 'scenario' | 'error_spotting' | 'best_step' | 'true_false';
+  question: string;
+  options: string[];
+  correctIndex: number;
+  hint?: string;
+  explanation: string;
 }
 
 export interface AcademyDayModule {
   day: number;
+  unitOrder?: number;
+  unitTitle?: string;
+  unitDescription?: string;
   title: string;
   durationLabel: string;
   xpReward: number;
+  objective?: string;
   conceptSummary: string;
+  example?: string;
   keyTakeaways: string[];
   practicalExercise: string;
+  recap?: string;
   interactiveSteps?: AcademyInteractiveStep[];
-  quiz: {
-    question: string;
-    options: string[];
-    correctIndex: number;
-    explanation: string;
-  }[];
+  quiz: AcademyQuizQuestion[];
   completed: boolean;
   completedAt?: string;
 }
@@ -517,7 +529,10 @@ export interface AcademyCourse {
   id: string;
   skillTopic: string;
   level: 'beginner' | 'intermediate' | 'advanced';
+  goal?: string;
+  estimatedDuration?: string;
   estimatedOutcome: string;
+  masteryChecklist?: string[];
   days: AcademyDayModule[];
   createdAt: string;
   updatedAt: string;
