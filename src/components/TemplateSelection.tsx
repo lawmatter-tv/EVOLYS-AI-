@@ -81,10 +81,10 @@ export const TemplateSelection: React.FC<TemplateSelectionProps> = ({
               type="button"
               onClick={() => onSelectTemplate(tpl.id)}
               aria-pressed={isSelected}
-              className={`group text-left rounded-2xl border p-3.5 sm:p-4 transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+              className={`group text-left rounded-2xl border-2 border-b-4 p-3.5 sm:p-4 transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer flex flex-col justify-between gap-3 ${
                 isSelected
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
+                  : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] hover:border-[var(--accent)]/60'
               }`}
             >
               {!compact && (
@@ -157,10 +157,10 @@ export const TemplateSelection: React.FC<TemplateSelectionProps> = ({
                 type="button"
                 onClick={() => onSelectColor(preset.id)}
                 aria-pressed={active}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border text-xs font-semibold transition-all cursor-pointer ${
+                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border-2 border-b-4 text-xs font-bold transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer ${
                   active
-                    ? 'border-[var(--text-primary)] bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-2xs'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--text-primary)]'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)]/60'
                 }`}
               >
                 <span

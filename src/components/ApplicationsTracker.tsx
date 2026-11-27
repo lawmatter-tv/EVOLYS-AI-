@@ -81,7 +81,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <h1 className="text-xl font-bold text-[var(--text-primary)]">
             {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
@@ -95,7 +95,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
         <button
           type="button"
           onClick={() => setShowAddForm(!showAddForm)}
-          className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Plus className="w-4 h-4" />
           {isEn ? 'Add Application' : 'Ajouter une candidature'}
@@ -105,7 +105,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
       {showAddForm && (
         <form
           onSubmit={handleSubmit}
-          className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4"
+          className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 space-y-4"
         >
           <h2 className="text-sm font-bold text-[var(--text-primary)]">
             {isEn ? 'Log Application' : 'Nouvelle candidature'}
@@ -116,7 +116,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
               value={candidateName}
               onChange={(e) => setCandidateName(e.target.value)}
               placeholder={isEn ? 'Candidate name' : 'Nom du candidat'}
-              className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
             />
             <input
               type="text"
@@ -124,7 +124,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
               value={company}
               onChange={(e) => setCompany(e.target.value)}
               placeholder={isEn ? 'Company *' : 'Entreprise *'}
-              className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
             />
             <input
               type="text"
@@ -132,7 +132,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
               value={jobTitle}
               onChange={(e) => setJobTitle(e.target.value)}
               placeholder={isEn ? 'Job title *' : 'Poste visé *'}
-              className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
             />
           </div>
           <input
@@ -144,19 +144,19 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                 ? 'Notes (contact, link, CV version...)'
                 : 'Notes (contact, lien, version du CV...)'
             }
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
           />
           <div className="flex items-center gap-3">
             <button
               type="submit"
-              className="min-h-[40px] px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+              className="min-h-[42px] px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               {isEn ? 'Save Application' : 'Enregistrer'}
             </button>
             <button
               type="button"
               onClick={() => setShowAddForm(false)}
-              className="min-h-[40px] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="min-h-[42px] px-4 py-2 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               {isEn ? 'Cancel' : 'Annuler'}
             </button>
@@ -166,16 +166,16 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
 
       {/* Filters & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl w-fit">
           {(['all', 'a_envoyer', 'envoye', 'entretien', 'offre', 'refus'] as const).map((st) => (
             <button
               key={st}
               type="button"
               onClick={() => setFilterStatus(st)}
-              className={`min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1.5 text-xs rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                 filterStatus === st
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-bold border border-b-2 border-[var(--border-strong)]'
+                  : 'font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {st === 'all' ? (isEn ? 'All' : 'Toutes') : statusLabels[st]}
@@ -190,13 +190,13 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={isEn ? 'Search company or candidate...' : 'Rechercher entreprise, poste...'}
-            className="w-full min-h-[44px] pl-9 pr-3.5 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+            className="w-full min-h-[44px] pl-9 pr-3.5 py-2 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
           />
         </div>
       </div>
 
       {/* Table / Empty State */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl overflow-hidden">
+      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl overflow-hidden">
         {filtered.length === 0 ? (
           <div className="py-16 px-6 text-center space-y-3">
             <Briefcase className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
@@ -211,7 +211,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
             <button
               type="button"
               onClick={() => setShowAddForm(true)}
-              className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               {isEn ? 'Add Application' : 'Ajouter une candidature'}
@@ -316,7 +316,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       onChange={(e) =>
                         onUpdateStatus(app.id, e.target.value as ApplicationStatus)
                       }
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
                     >
                       {Object.entries(statusLabels).map(([val, label]) => (
                         <option key={val} value={val}>
@@ -423,7 +423,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                           onChange={(e) =>
                             onUpdateStatus(app.id, e.target.value as ApplicationStatus)
                           }
-                          className="min-h-[36px] px-2.5 py-1 text-xs font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-lg"
+                          className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
                         >
                           {Object.entries(statusLabels).map(([val, label]) => (
                             <option key={val} value={val}>

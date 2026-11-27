@@ -3906,9 +3906,8 @@ export async function generateAcademyCourseAi(params: {
   const cleanGoal = String(params.goal || '').trim().slice(0, 180);
   const roleLabel =
     String(params.targetRole || params.structuredCv?.headline || '').trim() ||
-    (isEn ? 'Target Career Role' : 'Votre poste visé');
+    (isEn ? 'Learner' : 'Apprenant');
   const existingSkills = (params.structuredCv?.skills || []).slice(0, 10).join(', ');
-  const locality = String(params.locality || "Côte d'Ivoire").trim();
 
   const levelDisplay = isEn
     ? level === 'advanced'
@@ -3921,15 +3920,6 @@ export async function generateAcademyCourseAi(params: {
       : level === 'intermediate'
         ? 'Intermédiaire'
         : 'Débutant';
-
-  const unit1Title = isEn ? 'Unit 1 · Core Foundations & Habits' : 'Unité 1 · Fondamentaux & Réflexes clés';
-  const unit1Desc = isEn
-    ? `Master essential concepts, reliable workflows, and practical basics of ${cleanTopic}.`
-    : `Maîtrisez les notions essentielles, les bons réflexes et les bases concrètes de ${cleanTopic}.`;
-  const unit2Title = isEn ? 'Unit 2 · Applied Practice & Field Mastery' : 'Unité 2 · Pratique appliquée & Maîtrise terrain';
-  const unit2Desc = isEn
-    ? `Solve realistic workplace cases, track KPIs, and showcase ${cleanTopic} with confidence.`
-    : `Résolvez des cas réels, mesurez vos résultats et valorisez ${cleanTopic} en poste ou en entretien.`;
 
   const mkQ = (
     id: string,
@@ -3949,869 +3939,6 @@ export async function generateAcademyCourseAi(params: {
     explanation,
   });
 
-  const fallbackDays: GeneratedAcademyCoursePayload['days'] = [
-    {
-      day: 1,
-      unitOrder: 1,
-      unitTitle: unit1Title,
-      unitDescription: unit1Desc,
-      title: isEn ? `Core Foundations of ${cleanTopic}` : `Fondamentaux clés de ${cleanTopic}`,
-      durationMin: 6,
-      xpReward: 25,
-      objective: isEn
-        ? `Identify how ${cleanTopic} drives measurable value in real ${roleLabel} tasks.`
-        : `Identifier comment ${cleanTopic} génère un impact mesurable sur un poste de ${roleLabel}.`,
-      conceptSummary: isEn
-        ? `Understand the essential 20% of ${cleanTopic} that produces 80% of daily results without getting lost in theory.`
-        : `Maîtrisez les 20 % essentiels de ${cleanTopic} qui produisent 80 % de l’impact attendu au quotidien.`,
-      example: isEn
-        ? `Example: Instead of writing "Knows ${cleanTopic}", write "Applied ${cleanTopic} to deliver weekly reports 35% faster".`
-        : `Exemple : Plutôt que « Notions en ${cleanTopic} », montrez « Utilisation de ${cleanTopic} pour fiabiliser le suivi hebdomadaire (-35 % d’erreurs) ».`,
-      keyTakeaways: isEn
-        ? [
-            `Connect ${cleanTopic} directly to concrete deliverables.`,
-            `Master the core vocabulary used by practitioners.`,
-            `Practice 10 minutes daily on realistic exercises.`,
-          ]
-        : [
-            `Relier directement ${cleanTopic} à un livrable concret et vérifiable.`,
-            `Utiliser le vocabulaire métier précis sans jargon inutile.`,
-            `Pratiquer chaque jour sur un micro-cas réel plutôt qu’en théorie pure.`,
-          ],
-      practicalDrill: isEn
-        ? `Write down one concrete deliverable you can produce this week using ${cleanTopic}.`
-        : `Notez en 2 lignes un livrable concret que vous pouvez produire cette semaine grâce à ${cleanTopic}.`,
-      recap: isEn
-        ? `Focus on action + deliverable + measurable effect whenever practicing ${cleanTopic}.`
-        : `Retenez la règle d’or : action claire + livrable structuré + résultat mesurable sur ${cleanTopic}.`,
-      interactiveSteps: [],
-      questions: [
-        mkQ(
-          'd1_q1',
-          'scenario',
-          isEn
-            ? `What proves real mastery of "${cleanTopic}" to a hiring manager for ${roleLabel}?`
-            : `Qu’est-ce qui prouve le mieux votre maîtrise de « ${cleanTopic} » face à un responsable ?`,
-          isEn
-            ? [
-                'Showing a concrete deliverable and measurable outcome',
-                'Repeating the skill name three times on top of your CV',
-                'Reading a manual once without practicing',
-                'Listing the skill under personal hobbies',
-              ]
-            : [
-                'Présenter un livrable concret accompagné d’un résultat mesurable',
-                'Répéter le mot-clé trois fois sans exemple',
-                'Lire un cours complet sans jamais pratiquer',
-                'Placer la compétence uniquement dans vos loisirs',
-              ],
-          0,
-          isEn
-            ? 'Think about what builds trust fastest: proof of execution or simple claims.'
-            : 'Indice : demandez-vous ce qui rassure le plus un recruteur entre une affirmation et une preuve concrète.',
-          isEn
-            ? 'Decision-makers trust applied evidence paired with clear outcomes over bare keyword claims.'
-            : 'Une compétence devient crédible dès qu’elle s’appuie sur un livrable réel et un résultat chiffré.'
-        ),
-        mkQ(
-          'd1_q2',
-          'best_step',
-          isEn
-            ? `When starting ${cleanTopic} from scratch, which habit creates the fastest durable progress?`
-            : `Pour progresser vite sur ${cleanTopic} dès aujourd’hui, quelle habitude est la plus efficace ?`,
-          isEn
-            ? [
-                'Complete one focused 10-minute practical task every day',
-                'Wait until an urgent deadline forces you to improvise',
-                'Memorize abstract definitions for two months first',
-                'Copy outputs without understanding how they work',
-              ]
-            : [
-                'Réaliser un mini-exercice concret de 10 minutes chaque jour',
-                'Attendre une urgence professionnelle pour improviser',
-                'Apprendre uniquement des définitions par cœur pendant des semaines',
-                'Copier des modèles sans comprendre les étapes',
-              ],
-          0,
-          isEn
-            ? 'Consider short daily repetition vs passive reading or waiting.'
-            : 'Indice : la régularité sur de vrais mini-cas l’emporte toujours sur la théorie passive.',
-          isEn
-            ? 'Short, consistent daily execution wires practical reflexes quickly.'
-            : 'Une pratique courte et régulière ancre durablement les réflexes opérationnels.'
-        ),
-        mkQ(
-          'd1_q3',
-          'error_spotting',
-          isEn
-            ? `Spot the mistake a beginner often makes when presenting ${cleanTopic} in an interview:`
-            : `Repérez l’erreur fréquente à éviter lorsqu’on parle de ${cleanTopic} en entretien :`,
-          isEn
-            ? [
-                'Using vague claims like "I know everything" without giving a single example',
-                'Explaining the context, steps taken, and final result clearly',
-                'Showing a quick portfolio sample or structured process',
-                'Asking clarifying questions about team expectations',
-              ]
-            : [
-                'Affirmer « je maîtrise parfaitement » sans pouvoir citer le moindre cas concret',
-                'Expliquer le contexte, la méthode suivie et le résultat obtenu',
-                'Montrer une réalisation ou une checklist claire',
-                'Vérifier les attentes précises de l’équipe',
-              ],
-          0,
-          isEn
-            ? 'Look for the option that lacks verifiable evidence.'
-            : 'Indice : repérez l’attitude qui manque de précision et de crédibilité.',
-          isEn
-            ? 'Overclaiming without concrete proof immediately raises doubts; clear examples earn trust.'
-            : 'Les affirmations floues sans exemple fragilisent votre crédibilité ; un cas simple bien expliqué convainc.'
-        ),
-        mkQ(
-          'd1_q4',
-          'true_false',
-          isEn
-            ? `True or false: You should always connect ${cleanTopic} to a specific problem it solves for the team.`
-            : `Vrai ou faux : il faut toujours relier ${cleanTopic} au problème concret qu’elle permet de résoudre.`,
-          isEn
-            ? [
-                'True — solving real problems makes the skill immediately valuable',
-                'False — technical buzzwords alone are enough',
-              ]
-            : [
-                'Vrai — résoudre un besoin concret donne toute sa valeur à la compétence',
-                'Faux — les mots techniques seuls suffisent',
-              ],
-          0,
-          isEn
-            ? 'Ask yourself why companies invest in this skill in the first place.'
-            : 'Indice : pourquoi une entreprise recherche-t-elle cette compétence ?',
-          isEn
-            ? 'Correct! Skills matter because they solve operational problems faster or better.'
-            : 'Exact ! Une compétence prend sa valeur quand elle répond directement à un besoin concret.'
-        ),
-      ],
-    },
-    {
-      day: 2,
-      unitOrder: 1,
-      unitTitle: unit1Title,
-      unitDescription: unit1Desc,
-      title: isEn ? `Structured Workflows & Tools` : `Méthodes & Outils professionnels`,
-      durationMin: 6,
-      xpReward: 30,
-      objective: isEn
-        ? `Follow a repeatable 3-step workflow (Inputs → Execution → Quality Check) in ${cleanTopic}.`
-        : `Appliquer une méthode reproductible en 3 étapes (Entrées → Exécution → Contrôle) sur ${cleanTopic}.`,
-      conceptSummary: isEn
-        ? `Reliable professionals never rely on memory alone: they break ${cleanTopic} tasks into clean inputs, structured steps, and verification checks.`
-        : `Les profils fiables ne se fient pas au hasard : ils découpent chaque tâche de ${cleanTopic} en données d’entrée, exécution propre et contrôle qualité.`,
-      example: isEn
-        ? `Example: Before sending a ${cleanTopic} deliverable, run a 60-second verification checklist covering accuracy, formatting, and objective.`
-        : `Exemple : Avant de livrer un travail sur ${cleanTopic}, vérifiez en 60 secondes : complétude des données, cohérence et lisibilité.`,
-      keyTakeaways: isEn
-        ? [
-            'Validate inputs before starting work to avoid rework.',
-            'Use naming and structure conventions teammates can follow.',
-            'Run a quick quality checklist before delivery.',
-          ]
-        : [
-            'Vérifier les données de départ avant de commencer pour éviter les reprises.',
-            'Structurer ses fichiers et livrables de façon lisible pour toute l’équipe.',
-            'Systématiser une relecture rapide avant chaque envoi.',
-          ],
-      practicalDrill: isEn
-        ? `Draft a 3-point pre-delivery checklist tailored to ${cleanTopic}.`
-        : `Écrivez une checklist de contrôle en 3 points adaptée à un livrable ${cleanTopic}.`,
-      recap: isEn
-        ? 'Clean inputs + structured execution + quick QA = dependable output under deadlines.'
-        : 'Entrées propres + méthode structurée + relecture finale = fiabilité reconnue même sous pression.',
-      interactiveSteps: [],
-      questions: [
-        mkQ(
-          'd2_q1',
-          'best_step',
-          isEn
-            ? `Before starting a ${cleanTopic} assignment, what is the smartest first move?`
-            : `Avant de lancer une tâche complexe sur ${cleanTopic}, quel est le premier réflexe pro ?`,
-          isEn
-            ? [
-                'Verify the requirements, expected format, and input data quality',
-                'Start rushing immediately and fix mistakes at the very end',
-                'Guess what the manager wants without checking',
-                'Skip organizing your workspace or files',
-              ]
-            : [
-                'Clarifier l’objectif attendu, le format final et la qualité des données de départ',
-                'Démarrer dans la précipitation sans lire les consignes',
-                'Deviner le besoin sans poser de question si un point est flou',
-                'Travailler dans un fichier non structuré',
-              ],
-          0,
-          isEn
-            ? 'Preventing downstream rework starts right at step one.'
-            : 'Indice : comment éviter de devoir tout recommencer à la fin ?',
-          isEn
-            ? 'Checking goals and inputs upfront avoids 80% of costly rework later.'
-            : 'Clarifier les attentes et les données dès le départ évite la majorité des erreurs tardives.'
-        ),
-        mkQ(
-          'd2_q2',
-          'mcq',
-          isEn
-            ? 'Why do experienced practitioners keep a brief verification checklist before shipping?'
-            : 'Pourquoi les professionnels expérimentés gardent-ils une grille de contrôle avant livraison ?',
-          isEn
-            ? [
-                'It catches subtle errors early and builds stakeholder trust',
-                'It doubles the time spent without improving quality',
-                'It replaces learning the core skill',
-                'It makes collaboration harder',
-              ]
-            : [
-                'Elle repère les oublis tôt et renforce la confiance des managers',
-                'Elle fait perdre du temps sans aucun gain de qualité',
-                'Elle dispense de connaître son métier',
-                'Elle bloque la collaboration en équipe',
-              ],
-          0,
-          isEn
-            ? 'Think about consistency and trust when delivering work to others.'
-            : 'Indice : quel effet a une livraison sans faute sur la confiance d’un manager ?',
-          isEn
-            ? 'A 1-minute quality gate consistently separates dependable profiles from careless execution.'
-            : 'Une minute de contrôle rigoureux suffit souvent à éliminer les petites erreurs qui coûtent cher.'
-        ),
-        mkQ(
-          'd2_q3',
-          'error_spotting',
-          isEn
-            ? 'Which habit creates friction when collaborating on a shared deliverable?'
-            : 'Quelle pratique complique inutilement le travail d’équipe sur un livrable partagé ?',
-          isEn
-            ? [
-                'Saving cryptic files like "final_v2_ok_realfinal" with no notes',
-                'Using clear titles, version dates, and a brief summary',
-                'Highlighting key assumptions cleanly for reviewers',
-                'Testing the output on a small sample first',
-              ]
-            : [
-                'Nommer les fichiers « final_v2_def_ok » sans explication',
-                'Utiliser des titres clairs et noter les hypothèses clés',
-                'Résumer l’essentiel dans un message synthétique',
-                'Tester son travail sur un échantillon avant diffusion',
-              ],
-          0,
-          isEn
-            ? 'Look for the practice that creates confusion for a teammate opening your work.'
-            : 'Indice : imaginez un collègue devant reprendre votre dossier demain matin.',
-          isEn
-            ? 'Clear naming and concise notes save your teammates time and reflect professional rigor.'
-            : 'Un nommage clair et des notes brèves facilitent la reprise par toute l’équipe.'
-        ),
-        mkQ(
-          'd2_q4',
-          'scenario',
-          isEn
-            ? 'You finish a task 20 minutes early. What adds the most value before submitting?'
-            : 'Vous terminez une tâche 20 minutes en avance. Que faire avant d’envoyer ?',
-          isEn
-            ? [
-                'Verify key numbers/requirements and write a 2-line summary of takeaways',
-                'Send immediately without checking spelling or formatting',
-                'Delete your notes so no one sees your method',
-                'Add unrelated extras not requested',
-              ]
-            : [
-                'Relire les points critiques et ajouter un résumé clair en 2 lignes',
-                'Envoyer tout de suite sans aucune relecture',
-                'Ajouter des éléments hors sujet non demandés',
-                'Supprimer toute trace de votre démarche',
-              ],
-          0,
-          isEn
-            ? 'Consider what helps the recipient understand and validate your work fastest.'
-            : 'Indice : comment aider votre destinataire à valider votre travail en un coup d’œil ?',
-          isEn
-            ? 'A fast QA check plus an executive summary turns good work into standout work.'
-            : 'Une relecture ciblée accompagnée d’un court résumé valorise immédiatement votre professionnalisme.'
-        ),
-      ],
-    },
-    {
-      day: 3,
-      unitOrder: 1,
-      unitTitle: unit1Title,
-      unitDescription: unit1Desc,
-      title: isEn ? `Real Case Scenario (${locality})` : `Mise en situation terrain (${locality})`,
-      durationMin: 7,
-      xpReward: 35,
-      objective: isEn
-        ? `Handle real deadlines and stakeholder priorities when applying ${cleanTopic}.`
-        : `Gérer les priorités et imprévus réels lors de l’utilisation de ${cleanTopic}.`,
-      conceptSummary: isEn
-        ? `Workplace reality brings tight timelines and incomplete info. Prioritizing core value while communicating clearly keeps ${cleanTopic} delivery on track.`
-        : `Sur le terrain, les délais sont souvent serrés et les consignes incomplètes. Prioriser l’essentiel tout en communiquant vite fait toute la différence.`,
-      example: isEn
-        ? `Example: "I can deliver the validated core analysis by 2 PM today and add secondary breakdowns by 5 PM — does that priority order work?"`
-        : `Exemple : « Je peux livrer les indicateurs prioritaires validés à 14h, puis le détail secondaire à 17h : cet ordre vous convient-il ? »`,
-      keyTakeaways: isEn
-        ? [
-            'Protect accuracy on critical items first when time is tight.',
-            'Flag blockers early alongside a concrete alternative.',
-            'Frame your experience in Situation–Action–Result (STAR) format.',
-          ]
-        : [
-            'Sécuriser d’abord la qualité du noyau prioritaire quand le délai presse.',
-            'Alerter tôt sur un blocage en proposant déjà une solution concrète.',
-            'Structurer vos récits d’expérience en format STAR (Situation, Action, Résultat).',
-          ],
-      practicalDrill: isEn
-        ? `Prepare a 45-second STAR example showing how you solve a bottleneck with ${cleanTopic}.`
-        : `Formulez un cas STAR de 45 secondes montrant comment vous résolvez un blocage avec ${cleanTopic}.`,
-      recap: isEn
-        ? 'Ownership means communicating early, prioritizing impact, and never silently missing quality bars.'
-        : 'Être fiable, c’est prioriser l’essentiel, prévenir tôt et proposer des options claires.',
-      interactiveSteps: [],
-      questions: [
-        mkQ(
-          'd3_q1',
-          'scenario',
-          isEn
-            ? 'A manager asks for a complex deliverable in half the usual time. What is your best response?'
-            : 'Un manager demande un livrable complet dans un délai réduit de moitié. Quelle réaction adopter ?',
-          isEn
-            ? [
-                'Propose a phased delivery: validated core insights first, extra details second',
-                'Say yes silently and send an unverified draft late',
-                'Refuse immediately without proposing alternatives',
-                'Skip quality checks completely to finish fast',
-              ]
-            : [
-                'Proposer une livraison en 2 temps : noyau essentiel validé d’abord, compléments ensuite',
-                'Dire oui puis rendre un brouillon erroné en retard',
-                'Refuser sèchement sans aucune proposition',
-                'Supprimer toute vérification pour aller vite',
-              ],
-          0,
-          isEn
-            ? 'Balance realism, quality, and helpfulness.'
-            : 'Indice : comment concilier délai court, qualité et esprit de solution ?',
-          isEn
-            ? 'Phased prioritization protects critical quality while meeting urgent decision deadlines.'
-            : 'Prioriser par phases sécurise l’essentiel dans les temps tout en démontrant votre sens des responsabilités.'
-        ),
-        mkQ(
-          'd3_q2',
-          'mcq',
-          isEn
-            ? `If a required input file for ${cleanTopic} is missing key data, what should you do?`
-            : `Il manque une donnée importante pour avancer sur ${cleanTopic}. Quel est le bon réflexe ?`,
-          isEn
-            ? [
-                'Notify the owner promptly, state what is missing, and suggest a workaround',
-                'Wait silently for three days until someone notices',
-                'Invent approximate numbers without telling anyone',
-                'Abandon the entire task',
-              ]
-            : [
-                'Signaler précisément ce qui manque et proposer une piste de contournement',
-                'Attendre trois jours sans rien dire',
-                'Inventer des chiffres approximatifs sans prévenir',
-                'Laisser le dossier bloqué sans suivi',
-              ],
-          0,
-          isEn
-            ? 'Never guess silently or stall without communicating.'
-            : 'Indice : la transparence proactive évite les retards et les erreurs graves.',
-          isEn
-            ? 'Clear escalation paired with a solution keeps teams moving without sacrificing integrity.'
-            : 'Prévenir rapidement avec une proposition précise montre votre maturité professionnelle.'
-        ),
-        mkQ(
-          'd3_q3',
-          'best_step',
-          isEn
-            ? 'In the STAR interview framework, which part proves your real contribution most clearly?'
-            : 'Dans une réponse d’entretien en format STAR, quelle partie prouve le mieux votre valeur ajoutée ?',
-          isEn
-            ? [
-                'Action + quantified Result showing what changed because of your work',
-                'Spending 4 minutes describing general company history',
-                'Complaining about difficult teammates',
-                'Listing only your job title',
-              ]
-            : [
-                'Vos Actions concrètes suivies du Résultat mesuré grâce à votre travail',
-                'Décrire le contexte général pendant 4 minutes sans parler de vos actions',
-                'Critiquer les anciens collègues',
-                'Citer uniquement l’intitulé du poste',
-              ],
-          0,
-          isEn
-            ? 'Focus on what YOU actually did and the concrete difference it produced.'
-            : 'Indice : le recruteur veut savoir ce que VOUS avez fait et quel impact cela a eu.',
-          isEn
-            ? 'Specific actions tied to measurable results make your story memorable and credible.'
-            : 'Actions précises + résultat concret permettent au recruteur de projeter votre efficacité.'
-        ),
-        mkQ(
-          'd3_q4',
-          'true_false',
-          isEn
-            ? 'True or false: Flagging a realistic constraint early with options earns more trust than making unrealistic promises.'
-            : 'Vrai ou faux : signaler tôt une contrainte réelle avec des options inspire plus confiance qu’une promesse irréaliste.',
-          isEn
-            ? [
-                'True — reliability comes from honest forecasts and clear options',
-                'False — always promise everything even when impossible',
-              ]
-            : [
-                'Vrai — la fiabilité repose sur des engagements réalistes et des solutions',
-                'Faux — il faut toujours tout promettre même sans délai suffisant',
-              ],
-          0,
-          isEn
-            ? 'Think long-term trust with managers and clients.'
-            : 'Indice : qu’est-ce qui construit une réputation durable en entreprise ?',
-          isEn
-            ? 'Exact! Transparent communication paired with solutions is the hallmark of trusted professionals.'
-            : 'Exact ! Annoncer tôt avec des solutions permet à l’équipe de s’adapter sereinement.'
-        ),
-      ],
-    },
-    {
-      day: 4,
-      unitOrder: 2,
-      unitTitle: unit2Title,
-      unitDescription: unit2Desc,
-      title: isEn ? `Quality, Metrics & Optimization` : `Qualité, Indicateurs & Optimisation`,
-      durationMin: 6,
-      xpReward: 40,
-      objective: isEn
-        ? `Measure the impact of ${cleanTopic} using clear KPIs and translate gains into strong proof.`
-        : `Mesurer l’efficacité de ${cleanTopic} via des KPI simples et transformer vos gains en preuves CV.`,
-      conceptSummary: isEn
-        ? `What gets measured improves. Learning to track time saved, error drops, or quality gains turns ${cleanTopic} into undeniable career leverage.`
-        : `Ce qui se mesure s’améliore : suivre le temps gagné, les erreurs évitées ou la qualité obtenue transforme ${cleanTopic} en argument carrière imparable.`,
-      example: isEn
-        ? `Example: Tracking weekly processing time dropped turnaround from 3 hours to 45 minutes (-75%) via standardized ${cleanTopic} templates.`
-        : `Exemple : Grâce à un modèle structuré sur ${cleanTopic}, le délai de traitement est passé de 3h à 45 min (-75 %).`,
-      keyTakeaways: isEn
-        ? [
-            'Pick 1–2 simple KPIs (time saved, accuracy rate, completion speed).',
-            'Benchmark before vs after when improving a workflow.',
-            'Write CV bullets as: Action verb + Skill/Tool + Quantified Result.',
-          ]
-        : [
-            'Choisir 1 à 2 KPI simples (temps gagné, taux d’erreur évité, délai).',
-            'Comparer l’avant et l’après pour objectiver vos progrès.',
-            'Formuler vos réalisations selon : Verbe d’action + Outil + Impact mesuré.',
-          ],
-      practicalDrill: isEn
-        ? `Identify 2 metrics that prove high-quality execution of ${cleanTopic} in ${roleLabel}.`
-        : `Identifiez 2 indicateurs précis pour évaluer votre réussite sur ${cleanTopic}.`,
-      recap: isEn
-        ? 'Concrete numbers speak louder than adjectives on CVs and in performance reviews.'
-        : 'Les résultats chiffrés ou observables parlent toujours plus fort que les adjectifs.',
-      interactiveSteps: [],
-      questions: [
-        mkQ(
-          'd4_q1',
-          'mcq',
-          isEn
-            ? 'Which CV achievement line scores highest with both ATS scanners and human recruiters?'
-            : 'Quelle ligne de CV convainc le mieux un ATS et un recruteur ?',
-          isEn
-            ? [
-                `Optimized ${cleanTopic} reporting workflow, cutting weekly prep time by 40%`,
-                `Dynamic and motivated team player`,
-                `${cleanTopic} knowledge`,
-                `Responsible for various daily tasks`,
-              ]
-            : [
-                `Structuré le suivi ${cleanTopic}, réduisant de 40 % le temps de préparation hebdomadaire`,
-                `Personne dynamique et très motivée`,
-                `Connaissances en ${cleanTopic}`,
-                `Chargé de diverses tâches quotidiennes`,
-              ],
-          0,
-          isEn
-            ? 'Look for specific action + skill context + measurable result.'
-            : 'Indice : cherchez la phrase qui associe verbe d’action, contexte et résultat concret.',
-          isEn
-            ? 'Action + context + measurable impact demonstrates real capability immediately.'
-            : 'Action + contexte + gain mesuré démontre instantanément votre valeur opérationnelle.'
-        ),
-        mkQ(
-          'd4_q2',
-          'best_step',
-          isEn
-            ? 'Before automating or optimizing a recurring process, what should you establish first?'
-            : 'Avant d’optimiser un processus récurrent, quelle étape est indispensable ?',
-          isEn
-            ? [
-                'Measure the current baseline (time, error rate, bottlenecks)',
-                'Change ten things randomly at once without tracking',
-                'Delete the existing workflow before testing the new one',
-                'Avoid asking the people who actually use it',
-              ]
-            : [
-                'Mesurer la situation actuelle (temps passé, points de blocage, erreurs)',
-                'Tout modifier au hasard sans point de comparaison',
-                'Supprimer l’ancienne méthode avant d’avoir testé la nouvelle',
-                'Ignorer les retours des utilisateurs finaux',
-              ],
-          0,
-          isEn
-            ? 'How can you prove improvement if you never measured the starting point?'
-            : 'Indice : comment prouver un progrès sans point de départ mesuré ?',
-          isEn
-            ? 'A clear baseline lets you verify real improvement and quantify your contribution.'
-            : 'Une mesure de référence avant/après permet de prouver objectivement le gain obtenu.'
-        ),
-        mkQ(
-          'd4_q3',
-          'error_spotting',
-          isEn
-            ? 'Spot the flaw in this optimization claim: "New process is 100% better."'
-            : 'Repérez la faiblesse de cette phrase : « Ma nouvelle méthode est 100 % meilleure. »',
-          isEn
-            ? [
-                'It uses a vague percentage with no metric, unit, or timeframe',
-                'It shows measurable turnaround reduction',
-                'It explains which bottleneck was removed',
-                'It states how quality was verified',
-              ]
-            : [
-                'Elle annonce un chiffre flou sans indicateur précis ni unité de mesure',
-                'Elle précise l’indicateur mesuré avant et après',
-                'Elle décrit la cause du gain de temps',
-                'Elle explique comment la qualité a été contrôlée',
-              ],
-          0,
-          isEn
-            ? 'Every metric needs a clear unit (hours saved, fewer defects, faster response).'
-            : 'Indice : un bon indicateur précise toujours QUOI a changé et dans quelle mesure.',
-          isEn
-            ? 'Specific metrics (minutes saved, errors reduced) are believable; vague percentages look invented.'
-            : 'Préciser l’unité (minutes gagnées, erreurs évitées) rend votre résultat crédible.'
-        ),
-        mkQ(
-          'd4_q4',
-          'scenario',
-          isEn
-            ? 'After improving a task, errors dropped while speed increased. How do you preserve those gains?'
-            : 'Votre optimisation a réduit les erreurs tout en accélérant le travail. Comment pérenniser ce gain ?',
-          isEn
-            ? [
-                'Turn the improved steps into a simple reusable template or guide',
-                'Keep the improvement secret so no one else can replicate it',
-                'Stop checking results altogether',
-                'Go back to the old manual habit',
-              ]
-            : [
-                'Transformer les étapes gagnantes en modèle ou guide réutilisable',
-                'Garder la méthode secrète sans rien documenter',
-                'Ne plus jamais contrôler la qualité',
-                'Revenir aux anciennes habitudes manuelles',
-              ],
-          0,
-          isEn
-            ? 'Good processes scale when documented clearly.'
-            : 'Indice : comment rendre une bonne pratique durable pour vous et votre équipe ?',
-          isEn
-            ? 'Documenting a lightweight template locks in quality gains across future projects.'
-            : 'Standardiser un modèle simple permet de reproduire le succès à chaque mission.'
-        ),
-      ],
-    },
-    {
-      day: 5,
-      unitOrder: 2,
-      unitTitle: unit2Title,
-      unitDescription: unit2Desc,
-      title: isEn ? `Technical Defense & Applied Case` : `Cas avancé & Défense en entretien`,
-      durationMin: 7,
-      xpReward: 45,
-      objective: isEn
-        ? `Defend decisions, handle unfamiliar edge cases, and explain ${cleanTopic} clearly to non-specialists.`
-        : `Justifier vos choix, gérer les imprévus et expliquer ${cleanTopic} avec clarté devant un décideur.`,
-      conceptSummary: isEn
-        ? `Seniority isn't knowing every detail by heart—it's explaining trade-offs clearly, testing edge cases, and handling gaps with structured honesty.`
-        : `La maîtrise professionnelle ne consiste pas à tout savoir par cœur, mais à justifier ses choix, anticiper les cas limites et rester structuré face à l’inconnu.`,
-      example: isEn
-        ? `Example: "I haven't used that exact plugin yet, but I solved the same workflow challenge using X and would validate Y in my first week."`
-        : `Exemple : « Je n’ai pas encore utilisé ce module précis, mais j’ai résolu le même besoin via X et je sais exactement comment le vérifier dès la première semaine. »`,
-      keyTakeaways: isEn
-        ? [
-            'Explain trade-offs simply without hiding behind jargon.',
-            'Handle unknown questions honestly + show transferability.',
-            'Prepare 1 troubleshooting example showing calm debugging.',
-          ]
-        : [
-            'Vulgariser vos choix techniques en montrant l’intérêt métier.',
-            'Répondre honnêtement sur un point inconnu en montrant votre méthode d’adaptation.',
-            'Avoir 1 exemple de problème résolu calmement prêt à partager.',
-          ],
-      practicalDrill: isEn
-        ? `Explain how ${cleanTopic} helps a non-technical director in 3 clear sentences.`
-        : `Expliquez l’utilité de ${cleanTopic} à un directeur non technique en 3 phrases claires.`,
-      recap: isEn
-        ? 'Clarity under questioning + honest problem-solving = strong interview impression.'
-        : 'Clarté d’explication + méthode face à l’imprévu = confiance immédiate en entretien.',
-      interactiveSteps: [],
-      questions: [
-        mkQ(
-          'd5_q1',
-          'scenario',
-          isEn
-            ? 'An interviewer asks about a specific sub-tool you have not used yet. What builds the most trust?'
-            : 'Un recruteur vous interroge sur une variante précise que vous n’avez jamais pratiquée. Quelle posture choisir ?',
-          isEn
-            ? [
-                'Acknowledge honestly, connect to similar tools you used, and explain how you’d ramp up',
-                'Bluff confidently and hope they do not ask follow-up questions',
-                'Change the topic abruptly',
-                'Say you cannot learn new tools',
-              ]
-            : [
-                'Rester honnête, relier à un outil proche déjà maîtrisé et expliquer votre plan de prise en main',
-                'Inventer une expérience fictive en espérant qu’il ne creuse pas',
-                'Changer brusquement de sujet',
-                'Dire que ce point ne vous intéresse pas',
-              ],
-          0,
-          isEn
-            ? 'Interviewers test integrity and learning agility together.'
-            : 'Indice : un recruteur préfère la transparence structurée au bluff.',
-          isEn
-            ? 'Honesty paired with transferable logic demonstrates adaptability and trustworthiness.'
-            : 'Allier honnêteté et capacité de transfert prouve que vous montez vite en compétence.'
-        ),
-        mkQ(
-          'd5_q2',
-          'best_step',
-          isEn
-            ? 'When explaining a technical choice to a non-technical stakeholder, what should lead your answer?'
-            : 'Pour expliquer un choix technique à un dirigeant non spécialiste, par quoi commencer ?',
-          isEn
-            ? [
-                'The business outcome (speed, cost, reliability) before technical mechanics',
-                'Ten minutes of low-level acronyms',
-                'Saying "it is too complicated to explain"',
-                'Ignoring their question',
-              ]
-            : [
-                'L’impact concret (temps gagné, fiabilité, coût) avant les détails techniques',
-                'Une liste d’acronymes techniques sans explication',
-                'Dire « c’est trop technique pour vous »',
-                'Répondre à côté de sa préoccupation',
-              ],
-          0,
-          isEn
-            ? 'Speak in terms of outcomes the decision-maker cares about.'
-            : 'Indice : qu’est-ce qui intéresse en premier un décideur ?',
-          isEn
-            ? 'Leading with practical business impact bridges technical skill and leadership communication.'
-            : 'Commencer par le bénéfice concret montre que vous comprenez les enjeux de l’entreprise.'
-        ),
-        mkQ(
-          'd5_q3',
-          'error_spotting',
-          isEn
-            ? 'Identify the weak troubleshooting reflex when something breaks in production or on a deadline:'
-            : 'Repérez le mauvais réflexe face à une erreur bloquante juste avant un rendu :',
-          isEn
-            ? [
-                'Making random edits everywhere without isolating the root cause',
-                'Reproducing the issue on a copy and checking inputs step by step',
-                'Reviewing the most recent change first',
-                'Verifying the fix before re-delivering',
-              ]
-            : [
-                'Modifier plusieurs éléments au hasard sans isoler la cause réelle',
-                'Tester sur une copie et vérifier les étapes une par une',
-                'Contrôler d’abord la dernière modification effectuée',
-                'Valider le correctif avant de renvoyer le fichier',
-              ],
-          0,
-          isEn
-            ? 'Calm isolation beats panic edits every time.'
-            : 'Indice : comment éviter d’aggraver un bug sous l’effet de la précipitation ?',
-          isEn
-            ? 'Isolating variables systematically fixes issues faster and prevents cascading mistakes.'
-            : 'Isoler la cause étape par étape résout le problème plus vite sans créer de nouvelles erreurs.'
-        ),
-        mkQ(
-          'd5_q4',
-          'true_false',
-          isEn
-            ? 'True or false: Asking smart clarifying questions before solving a case demonstrates stronger competence than rushing blindly.'
-            : 'Vrai ou faux : poser 2 bonnes questions de cadrage avant d’agir démontre plus de maîtrise que se précipiter.',
-          isEn
-            ? [
-                'True — framing the right problem prevents wasted effort',
-                'False — always start working before understanding constraints',
-              ]
-            : [
-                'Vrai — bien cadrer le besoin évite de partir dans la mauvaise direction',
-                'Faux — il faut agir vite même sans comprendre les contraintes',
-              ],
-          0,
-          isEn
-            ? 'Senior practitioners verify constraints before building.'
-            : 'Indice : mieux vaut avancer vite dans la bonne direction ou courir à l’aveugle ?',
-          isEn
-            ? 'Correct! Smart framing questions show strategic thinking and reduce errors.'
-            : 'Exact ! Cadrer le besoin montre votre recul stratégique et évite les faux pas.'
-        ),
-      ],
-    },
-    {
-      day: 6,
-      unitOrder: 2,
-      unitTitle: unit2Title,
-      unitDescription: unit2Desc,
-      title: isEn ? `Final Capstone & CV Integration` : `Projet final & Intégration CV`,
-      durationMin: 8,
-      xpReward: 60,
-      objective: isEn
-        ? `Synthesize ${cleanTopic} mastery into a concrete portfolio proof and targeted job application.`
-        : `Synthétiser votre maîtrise de ${cleanTopic} en preuve portfolio et candidature ciblée EVOLYS.`,
-      conceptSummary: isEn
-        ? `You completed the full ${cleanTopic} trajectory. Now convert your skills into visible proof on your CV, pitch, and next live job application.`
-        : `Vous avez parcouru toutes les étapes sur ${cleanTopic}. Transformez maintenant cet acquis en preuve visible sur votre CV et vos candidatures.`,
-      example: isEn
-        ? `Capstone: Combine your 3-step workflow, 2 KPIs, and 45-sec STAR story into a single showcase summary for ${roleLabel}.`
-        : `Défi final : Assemblez votre checklist, vos 2 KPI et votre récit STAR en un résumé prêt pour votre profil ${roleLabel}.`,
-      keyTakeaways: isEn
-        ? [
-            `Add concrete "${cleanTopic}" proof bullets to your EVOLYS CV.`,
-            'Use your 45-second STAR example in interviews.',
-            'Keep momentum with weekly real-world practice.',
-          ]
-        : [
-            `Ajouter des réalisations concrètes sur « ${cleanTopic} » dans votre CV EVOLYS.`,
-            'Réutiliser votre cas STAR de 45 secondes dès votre prochain entretien.',
-            'Entretenir vos acquis chaque semaine sur des cas réels.',
-          ],
-      practicalDrill: isEn
-        ? `Update your CV skills & headline with ${cleanTopic} and apply to one matched offer.`
-        : `Intégrez « ${cleanTopic} » dans votre CV EVOLYS avec 1 preuve concrète et ciblez une offre adaptée.`,
-      recap: isEn
-        ? `Training complete! Apply ${cleanTopic} directly inside EVOLYS CV tailoring and job applications.`
-        : `Parcours validé ! Valorisez dès maintenant ${cleanTopic} dans vos candidatures EVOLYS.`,
-      interactiveSteps: [],
-      questions: [
-        mkQ(
-          'd6_q1',
-          'best_step',
-          isEn
-            ? `Now that you completed this ${cleanTopic} path, what turns learning into real career results fastest?`
-            : `Maintenant que vous maîtrisez ce parcours sur ${cleanTopic}, quelle action produit le plus vite des résultats ?`,
-          isEn
-            ? [
-                'Update your CV with concrete proof bullets and apply to matched roles',
-                'Wait six months before updating your CV',
-                'Keep your progress completely private and never mention it',
-                'Stop practicing entirely',
-              ]
-            : [
-                'Mettre à jour votre CV avec des preuves concrètes et postuler à des offres ciblées',
-                'Attendre plusieurs mois avant d’actualiser votre CV',
-                'Ne jamais mentionner cette compétence en entretien',
-                'Arrêter toute mise en pratique',
-              ],
-          0,
-          isEn
-            ? 'Visibility + targeted action converts skills into interviews.'
-            : 'Indice : une compétence non visible sur le CV ne génère pas d’entretiens.',
-          isEn
-            ? 'Updating your CV and applying right away converts fresh skill fluency into interviews.'
-            : 'Transformer tout de suite vos acquis en lignes percutantes sur le CV maximise vos entretiens.'
-        ),
-        mkQ(
-          'd6_q2',
-          'scenario',
-          isEn
-            ? `For a final ${cleanTopic} capstone check, what makes a mini-portfolio item convincing in 30 seconds?`
-            : `Pour votre mini-projet final sur ${cleanTopic}, qu’est-ce qui convainc en 30 secondes ?`,
-          isEn
-            ? [
-                'Problem solved + process followed + verifiable before/after outcome',
-                '20 pages of unformatted raw notes',
-                'Copying a generic definition from the internet',
-                'Leaving out the final result',
-              ]
-            : [
-                'Problème traité + démarche claire + résultat concret avant/après',
-                'Vingt pages de notes brutes sans synthèse',
-                'Copier une définition générale sans exemple personnel',
-                'Oublier d’indiquer le résultat obtenu',
-              ],
-          0,
-          isEn
-            ? 'Recruiters scan quickly: clarity beats volume.'
-            : 'Indice : un recruteur lit vite ; la clarté l’emporte sur la longueur.',
-          isEn
-            ? 'Problem → Process → Result lets any reviewer grasp your capability in seconds.'
-            : 'Problème → Démarche → Résultat permet à n’importe quel recruteur de mesurer votre niveau.'
-        ),
-        mkQ(
-          'd6_q3',
-          'mcq',
-          isEn
-            ? 'Which combination matches a complete mastery checklist for a professional competency?'
-            : 'Quel ensemble reflète une vraie maîtrise opérationnelle d’une compétence ?',
-          isEn
-            ? [
-                'Reliable workflow, quality verification, measurable results, and clear explanation',
-                'Memorizing buzzwords without ever finishing a task',
-                'Avoiding feedback from peers or managers',
-                'Skipping testing on final deliverables',
-              ]
-            : [
-                'Méthode fiable, contrôle qualité, résultats mesurables et explication claire',
-                'Réciter des termes techniques sans jamais produire de livrable',
-                'Éviter tout retour critique sur son travail',
-                'Livrer sans vérifier le résultat final',
-              ],
-          0,
-          isEn
-            ? 'Mastery combines execution quality, verification, and clear communication.'
-            : 'Indice : la maîtrise réunit méthode, rigueur, résultats et clarté.',
-          isEn
-            ? 'Together, execution, QA, metrics, and clear communication define true professional readiness.'
-            : 'Méthode, contrôle, preuves concrètes et pédagogie forment le socle complet de la maîtrise.'
-        ),
-        mkQ(
-          'd6_q4',
-          'true_false',
-          isEn
-            ? 'True or false: Revisiting earlier modules and practicing real mini-tasks locks in long-term retention.'
-            : 'Vrai ou faux : réviser les modules précédents et pratiquer des mini-cas ancre vos acquis durablement.',
-          isEn
-            ? [
-                'True — active recall and spaced practice keep skills sharp',
-                'False — once is enough forever',
-              ]
-            : [
-                'Vrai — la révision active et la pratique régulière maintiennent un haut niveau',
-                'Faux — une seule lecture suffit pour toujours',
-              ],
-          0,
-          isEn
-            ? 'Think about how muscles and professional skills stay sharp.'
-            : 'Indice : comment garde-t-on un réflexe professionnel toujours prêt ?',
-          isEn
-            ? 'Exactly! Spaced review and applied practice keep you interview-ready every week.'
-            : 'Exact ! Revenir sur les exercices clés garde vos réflexes affûtés jour après jour.'
-        ),
-      ],
-    },
-  ];
-
   const buildStepsForDay = (d: {
     title: string;
     objective: string;
@@ -4823,59 +3950,911 @@ export async function generateAcademyCourseAi(params: {
   }): GeneratedAcademyInteractiveStep[] => [
     {
       id: 'step_concept',
-      title: isEn ? '1. Core Concept & Objective' : '1. Objectif & Notion clé',
+      title: isEn ? '1. Full Explanation' : '1. Comprendre la notion (Cours complet)',
       visualType: 'concept',
-      body: `${d.objective}\n\n${d.conceptSummary}`,
+      body: `${isEn ? 'Goal:' : 'Objectif :'} ${d.objective}\n\n${d.conceptSummary}`,
       promptQuestion: isEn
-        ? `Why does this step matter directly for ${cleanTopic}?`
-        : `Pourquoi cette notion fait-elle la différence sur ${cleanTopic} ?`,
+        ? 'Check your understanding before seeing the concrete example'
+        : 'Question rapide pour vérifier que tu as bien saisi le principe',
       revealAnswer: d.keyTakeaways[0] || d.conceptSummary,
     },
     {
       id: 'step_example',
-      title: isEn ? '2. Concrete Example & Checklist' : '2. Exemple concret & Réflexes',
+      title: isEn ? '2. Concrete Worked Example' : '2. Exemple concret étape par étape',
       visualType: 'example',
-      body: `${d.example}\n\n• ${d.keyTakeaways.slice(0, 3).join('\n• ')}`,
+      body: `${d.example}\n\n${isEn ? 'Key rules to apply:' : 'Règles essentielles à retenir :'}\n• ${d.keyTakeaways.slice(0, 3).join('\n• ')}`,
       promptQuestion: isEn
-        ? 'Tap to see the key pitfall to avoid at this stage'
-        : 'Touchez pour révéler le piège à éviter à cette étape',
-      revealAnswer:
-        d.keyTakeaways[1] ||
-        (isEn
-          ? 'Verify your inputs and connect your output to a measurable goal.'
-          : 'Vérifiez vos données de départ et reliez chaque livrable à un résultat clair.'),
+        ? 'Tap to see the classic mistake beginners make here'
+        : 'Touchez pour voir l’erreur la plus fréquente à éviter',
+      revealAnswer: d.keyTakeaways[1] || d.keyTakeaways[0] || d.example,
     },
     {
       id: 'step_practice',
-      title: isEn ? '3. Guided Practice & Recap' : '3. Pratique guidée & Synthèse',
+      title: isEn ? '3. Practical Exercise & Summary' : '3. Exercice pratique & Résumé',
       visualType: 'scenario',
-      body: `${d.practicalDrill}\n\n${d.recap}`,
+      body: `${isEn ? 'Your practice task:' : 'À toi de jouer :'}\n${d.practicalDrill}\n\n${isEn ? 'Summary:' : 'En résumé :'}\n${d.recap}`,
       promptQuestion: isEn
-        ? 'Tap to check your readiness cue before the quiz'
-        : 'Touchez pour révéler le repère clé avant les défis quiz',
+        ? 'Ready for the quiz? Tap to review the main rule'
+        : 'Prêt pour les exercices ? Touchez pour revoir la règle d’or',
       revealAnswer: d.recap,
     },
   ];
 
+  // Rich, subject-specific fallback curriculum when model is unreachable
+  const topicLower = cleanTopic.toLowerCase();
+  const isExcel = /excel|tableur|calc|sheets|donn[eé]es|bi/.test(topicLower);
+  const isDesign = /design|graph|ui|ux|figma|canva|photoshop|visuel/.test(topicLower);
+  const isCode = /prog|code|python|javascript|react|web|html|sql|dev/.test(topicLower);
+
+  const unit1Title = isEn
+    ? `Unit 1 · Core Concepts of ${cleanTopic}`
+    : `Unité 1 · Les bases solides de ${cleanTopic}`;
+  const unit1Desc = isEn
+    ? `Learn the essential mechanisms, tools, and step-by-step rules of ${cleanTopic} in plain language.`
+    : `Apprends les mécanismes essentiels, les outils concrets et la méthode pas à pas de ${cleanTopic}.`;
+  const unit2Title = isEn
+    ? `Unit 2 · Real Practice & Autonomy`
+    : `Unité 2 · Cas pratiques & Maîtrise complète`;
+  const unit2Desc = isEn
+    ? `Apply ${cleanTopic} to solve real exercises, avoid mistakes, and build a complete mini-project.`
+    : `Applique ${cleanTopic} sur des exercices réels, corrige les pièges et réalise un projet complet.`;
+
+  let fallbackDays: GeneratedAcademyCoursePayload['days'];
+
+  if (isExcel && !isEn) {
+    fallbackDays = [
+      {
+        day: 1,
+        unitOrder: 1,
+        unitTitle: unit1Title,
+        unitDescription: unit1Desc,
+        title: 'Cellules, tableaux propres et formules de base',
+        durationMin: 8,
+        xpReward: 30,
+        objective: 'Savoir structurer un tableau sans erreur et utiliser =SOMME(), =MOYENNE(), =NB.SI() et le verrouillage $.',
+        conceptSummary:
+          'Dans Excel, chaque case s’appelle une cellule repérée par sa colonne (lettre) et sa ligne (chiffre), par exemple B4. Toute formule commence OBLIGATOIREMENT par le signe =.\n\nPour additionner une colonne de ventes de B2 à B20, on écrit =SOMME(B2:B20). Le symbole deux-points (:) signifie « de telle cellule jusqu’à telle cellule ». Pour calculer la moyenne, on écrit =MOYENNE(B2:B20). Pour compter combien de fois un mot apparaît, on utilise =NB.SI(plage; "critère").\n\nEnfin, si tu glisses une formule vers le bas, Excel décale les lignes automatiquement. Pour bloquer une cellule précise (comme un taux de TVA en F1), ajoute des dollars : $F$1.',
+        example:
+          'Exemple concret : Tu as un tableau de ventes.\n• Colonne A = Produits (A2:A10)\n• Colonne B = Montants en FCFA (B2:B10)\n• Cellule E1 = Taux de remise (10%)\n\n1. Total des ventes en B11 : =SOMME(B2:B10)\n2. Vente moyenne en B12 : =MOYENNE(B2:B10)\n3. Remise sur chaque ligne en C2 : =B2*$E$1 (grâce aux $, en glissant vers C10, E1 ne bouge jamais !).',
+        keyTakeaways: [
+          'Toute formule commence par = (sans espace avant).',
+          'En français, les arguments dans une parenthèse sont séparés par un point-virgule (;).',
+          'Le signe $ ($E$1) bloque une cellule quand on étire une formule vers le bas ou la droite.',
+        ],
+        practicalDrill:
+          'Crée un petit tableau de 5 dépenses (Loyer, Transport, Repas, Internet, Divers) en B2:B6. Écris la formule du total en B7, la moyenne en B8, et calcule la part en % de chaque dépense avec =B2/$B$7.',
+        recap: 'Formules maîtrisées : =SOMME(), =MOYENNE(), =NB.SI() et référence absolue $A$1.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d1_q1', 'mcq', 'Quelle formule additionne correctement toutes les cellules de B2 jusqu’à B15 ?', [
+            '=SOMME(B2:B15)',
+            'SOMME(B2-B15)',
+            '=ADDITION(B2;B15)',
+            '=B2+B15',
+          ], 0, 'Indice : toute formule commence par = et utilise deux-points (:) pour désigner une plage continue.', 'Exact ! =SOMME(B2:B15) additionne toute la plage de B2 à B15.'),
+          mkQ('d1_q2', 'scenario', 'Tu écris =B2*F1 en C2, puis tu tires la formule vers C3, C4... Mais Excel transforme F1 en F2, F3 ! Comment bloquer F1 ?', [
+            'Écrire =B2*$F$1',
+            'Écrire =B2*#F1',
+            'Mettre F1 en gras',
+            'Écrire =B2*"F1"',
+          ], 0, 'Indice : quel symbole verrouille la colonne F et la ligne 1 ?', 'Bravo ! Les deux dollars ($F$1) créent une référence absolue qui reste fixe lorsqu’on copie la formule.'),
+          mkQ('d1_q3', 'error_spotting', 'Un collègue écrit =NB.SI(A2:A50, "Payé") dans un Excel en français et obtient une erreur. Pourquoi ?', [
+            'Il faut utiliser un point-virgule (;) au lieu de la virgule (,)',
+            'Il manque des parenthèses carrées []',
+            'NB.SI ne fonctionne pas sur du texte',
+            'Il fallait écrire en minuscules',
+          ], 0, 'Indice : regarde le séparateur entre A2:A50 et "Payé".', 'Parfait ! Dans Excel en français, le séparateur d’arguments est toujours le point-virgule (;).'),
+          mkQ('d1_q4', 'true_false', 'Vrai ou faux : =B2+B10 additionne uniquement B2 et B10, alors que =SOMME(B2:B10) additionne les 9 cellules de B2 à B10.', [
+            'Vrai — le signe + additionne deux cellules, le deux-points (:) couvre toute la plage',
+            'Faux — les deux font exactement le même calcul',
+          ], 0, 'Indice : le deux-points « : » signifie « jusqu’à ».', 'Exact ! Ne confonds jamais + (deux cellules isolées) et : (toute la plage).'),
+        ],
+      },
+      {
+        day: 2,
+        unitOrder: 1,
+        unitTitle: unit1Title,
+        unitDescription: unit1Desc,
+        title: 'Logique conditionnelle : =SI(), =SOMME.SI() et =RECHERCHEV()',
+        durationMin: 9,
+        xpReward: 35,
+        objective: 'Automatiser les décisions avec =SI() et croiser deux tableaux grâce à =RECHERCHEV() / =RECHERCHEX().',
+        conceptSummary:
+          'La fonction =SI(condition; valeur_si_vrai; valeur_si_faux) permet à Excel de prendre une décision tout seul.\nExemple : =SI(C2>=10; "Admis"; "Ajourné"). Si la note en C2 est supérieure ou égale à 10, Excel affiche « Admis », sinon « Ajourné ».\n\nLa fonction =SOMME.SI(plage_critère; "critère"; plage_à_additionner) additionne uniquement les lignes qui respectent une condition (ex: total des ventes d’une seule ville).\n\nEnfin, =RECHERCHEV(valeur_cherchée; tableau; numéro_colonne; FAUX) sert à retrouver automatiquement une information (comme le prix d’un produit) dans un autre tableau grâce à son code ou nom. Toujours mettre FAUX (ou 0) à la fin pour exiger une correspondance exacte !',
+        example:
+          'Exemple réel de facturation :\n• Tableau Prix (Feuille Tarif, A2:B50) : Colonne 1 = Code Produit, Colonne 2 = Prix unitaire.\n• Sur ta facture, tu tapes le code en A2 (ex: "P04").\n• Formule du Prix en B2 : =RECHERCHEV(A2; Tarif!$A$2:$B$50; 2; FAUX)\nExcel cherche "P04" dans la 1ère colonne de Tarif et ramène automatiquement le prix de la colonne 2 !',
+        keyTakeaways: [
+          '=SI(test; "Vrai"; "Faux") : toujours 3 éléments séparés par des ;.',
+          'Dans =RECHERCHEV(...; FAUX), FAUX garantit de ne jamais renvoyer une valeur approximative.',
+          'Verrouille toujours la table de référence avec $ ($A$2:$B$50) dans RECHERCHEV.',
+        ],
+        practicalDrill:
+          'Imagine une colonne Stock en B2:B6. Écris la formule =SI(B2<5; "Commander"; "OK") en C2 pour alerter dès qu’un stock passe sous 5 unités.',
+        recap: 'Tu sais automatiser des alertes avec =SI(), additionner sous condition avec =SOMME.SI() et relier 2 tableaux avec =RECHERCHEV().',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d2_q1', 'mcq', 'Que renvoie =SI(15>=10; "Validé"; "Refusé") ?', [
+            'Validé',
+            'Refusé',
+            '15',
+            'Une erreur #VALEUR!',
+          ], 0, 'Indice : 15 est bien supérieur ou égal à 10, donc la condition est vraie.', 'Exact ! Comme 15 >= 10 est vrai, Excel renvoie le 2e élément : "Validé".'),
+          mkQ('d2_q2', 'best_step', 'Dans =RECHERCHEV(A2; Tarif!$A$2:$C$50; 3; FAUX), que signifie le chiffre 3 ?', [
+            'On veut récupérer la valeur située dans la 3e colonne du tableau Tarif',
+            'On veut chercher 3 fois le produit',
+            'On veut multiplier le résultat par 3',
+            'On démarre à la ligne 3',
+          ], 0, 'Indice : le 3e argument indique dans quelle colonne lire la réponse.', 'Bravo ! Le 3 indique la 3e colonne à partir de la gauche du tableau sélectionné.'),
+          mkQ('d2_q3', 'error_spotting', 'Pourquoi mettre FAUX (ou 0) à la fin de =RECHERCHEV(..., FAUX) est-il indispensable ?', [
+            'Pour exiger une correspondance exacte et éviter des résultats faux',
+            'Pour accélérer l’affichage des couleurs',
+            'Pour trier le tableau automatiquement',
+            'Pour ignorer les chiffres',
+          ], 0, 'Indice : sans FAUX, Excel cherche une valeur « approchante » et peut renvoyer la mauvaise ligne.', 'Exact ! Sans FAUX, Excel fait une recherche approximative dangereuse sur les codes ou noms.'),
+          mkQ('d2_q4', 'scenario', 'Tu veux uniquement le total des ventes de la catégorie "Téléphones" (colonne A) dont les montants sont en colonne C (lignes 2 à 100). Quelle formule utiliser ?', [
+            '=SOMME.SI(A2:A100; "Téléphones"; C2:C100)',
+            '=SOMME(A2:C100)',
+            '=NB.SI(A2:A100; "Téléphones")',
+            '=SI(A2="Téléphones"; C2)',
+          ], 0, 'Indice : NB.SI compte le nombre de lignes, SOMME.SI additionne les montants correspondants.', 'Parfait ! =SOMME.SI(plage_critère; critère; plage_somme) répond exactement au besoin.'),
+        ],
+      },
+      {
+        day: 3,
+        unitOrder: 1,
+        unitTitle: unit1Title,
+        unitDescription: unit1Desc,
+        title: 'Nettoyage, tri, filtres et mise en forme conditionnelle',
+        durationMin: 7,
+        xpReward: 35,
+        objective: 'Transformer un fichier brut désordonné en base propre grâce aux filtres, suppression des doublons et mise en forme conditionnelle.',
+        conceptSummary:
+          'Avant d’analyser des chiffres, il faut nettoyer le tableau. Un bon tableau Excel respecte 3 règles :\n1. Une seule ligne d’en-têtes clairs en haut (sans cellules fusionnées !).\n2. Aucune ligne ou colonne complètement vide au milieu des données.\n3. Chaque colonne contient un seul type d’information (Dates ensemble, Montants en nombres sans texte « FCFA » tapé à la main dedans).\n\nUtilise Données → Supprimer les doublons pour éliminer les clients en double, Ctrl+Maj+L pour activer les filtres rapides, et =SUPPRESPACE(A2) pour enlever les espaces cachés qui cassent les formules.',
+        example:
+          'Exemple : Tu reçois un export contenant "  Konan Yao  " avec des espaces en trop. =SUPPRESPACE(A2) renvoie "Konan Yao" proprement.\nEnsuite, tu sélectionnes la colonne "Statut", puis Accueil → Mise en forme conditionnelle → Texte qui contient "En retard" → Rouge clair : toutes les factures en retard s’allument instantanément !',
+        keyTakeaways: [
+          'Évite les cellules fusionnées dans une base de données : elles bloquent les tris et formules.',
+          '=SUPPRESPACE() et =NOMPROPRE() nettoient vite des noms mal saisis.',
+          'La mise en forme conditionnelle colore automatiquement les cellules selon leur valeur.',
+        ],
+        practicalDrill:
+          'Prends une liste de noms mal écrits (" jean DUPONT  "), applique =NOMPROPRE(SUPPRESPACE(A2)) pour obtenir "Jean Dupont" proprement.',
+        recap: 'Tableau sans fusions + =SUPPRESPACE() + Filtres + Mise en forme conditionnelle = données fiables en 2 minutes.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d3_q1', 'error_spotting', 'Pourquoi faut-il éviter de fusionner des cellules dans un tableau destiné aux tris et calculs ?', [
+            'Les cellules fusionnées bloquent les tris, les filtres et faussent les sélections de colonnes',
+            'Elles rendent le fichier deux fois plus lourd en mégaoctets',
+            'Elles effacent toutes les formules SOMME',
+            'Elles empêchent d’imprimer le document',
+          ], 0, 'Indice : quand 3 colonnes sont fusionnées en une seule, Excel ne sait plus trier colonne par colonne.', 'Exact ! Remplace toujours la fusion par l’alignement « Centré sur plusieurs colonnes ».'),
+          mkQ('d3_q2', 'mcq', 'Quelle formule nettoie les espaces inutiles au début, à la fin et les doubles espaces au milieu d’un texte ?', [
+            '=SUPPRESPACE(A2)',
+            '=EFFACER(A2)',
+            '=TEXTE.PROPRE(A2)',
+            '=NETTOYER.TOT(A2)',
+          ], 0, 'Indice : son nom associe « Supprimer » et « Espace ».', 'Bravo ! =SUPPRESPACE() élimine tous les espaces superflus qui font échouer RECHERCHEV.'),
+          mkQ('d3_q3', 'scenario', 'Tu veux que toute note inférieure à 10 devienne rouge automatiquement sans la colorier à la main. Quel outil utiliser ?', [
+            'La Mise en forme conditionnelle',
+            'Le pinceau Reproduire la mise en forme',
+            'L’outil Supprimer les doublons',
+            'Le collage spécial Valeurs',
+          ], 0, 'Indice : le format change selon une condition chiffrée.', 'Exact ! La Mise en forme conditionnelle met à jour les couleurs dès que le chiffre change.'),
+          mkQ('d3_q4', 'true_false', 'Vrai ou faux : Taper "15 000 FCFA" en texte dans une cellule empêche Excel de faire une somme dessus.', [
+            'Vrai — il faut saisir 15000 en nombre et utiliser le format monétaire pour afficher FCFA',
+            'Faux — Excel additionne automatiquement les lettres et les chiffres',
+          ], 0, 'Indice : pour calculer, une cellule ne doit contenir que le nombre brut.', 'Exact ! Utilise Format de cellule → Monétaire ou Personnalisé (# ##0 "FCFA") au lieu de taper le texte.'),
+        ],
+      },
+      {
+        day: 4,
+        unitOrder: 2,
+        unitTitle: unit2Title,
+        unitDescription: unit2Desc,
+        title: 'Maîtriser les Tableaux Croisés Dynamiques (TCD)',
+        durationMin: 9,
+        xpReward: 40,
+        objective: 'Résumer des milliers de lignes en 10 secondes sans écrire une seule formule grâce au Tableau Croisé Dynamique.',
+        conceptSummary:
+          'Le Tableau Croisé Dynamique (TCD) est l’outil le plus puissant d’Excel. Il sert à regrouper, compter et additionner automatiquement un grand tableau de données.\n\nComment le créer en 3 clics :\n1. Clique dans une cellule de ton tableau propre → Insertion → Tableau Croisé Dynamique → OK.\n2. À droite, tu as 4 zones :\n   • LIGNES : ce que tu veux lister verticalement (ex: Villes ou Vendeurs).\n   • COLONNES : ce que tu veux comparer côte à côte (ex: Mois ou Années).\n   • VALEURS : les chiffres à calculer (ex: Montant des ventes → Somme ou Nombre).\n   • FILTRES : pour afficher seulement une catégorie choisie (ex: une seule année).\n3. Si les données changent, fais Clic droit sur le TCD → Actualiser !',
+        example:
+          'Exemple : Tu as 2 500 ventes avec Date, Ville, Catégorie et Montant.\nTu glisses « Ville » dans LIGNES, « Catégorie » dans COLONNES et « Montant » dans VALEURS.\nEn 5 secondes, Excel affiche le chiffre d’affaires exact par ville et par produit !',
+        keyTakeaways: [
+          'La zone VALEURS reçoit toujours ce qu’on calcule (Somme, Moyenne, Nombre).',
+          'La zone LIGNES structure l’axe vertical de lecture.',
+          'Un TCD ne se recalcule pas tout seul à la frappe : il faut cliquer sur Actualiser (ou Alt+F5).',
+        ],
+        practicalDrill:
+          'Sur un tableau de ventes, crée un TCD mettant « Produit » en Lignes et « Chiffre d’affaires » en Valeurs, puis affiche-le en % du total général (Clic droit → Afficher les valeurs → % du total général).',
+        recap: '4 zones du TCD (Filtres, Colonnes, Lignes, Valeurs) + Actualiser = synthèses instantanées.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d4_q1', 'mcq', 'Dans un Tableau Croisé Dynamique, dans quelle zone glisser le champ « Montant des ventes » pour obtenir le total financier ?', [
+            'Valeurs',
+            'Lignes',
+            'Filtres',
+            'En-têtes',
+          ], 0, 'Indice : c’est la zone dédiée aux calculs (Somme, Moyenne, Nombre).', 'Exact ! Tout champ à additionner ou compter va dans la zone Valeurs.'),
+          mkQ('d4_q2', 'error_spotting', 'Tu modifies une vente dans ton tableau source, mais le Tableau Croisé Dynamique affiche encore l’ancien total. Que faire ?', [
+            'Faire Clic droit sur le TCD puis cliquer sur Actualiser',
+            'Recréer tout le TCD depuis zéro',
+            'Fermer Excel sans enregistrer',
+            'Taper le nouveau total à la main dans le TCD',
+          ], 0, 'Indice : contrairement aux formules, un TCD garde un instantané jusqu’à sa mise à jour.', 'Exact ! Un simple Clic droit → Actualiser (ou Données → Actualiser tout) met à jour tous les chiffres.'),
+          mkQ('d4_q3', 'scenario', 'Tu veux obtenir un classement de tes 5 meilleurs clients dans ton TCD. Comment afficher la part en pourcentage de chacun ?', [
+            'Clic droit dans la colonne Valeurs → Afficher les valeurs → % du total général',
+            'Diviser chaque cellule à la calculatrice',
+            'Ajouter le symbole % devant chaque montant source',
+            'Déplacer le client dans Filtres',
+          ], 0, 'Indice : le TCD possède une option intégrée « Afficher les valeurs ».', 'Bravo ! Pas besoin de formule manuelle : le TCD convertit instantanément les sommes en %.'),
+          mkQ('d4_q4', 'true_false', 'Vrai ou faux : On peut glisser un même champ deux fois dans Valeurs (une fois en Somme, une fois en % du total).', [
+            'Vrai — cela affiche côte à côte le montant exact et sa part en %',
+            'Faux — chaque champ ne peut être utilisé qu’une seule fois',
+          ], 0, 'Indice : c’est une astuce très pratique pour enrichir un reporting.', 'Exact ! Glisser le même champ deux fois dans Valeurs permet d’afficher montant + pourcentage.'),
+        ],
+      },
+      {
+        day: 5,
+        unitOrder: 2,
+        unitTitle: unit2Title,
+        unitDescription: unit2Desc,
+        title: 'Graphiques clairs et tableaux de bord interactifs',
+        durationMin: 8,
+        xpReward: 45,
+        objective: 'Choisir le bon graphique selon le message et ajouter des Segments (Slicers) interactifs pour filtrer en un clic.',
+        conceptSummary:
+          'Un bon graphique doit se comprendre en 3 secondes :\n• Histogramme (barres verticales) : comparer des catégories (ventes par magasin ou produit).\n• Courbe (ligne) : montrer une évolution dans le temps (chiffre d’affaires de janvier à décembre).\n• Secteurs (camembert) : montrer des parts d’un total — MAIS jamais plus de 4 à 5 parts, sinon il devient illisible !\n\nPour rendre ton rapport interactif, clique sur ton TCD → Insertion → Segment (Slicer) et coche « Année » ou « Ville ». Tu obtiens des gros boutons cliquables qui filtrent tous tes tableaux et graphiques d’un seul clic !',
+        example:
+          'Exemple : Tu as 12 mois de ventes et 3 régions.\n1. Tu choisis un graphique en Courbes pour suivre la progression mois par mois.\n2. Tu supprimes le quadrillage inutile et ajoutes les étiquettes de données sur les pics.\n3. Tu connectes un Segment « Région » pour basculer entre Abidjan, Bouaké et San-Pédro en un clic.',
+        keyTakeaways: [
+          'Courbe = temps ; Histogramme = comparaison ; Secteurs = max 5 parts.',
+          'Les Segments (Slicers) transforment un TCD en vrai tableau de bord interactif.',
+          'Épure le graphique : titre clair qui résume le message + suppression du superflu.',
+        ],
+        practicalDrill:
+          'Crée un graphique croisé dynamique à partir de ton TCD d’hier et insère un Segment sur une catégorie pour tester le filtrage en direct.',
+        recap: 'Bon type de graphique + titre parlant + Segments = tableau de bord de niveau professionnel.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d5_q1', 'best_step', 'Quel type de graphique est le plus adapté pour montrer l’évolution des ventes mois par mois sur 2 ans ?', [
+            'Un graphique en Courbe (ligne)',
+            'Un graphique en Secteurs (camembert) à 24 parts',
+            'Un nuage de points aléatoire',
+            'Une liste de texte brut',
+          ], 0, 'Indice : le temps s’écoule de gauche à droite le long d’une ligne continue.', 'Exact ! La courbe rend immédiatement visibles les tendances, hausses et creux saisonniers.'),
+          mkQ('d5_q2', 'error_spotting', 'Pourquoi faut-il éviter le graphique en Secteurs (camembert) lorsqu’on a 15 catégories différentes ?', [
+            'Les petites tranches se chevauchent et deviennent impossibles à comparer visuellement',
+            'Excel interdit plus de 5 couleurs',
+            'Il ne fonctionne qu’avec des nombres négatifs',
+            'Il ralentit l’ordinateur',
+          ], 0, 'Indice : au-delà de 5 parts, les angles se ressemblent trop.', 'Exact ! Dès qu’il y a plus de 5 catégories, privilégie un graphique en Barres horizontales triées.'),
+          mkQ('d5_q3', 'mcq', 'À quoi sert un « Segment » (Slicer) relié à un Tableau Croisé Dynamique ?', [
+            'À filtrer visuellement le tableau et les graphiques via des boutons cliquables',
+            'À découper un texte en plusieurs colonnes',
+            'À protéger la feuille par mot de passe',
+            'À calculer une racine carrée',
+          ], 0, 'Indice : c’est l’élément interactif clé des tableaux de bord Excel.', 'Bravo ! Un Segment offre des boutons clairs pour filtrer plusieurs graphiques simultanément.'),
+          mkQ('d5_q4', 'true_false', 'Vrai ou faux : Un titre de graphique comme « Les ventes ont bondi de 22 % au T4 grâce au mobile » est plus efficace que « Graphique 1 ».', [
+            'Vrai — un titre orienté conclusion aide le lecteur à saisir l’essentiel immédiatement',
+            'Faux — il faut toujours laisser "Graphique 1"',
+          ], 0, 'Indice : ton lecteur gagne du temps si le titre résume la tendance clé.', 'Exact ! Un bon titre énonce directement l’enseignement principal du graphique.'),
+        ],
+      },
+      {
+        day: 6,
+        unitOrder: 2,
+        unitTitle: unit2Title,
+        unitDescription: unit2Desc,
+        title: 'Cas complet de synthèse & bonnes pratiques de fiabilité',
+        durationMin: 10,
+        xpReward: 60,
+        objective: 'Assembler formules, TCD, contrôles d’erreur (#N/A, #DIV/0!) et protection pour livrer un classeur infaillible.',
+        conceptSummary:
+          'Dans un fichier réel, une erreur dans une cellule se propage partout. La fonction =SIERREUR(ta_formule; 0) ou =SIERREUR(ta_formule; "Non trouvé") intercepte proprement les #DIV/0! et #N/A pour garder ton tableau net.\n\nPar exemple : =SIERREUR(RECHERCHEV(A2; Tarif!$A$2:$B$50; 2; FAUX); "Code inconnu").\n\nEnfin, adopte 3 réflexes de finition :\n1. Sépare tes données brutes (onglet « Données »), tes calculs/TCD (onglet « Analyse ») et ta vue finale (onglet « Tableau de bord »).\n2. Vérifie toujours tes totaux avec une cellule « Contrôle = Total TCD - Total Source = 0 ».\n3. Mets en page (Paysage + Ajuster à 1 page en largeur) avant d’exporter en PDF.',
+        example:
+          'Cas complet : Tu calcules le prix moyen unitaire =Montant/Quantité.\nSi la Quantité vaut 0, Excel affiche #DIV/0!.\nEn écrivant =SIERREUR(B2/C2; 0), la cellule affiche proprement 0 sans bloquer le reste de la colonne SOMME !',
+        keyTakeaways: [
+          '=SIERREUR(formule; valeur_secours) empêche #N/A ou #DIV/0! de casser tes totaux.',
+          'Séparer Données / Analyse / Tableau de bord rend tout fichier simple à maintenir.',
+          'Une cellule de contrôle (=Total1 - Total2 = 0) garantit qu’aucune ligne n’a été oubliée.',
+        ],
+        practicalDrill:
+          'Reprends ton tableau complet, encadre tes formules sensibles avec =SIERREUR(...; 0), ajoute une cellule de vérification =SOMME(...) - TCD = 0 et règle l’impression sur « Ajuster toutes les colonnes sur une page ».',
+        recap: 'Bravo ! Tu maîtrises la chaîne complète : tableau propre → formules (=SOMME, =SI, =RECHERCHEV, =SIERREUR) → TCD → graphique + Segment.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d6_q1', 'mcq', 'Que renvoie =SIERREUR(100/0; "À vérifier") ?', [
+            'À vérifier',
+            '#DIV/0!',
+            '100',
+            '0',
+          ], 0, 'Indice : 100/0 provoque une erreur, donc SIERREUR affiche le second argument.', 'Exact ! SIERREUR attrape #DIV/0! et affiche proprement "À vérifier".'),
+          mkQ('d6_q2', 'scenario', 'Une cellule affiche #N/A après une fonction RECHERCHEV. Que signifie ce code ?', [
+            'La valeur cherchée n’a pas été trouvée dans la première colonne du tableau de référence',
+            'Tu as divisé par zéro',
+            'La colonne est trop étroite pour afficher le chiffre',
+            'Le fichier est corrompu',
+          ], 0, 'Indice : #N/A signifie « Non Applicable / Non trouvé » (contrairement à ### pour la largeur).', 'Exact ! Vérifie l’orthographe, les espaces cachés (SUPPRESPACE) ou encadre par SIERREUR.'),
+          mkQ('d6_q3', 'best_step', 'Quelle organisation d’onglets rend un classeur Excel clair et facile à réutiliser chaque mois ?', [
+            'Séparer 1) Données brutes, 2) Calculs / TCD, 3) Tableau de bord final',
+            'Tout mélanger sur une seule feuille sur 50 colonnes',
+            'Créer 1 fichier différent par ligne de vente',
+            'Cacher les formules en texte blanc',
+          ], 0, 'Indice : séparer la saisie brute de la présentation évite les erreurs de manipulation.', 'Bravo ! Cette architecture en 3 couches est la norme professionnelle.'),
+          mkQ('d6_q4', 'true_false', 'Vrai ou faux : Si une cellule affiche ###, il suffit généralement d’élargir la colonne pour voir le nombre.', [
+            'Vrai — ### indique simplement que la colonne est trop étroite',
+            'Faux — cela veut dire que la formule est cassée',
+          ], 0, 'Indice : double-clique sur la séparation entre les lettres des colonnes en haut.', 'Exact ! ### n’est pas une erreur de calcul, juste un manque de largeur d’affichage.'),
+        ],
+      },
+    ];
+  } else {
+    // Clear, comprehensive, subject-focused curriculum for Design, Code, or any custom skill
+    const domainFocusNote = isDesign
+      ? isEn
+        ? 'Focus strictly on real visual design skills: visual hierarchy, contrast, grid alignment, color balance (60-30-10), typography pairing, spacing, and real Figma/Canva layout execution.'
+        : 'Cours concret de Design : hiérarchie visuelle, contraste, alignement sur grille, règle 60-30-10, choix des polices, espacements et composition.'
+      : isCode
+        ? isEn
+          ? 'Focus strictly on practical coding: variables, data types, conditions, loops, functions, debugging real errors, and structuring clean code.'
+          : 'Cours concret de Programmation : variables, types, conditions (if/else), boucles, fonctions réutilisables, débogage et mini-projet.'
+        : isEn
+          ? `Teach the concrete tools, step-by-step methods, real worked examples, and practical exercises of "${cleanTopic}".`
+          : `Enseigne concrètement les outils, méthodes étape par étape, exemples réels et exercices pratiques de « ${cleanTopic} ».`;
+
+    fallbackDays = [
+      {
+        day: 1,
+        unitOrder: 1,
+        unitTitle: unit1Title,
+        unitDescription: unit1Desc,
+        title: isEn ? `Core Principles & Vocabulary of ${cleanTopic}` : `Les bases essentielles de ${cleanTopic}`,
+        durationMin: 8,
+        xpReward: 30,
+        objective: isEn
+          ? `Understand the core building blocks of ${cleanTopic} and apply your very first clean rule today.`
+          : `Comprendre le fonctionnement fondamental de ${cleanTopic} et réussir ton premier exercice guidé.`,
+        conceptSummary: isEn
+          ? `Every mastery of ${cleanTopic} starts with understanding 3 core pillars: clear structure, intentional execution, and verifying the output directly against its purpose.\n\n${domainFocusNote}\n\nInstead of memorizing everything at once, start by mastering the foundational element that 80% of real projects depend on.`
+          : `Pour bien débuter en ${cleanTopic}, il faut d’abord comprendre les 3 éléments de base sur lesquels tout repose : la structure de départ, la règle d’exécution principale et la vérification du résultat.\n\n${domainFocusNote}\n\nL’erreur classique des débutants est de vouloir utiliser des techniques avancées avant de maîtriser ces bases simples. Dès que ce socle est clair, tout le reste devient logique.`,
+        example: isEn
+          ? `Concrete example in ${cleanTopic}:\n1. Define exact input/materials before starting.\n2. Apply one clear foundational rule (structure → action).\n3. Inspect the result carefully to verify it works as intended.`
+          : `Exemple concret en ${cleanTopic} :\nÉtape 1 : Pose clairement tes éléments de départ (objectif, format, données ou maquette).\nÉtape 2 : Applique la règle de base sans brûler d’étape.\nÉtape 3 : Vérifie le résultat final point par point avant de passer à la suite.`,
+        keyTakeaways: isEn
+          ? [
+              `Master the core building blocks of ${cleanTopic} before advanced tricks.`,
+              'Always define what the final output must achieve before starting.',
+              'Practice on one small concrete case right away.',
+            ]
+          : [
+              `Maîtriser les éléments fondamentaux de ${cleanTopic} avant les options avancées.`,
+              'Toujours définir le résultat attendu avant de commencer la manipulation.',
+              'Vérifier immédiatement son résultat sur un petit cas simple.',
+            ],
+        practicalDrill: isEn
+          ? `Complete a 10-minute starter exercise in ${cleanTopic} applying the 3-step base structure.`
+          : `Réalise un premier mini-exercice de 10 minutes en ${cleanTopic} en appliquant les 3 étapes de base ci-dessus.`,
+        recap: isEn
+          ? `Foundations set: clear inputs + clean basic execution + direct verification in ${cleanTopic}.`
+          : `Bases posées : structure claire + règle de base bien appliquée + contrôle immédiat en ${cleanTopic}.`,
+        interactiveSteps: [],
+        questions: [
+          mkQ(
+            'd1_q1',
+            'best_step',
+            isEn
+              ? `When starting a real task in ${cleanTopic}, what should you do first?`
+              : `Quand tu démarres un nouvel exercice ou projet en ${cleanTopic}, par quoi faut-il commencer ?`,
+            isEn
+              ? [
+                  'Define the exact goal and organize your starting elements cleanly',
+                  'Jump straight to complex advanced effects randomly',
+                  'Skip checking the requirements',
+                  'Guess everything without a plan',
+                ]
+              : [
+                  'Définir clairement le résultat attendu et organiser ses éléments de départ',
+                  'Tester des effets complexes au hasard dès la première minute',
+                  'Ignorer les contraintes de départ',
+                  'Travailler sans aucune structure',
+                ],
+            0,
+            isEn
+              ? 'Strong execution starts with organizing inputs and knowing the target result.'
+              : 'Indice : sans cadre de départ clair, on perd vite du temps à tout refaire.',
+            isEn
+              ? 'Organizing your inputs and target outcome upfront makes every next step faster and cleaner.'
+              : 'Poser un cadre propre dès le départ évite les blocages et les retouches inutiles.'
+          ),
+          mkQ(
+            'd1_q2',
+            'error_spotting',
+            isEn
+              ? `Which beginner mistake slows progress most when learning ${cleanTopic}?`
+              : `Quelle erreur ralentit le plus la progression quand on apprend ${cleanTopic} ?`,
+            isEn
+              ? [
+                  'Passive watching/reading without doing small hands-on exercises',
+                  'Practicing 10 minutes daily on concrete mini-tasks',
+                  'Checking outputs carefully after each step',
+                  'Learning core principles before complex shortcuts',
+                ]
+              : [
+                  'Regarder ou lire de la théorie pendant des heures sans jamais pratiquer',
+                  'Faire de petits exercices concrets régulièrement',
+                  'Vérifier son travail après chaque étape clé',
+                  'Prendre le temps de bien comprendre les bases',
+                ],
+            0,
+            isEn
+              ? 'Active practice builds skill; passive consumption only creates an illusion of knowing.'
+              : 'Indice : on n’apprend pas un savoir-faire pratique uniquement en lisant.',
+            isEn
+              ? 'Exactly! Hands-on practice, even for 10 minutes, turns concepts into real ability.'
+              : 'Exact ! C’est en manipulant et en corrigeant ses propres exercices qu’on progresse vraiment.'
+          ),
+          mkQ(
+            'd1_q3',
+            'mcq',
+            isEn
+              ? `Why is checking your work on a small sample crucial in ${cleanTopic}?`
+              : `Pourquoi tester sa méthode sur un petit exemple simple avant de faire un gros projet en ${cleanTopic} ?`,
+            isEn
+              ? [
+                  'It lets you spot and fix structural errors immediately before they multiply',
+                  'It guarantees you never need tools',
+                  'It replaces the core rules',
+                  'It hides mistakes',
+                ]
+              : [
+                  'Cela permet de repérer et corriger une erreur tout de suite avant qu’elle ne se multiplie',
+                  'Cela évite d’avoir besoin de réfléchir',
+                  'Cela remplace toutes les règles du domaine',
+                  'Cela masque les défauts',
+                ],
+            0,
+            isEn
+              ? 'Think about catching a small error on 5 items vs 500 items.'
+              : 'Indice : mieux vaut corriger une erreur sur un petit essai que sur 10 pages entières.',
+            isEn
+              ? 'Validating on a small test catches logic flaws early and saves huge effort.'
+              : 'Tester sur un petit cas sécurise ta démarche avant de passer à grande échelle.'
+          ),
+          mkQ(
+            'd1_q4',
+            'true_false',
+            isEn
+              ? `True or false: Mastering the core 20% of fundamentals in ${cleanTopic} solves most everyday tasks.`
+              : `Vrai ou faux : bien maîtriser les notions fondamentales de ${cleanTopic} permet déjà de réussir la majorité des tâches courantes.`,
+            isEn
+              ? [
+                  'True — solid fundamentals cover most practical needs cleanly',
+                  'False — you can only do useful work after years of advanced theory',
+                ]
+              : [
+                  'Vrai — des bases solides couvrent déjà l’essentiel des besoins pratiques',
+                  'Faux — on ne peut rien faire tant qu’on ne connaît pas 100 % des options avancées',
+                ],
+            0,
+            isEn
+              ? 'Simple rules applied cleanly beat complicated guesswork.'
+              : 'Indice : la maîtrise des fondamentaux débloque rapidement l’autonomie.',
+            isEn
+              ? 'Exact! Solid basics unlock immediate practical results.'
+              : 'Exact ! Avec des bases solides, tu deviens autonome très rapidement.'
+          ),
+        ],
+      },
+      {
+        day: 2,
+        unitOrder: 1,
+        unitTitle: unit1Title,
+        unitDescription: unit1Desc,
+        title: isEn ? `Step-by-Step Method & Core Techniques` : `Méthode pas à pas & Techniques clés`,
+        durationMin: 8,
+        xpReward: 35,
+        objective: isEn
+          ? `Execute the standard 3-step production workflow in ${cleanTopic} cleanly.`
+          : `Appliquer la méthode professionnelle en 3 phases pour produire un travail propre en ${cleanTopic}.`,
+        conceptSummary: isEn
+          ? `To get consistent results in ${cleanTopic}, stop improvising each step. Use a repeatable 3-phase sequence:\n1. Preparation: gather clean inputs, constraints, and structure.\n2. Core Execution: build layer by layer from main structure down to fine details.\n3. Verification: check alignment, logic, edge cases, and readability.\n\nBreaking work into layers prevents overwhelm and makes fixes effortless.`
+          : `Pour réussir tes réalisations en ${cleanTopic} à tous les coups, évite d’improviser dans le désordre. Suis toujours cette progression en 3 couches :\n1. Préparation : rassemble tes éléments et vérifie leur propreté.\n2. Construction du gros œuvre : pose d’abord la structure globale avant de passer aux finitions.\n3. Finitions & Contrôle : ajuste les détails, vérifie la cohérence et teste le rendu final.\n\nTravailler du général vers le détail rend la réalisation fluide et facile à corriger.`,
+        example: isEn
+          ? `Worked sequence: Always finish the main layout/logic skeleton before spending time polishing colors, labels, or micro-optimizations.`
+          : `Exemple appliqué : Construis toujours d’abord le squelette principal (plan, structure ou calcul de base), puis seulement ensuite les finitions et le style.`,
+        keyTakeaways: isEn
+          ? [
+              'Always build structure before fine polish.',
+              'Name and organize your components/layers cleanly.',
+              'Run a 60-second check at the end of each phase.',
+            ]
+          : [
+              'Toujours poser la structure principale avant de peaufiner les détails.',
+              'Garder ses éléments nommés et rangés proprement pour s’y retrouver facilement.',
+              'Vérifier chaque phase avant de passer à la suivante.',
+            ],
+        practicalDrill: isEn
+          ? `Take a small ${cleanTopic} task and execute Phase 1 (Prep), Phase 2 (Structure), then Phase 3 (Details & Check) in strict order.`
+          : `Prends un cas simple en ${cleanTopic} et réalise-le en respectant strictement l’ordre : 1. Préparation → 2. Structure → 3. Finitions.`,
+        recap: isEn
+          ? 'Structure first, details second, check last.'
+          : 'Règle clé : d’abord le socle, ensuite les détails, enfin la vérification.',
+        interactiveSteps: [],
+        questions: [
+          mkQ(
+            'd2_q1',
+            'best_step',
+            isEn
+              ? `Which order of work prevents wasted effort in ${cleanTopic}?`
+              : `Quel ordre de travail évite de devoir tout recommencer en ${cleanTopic} ?`,
+            isEn
+              ? [
+                  'Core structure first → Fine details second → Final check',
+                  'Fine visual polish first → Structure last',
+                  'Random tweaks everywhere with no structure',
+                  'Skip checking at the end',
+                ]
+              : [
+                  'Structure globale d’abord → Détails et finitions ensuite → Contrôle final',
+                  'Finitions esthétiques d’abord → Structure à la toute fin',
+                  'Modifications aléatoires sans plan',
+                  'Livrer sans vérifier',
+                ],
+            0,
+            isEn
+              ? 'If the main structure changes later, early fine polish gets thrown away.'
+              : 'Indice : si tu peaufines les détails avant la structure, un changement de structure casse tout.',
+            isEn
+              ? 'Building from main structure down to fine details protects your time and quality.'
+              : 'Travailler du global vers le détail garde le projet solide et simple à ajuster.'
+          ),
+          mkQ(
+            'd2_q2',
+            'mcq',
+            isEn
+              ? 'Why keep files, layers, or sections clearly named while working?'
+              : 'Pourquoi prendre 10 secondes pour bien nommer ses fichiers, calques ou sections ?',
+            isEn
+              ? [
+                  'It saves debugging time and prevents editing the wrong element',
+                  'It only looks nice visually with no practical benefit',
+                  'It disables editing',
+                  'It doubles computation speed',
+                ]
+              : [
+                  'On retrouve instantanément chaque élément et on évite d’écraser la mauvaise partie',
+                  'Cela n’a aucune utilité pratique',
+                  'Cela bloque les modifications',
+                  'Cela sert uniquement à décorer',
+                ],
+            0,
+            isEn
+              ? 'Think about opening your project again one week later.'
+              : 'Indice : imagine devoir modifier ce projet dans une semaine.',
+            isEn
+              ? 'Clean organization cuts errors and makes future updates effortless.'
+              : 'Un espace bien rangé évite les erreurs bêtes et fait gagner un temps précieux.'
+          ),
+          mkQ(
+            'd2_q3',
+            'scenario',
+            isEn
+              ? `Halfway through a ${cleanTopic} task, something looks off. What is the fastest fix?`
+              : `Au milieu d’un exercice en ${cleanTopic}, le résultat obtenu ne correspond pas à ce que tu veux. Que faire ?`,
+            isEn
+              ? [
+                  'Isolate the most recent step and check its inputs carefully',
+                  'Delete the entire project from scratch immediately',
+                  'Add three more complex layers on top to hide it',
+                  'Ignore the discrepancy',
+                ]
+              : [
+                  'Isoler la dernière étape modifiée et vérifier ses paramètres ou données',
+                  'Tout effacer par frustration immédiatement',
+                  'Empiler d’autres manipulations par-dessus pour masquer le défaut',
+                  'Ignorer le problème',
+                ],
+            0,
+            isEn
+              ? 'Check what changed last rather than wiping everything out.'
+              : 'Indice : l’erreur vient presque toujours de la dernière manipulation ajoutée.',
+            isEn
+              ? 'Inspecting the most recent change pinpoints the cause in seconds.'
+              : 'Isoler la dernière modification permet de trouver et corriger la cause très vite.'
+          ),
+          mkQ(
+            'd2_q4',
+            'true_false',
+            isEn
+              ? 'True or false: Simpler, cleaner solutions are usually easier to maintain and explain than overly complex ones.'
+              : 'Vrai ou faux : une méthode simple, claire et bien structurée est presque toujours plus fiable qu’une méthode inutilement compliquée.',
+            isEn
+              ? [
+                  'True — clarity and simplicity reduce bugs and confusion',
+                  'False — more complexity is always better',
+                ]
+              : [
+                  'Vrai — la simplicité structurée réduit les erreurs et facilite les retouches',
+                  'Faux — plus c’est compliqué, mieux c’est',
+                ],
+            0,
+            isEn
+              ? 'Complexity breeds hidden errors; clarity scales.'
+              : 'Indice : ce qui est clair se vérifie et se corrige facilement.',
+            isEn
+              ? 'Exact! Simplicity paired with solid structure is the mark of mastery.'
+              : 'Exact ! La vraie maîtrise consiste à rendre les choses simples, propres et fiables.'
+          ),
+        ],
+      },
+      {
+        day: 3,
+        unitOrder: 1,
+        unitTitle: unit1Title,
+        unitDescription: unit1Desc,
+        title: isEn ? `Avoiding Common Mistakes & Troubleshooting` : `Éviter les pièges classiques & Corriger ses erreurs`,
+        durationMin: 8,
+        xpReward: 40,
+        objective: isEn
+          ? `Diagnose the 3 most frequent errors in ${cleanTopic} and fix them systematically.`
+          : `Savoir repérer et corriger les 3 erreurs les plus courantes en ${cleanTopic}.`,
+        conceptSummary: isEn
+          ? `Knowing how to fix mistakes fast is half of real competence. Most errors in ${cleanTopic} come from 3 sources:\n1. Unverified starting inputs (typos, wrong formats, missing pieces).\n2. Skipping intermediate checks (discovering an error only at the very end).\n3. Copying formulas/snippets/assets blindly without adapting references to your exact case.\n\nAlways verify inputs, inspect edge cases (empty values, extremes), and double-check references.`
+          : `Savoir corriger un blocage sans paniquer fait toute la différence. La majorité des erreurs en ${cleanTopic} vient de 3 causes précises :\n1. Des éléments de départ mal préparés (format incohérent, fautes de saisie, oubli d’une contrainte).\n2. Une étape sautée sans vérification intermédiaire.\n3. Un modèle copié sans l’adapter au contexte exact de ton projet.\n\nAdopte le réflexe « Vérifier l’entrée → Isoler l’étape → Tester le cas limite ».`,
+        example: isEn
+          ? 'Diagnostic check: Before assuming a tool is broken, test with a known clean input. 9 times out of 10, the issue is in the input or reference.'
+          : 'Réflexe diagnostic : Avant de penser que l’outil bugge, teste avec une donnée simple dont tu connais déjà le résultat. Tu verras immédiatement d’où vient l’écart.',
+        keyTakeaways: isEn
+          ? [
+              'Check input format and spelling first when results look wrong.',
+              'Test boundary/empty cases before considering a task finished.',
+              'Adapt templates to your real context instead of blind copy-paste.',
+            ]
+          : [
+              'Vérifier d’abord les données ou réglages de départ face à un résultat anormal.',
+              'Tester au moins un cas limite (vide, zéro, texte long) avant de valider.',
+              'Toujours adapter un modèle à ses propres références plutôt que copier à l’aveugle.',
+            ],
+        practicalDrill: isEn
+          ? `Review a previous ${cleanTopic} exercise and intentionally inspect 2 potential edge cases or weak spots.`
+          : `Relis un travail récent en ${cleanTopic} et cherche activement 2 petits défauts ou cas limites à corriger.`,
+        recap: isEn
+          ? 'Check inputs, isolate steps, verify edge cases.'
+          : 'Contrôle des entrées + isolation étape par étape + test des cas limites = autonomie face aux bugs.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d3_q1', 'error_spotting', isEn ? 'What usually causes a copied template or example to break on your project?' : 'Pourquoi un modèle copié échoue-t-il souvent quand on le colle dans son propre projet ?', [
+            isEn ? 'Its references, dimensions, or input names weren’t adapted to your project' : 'Ses références, formats ou noms n’ont pas été adaptés à ton cas réel',
+            isEn ? 'Templates never work twice' : 'Un modèle ne fonctionne jamais deux fois',
+            isEn ? 'Software blocks copying' : 'L’ordinateur refuse le copier-coller',
+            isEn ? 'It needs more colors' : 'Il manque des couleurs',
+          ], 0, isEn ? 'Look at the mismatch between the template’s assumptions and your own data.' : 'Indice : les noms ou emplacements d’origine ne sont pas forcément les tiens.', isEn ? 'Exact! Always adapt references and formats after reusing any template.' : 'Exact ! Il faut toujours ajuster les références et formats au fichier réel.'),
+          mkQ('d3_q2', 'mcq', isEn ? 'When troubleshooting an unexpected output, what should you inspect FIRST?' : 'Face à un résultat inattendu, que faut-il vérifier en tout premier ?', [
+            isEn ? 'The input data and exact settings/syntax you entered' : 'Les éléments de départ et les paramètres que tu as saisis',
+            isEn ? 'Reinstall the software immediately' : 'Désinstaller complètement ton logiciel',
+            isEn ? 'Change 5 unrelated settings at once' : 'Modifier 5 réglages différents en même temps',
+            isEn ? 'Give up' : 'Abandonner',
+          ], 0, isEn ? 'Garbage in = garbage out: check the input first.' : 'Indice : si les données d’entrée sont erronées, le résultat sera faux.', isEn ? 'Checking inputs and syntax first solves most errors in under a minute.' : 'Vérifier les entrées et la syntaxe résout la majorité des blocages en quelques secondes.'),
+          mkQ('d3_q3', 'best_step', isEn ? 'What is testing an "edge case"?' : 'Que signifie « tester un cas limite » avant de terminer ?', [
+            isEn ? 'Checking what happens with extreme values (empty, 0, very long text, missing item)' : 'Vérifier comment réagit ton travail face à un cas extrême (vide, zéro, texte très long)',
+            isEn ? 'Testing only the easiest ideal example' : 'Tester uniquement le cas le plus facile',
+            isEn ? 'Skipping verification altogether' : 'Ne rien tester du tout',
+            isEn ? 'Adding decorative borders' : 'Ajouter des bordures autour du document',
+          ], 0, isEn ? 'Think of inputs that commonly surprise beginners in real usage.' : 'Indice : un fichier réel contient souvent des cases vides ou des valeurs imprévues.', isEn ? 'Correct! Handling empty or extreme inputs makes your work truly reliable.' : 'Exact ! Anticiper les cas extrêmes rend ton travail solide en conditions réelles.'),
+          mkQ('d3_q4', 'true_false', isEn ? 'True or false: Changing one variable at a time makes debugging much faster than random edits.' : 'Vrai ou faux : modifier un seul paramètre à la fois permet de trouver la source d’une erreur beaucoup plus vite.', [
+            isEn ? 'True — you see immediately what caused the change' : 'Vrai — on identifie tout de suite l’élément responsable',
+            isEn ? 'False — change everything at once' : 'Faux — il vaut mieux tout modifier en même temps',
+          ], 0, isEn ? 'Isolating changes reveals cause and effect clearly.' : 'Indice : si tu changes 4 choses à la fois, tu ne sais plus laquelle a réparé ou cassé.', isEn ? 'Exactly! Single-step testing keeps you in full control.' : 'Exact ! Une modification à la fois garde le contrôle total.'),
+        ],
+      },
+      {
+        day: 4,
+        unitOrder: 2,
+        unitTitle: unit2Title,
+        unitDescription: unit2Desc,
+        title: isEn ? `Intermediate Mastery & Speed Techniques` : `Techniques avancées & Efficacité`,
+        durationMin: 9,
+        xpReward: 45,
+        objective: isEn
+          ? `Combine core techniques in ${cleanTopic} to work twice as fast without losing accuracy.`
+          : `Combiner les bons outils et raccourcis de ${cleanTopic} pour gagner en rapidité sans perdre en qualité.`,
+        conceptSummary: isEn
+          ? `Now that the basics and error checks are solid, speed comes from two habits:\n1. Combining operations cleanly instead of doing manual step-by-step work.\n2. Reusing verified building blocks (templates, styles, functions, components) so every element stays consistent across the entire project.`
+          : `Une fois les bases et la fiabilité acquises, tu gagnes énormément de temps grâce à deux réflexes de niveau intermédiaire :\n1. Automatiser les tâches répétitives au lieu de tout refaire ligne par ligne à la main.\n2. Réutiliser des blocs propres et cohérents (modèles, styles, composants ou formules combinées) pour garantir une qualité uniforme sur tout le projet.`,
+        example: isEn
+          ? `Instead of repeating manual edits 20 times, define one clean reusable rule/style/template and apply it across all items consistently.`
+          : `Exemple pratique : Plutôt que de corriger ou mettre en forme 20 éléments un par un à la main, crée une règle ou un modèle unique et applique-le d’un coup à l’ensemble.`,
+        keyTakeaways: isEn
+          ? [
+              'Automate repetitive manual actions whenever possible.',
+              'Keep styles, rules, and naming consistent across the whole output.',
+              'Measure time saved while keeping quality high.',
+            ]
+          : [
+              'Éviter les actions manuelles répétitives dès qu’une fonction ou un modèle existe.',
+              'Maintenir une cohérence stricte sur tout le projet.',
+              'Vérifier que la vitesse ne dégrade jamais la précision.',
+            ],
+        practicalDrill: isEn
+          ? `Take one repetitive part of your ${cleanTopic} workflow and standardize it into a reusable block or rule.`
+          : `Identifie une tâche répétitive en ${cleanTopic} et transforme-la en modèle ou règle réutilisable.`,
+        recap: isEn
+          ? 'Reusable blocks + automated steps = faster, cleaner execution.'
+          : 'Blocs réutilisables + automatisation simple = travail deux fois plus rapide et homogène.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d4_q1', 'mcq', isEn ? 'What is the main benefit of building reusable styles, components, or templates?' : 'Quel est le principal avantage des styles, modèles ou fonctions réutilisables ?', [
+            isEn ? 'Faster work and consistent quality across the entire project' : 'Gagner du temps et garantir un rendu homogène partout',
+            isEn ? 'Making every section look completely unrelated' : 'Rendre chaque partie différente sans cohérence',
+            isEn ? 'Increasing manual repetition' : 'Multiplier les manipulations manuelles',
+            isEn ? 'Removing all structure' : 'Supprimer toute structure',
+          ], 0, isEn ? 'Edit once, apply cleanly everywhere.' : 'Indice : modifier un seul modèle met à jour tout l’ensemble.', isEn ? 'Consistency + speed come naturally from reusable building blocks.' : 'Cohérence visuelle ou logique et gain de temps vont de pair.'),
+          mkQ('d4_q2', 'best_step', isEn ? 'If you catch yourself repeating the exact same manual action 15 times, what should you do?' : 'Si tu te surprends à refaire exactement la même manipulation 15 fois à la main, quel est le bon réflexe ?', [
+            isEn ? 'Look for the built-in rule, formula, or batch tool that automates it' : 'Chercher la fonction, le raccourci ou l’outil qui traite le lot en une fois',
+            isEn ? 'Keep doing it manually 100 more times' : 'Continuer manuellement 100 fois sans chercher mieux',
+            isEn ? 'Skip half the items' : 'Sauter la moitié des éléments',
+            isEn ? 'Delete the work' : 'Tout supprimer',
+          ], 0, isEn ? 'Tools exist specifically to eliminate repetitive manual tedium.' : 'Indice : l’informatique excelle justement sur les tâches répétitives.', isEn ? 'Exactly! Automating repetition prevents human fatigue errors too.' : 'Exact ! Automatiser évite en plus les erreurs d’inattention.'),
+          mkQ('d4_q3', 'scenario', isEn ? 'How do you make sure speeding up never lowers quality?' : 'Comment être sûr qu’aller plus vite ne fasse pas baisser la qualité ?', [
+            isEn ? 'Keep a short final checklist covering accuracy and readability' : 'Garder une mini grille de contrôle final sur l’exactitude et la lisibilité',
+            isEn ? 'Never review finished work' : 'Ne jamais relire le résultat',
+            isEn ? 'Hide errors quickly' : 'Cacher les défauts',
+            isEn ? 'Skip inputs' : 'Sauter la préparation',
+          ], 0, isEn ? 'Speed without verification introduces silent defects.' : 'Indice : un contrôle rapide de 60 secondes suffit à tout sécuriser.', isEn ? 'A quick 60-second verification keeps both speed and accuracy high.' : 'Une relecture finale rapide protège la qualité à coup sûr.'),
+          mkQ(
+            'd4_q4',
+            'true_false',
+            isEn ? 'True or false: Consistency across a deliverable makes it immediately clearer and easier to trust.' : 'Vrai ou faux : la cohérence d’ensemble (alignements, formats, règles identiques) rend un travail beaucoup plus clair et crédible.',
+            [
+              isEn ? 'True — consistent rules reduce reader friction' : 'Vrai — la cohérence facilite la lecture et inspire confiance',
+              isEn ? 'False — mix different styles on every line' : 'Faux — mieux vaut changer de style à chaque ligne',
+            ],
+            0,
+            isEn ? 'Visual and logical consistency signals care and rigor.' : 'Indice : un ensemble homogène est immédiatement plus agréable et lisible.',
+            isEn ? 'Exact! Consistent patterns let anyone understand your work effortlessly.' : 'Exact ! L’homogénéité renforce instantanément la clarté.'
+          ),
+        ],
+      },
+      {
+        day: 5,
+        unitOrder: 2,
+        unitTitle: unit2Title,
+        unitDescription: unit2Desc,
+        title: isEn ? `Real-World Applied Case Study` : `Cas pratique complet sur un scénario réel`,
+        durationMin: 9,
+        xpReward: 50,
+        objective: isEn
+          ? `Apply everything learned in ${cleanTopic} to solve an end-to-end realistic scenario.`
+          : `Résoudre un cas réel complet en enchaînant toutes les étapes apprises en ${cleanTopic}.`,
+        conceptSummary: isEn
+          ? `Real projects combine multiple skills at once: cleaning messy inputs, applying core rules, catching edge cases, and presenting a clear final output.\n\nWalk through a full scenario methodically: clarify the constraints → structure the base → execute cleanly → validate against the goal.`
+          : `Sur un vrai projet, on ne fait jamais une seule manipulation isolée : on enchaîne préparation des données, construction structurée, gestion des exceptions et mise en forme finale.\n\nApprends à garder une vue d’ensemble calme pour relier chaque étape jusqu’au livrable terminé.`,
+        example: isEn
+          ? `Case walk-through: Receive raw brief → clean/organize materials → build main structure → verify edge cases → export clean final deliverable.`
+          : `Déroulement type d’un cas réel : 1. Lire le besoin exact → 2. Nettoyer/préparer la base → 3. Construire la solution → 4. Tester les cas limites → 5. Finaliser la présentation.`,
+        keyTakeaways: isEn
+          ? [
+              'Connect all steps from raw input to finished output smoothly.',
+              'Prioritize core functionality before decorative extras.',
+              'Double-check final output format before sharing.',
+            ]
+          : [
+              'Enchaîner proprement préparation, exécution et contrôle final.',
+              'Garantir que le cœur du besoin fonctionne avant tout ajout accessoire.',
+              'Vérifier le format final avant partage ou export.',
+            ],
+        practicalDrill: isEn
+          ? `Build one realistic mini-deliverable in ${cleanTopic} from raw inputs to verified final output.`
+          : `Réalise un cas complet de A à Z en ${cleanTopic} : pars d’un besoin concret jusqu’au livrable final vérifié.`,
+        recap: isEn
+          ? 'End-to-end execution: raw brief → clean structure → verified output.'
+          : 'Tu sais désormais mener un cas concret complet du début jusqu’à la livraison.',
+        interactiveSteps: [],
+        questions: [
+          mkQ('d5_q1', 'scenario', isEn ? 'When given a complex real task with tight time, what must work first?' : 'Face à un projet complet avec peu de temps, que faut-il sécuriser en priorité ?', [
+            isEn ? 'The core working result that solves the main requirement cleanly' : 'Le noyau fonctionnel qui répond exactement au besoin principal',
+            isEn ? 'Optional visual animations before the core works' : 'Des décorations secondaires avant que la base fonctionne',
+            isEn ? 'Skipping validation altogether' : 'Supprimer toute vérification',
+            isEn ? 'Changing the requirements' : 'Ignorer la demande initiale',
+          ], 0, isEn ? 'Always make the core work reliably before adding extras.' : 'Indice : mieux vaut un résultat essentiel qui fonctionne parfaitement qu’un projet inachevé.', isEn ? 'Securing the core outcome guarantees useful delivery on time.' : 'Sécuriser l’essentiel garantit un résultat fiable dans les délais.'),
+          mkQ('d5_q2', 'mcq', isEn ? 'What should happen right before exporting or delivering your final work?' : 'Juste avant d’exporter ou de livrer un travail terminé, quelle vérification effectuer ?', [
+            isEn ? 'Review formatting, test core outputs, and check completeness' : 'Contrôler la mise en page, vérifier les calculs/liens et relire le tout',
+            isEn ? 'Close the file without looking' : 'Envoyer sans ouvrir le résultat final',
+            isEn ? 'Delete backup copies' : 'Supprimer toutes les sauvegardes',
+            isEn ? 'Rename it randomly' : 'Renommer n’importe comment',
+          ], 0, isEn ? 'Always inspect the actual exported/final version.' : 'Indice : un export PDF ou fichier réserve parfois des surprises de mise en page.', isEn ? 'Inspecting the actual final output catches last-second formatting glitches.' : 'Toujours contrôler le fichier final évite les mauvaises surprises.'),
+          mkQ('d5_q3', 'error_spotting', isEn ? 'Which mistake ruins an otherwise strong final deliverable?' : 'Quel détail gâche souvent un travail pourtant bien conçu ?', [
+            isEn ? 'Broken formatting, missing labels, or an unchecked typo in key numbers' : 'Des oublis de libellés, une mise en page coupée ou une faute sur un chiffre clé',
+            isEn ? 'Keeping clean headings and spacing' : 'Aérer les titres et aligner les blocs',
+            isEn ? 'Using clear units and labels' : 'Indiquer clairement les unités',
+            isEn ? 'Saving a backup version' : 'Conserver une sauvegarde propre',
+          ], 0, isEn ? 'Presentation clarity determines how easily people trust your result.' : 'Indice : la finition finale reflète le sérieux de tout le travail.', isEn ? 'Clean labels and formatting protect the credibility of all your hard work.' : 'Des étiquettes claires et une mise en page soignée mettent en valeur ton travail.'),
+          mkQ('d5_q4', 'true_false', isEn ? 'True or false: Keeping a clean version before major changes protects your progress.' : 'Vrai ou faux : sauvegarder une copie avant de tenter une grosse modification évite de perdre son travail.', [
+            isEn ? 'True — safe backups let you experiment confidently' : 'Vrai — une copie propre permet d’expérimenter sans risque',
+            isEn ? 'False — never save versions' : 'Faux — inutile de sauvegarder',
+          ], 0, isEn ? 'Simple version safety saves hours if an experiment breaks.' : 'Indice : une copie de secours coûte 2 secondes et évite des heures de stress.', isEn ? 'Exact! Smart versioning lets you test bold improvements safely.' : 'Exact ! Une sauvegarde préalable permet d’essayer sereinement.'),
+        ],
+      },
+      {
+        day: 6,
+        unitOrder: 2,
+        unitTitle: unit2Title,
+        unitDescription: unit2Desc,
+        title: isEn ? `Final Capstone Project & Autonomy Check` : `Projet final & Bilan de maîtrise`,
+        durationMin: 10,
+        xpReward: 60,
+        objective: isEn
+          ? `Complete your final mini-project in ${cleanTopic} and validate autonomous mastery.`
+          : `Finaliser ton projet pratique complet en ${cleanTopic} et valider ton autonomie.`,
+        conceptSummary: isEn
+          ? `Congratulations on reaching the final stage of ${cleanTopic}!\n\nYour capstone project ties everything together:\n1. Clean structured setup.\n2. Core techniques applied cleanly without manual shortcuts.\n3. Edge cases handled and zero broken references.\n4. Clear, polished presentation ready for real use.`
+          : `Félicitations pour ton parcours en ${cleanTopic} !\n\nCe projet final réunit toutes les compétences acquises :\n1. Une base propre et bien structurée.\n2. L’application rigoureuse des méthodes et outils clés.\n3. La gestion propre des erreurs et cas limites.\n4. Une présentation finale claire, lisible et prête à l’emploi.`,
+        example: isEn
+          ? `Capstone checklist: Does your finished ${cleanTopic} project work cleanly on real inputs, look clear at a glance, and pass every verification check?`
+          : `Grille d’auto-évaluation du projet final : Ton livrable en ${cleanTopic} est-il propre, exact sur des cas réels, sans erreur apparente et immédiatement compréhensible ?`,
+        keyTakeaways: isEn
+          ? [
+              `You can now structure, build, verify, and polish a complete ${cleanTopic} task.`,
+              'Keep practicing weekly on real problems to stay sharp.',
+            ]
+          : [
+              `Tu sais maintenant structurer, réaliser, corriger et finaliser un projet complet en ${cleanTopic}.`,
+              'Pratique régulièrement sur de vrais besoins pour ancrer durablement ces réflexes.',
+            ],
+        practicalDrill: isEn
+          ? `Finish your capstone ${cleanTopic} project and verify it against the 4-point mastery checklist.`
+          : `Termine ton mini-projet complet en ${cleanTopic} puis contrôle chaque point de la grille de maîtrise.`,
+        recap: isEn
+          ? `Path completed! You now have solid practical mastery of ${cleanTopic}.`
+          : `Parcours terminé ! Tu as toutes les clés pour pratiquer ${cleanTopic} avec assurance.`,
+        interactiveSteps: [],
+        questions: [
+          mkQ('d6_q1', 'mcq', isEn ? `Which set defines true practical mastery of ${cleanTopic}?` : `Qu’est-ce qui caractérise une vraie maîtrise pratique de ${cleanTopic} ?`, [
+            isEn ? 'Clean setup, reliable execution, error handling, and clear final presentation' : 'Base propre, méthode fiable, gestion des erreurs et rendu clair',
+            isEn ? 'Memorizing terms without being able to finish a real task' : 'Connaître des définitions sans réussir un exercice réel',
+            isEn ? 'Guessing until something randomly works' : 'Tâtonner au hasard sans comprendre pourquoi ça marche',
+            isEn ? 'Avoiding verification checks' : 'Ne jamais vérifier son travail',
+          ], 0, isEn ? 'Mastery is reproducible, clean, and verifiable.' : 'Indice : maîtriser, c’est savoir reproduire un résultat propre de manière autonome.', isEn ? 'Spot on! Method, reliability, and clarity define true skill mastery.' : 'Exact ! Méthode, autonomie, contrôle et clarté font la vraie maîtrise.'),
+          mkQ('d6_q2', 'best_step', isEn ? 'How do you keep improving after finishing this 6-lesson track?' : 'Comment continuer à progresser après avoir terminé ces 6 leçons ?', [
+            isEn ? 'Apply the skills to real small projects and review tricky lessons' : 'Appliquer tes acquis sur de petits projets réels et réviser les notions clés',
+            isEn ? 'Never open the tool again' : 'Ne plus jamais pratiquer',
+            isEn ? 'Delete your notes' : 'Effacer tes notes',
+            isEn ? 'Stop testing your results' : 'Arrêter de vérifier',
+          ], 0, isEn ? 'Real projects solidify everything you learned.' : 'Indice : c’est sur de vrais petits défis que les réflexes deviennent naturels.', isEn ? 'Applying skills to real tasks makes your progress permanent.' : 'Pratiquer sur de vrais cas transforme les connaissances en réflexes durables.'),
+          mkQ('d6_q3', 'scenario', isEn ? 'Before declaring a real project finished, how many checks should it pass?' : 'Avant de considérer un projet terminé, que dois-tu contrôler ?', [
+            isEn ? 'Accuracy on real inputs, edge-case handling, and clean final readability' : 'Exactitude sur données réelles, absence d’erreurs visibles et lisibilité finale',
+            isEn ? 'Only check the title' : 'Vérifier uniquement le titre',
+            isEn ? 'Zero checks needed' : 'Aucun contrôle nécessaire',
+            isEn ? 'Just the colors' : 'Juste les couleurs',
+          ], 0, isEn ? 'Accuracy + edge cases + readability form the complete check.' : 'Indice : exactitude, gestion des exceptions et lisibilité.', isEn ? 'Exactly! Passing all three guarantees professional quality.' : 'Exact ! Ce triple contrôle garantit un rendu irréprochable.'),
+          mkQ('d6_q4', 'true_false', isEn ? 'True or false: Revisiting earlier exercises helps keep complex techniques sharp.' : 'Vrai ou faux : refaire régulièrement les leçons pratiques garde tes automatismes rapides et précis.', [
+            isEn ? 'True — active recall reinforces speed and accuracy' : 'Vrai — la pratique répétée ancre la rapidité et la précision',
+            isEn ? 'False — once is enough forever' : 'Faux — une seule fois suffit pour toujours',
+          ], 0, isEn ? 'Spaced practice keeps skills sharp.' : 'Indice : comme un instrument ou un sport, la répétition entretient la maîtrise.', isEn ? 'Exact! Consistent practice keeps you sharp.' : 'Exact ! La régularité est la clé de la maîtrise durable.'),
+        ],
+      },
+    ];
+  }
+
   const fallbackCourse: GeneratedAcademyCoursePayload = {
     skillTopic: cleanTopic,
     levelLabel: isEn ? `${levelDisplay} · 2 Units` : `${levelDisplay} · 2 Unités`,
-    estimatedDuration: isEn ? '~40 min · 6 lessons' : '~40 min · 6 leçons',
+    estimatedDuration: isEn ? '~50 min · 6 full lessons' : '~50 min · 6 leçons complètes',
     summary: isEn
-      ? `Progressive competency path for "${cleanTopic}" (${levelDisplay})${cleanGoal ? ` focused on: ${cleanGoal}` : ''}, adapted for ${roleLabel}.`
-      : `Parcours progressif pour maîtriser « ${cleanTopic} » (niveau ${levelDisplay})${cleanGoal ? ` — objectif : ${cleanGoal}` : ''}, adapté au profil ${roleLabel}.`,
+      ? `Complete practical course to master "${cleanTopic}" (${levelDisplay})${cleanGoal ? ` — Goal: ${cleanGoal}` : ''}, with clear step-by-step explanations, worked examples, exercises, and quizzes.`
+      : `Cours complet et progressif pour maîtriser « ${cleanTopic} » (niveau ${levelDisplay})${cleanGoal ? ` — objectif : ${cleanGoal}` : ''}, avec explications claires, exemples concrets, exercices et quiz.`,
     masteryChecklist: isEn
       ? [
-          `Apply ${cleanTopic} using a repeatable 3-step workflow`,
-          `Spot and fix common execution mistakes before delivery`,
-          `Measure quality with at least 2 clear operational metrics`,
-          `Explain a concrete ${cleanTopic} achievement using the STAR method`,
+          `Understand and explain the core rules of ${cleanTopic} clearly`,
+          `Execute the step-by-step workflow cleanly without common beginner traps`,
+          `Solve real exercises and fix errors independently`,
+          `Complete an end-to-end practical project in ${cleanTopic}`,
         ]
       : [
-          `Appliquer ${cleanTopic} avec une méthode fiable en 3 étapes`,
-          `Repérer et corriger les erreurs fréquentes avant livraison`,
-          `Mesurer l’impact avec au moins 2 indicateurs concrets`,
-          `Présenter une réalisation ${cleanTopic} convaincante en format STAR`,
+          `Comprendre et appliquer les règles fondamentales de ${cleanTopic}`,
+          `Suivre une méthode claire étape par étape sans erreur bloquante`,
+          `Résoudre des exercices pratiques et corriger les pièges courants`,
+          `Réaliser un cas complet autonome en ${cleanTopic}`,
         ],
     days: fallbackDays.map((d) => ({
       ...d,
@@ -4883,18 +4862,27 @@ export async function generateAcademyCourseAi(params: {
     })),
   };
 
-  try {
-    const aiResp = await runResilientJsonAi({
-      systemPrompt: `Tu es le concepteur pédagogique d'EVOLYS Académie (format micro-learning ludique et interactif inspiré de Duolingo, adapté aux compétences professionnelles concrètes).
-${isEn ? 'Respond strictly in English.' : 'Réponds strictement en français clair, concret, structuré et motivant.'}
-Note importante : ce parcours est un guide d'entraînement pratique personnalisé (ne jamais promettre de certification officielle ou diplôme d'État).
-Crée un parcours progressif en 2 Unités (Unité 1 = jours 1 à 3 Fondamentaux & Méthode, Unité 2 = jours 4 à 6 Pratique appliquée & Maîtrise terrain), soit 6 leçons progressives adaptées au niveau (${levelDisplay}) et au profil du candidat.
-Chaque leçon doit contenir :
-- unitOrder (1 pour jours 1-3, 2 pour jours 4-6), unitTitle, unitDescription
-- objective (objectif mesurable)
-- conceptSummary (explication concise), example (cas réel concret), practicalDrill (exercice pratique), recap (synthèse courte)
-- interactiveSteps (3 cartes pédagogiques avec title, visualType, body, promptQuestion, revealAnswer)
-- questions : EXACTEMENT 4 défis quiz testant la compétence (mix de "mcq", "scenario", "error_spotting", "best_step", "true_false"), avec distracteurs plausibles, "hint" (indice utile en cas d'erreur sans donner directement la réponse) et "explanation" (explication courte et positive).
+  const academySystemPrompt = `Tu es un excellent professeur particulier et formateur métier pour EVOLYS Académie.
+${isEn ? 'Respond strictly in clear, plain English.' : 'Réponds strictement en français simple, concret, pédagogique et très facile à comprendre (tutoie l’apprenant : « tu »).'}
+
+RÈGLE ABSOLUE DE QUALITÉ PÉDAGOGIQUE :
+- L’apprenant veut VRAIMENT APPRENDRE LA COMPÉTENCE DEMANDÉE (« ${cleanTopic} »).
+- INTERDIT de parler de CV, de lettre de motivation, de « briller devant un recruteur » ou de blabla générique sur l’entretien d’embauche (SAUF si la compétence demandée porte explicitement sur les entretiens).
+- Enseigne le VRAI CONTENU TECHNIQUE ET PRATIQUE DU SUJET ! Par exemple :
+  * Si c'est Excel : enseigne concrètement les cellules, =SOMME(), =SI(), =RECHERCHEV(), les $A$1, les Tableaux Croisés Dynamiques, =SIERREUR(), avec de vraies formules exactes !
+  * Si c'est Design graphique : enseigne concrètement la hiérarchie visuelle, la règle des tiers, les grilles, le contraste texte/fond, la règle 60-30-10, les associations typographiques, les marges !
+  * Si c'est Programmation / Python / Web : enseigne concrètement la syntaxe, variables, boucles, conditions, fonctions avec de vrais petits exemples de code !
+  * Si c'est Montage vidéo / Marketing / Comptabilité / Prise de parole : enseigne les vrais outils, formules, techniques et gestes du métier !
+- Chaque leçon doit être un COURS COMPLET, CLAIR ET COMPRÉHENSIBLE :
+  * "conceptSummary" : une explication complète et fluide (5 à 8 phrases claires, zéro jargon opaque, explique le POURQUOI et le COMMENT pas à pas).
+  * "example" : un exemple concret chiffré ou détaillé étape par étape que le débutant peut visualiser immédiatement.
+  * "interactiveSteps" : EXACTEMENT 3 cartes riches :
+    1. Comprendre la notion en détail (body long et clair, 400–900 caractères).
+    2. Exemple concret expliqué étape par étape (body avec exemple réel + règles).
+    3. Mise en pratique & erreurs à éviter (body avec exercice guidé + synthèse).
+  * "questions" : EXACTEMENT 4 questions quiz qui testent LA COMPRÉHENSION RÉELLE DU COURS (avec formules, cas réels, erreurs techniques à repérer — jamais de questions vagues !). Chaque question a "hint" (indice utile sans donner la réponse) et "explanation" (explication claire).
+
+Structure le cours en 2 Unités (Unité 1 = jours 1 à 3 bases et méthode ; Unité 2 = jours 4 à 6 pratique avancée et cas complet), soit 6 leçons progressives adaptées au niveau (${levelDisplay}).
 
 Retourne UNIQUEMENT un objet JSON valide :
 {
@@ -4910,7 +4898,7 @@ Retourne UNIQUEMENT un objet JSON valide :
       "unitTitle": string,
       "unitDescription": string,
       "title": string,
-      "durationMin": integer (5..10),
+      "durationMin": integer (6..12),
       "xpReward": integer (25..60),
       "objective": string,
       "conceptSummary": string,
@@ -4941,16 +4929,59 @@ Retourne UNIQUEMENT un objet JSON valide :
       ]
     }
   ]
-}`,
-      userPrompt: `Compétence à maîtriser : ${cleanTopic}
-Niveau choisi : ${levelDisplay}
-${cleanGoal ? `Objectif personnel déclaré : ${cleanGoal}\n` : ''}Poste visé : ${roleLabel}
-Localité : ${locality}
-Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalent'}`,
-    });
+}`;
 
-    if (aiResp?.data && Array.isArray(aiResp.data.days) && aiResp.data.days.length >= 4) {
-      const normalizedDays = aiResp.data.days.slice(0, 6).map((d: Record<string, unknown>, idx: number) => {
+  const academyUserPrompt = `Sujet du cours complet à enseigner : ${cleanTopic}
+Niveau de l’apprenant : ${levelDisplay}
+${cleanGoal ? `Objectif précis de l’apprenant : ${cleanGoal}\n` : ''}Profil contextuel : ${roleLabel}${existingSkills ? ` (connaissances existantes : ${existingSkills})` : ''}
+Rappel : rédige des cours complets, concrets, clairs et immédiatement compréhensibles avec de vrais exemples pratiques du domaine « ${cleanTopic} ».`;
+
+  let rawCourseData: Record<string, unknown> | null = null;
+
+  // 1. Prefer direct Gemini 4 Hydrogen with 45s timeout for rich complete courses
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `${academySystemPrompt}\n\n${academyUserPrompt}\n\nRetourne UNIQUEMENT l'objet JSON valide.`,
+          config: {
+            responseMimeType: 'application/json',
+          },
+        }),
+        45000,
+        'Gemini Academy Full Course'
+      );
+      rawCourseData = extractJsonObject(response.text ?? '{}');
+    } catch {
+      rawCourseData = null;
+    }
+  }
+
+  // 2. Resilient fallback chain if direct Gemini call unavailable
+  if (!rawCourseData || !Array.isArray(rawCourseData.days)) {
+    try {
+      const aiResp = await runResilientJsonAi({
+        systemPrompt: academySystemPrompt,
+        userPrompt: academyUserPrompt,
+      });
+      if (aiResp?.data && Array.isArray(aiResp.data.days)) {
+        rawCourseData = aiResp.data;
+      }
+    } catch {
+      rawCourseData = null;
+    }
+  }
+
+  if (rawCourseData && Array.isArray(rawCourseData.days) && rawCourseData.days.length >= 4) {
+    const normalizedDays = rawCourseData.days
+      .slice(0, 6)
+      .map((d: Record<string, unknown>, idx: number) => {
         const fb = fallbackCourse.days[idx] || fallbackCourse.days[0];
         const rawQuestions = Array.isArray(d.questions) ? d.questions : [];
         const parsedQuestions: GeneratedAcademyQuizQuestion[] = rawQuestions
@@ -4983,7 +5014,6 @@ Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalen
             };
           });
 
-        // Guarantee 4 competency questions per lesson
         const mergedQuestions = [...parsedQuestions];
         while (mergedQuestions.length < 4 && mergedQuestions.length < fb.questions.length) {
           mergedQuestions.push(fb.questions[mergedQuestions.length]);
@@ -4991,7 +5021,7 @@ Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalen
 
         const cleanTakeaways =
           Array.isArray(d.keyTakeaways) && d.keyTakeaways.length > 0
-            ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 4)
+            ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 5)
             : fb.keyTakeaways;
         const cleanTitle = String(d.title || fb.title).trim();
         const cleanObjective = String(d.objective || fb.objective).trim();
@@ -5011,7 +5041,7 @@ Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalen
           .slice(0, 4)
           .map((s, sIdx) => ({
             id: String(s.id || `d${idx + 1}_s${sIdx + 1}`),
-            title: String(s.title || cleanTitle).trim().slice(0, 100),
+            title: String(s.title || cleanTitle).trim().slice(0, 140),
             visualType:
               s.visualType === 'checklist' ||
               s.visualType === 'comparison' ||
@@ -5021,9 +5051,13 @@ Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalen
               s.visualType === 'pitch'
                 ? s.visualType
                 : 'concept',
-            body: String(s.body || s.detail || cleanConcept).trim().slice(0, 480),
-            promptQuestion: String(s.promptQuestion || s.actionPrompt || cleanDrill).trim().slice(0, 260),
-            revealAnswer: String(s.revealAnswer || cleanTakeaways[0] || cleanConcept).trim().slice(0, 320),
+            body: String(s.body || s.detail || cleanConcept).trim().slice(0, 1800),
+            promptQuestion: String(s.promptQuestion || s.actionPrompt || cleanDrill)
+              .trim()
+              .slice(0, 320),
+            revealAnswer: String(s.revealAnswer || cleanTakeaways[0] || cleanConcept)
+              .trim()
+              .slice(0, 600),
           }));
 
         return {
@@ -5032,7 +5066,7 @@ Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalen
           unitTitle,
           unitDescription,
           title: cleanTitle,
-          durationMin: Math.max(4, Math.min(15, Number(d.durationMin || fb.durationMin))),
+          durationMin: Math.max(5, Math.min(20, Number(d.durationMin || fb.durationMin))),
           xpReward: Math.max(20, Math.min(80, Number(d.xpReward || fb.xpReward))),
           objective: cleanObjective,
           conceptSummary: cleanConcept,
@@ -5056,22 +5090,24 @@ Compétences déjà présentes sur le CV : ${existingSkills || 'Profil polyvalen
         };
       });
 
-      const cleanMastery =
-        Array.isArray(aiResp.data.masteryChecklist) && aiResp.data.masteryChecklist.length > 0
-          ? aiResp.data.masteryChecklist.map((m) => String(m || '').trim()).filter(Boolean).slice(0, 5)
-          : fallbackCourse.masteryChecklist;
+    const cleanMastery =
+      Array.isArray(rawCourseData.masteryChecklist) && rawCourseData.masteryChecklist.length > 0
+        ? rawCourseData.masteryChecklist
+            .map((m) => String(m || '').trim())
+            .filter(Boolean)
+            .slice(0, 5)
+        : fallbackCourse.masteryChecklist;
 
-      return {
-        skillTopic: String(aiResp.data.skillTopic || cleanTopic).trim(),
-        levelLabel: String(aiResp.data.levelLabel || fallbackCourse.levelLabel).trim(),
-        estimatedDuration: String(aiResp.data.estimatedDuration || fallbackCourse.estimatedDuration).trim(),
-        summary: String(aiResp.data.summary || fallbackCourse.summary).trim(),
-        masteryChecklist: cleanMastery,
-        days: normalizedDays,
-      };
-    }
-  } catch {
-    // Use deterministic rich fallback
+    return {
+      skillTopic: String(rawCourseData.skillTopic || cleanTopic).trim(),
+      levelLabel: String(rawCourseData.levelLabel || fallbackCourse.levelLabel).trim(),
+      estimatedDuration: String(
+        rawCourseData.estimatedDuration || fallbackCourse.estimatedDuration
+      ).trim(),
+      summary: String(rawCourseData.summary || fallbackCourse.summary).trim(),
+      masteryChecklist: cleanMastery,
+      days: normalizedDays,
+    };
   }
 
   return fallbackCourse;

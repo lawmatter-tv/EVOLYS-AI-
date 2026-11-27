@@ -30,7 +30,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
 
   return (
     <section
-      className={`bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl overflow-hidden transition-colors ${className}`}
+      className={`bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl overflow-hidden transition-colors ${className}`}
     >
       <div className="px-4 sm:px-6 py-4 flex items-center justify-between gap-3">
         <button
@@ -40,17 +40,17 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
           className="flex-1 min-w-0 flex items-start sm:items-center gap-3 text-left cursor-pointer group"
         >
           {icon && (
-            <span className="mt-0.5 sm:mt-0 text-[var(--accent-text)] shrink-0">
+            <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
               {icon}
             </span>
           )}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-              <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)] truncate group-hover:text-[var(--accent-text)] transition-colors">
+              <h2 className="text-sm sm:text-base font-extrabold text-[var(--text-primary)] truncate group-hover:text-[var(--accent-text)] transition-colors">
                 {title}
               </h2>
               {metaText && (
-                <span className="text-xs text-[var(--text-secondary)] font-medium">
+                <span className="text-xs text-[var(--text-secondary)] font-semibold">
                   · {metaText}
                 </span>
               )}
@@ -69,7 +69,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
             type="button"
             onClick={() => setIsOpen((v) => !v)}
             aria-expanded={isOpen}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <span>{isOpen ? hideLabel : showLabel}</span>
             {isOpen ? (
@@ -82,7 +82,7 @@ export const CollapsibleSection: React.FC<CollapsibleSectionProps> = ({
       </div>
 
       {isOpen && (
-        <div className="px-4 sm:px-6 pb-5 sm:pb-6 pt-1 border-t border-[var(--border-hairline)]">
+        <div className="px-4 sm:px-6 pb-5 sm:pb-6 pt-1 border-t-2 border-[var(--border-hairline)]">
           {children}
         </div>
       )}

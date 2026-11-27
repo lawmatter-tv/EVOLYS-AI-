@@ -1119,7 +1119,7 @@ export function adminReviewPromoTaskRequest(
 // --- Skill Academy (Duolingo-style Training Paths) ---
 export function fetchAcademyStateRequest(
   bearerToken?: string | null
-): Promise<{ state: AcademyState }> {
+): Promise<{ state: AcademyState; guest?: boolean }> {
   return requestJson('/api/academy/state', { method: 'GET', bearerToken });
 }
 
@@ -1131,7 +1131,7 @@ export function generateAcademyCourseRequest(
     goal?: string;
     language?: AppLanguage;
   }
-): Promise<{ course: AcademyCourse; state: AcademyState }> {
+): Promise<{ course: AcademyCourse; state: AcademyState; guest?: boolean }> {
   return requestJson('/api/academy/generate', {
     body: payload,
     bearerToken,
@@ -1142,9 +1142,29 @@ export function generateAcademyCourseRequest(
 export function completeAcademyDayRequest(
   bearerToken: string | null | undefined,
   payload: { courseId: string; day: number }
-): Promise<{ ok: boolean; gainedXp: number; course: AcademyCourse; state: AcademyState }> {
+): Promise<{ ok: boolean; guest?: boolean; gainedXp: number; course?: AcademyCourse; state?: AcademyState }> {
   return requestJson('/api/academy/complete-day', {
     body: payload,
+    bearerToken,
+  });
+}
+
+export function deleteAcademyCourseRequest(
+  bearerToken: string | null | undefined,
+  courseId: string
+): Promise<{ ok: boolean; guest?: boolean; state?: AcademyState }> {
+  return requestJson(`/api/academy/courses/${encodeURIComponent(courseId)}`, {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
+export function resetAcademyStateRequest(
+  bearerToken?: string | null
+): Promise<{ ok: boolean; guest?: boolean; state: AcademyState }> {
+  return requestJson('/api/academy/reset', {
+    method: 'POST',
+    body: {},
     bearerToken,
   });
 }

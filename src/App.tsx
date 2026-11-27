@@ -75,6 +75,7 @@ import { RecruiterFeedbackView } from './components/RecruiterFeedbackView';
 import { SkillAcademyView } from './components/SkillAcademyView';
 import { PromoTasksHub } from './components/PromoTasksHub';
 import { BoutiqueView } from './components/BoutiqueView';
+import { EvolysEmblem } from './components/EvolysEmblem';
 import {
   AlertTriangle,
   Briefcase,
@@ -1050,7 +1051,7 @@ export default function App() {
         <LogoSplashScreen language={language} onFinish={() => setShowSplash(false)} />
       )}
       {/* Executive SaaS 3-Zone Header / Mobile App Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
           {/* Zone 1: EVOLYS Brand Mark */}
           <button
@@ -1092,10 +1093,10 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
                   aria-expanded={openNavDropdown === 'cv'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'import' || activeView === 'analysis' || activeView === 'recreate'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
-                      : ''
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -1103,7 +1104,7 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                 </button>
                 {openNavDropdown === 'cv' && (
-                  <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1152,10 +1153,10 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'jobs' ? null : 'jobs'))}
                   aria-expanded={openNavDropdown === 'jobs'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'tools' || activeView === 'applications'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
-                      : ''
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -1163,7 +1164,7 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                 </button>
                 {openNavDropdown === 'jobs' && (
-                  <div className="absolute left-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1209,10 +1210,10 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'learn' ? null : 'learn'))}
                   aria-expanded={openNavDropdown === 'learn'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'academy' || activeView === 'missions' || activeView === 'boutique'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
-                      : ''
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -1220,7 +1221,7 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                 </button>
                 {openNavDropdown === 'learn' && (
-                  <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1264,10 +1265,10 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'space' ? null : 'space'))}
                   aria-expanded={openNavDropdown === 'space'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'business' || activeView === 'settings' || activeView === 'admin'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
-                      : ''
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Settings className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -1275,7 +1276,7 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                 </button>
                 {openNavDropdown === 'space' && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1323,7 +1324,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLanguage(isEn ? 'fr' : 'en')}
-                className="min-h-[34px] px-2.5 py-1 text-[11px] font-semibold text-[var(--text-secondary)] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-lg cursor-pointer"
+                className="min-h-[36px] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl cursor-pointer transition-all"
               >
                 {isEn ? 'FR' : 'EN'}
               </button>
@@ -1332,7 +1333,7 @@ export default function App() {
             <div
               role="group"
               aria-label={isEn ? 'Theme appearance' : 'Thème d’affichage'}
-              className="flex items-center gap-0.5 p-0.5 bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-lg shrink-0"
+              className="flex items-center gap-0.5 p-0.5 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl shrink-0"
             >
               {(
                 [
@@ -1350,9 +1351,9 @@ export default function App() {
                     title={m.label}
                     aria-label={m.label}
                     aria-pressed={active}
-                    className={`min-h-[32px] min-w-[32px] inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[30px] min-w-[30px] inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
+                        ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] border border-b-2 border-[var(--border-strong)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -1405,7 +1406,7 @@ export default function App() {
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
                   title={isEn ? 'Edit Profile & Photo' : 'Modifier mon profil & photo'}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {currentUser.photoDataUrl ? (
                     <img
@@ -1430,7 +1431,7 @@ export default function App() {
                         : 'standard'
                     )
                   }
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-lg transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">
@@ -1451,7 +1452,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView('import')}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden sm:inline">{isEn ? 'Import CV' : 'Nouveau CV'}</span>
@@ -1484,7 +1485,7 @@ export default function App() {
           ) : sharedError ? (
             <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
               <div
-                className="p-5 rounded-2xl border text-sm font-medium"
+                className="p-5 rounded-2xl border-2 border-b-4 text-sm font-medium"
                 style={{
                   backgroundColor: 'var(--status-err-bg)',
                   color: 'var(--status-err)',
@@ -1500,7 +1501,7 @@ export default function App() {
                   window.history.replaceState({}, document.title, window.location.pathname);
                   setActiveView('import');
                 }}
-                className="min-h-[42px] px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                className="min-h-[42px] px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
               >
                 {isEn ? 'Analyze my CV' : 'Analyser mon CV'}
               </button>
@@ -1525,7 +1526,10 @@ export default function App() {
           </div>
         ) : !currentUser ? (
           <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12 space-y-6">
-            <div className="text-center max-w-2xl mx-auto space-y-2">
+            <div className="text-center max-w-2xl mx-auto space-y-2.5">
+              <div className="flex justify-center">
+                <EvolysEmblem size={52} mood="happy" />
+              </div>
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                 {isEn
                   ? 'EVOLYS · 3-Day Free Trial · Personal $0.99/mo · Business $2.99/mo'
@@ -1578,7 +1582,7 @@ export default function App() {
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
                   role="alert"
-                  className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="p-3.5 rounded-2xl border-2 border-b-4 flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: 'var(--status-warn-bg)',
                     color: 'var(--status-warn)',
@@ -1592,7 +1596,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openBillingForPlan('business')}
-                    className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold cursor-pointer whitespace-nowrap"
+                    className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] text-white font-bold cursor-pointer whitespace-nowrap transition-all"
                   >
                     {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $)'}
                   </button>
@@ -1601,7 +1605,7 @@ export default function App() {
             )}
             {cvMismatchNotice && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
-                <div className="p-3.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="p-3.5 rounded-2xl bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
                     <Lock className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                     {cvMismatchNotice}
@@ -1816,7 +1820,7 @@ export default function App() {
         <>
           <nav
             aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-            className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
+            className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
           >
             {[
               {
@@ -1882,15 +1886,15 @@ export default function App() {
 
           {mobileDrawerOpen && (
             <div className="md:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/50 backdrop-blur-xs">
-              <div className="bg-[var(--bg-surface)] border-t border-[var(--border-hairline)] rounded-t-3xl p-5 pb-20 space-y-2 shadow-2xl max-h-[82vh] overflow-y-auto">
-                <div className="flex items-center justify-between pb-2 border-b border-[var(--border-hairline)]">
+              <div className="bg-[var(--bg-surface)] border-t-2 border-[var(--border-strong)] rounded-t-3xl p-5 pb-20 space-y-2 shadow-2xl max-h-[82vh] overflow-y-auto">
+                <div className="flex items-center justify-between pb-2 border-b-2 border-[var(--border-hairline)]">
                   <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                     {isEn ? 'All EVOLYS Sections' : 'Menu EVOLYS'}
                   </p>
                   <button
                     type="button"
                     onClick={() => setMobileDrawerOpen(false)}
-                    className="p-1.5 rounded-lg text-[var(--text-secondary)]"
+                    className="p-1.5 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)]"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1960,10 +1964,10 @@ export default function App() {
                         item.run();
                         setMobileDrawerOpen(false);
                       }}
-                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl text-xs font-semibold text-left transition-colors ${
+                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border-2 border-b-4 text-xs font-bold text-left transition-all active:border-b-2 active:translate-y-[1px] ${
                         activeView === item.id
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)]'
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
+                          : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-primary)]'
                       }`}
                     >
                       <Icon className="w-4 h-4 text-[var(--accent-text)] shrink-0" />

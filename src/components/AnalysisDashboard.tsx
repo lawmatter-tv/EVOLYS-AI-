@@ -579,7 +579,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
       {/* Contextual File & Role Bar */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:px-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-4 sm:px-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
             <FileText className="w-5 h-5" />
@@ -599,7 +599,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
           <button
             type="button"
             onClick={() => setEditingRole(!editingRole)}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Target className="w-3.5 h-3.5 text-[var(--accent-text)]" />
             {isEn ? 'Target role' : 'Poste visé'}
@@ -609,7 +609,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             disabled={shareLoading}
             onClick={handleShareAnalysis}
             aria-label={isEn ? 'Share ATS analysis' : 'Partager l’analyse ATS'}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
           >
             {shareLoading ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" />
@@ -621,7 +621,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
           <button
             type="button"
             onClick={onReplaceCv}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5" />
             {isEn ? 'Replace' : 'Remplacer'}
@@ -629,7 +629,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
           <button
             type="button"
             onClick={() => onOpenTool('recreate')}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileEdit className="w-3.5 h-3.5" />
             {isEn ? 'Recreate CV & PDF' : 'Recréer en PDF'}
@@ -640,7 +640,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
       {shareError && (
         <div
           role="alert"
-          className="p-3.5 rounded-2xl text-xs border"
+          className="p-3.5 rounded-2xl text-xs border-2 border-b-4"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
@@ -655,7 +655,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
         <motion.div
           initial={{ opacity: 0, y: -6 }}
           animate={{ opacity: 1, y: 0 }}
-          className="bg-[var(--bg-surface)] border border-[var(--accent)] rounded-2xl p-4 sm:px-5 space-y-2.5"
+          className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--accent)] rounded-2xl p-4 sm:px-5 space-y-2.5"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
@@ -686,12 +686,12 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               readOnly
               value={shareUrl}
               onClick={(e) => (e.target as HTMLInputElement).select()}
-              className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-mono-tabular bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+              className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-mono-tabular bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-xl text-[var(--text-primary)]"
             />
             <button
               type="button"
               onClick={handleCopyShareUrl}
-              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer shrink-0"
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer shrink-0"
             >
               {shareCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {shareCopied
@@ -707,7 +707,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
       )}
 
       {editingRole && (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:px-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-4 sm:px-6 flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
           <input
             type="text"
             value={targetRole}
@@ -717,7 +717,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 ? 'Enter target job title...'
                 : 'Indiquez le poste visé (ex : Responsable RH, Développeur Web)...'
             }
-            className="flex-1 min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+            className="flex-1 min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
           />
           <button
             type="button"
@@ -726,7 +726,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               setEditingRole(false);
               onReanalyzeWithRole();
             }}
-            className="min-h-[44px] px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            className="min-h-[44px] px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
           >
             {isReanalyzing
               ? isEn
@@ -745,7 +745,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
-        className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-8"
+        className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-8"
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-center">
           <div className="lg:col-span-5 flex flex-col items-center gap-5">
@@ -763,7 +763,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             </div>
 
             {/* Dual-Series 6-Criteria Radar Chart (Current CV vs Target Role Requirements) */}
-            <div className="w-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-3 sm:p-4">
+            <div className="w-full bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl p-3 sm:p-4">
               <div className="flex items-center justify-between gap-2 mb-1">
                 <h2 className="text-xs font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                   {isEn
@@ -825,7 +825,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
           </div>
 
           <div className="lg:col-span-7 space-y-4">
-            <div className="p-5 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
+            <div className="p-5 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl">
               <p className="text-base font-semibold text-[var(--text-primary)] leading-snug">
                 {analysis.summaryBanner}
               </p>
@@ -845,7 +845,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.35, delay: idx * 0.06 }}
-                    className="p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl space-y-1.5"
+                    className="p-3 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-xl space-y-1.5"
                   >
                     <p className="text-[11px] text-[var(--text-secondary)] truncate">{item.axis}</p>
                     <div className="flex items-baseline justify-between gap-1">
@@ -888,7 +888,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTool('recreate')}
-                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Zap className="w-4 h-4" />
                 {isEn ? 'Recreate optimized CV' : 'Améliorer et recréer le CV'}
@@ -896,7 +896,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTool('job-feed')}
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Globe className="w-3.5 h-3.5" />
                 {isEn ? 'Browse local jobs & adapt' : 'Offres locales & Adapter CV'}
@@ -904,7 +904,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenTool('line-feedback')}
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isEn ? 'Line-by-line AI rewrites' : 'Retours IA ligne par ligne'}
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -936,7 +936,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             type="button"
             disabled={isReanalyzing}
             onClick={onReanalyzeWithRole}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isReanalyzing ? 'animate-spin' : ''}`} />
             {isEn ? 'Refresh' : 'Actualiser'}
@@ -948,7 +948,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             <button
               type="button"
               onClick={() => setShowRawCvPreview((v) => !v)}
-              className="min-h-[34px] px-3 py-1 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl cursor-pointer"
+              className="min-h-[34px] px-3 py-1 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               {showRawCvPreview
                 ? isEn
@@ -991,7 +991,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Missing clickable chips */}
-            <div className="lg:col-span-7 p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-3">
+            <div className="lg:col-span-7 p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl space-y-3">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-warn)]">
                   {isEn
@@ -1007,7 +1007,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                       key={kw}
                       type="button"
                       onClick={() => handleQuickInsertKeyword(kw)}
-                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--accent)] hover:text-white border border-[var(--border-strong)] hover:border-[var(--accent)] rounded-xl transition-colors cursor-pointer"
+                      className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--accent)] hover:text-white border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
                     >
                       <Plus className="w-3.5 h-3.5 shrink-0" />
                       <span>{kw}</span>
@@ -1033,12 +1033,12 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                       ? 'Add another keyword (e.g. ISO 9001, SAP)...'
                       : 'Ajouter un autre mot-clé (ex : ISO 9001, SAP)...'
                   }
-                  className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+                  className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
                 />
                 <button
                   type="submit"
                   disabled={!customKeyword.trim()}
-                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer disabled:opacity-40"
+                  className="min-h-[38px] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-40"
                 >
                   {isEn ? 'Insert' : 'Insérer'}
                 </button>
@@ -1046,7 +1046,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             </div>
 
             {/* Present keywords */}
-            <div className="lg:col-span-5 p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-3">
+            <div className="lg:col-span-5 p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl space-y-3">
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-ok)]">
                 {isEn
                   ? `Detected on CV (${keywordAnalysis.present.length})`
@@ -1057,7 +1057,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                   {keywordAnalysis.present.map((kw) => (
                     <span
                       key={kw}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
                     >
                       <Check className="w-3.5 h-3.5 shrink-0" style={{ color: 'var(--status-ok)' }} />
                       <span>{kw}</span>
@@ -1075,7 +1075,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
           </div>
 
           {showRawCvPreview && (
-            <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-2">
+            <div className="p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl space-y-2">
               <div className="flex items-center justify-between">
                 <p className="text-xs font-bold text-[var(--text-primary)]">
                   {isEn ? 'Updated Raw CV Text' : 'Texte brut du CV mis à jour'}
@@ -1145,7 +1145,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             <button
               type="button"
               onClick={() => setShowAllFormatChecks(!showAllFormatChecks)}
-              className="mt-4 w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="mt-4 w-full min-h-[44px] py-2.5 px-4 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               {showAllFormatChecks ? (
                 <>
@@ -1188,7 +1188,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             <button
               type="button"
               onClick={() => onOpenTool('recreate')}
-              className="mt-4 w-full min-h-[44px] py-2.5 px-4 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
+              className="mt-4 w-full min-h-[44px] py-2.5 px-4 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               {isEn ? 'Apply & recreate CV' : 'Appliquer et recréer le CV'}
             </button>
@@ -1205,7 +1205,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             showLabel={isEn ? 'Show' : 'Afficher'}
           >
 
-            <div className="mt-4 border border-[var(--border-hairline)] rounded-2xl">
+            <div className="mt-4 border-2 border-[var(--border-strong)] rounded-2xl">
               <button
                 type="button"
                 onClick={() => setShowPassedContent(!showPassedContent)}
@@ -1241,7 +1241,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               <p className="text-xs font-semibold tracking-wider text-[var(--text-secondary)] uppercase">
                 {isEn ? 'To Fix' : 'À corriger'}
               </p>
-              <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-2xl">
+              <div className="divide-y divide-[var(--border-hairline)] border-2 border-[var(--border-strong)] rounded-2xl">
                 {analysis.contentIssues.map((issue) => (
                   <div key={issue.id} className="p-5 space-y-3">
                     <div className="flex items-start gap-2.5">
@@ -1270,7 +1270,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                         <p className="text-[var(--text-primary)] mt-0.5">{issue.whyItMatters}</p>
                       </div>
                       {issue.fromYourCv && (
-                        <div className="p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl">
+                        <div className="p-3 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-xl">
                           <p className="font-semibold text-[var(--text-secondary)] uppercase tracking-wide">
                             {isEn ? 'From your CV' : 'De votre CV'}
                           </p>
@@ -1300,7 +1300,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
             hideLabel={isEn ? 'Hide' : 'Masquer'}
             showLabel={isEn ? 'Show' : 'Afficher'}
           >
-            <div className="mt-4 divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-2xl overflow-hidden">
+            <div className="mt-4 divide-y divide-[var(--border-hairline)] border-2 border-[var(--border-strong)] rounded-2xl overflow-hidden">
               {[
                 {
                   id: 'recreate' as WorkspaceToolTarget,

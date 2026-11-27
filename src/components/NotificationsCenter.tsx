@@ -106,7 +106,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-label={isEn ? 'Notifications' : 'Notifications intelligentes'}
-        className="relative min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:border-[var(--accent)] transition-colors cursor-pointer"
+        className="relative min-h-[38px] min-w-[38px] inline-flex items-center justify-center rounded-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] text-[var(--text-primary)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer"
       >
         {unreadCount > 0 ? (
           <BellRing className="w-4 h-4 text-[var(--accent-text)]" />
@@ -121,8 +121,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
       </button>
 
       {open && (
-        <div className="fixed sm:absolute right-2 left-2 sm:left-auto sm:right-0 top-16 sm:top-11 sm:w-[400px] max-h-[78vh] flex flex-col bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl shadow-2xl z-50 overflow-hidden">
-          <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 bg-[var(--bg-grouped)]">
+        <div className="fixed sm:absolute right-2 left-2 sm:left-auto sm:right-0 top-16 sm:top-12 sm:w-[400px] max-h-[78vh] flex flex-col bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl shadow-2xl z-50 overflow-hidden">
+          <div className="px-4 py-3 border-b-2 border-[var(--border-hairline)] flex items-center justify-between gap-2 bg-[var(--bg-grouped)]">
             <div className="min-w-0">
               <p className="text-sm font-bold text-[var(--text-primary)]">
                 {isEn ? 'Smart AI Alerts' : 'Notifications intelligentes'}
@@ -140,7 +140,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                 <button
                   type="button"
                   onClick={() => void onMarkRead(undefined, true)}
-                  className="min-h-[30px] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                  className="min-h-[30px] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border border-b-2 border-[var(--accent)]/40 rounded-lg inline-flex items-center gap-1 cursor-pointer"
                 >
                   <CheckCheck className="w-3.5 h-3.5" />
                   {isEn ? 'Read all' : 'Tout lire'}
@@ -151,8 +151,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                   type="button"
                   onClick={() => void onClearAllNotifications()}
                   title={isEn ? 'Delete all notifications' : 'Supprimer toutes les notifications'}
-                  className="min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg inline-flex items-center gap-1 cursor-pointer"
-                  style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}
+                  className="min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded-lg inline-flex items-center gap-1 border border-b-2 cursor-pointer"
+                  style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)', borderColor: 'var(--status-err)' }}
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   {isEn ? 'Clear all' : 'Tout supprimer'}
@@ -173,7 +173,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
               type="button"
               disabled={generatingTip}
               onClick={handleAiTip}
-              className="min-h-[32px] inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-lg disabled:opacity-60 cursor-pointer"
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all disabled:opacity-60 cursor-pointer"
             >
               {generatingTip ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -187,7 +187,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
               <button
                 type="button"
                 onClick={handleEnablePush}
-                className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg cursor-pointer"
+                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
               >
                 <BellRing className="w-3 h-3" />
                 {isEn ? 'Enable OS Push' : 'Activer alertes Push'}

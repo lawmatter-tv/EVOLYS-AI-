@@ -186,7 +186,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
       {/* Header Banner */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 max-w-2xl">
           <p className="text-xs font-semibold text-[var(--accent-text)]">
             {isEn ? 'Community Creator Rewards · EVOLYS' : 'Missions & Contenus EVOLYS · Programme Créateur'}
@@ -203,8 +203,8 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-4 p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] shrink-0">
-          <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-4 p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] shrink-0">
+          <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] border-2 border-[var(--accent)]/30 flex items-center justify-center shrink-0">
             <Gift className="w-5 h-5" />
           </div>
           <div>
@@ -260,10 +260,10 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
               key={m.id}
               type="button"
               onClick={() => setTaskType(m.id)}
-              className={`text-left p-5 rounded-3xl border transition-all cursor-pointer space-y-2.5 ${
+              className={`text-left p-5 rounded-3xl border-2 border-b-4 transition-all cursor-pointer active:border-b-2 active:translate-y-[1px] space-y-2.5 ${
                 active
-                  ? 'bg-[var(--bg-surface)] border-[var(--accent)] ring-1 ring-[var(--accent)]'
-                  : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] hover:border-[var(--accent)]/60'
+                  ? 'bg-[var(--accent-soft)]/40 border-[var(--accent)]'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-strong)] hover:border-[var(--accent)]/60'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -306,7 +306,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
                     ? 'Ex : Présentation EVOLYS sur TikTok en 45s'
                     : 'Ex : Affiche EVOLYS Candidature Locale'
                 }
-                className="w-full min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="w-full min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
               />
             </div>
 
@@ -319,7 +319,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
                 value={socialHandle}
                 onChange={(e) => setSocialHandle(e.target.value)}
                 placeholder="@votre_compte"
-                className="w-full min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="w-full min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
               />
             </div>
           </div>
@@ -337,7 +337,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
                   ? 'Describe how your video/poster highlights EVOLYS...'
                   : 'Décrivez votre vidéo ou l’accroche souhaitée si EVOLYS la publie sur ses réseaux...'
               }
-              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
             />
           </div>
 
@@ -346,7 +346,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
               <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                 {isEn ? 'Upload Video or Poster File (max 15 MB)' : 'Importer le fichier (Vidéo MP4/WEBM ou Image PNG/JPG)'}
               </label>
-              <label className="min-h-[44px] px-4 py-2.5 flex items-center justify-center gap-2 bg-[var(--bg-grouped)] border border-dashed border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl text-xs font-semibold text-[var(--text-primary)] cursor-pointer transition-colors">
+              <label className="min-h-[44px] px-4 py-2.5 flex items-center justify-center gap-2 bg-[var(--bg-grouped)] border-2 border-dashed border-[var(--border-strong)] hover:border-[var(--accent)] rounded-xl text-xs font-bold text-[var(--text-primary)] cursor-pointer transition-colors">
                 <Upload className="w-4 h-4 text-[var(--accent-text)]" />
                 <span className="truncate">
                   {mediaFileName || (isEn ? 'Choose video or image file' : 'Choisir une vidéo ou une affiche')}
@@ -371,14 +371,14 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
                   value={externalUrl}
                   onChange={(e) => setExternalUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                 />
               </div>
             </div>
           </div>
 
           {mediaDataUrl && (
-            <div className="p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
+            <div className="p-3 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl">
               {mediaMimeType.startsWith('video/') ? (
                 <video src={mediaDataUrl} controls className="max-h-56 w-full rounded-xl bg-black" />
               ) : (
@@ -395,7 +395,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+              className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all cursor-pointer"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               {isEn ? 'Submit for Admin Validation' : 'Envoyer ma création à l’équipe EVOLYS'}
@@ -428,7 +428,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
               return (
                 <div
                   key={item.id}
-                  className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-2.5"
+                  className="p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl space-y-2.5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">

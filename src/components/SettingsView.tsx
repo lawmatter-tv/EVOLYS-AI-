@@ -114,14 +114,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </div>
 
       {/* Account, Plan & Cloud Sync */}
-      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl divide-y divide-[var(--border-hairline)]">
+      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
         <div className="p-4 sm:px-6 min-h-[64px] flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             {currentUser?.photoDataUrl ? (
               <img
                 src={currentUser.photoDataUrl}
                 alt={currentUser.firstName}
-                className="w-11 h-11 rounded-2xl object-cover border border-[var(--border-hairline)] shrink-0"
+                className="w-11 h-11 rounded-2xl object-cover border-2 border-[var(--border-strong)] shrink-0"
               />
             ) : (
               <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
@@ -148,7 +148,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenProfileModal}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                 {isEn ? 'Edit Profile & Photo' : 'Profil & Photo'}
@@ -157,14 +157,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => onOpenAccountModal('account')}
-              className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
+              className="min-h-[38px] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               {currentUser ? (isEn ? 'Account' : 'Gérer le compte') : isEn ? 'Sign In' : 'Créer / Connexion'}
             </button>
             <button
               type="button"
               onClick={() => onOpenAccountModal('billing')}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               <CreditCard className="w-3.5 h-3.5" />
               {isEn ? 'Plans' : 'Forfaits'}
@@ -253,7 +253,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               const res = await requestBrowserNotificationPermission();
               setPushPerm(res);
             }}
-            className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] disabled:opacity-60 cursor-pointer"
+            className="min-h-[36px] px-3 py-1.5 text-xs font-bold rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] transition-all disabled:opacity-60 cursor-pointer"
           >
             {pushPerm === 'granted' ? (isEn ? 'Active' : 'Actif') : isEn ? 'Enable' : 'Activer'}
           </button>
@@ -331,7 +331,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Role, Locality & Language */}
-      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl divide-y divide-[var(--border-hairline)]">
+      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
         <div className="p-4 sm:px-6 space-y-2">
           <div className="flex items-center gap-2">
             <Target className="w-4 h-4 text-[var(--accent-text)]" />
@@ -352,7 +352,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ? 'e.g., Project Manager, Nurse, Accountant...'
                 : 'Ex : Chef de projet, Infirmière, Développeur...'
             }
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
           />
         </div>
 
@@ -372,7 +372,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             value={userLocality}
             onChange={(e) => onUserLocalityChange(e.target.value)}
             placeholder="Mali, Côte d'Ivoire, Sénégal, Burkina Faso, France..."
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
           />
           <p className="text-[11px] text-[var(--text-secondary)]">
             {isEn
@@ -388,14 +388,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {isEn ? 'Language' : 'Langue'}
             </span>
           </div>
-          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
+          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl">
             <button
               type="button"
               onClick={() => onLanguageChange('fr')}
-              className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1 text-xs rounded-lg transition-all cursor-pointer ${
                 language === 'fr'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)]'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-bold border border-b-2 border-[var(--border-strong)]'
+                  : 'font-semibold text-[var(--text-secondary)]'
               }`}
             >
               Français
@@ -403,10 +403,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => onLanguageChange('en')}
-              className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+              className={`min-h-[36px] px-3 py-1 text-xs rounded-lg transition-all cursor-pointer ${
                 language === 'en'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)]'
+                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-bold border border-b-2 border-[var(--border-strong)]'
+                  : 'font-semibold text-[var(--text-secondary)]'
               }`}
             >
               English
@@ -446,18 +446,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => onThemeModeChange(opt.id)}
-                  className={`min-h-[48px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                  className={`min-h-[48px] px-3.5 py-2.5 rounded-xl border-2 border-b-4 text-left flex items-center justify-between gap-2.5 transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer ${
                     active
-                      ? 'border-[var(--accent-text)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--accent-text)]'
+                      : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)]/60'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
+                  <span className="inline-flex items-center gap-2 text-xs font-bold whitespace-nowrap">
                     <Icon className="w-4 h-4 shrink-0" />
                     {opt.title}
                   </span>
                   <span
-                    className="w-4 h-4 rounded-full border border-[var(--border-strong)] shrink-0"
+                    className="w-4 h-4 rounded-full border-2 border-[var(--border-strong)] shrink-0"
                     style={{ backgroundColor: opt.swatch }}
                     aria-hidden="true"
                   />
@@ -469,7 +469,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Support Client EVOLYS & Contacts Officiels */}
-      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:px-6 space-y-4">
+      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-4 sm:px-6 space-y-4">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
             <Mail className="w-5 h-5" />
@@ -487,7 +487,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2">
+          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
               {isEn ? 'Official Support' : 'Support Client Officiel'}
             </p>
@@ -497,7 +497,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex items-center gap-2 pt-1">
               <a
                 href="mailto:evolys.support@icloud.com?subject=Support%20Client%20EVOLYS"
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)]"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[var(--accent)] text-white text-xs font-bold hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] transition-all"
               >
                 <Mail className="w-3.5 h-3.5" />
                 {isEn ? 'Contact' : 'Écrire au support'}
@@ -505,7 +505,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopyEmail('evolys.support@icloud.com')}
-                className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] text-xs font-bold text-[var(--text-primary)] transition-all cursor-pointer"
               >
                 {copiedEmail === 'evolys.support@icloud.com' ? (
                   <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
@@ -517,7 +517,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2">
+          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
               {isEn ? 'Employer Application Relay' : 'Adresse Envoi Candidatures'}
             </p>
@@ -534,7 +534,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {/* Legal & Charter */}
-      <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
+      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
         <button
           type="button"
           onClick={() => setShowLegalModal('privacy')}
@@ -560,7 +560,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       </section>
 
       {showLegalModal && (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-3">
+        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[var(--accent-text)]">
               <ShieldCheck className="w-4 h-4" />
@@ -577,7 +577,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowLegalModal(null)}
-              className="min-h-[36px] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="min-h-[36px] px-3 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
             >
               {isEn ? 'Close' : 'Fermer'}
             </button>
@@ -600,7 +600,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => setConfirmClear(true)}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold bg-[var(--bg-surface)] border rounded-xl transition-colors cursor-pointer"
+            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold bg-[var(--bg-surface)] border-2 border-b-4 rounded-xl transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer"
             style={{ color: 'var(--status-err)', borderColor: 'var(--status-err)' }}
           >
             <Trash2 className="w-3.5 h-3.5" />
@@ -610,7 +610,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         ) : (
           <div
-            className="p-4 border rounded-2xl flex flex-wrap items-center justify-between gap-3"
+            className="p-4 border-2 border-b-4 rounded-2xl flex flex-wrap items-center justify-between gap-3"
             style={{
               backgroundColor: 'var(--status-err-bg)',
               borderColor: 'var(--status-err)',
@@ -628,8 +628,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClearLocalData();
                   setConfirmClear(false);
                 }}
-                className="min-h-[38px] inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-semibold text-white rounded-xl cursor-pointer"
-                style={{ backgroundColor: 'var(--status-err)' }}
+                className="min-h-[38px] inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-bold text-white border-2 border-b-4 active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                style={{ backgroundColor: 'var(--status-err)', borderColor: 'var(--status-err)' }}
               >
                 <Check className="w-3.5 h-3.5" />
                 {isEn ? 'Confirm' : 'Confirmer'}
@@ -637,7 +637,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[38px] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
               >
                 {isEn ? 'Cancel' : 'Annuler'}
               </button>

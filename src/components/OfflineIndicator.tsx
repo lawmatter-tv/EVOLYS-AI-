@@ -24,7 +24,7 @@ export const OfflineIndicator: React.FC<{ language: AppLanguage }> = ({ language
   return (
     <div
       role="status"
-      className="sticky top-14 sm:top-16 z-20 px-4 py-2 text-xs font-semibold flex items-center justify-center gap-2 border-b border-[var(--border-hairline)]"
+      className="sticky top-14 sm:top-16 z-20 px-4 py-2 text-xs font-semibold flex items-center justify-center gap-2 border-b-2 border-[var(--border-strong)]"
       style={{
         backgroundColor: 'var(--status-warn-bg)',
         color: 'var(--status-warn)',

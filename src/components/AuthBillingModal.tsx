@@ -21,6 +21,7 @@ import {
   registerAccountRequest,
   sanitizeHttpUrl,
 } from '../utils/api';
+import { EvolysEmblem } from './EvolysEmblem';
 
 interface AuthBillingModalProps {
   isOpen: boolean;
@@ -246,22 +247,22 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     <div
       className={
         embedded
-          ? 'w-full max-w-xl mx-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl shadow-xl overflow-hidden'
-          : 'w-full sm:max-w-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-t-3xl sm:rounded-2xl shadow-xl overflow-hidden sm:my-auto'
+          ? 'w-full max-w-xl mx-auto bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl shadow-xl overflow-hidden'
+          : 'w-full sm:max-w-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-t-3xl sm:rounded-3xl shadow-xl overflow-hidden sm:my-auto'
       }
     >
       {/* Header */}
-      <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 p-1 bg-[var(--bg-elevated)] rounded-xl">
+      <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b-2 border-[var(--border-hairline)] flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl">
           <button
             type="button"
             onClick={() => {
               setTab('account');
               setError(null);
             }}
-            className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap transition-all ${
               tab === 'account'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                 : 'text-[var(--text-secondary)]'
             }`}
           >
@@ -273,9 +274,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
               setTab('billing');
               setError(null);
             }}
-            className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 text-xs font-semibold rounded-lg cursor-pointer whitespace-nowrap ${
+            className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap transition-all ${
               tab === 'billing'
-                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                 : 'text-[var(--text-secondary)]'
             }`}
           >
@@ -288,7 +289,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer shrink-0"
+            className="min-w-[36px] min-h-[36px] rounded-xl border-2 border-[var(--border-strong)] flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -330,9 +331,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
           <>
             {currentUser ? (
               <div className="space-y-4">
-                <div className="p-4 sm:p-5 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="p-4 sm:p-5 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="flex items-center gap-3.5 min-w-0">
-                    <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                    <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] border-2 border-[var(--accent)]/30 flex items-center justify-center shrink-0">
                       <UserCheck className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
@@ -348,14 +349,14 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   <button
                     type="button"
                     onClick={onLogout}
-                    className="min-h-[40px] px-4 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
+                    className="min-h-[40px] px-4 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] hover:bg-[var(--bg-elevated)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer shrink-0"
                   >
                     {isEn ? 'Sign out' : 'Se déconnecter'}
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
+                  <div className="p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl">
                     <p className="text-xs text-[var(--text-secondary)]">
                       {isEn ? 'Active Plan' : 'Formule active'}
                     </p>
@@ -373,7 +374,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                             : `Essai gratuit 3 jours (${daysRemaining}j restants)`}
                     </p>
                   </div>
-                  <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
+                  <div className="p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl">
                     <p className="text-xs text-[var(--text-secondary)]">
                       {isEn ? 'Cloud Sync' : 'Sauvegarde Cloud'}
                     </p>
@@ -386,7 +387,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setTab('billing')}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
                 >
                   <CreditCard className="w-4 h-4" />
                   {isEn
@@ -396,29 +397,32 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
               </div>
             ) : (
               <div className="space-y-4">
-                <div>
-                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
-                    {isEn
-                      ? 'Create your EVOLYS account to get started'
-                      : 'Créez votre compte EVOLYS pour commencer'}
-                  </h2>
-                  <p className="text-xs text-[var(--text-secondary)] mt-1">
-                    {isEn
-                      ? 'Free 3-day full trial included, then $0.99/mo Personal or $2.99/mo Business (multi-client CVs).'
-                      : 'Essai gratuit de 3 jours inclus, puis 0,99 $/mois (CV personnel) ou 2,99 $/mois (Business multi-clients).'}
-                  </p>
+                <div className="flex items-start gap-3">
+                  <EvolysEmblem size={38} mood="guide" className="shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                      {isEn
+                        ? 'Create your EVOLYS account to get started'
+                        : 'Créez votre compte EVOLYS pour commencer'}
+                    </h2>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">
+                      {isEn
+                        ? 'Free 3-day full trial included, then $0.99/mo Personal or $2.99/mo Business (multi-client CVs).'
+                        : 'Essai gratuit de 3 jours inclus, puis 0,99 $/mois (CV personnel) ou 2,99 $/mois (Business multi-clients).'}
+                    </p>
+                  </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit max-w-full">
+                <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl w-fit max-w-full">
                   <button
                     type="button"
                     onClick={() => {
                       setAuthMode('register');
                       setError(null);
                     }}
-                    className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[34px] px-3.5 py-1 text-xs font-bold rounded-lg cursor-pointer transition-all ${
                       authMode === 'register'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                         : 'text-[var(--text-secondary)]'
                     }`}
                   >
@@ -430,9 +434,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       setAuthMode('login');
                       setError(null);
                     }}
-                    className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[34px] px-3.5 py-1 text-xs font-bold rounded-lg cursor-pointer transition-all ${
                       authMode === 'login'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                         : 'text-[var(--text-secondary)]'
                     }`}
                   >
@@ -449,7 +453,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         value={firstName}
                         onChange={(e) => setFirstName(e.target.value)}
                         placeholder={isEn ? 'First name *' : 'Prénom *'}
-                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                       />
                       <input
                         type="text"
@@ -457,7 +461,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         value={lastName}
                         onChange={(e) => setLastName(e.target.value)}
                         placeholder={isEn ? 'Last name *' : 'Nom *'}
-                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                       />
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -469,14 +473,14 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         placeholder={
                           isEn ? 'Email or phone number *' : 'Numéro (+223/+225...) ou E-mail *'
                         }
-                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                       />
                       <input
                         type="text"
                         value={locality}
                         onChange={(e) => setLocality(e.target.value)}
                         placeholder={isEn ? 'Country (e.g. Mali, Côte d’Ivoire)' : 'Pays (ex : Mali, Côte d’Ivoire)'}
-                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                        className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                       />
                     </div>
                     <input
@@ -486,12 +490,12 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={isEn ? 'Password (min. 6 chars) *' : 'Mot de passe (6 caractères min.) *'}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                     />
                     <button
                       type="submit"
                       disabled={loading}
-                      className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-60"
+                      className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
                     >
                       {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
                       {isEn
@@ -509,7 +513,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder={isEn ? 'Email or phone number' : 'Numéro ou E-mail'}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                     />
                     <input
                       type="password"
@@ -517,12 +521,12 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder={isEn ? 'Password' : 'Mot de passe'}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                     />
                     <button
                       type="submit"
                       disabled={loading}
-                      className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-60"
+                      className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
                     >
                       {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lock className="w-4 h-4" />}
                       {isEn ? 'Sign In' : 'Se connecter'}
@@ -536,7 +540,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
         {tab === 'billing' && (
           <div className="space-y-4">
-            <div className="p-3.5 bg-[var(--accent-soft)] rounded-2xl flex items-center justify-between gap-3">
+            <div className="p-3.5 bg-[var(--accent-soft)] border-2 border-[var(--accent)]/35 rounded-2xl flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-bold text-[var(--accent-text)] uppercase tracking-wider">
                   {isEn ? 'Choose Your EVOLYS Plan' : 'Choisissez votre formule EVOLYS'}
@@ -570,10 +574,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   setSelectedPlan('standard');
                   setSandboxSession(null);
                 }}
-                className={`p-4 rounded-2xl border text-left space-y-3 transition-all cursor-pointer ${
+                className={`p-4 rounded-2xl border-2 border-b-4 text-left space-y-3 transition-all cursor-pointer active:border-b-2 active:translate-y-[1px] ${
                   selectedPlan === 'standard'
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/45 ring-1 ring-[var(--accent)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] hover:border-[var(--accent)]/60'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -610,10 +614,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   setSelectedPlan('business');
                   setSandboxSession(null);
                 }}
-                className={`p-4 rounded-2xl border text-left space-y-3 transition-all cursor-pointer ${
+                className={`p-4 rounded-2xl border-2 border-b-4 text-left space-y-3 transition-all cursor-pointer active:border-b-2 active:translate-y-[1px] ${
                   selectedPlan === 'business'
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/45 ring-1 ring-[var(--accent)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
+                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] hover:border-[var(--accent)]/60'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -650,7 +654,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
               </button>
             </div>
 
-            <div className="p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
+            <div className="p-3 rounded-xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-[11px] text-[var(--text-secondary)]">
               {isEn
                 ? 'Anti-abuse notice: Personal accounts ($0.99/mo) are monitored by AI. Modifying or creating CVs for other people without a Business account ($2.99/mo) triggers an automatic block and may lead to permanent account removal.'
                 : 'Sécurité anti-abus IA : le forfait à 0,99 $/mois est réservé à votre seul CV. Modifier ou créer des CV pour d’autres personnes sans compte Business (2,99 $/mois) entraîne un blocage immédiat et la suppression définitive du compte.'}
@@ -664,7 +668,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     ? 'FedaPay Redirect Checkout (pick your method on FedaPay)'
                     : 'Lien direct FedaPay (choisissez votre moyen de paiement sur FedaPay)'}
                 </p>
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] text-[var(--text-secondary)] shrink-0">
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-secondary)] shrink-0">
                   {providerStatus?.configured
                     ? providerStatus.environment === 'live'
                       ? 'FedaPay Live'
@@ -678,7 +682,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   type="button"
                   disabled={loading}
                   onClick={handleStartCheckout}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-60"
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
                 >
                   {loading ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -694,7 +698,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       : 'Continuer vers FedaPay — Personnel 0,99 $ (600 FCFA/mois)'}
                 </button>
               ) : (
-                <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--accent)] rounded-2xl space-y-3">
+                <div className="p-4 bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--accent)] rounded-2xl space-y-3">
                   <p className="text-xs font-bold text-[var(--text-primary)]">
                     {isEn
                       ? `Confirm FedaPay checkout: ${sandboxSession.plan === 'business' ? 'Business' : 'Personal'} ($${sandboxSession.amountUsd} · ${sandboxSession.amountXof} FCFA/mo)`
@@ -710,14 +714,14 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       type="button"
                       disabled={loading}
                       onClick={handleConfirmSandboxPayment}
-                      className="flex-1 min-h-[40px] px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                      className="flex-1 min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
                     >
                       {isEn ? 'Confirm & Activate Plan' : 'Confirmer et activer'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setSandboxSession(null)}
-                      className="min-h-[40px] px-3 py-2 text-xs text-[var(--text-secondary)] cursor-pointer"
+                      className="min-h-[42px] px-3.5 py-2 text-xs font-bold bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-xl text-[var(--text-secondary)] active:border-b-2 active:translate-y-[1px] cursor-pointer"
                     >
                       {isEn ? 'Cancel' : 'Annuler'}
                     </button>

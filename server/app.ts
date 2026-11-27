@@ -5851,11 +5851,18 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   );
 
-  // --- SKILL ACADEMY (DUOLINGO-STYLE PROGRESSIVE SKILL PATHS) ---
-  app.get('/api/academy/state', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  // --- SKILL ACADEMY (DUOLINGO-STYLE PROGRESSIVE SKILL PATHS, ZERO-LOGIN COMPATIBLE) ---
+  app.get('/api/academy/state', (req: AuthenticatedRequest, res: Response) => {
     try {
+      const uid = resolveOptionalAuthUid(req);
+      if (!uid) {
+        res.json({
+          guest: true,
+          state: { xpTotal: 0, streakDays: 0, courses: [] },
+        });
+        return;
+      }
       const store = readStore();
-      const uid = req.authUid!;
       const state: AcademyStateServer = store.academy[uid] || {
         xpTotal: 0,
         streakDays: 0,
@@ -5867,11 +5874,11 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/generate', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/generate', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
-      const uid = req.authUid!;
-      const user = store.users[uid];
+      const uid = resolveOptionalAuthUid(req);
+      const user = uid ? store.users[uid] : undefined;
       const skillTopic = String(req.body?.skillTopic || '').trim().slice(0, 140);
       const level =
         req.body?.level === 'intermediate'
@@ -5887,7 +5894,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         return;
       }
 
-      const latestSavedCv = (store.workspaces[uid]?.cvs?.[0] || null) as {
+      const latestSavedCv = (uid ? store.workspaces[uid]?.cvs?.[0] || null : null) as {
         analysis?: { structuredCv?: Record<string, unknown> };
       } | null;
 
@@ -5947,6 +5954,15 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         updatedAt: nowIso,
       };
 
+      if (!uid) {
+        res.json({
+          guest: true,
+          course,
+          state: { xpTotal: 0, streakDays: 0, courses: [course] },
+        });
+        return;
+      }
+
       const prevState: AcademyStateServer = store.academy[uid] || {
         xpTotal: 0,
         streakDays: 0,
@@ -5954,7 +5970,10 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
       const nextState: AcademyStateServer = {
         ...prevState,
-        courses: [course, ...prevState.courses.filter((c) => c.skillTopic.toLowerCase() !== skillTopic.toLowerCase())].slice(0, 12),
+        courses: [
+          course,
+          ...prevState.courses.filter((c) => c.skillTopic.toLowerCase() !== skillTopic.toLowerCase()),
+        ].slice(0, 12),
       };
       store.academy[uid] = nextState;
       writeStore(store);
@@ -5965,12 +5984,18 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/complete-day', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/complete-day', (req: AuthenticatedRequest, res: Response) => {
     try {
-      const store = readStore();
-      const uid = req.authUid!;
+      const uid = resolveOptionalAuthUid(req);
       const courseId = String(req.body?.courseId || '').trim();
       const dayNumber = Number(req.body?.day || 0);
+
+      if (!uid) {
+        res.json({ ok: true, guest: true, gainedXp: 0 });
+        return;
+      }
+
+      const store = readStore();
       const state = store.academy[uid];
       if (!state) {
         res.status(404).json({ error: 'Parcours introuvable.' });
@@ -6014,6 +6039,45 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       writeStore(store);
 
       res.json({ ok: true, gainedXp, course, state });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/academy/courses/:courseId', (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      const courseId = String(req.params.courseId || '').trim();
+      if (!uid) {
+        res.json({ ok: true, guest: true });
+        return;
+      }
+      const store = readStore();
+      const state = store.academy[uid] || { xpTotal: 0, streakDays: 0, courses: [] };
+      const nextState: AcademyStateServer = {
+        ...state,
+        courses: state.courses.filter((c) => c.id !== courseId),
+      };
+      store.academy[uid] = nextState;
+      writeStore(store);
+      res.json({ ok: true, state: nextState });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/reset', (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      if (!uid) {
+        res.json({ ok: true, guest: true, state: { xpTotal: 0, streakDays: 0, courses: [] } });
+        return;
+      }
+      const store = readStore();
+      const nextState: AcademyStateServer = { xpTotal: 0, streakDays: 0, courses: [] };
+      store.academy[uid] = nextState;
+      writeStore(store);
+      res.json({ ok: true, state: nextState });
     } catch (err) {
       handleApiError(res, err);
     }

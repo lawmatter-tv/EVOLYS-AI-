@@ -290,7 +290,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 lg:py-12 space-y-6 sm:space-y-8">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Primary Action Column */}
-        <section className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
+        <section className="lg:col-span-7 bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
           <div className="space-y-2.5">
             <p className="text-xs font-semibold tracking-wider text-[var(--accent-text)] uppercase">
               {isEn
@@ -331,7 +331,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     ? 'e.g., Digital Project Manager, Nurse, Accountant...'
                     : 'Ex : Chef de projet numérique, Infirmière auxiliaire, Comptable...'
                 }
-                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)]"
+                className="w-full min-h-[44px] pl-10 pr-4 py-2.5 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:border-[var(--accent)]"
               />
             </div>
             {currentUser?.profileLocked && (
@@ -346,13 +346,13 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
 
           {/* Segmented Input Mode + Direct Fetch LinkedIn Profile CTA */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit max-w-full overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl w-fit max-w-full overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setInputMode('file')}
-                className={`min-h-[38px] px-3.5 sm:px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] px-3.5 sm:px-4 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'file'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -361,9 +361,9 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               <button
                 type="button"
                 onClick={() => setInputMode('paste')}
-                className={`min-h-[38px] px-3.5 sm:px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] px-3.5 sm:px-4 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'paste'
-                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -372,9 +372,9 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               <button
                 type="button"
                 onClick={() => setInputMode('linkedin')}
-                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'linkedin'
-                    ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] border border-b-2 border-[var(--border-strong)]'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -388,7 +388,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               disabled={liLoading}
               onClick={handleConnectLinkedIn}
               aria-label="Fetch LinkedIn Profile"
-              className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0A66C2] hover:bg-[#004182] border-2 border-[#0A66C2] border-b-4 border-b-[#004182] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               {liLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -468,7 +468,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     type="button"
                     disabled={isAnalyzing}
                     onClick={() => fileInputRef.current?.click()}
-                    className="mt-5 min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="mt-5 min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Upload className="w-4 h-4" />
                     {isEn ? 'Import CV' : 'Importer votre CV'}
@@ -485,7 +485,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                 placeholder={
                   isEn ? 'Candidate or file label (optional)' : 'Nom du candidat ou libellé (optionnel)'
                 }
-                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+                className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
               />
               <textarea
                 rows={7}
@@ -496,13 +496,13 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     ? 'Paste the full CV text here...'
                     : 'Collez ici le texte intégral du CV à analyser et recréer...'
                 }
-                className="w-full p-3.5 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] resize-y"
+                className="w-full p-3.5 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] resize-y"
               />
               <div className="flex items-center justify-between gap-4">
                 <button
                   type="submit"
                   disabled={isAnalyzing || !pastedText.trim()}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {isAnalyzing ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -519,7 +519,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
             </form>
           ) : (
             <form onSubmit={handleLinkedInAnalyzeSubmit} className="space-y-4">
-              <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-3.5">
+              <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                   <div>
                     <p className="text-sm font-bold text-[var(--text-primary)]">
@@ -538,7 +538,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                       type="button"
                       disabled={isAnalyzing}
                       onClick={() => fileInputRef.current?.click()}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap cursor-pointer"
                     >
                       <FileUp className="w-3.5 h-3.5" />
                       {isEn ? 'Upload LinkedIn PDF' : 'Importer PDF LinkedIn'}
@@ -548,7 +548,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                         type="button"
                         disabled={liLoading}
                         onClick={handleConnectLinkedIn}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap cursor-pointer"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[#0A66C2] hover:bg-[#004182] border-2 border-[#0A66C2] border-b-4 border-b-[#004182] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap cursor-pointer"
                       >
                         {liLoading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -575,14 +575,14 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                       value={liUrl}
                       onChange={(e) => setLiUrl(e.target.value)}
                       placeholder="https://www.linkedin.com/in/votre-profil"
-                      className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
+                      className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)]"
                     />
                   </div>
                   <button
                     type="button"
                     disabled={liUrlLoading}
                     onClick={handleImportLinkedInUrl}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#0A66C2] hover:bg-[#004182] border-2 border-[#0A66C2] border-b-4 border-b-[#004182] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {liUrlLoading ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -639,14 +639,14 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                   value={liName}
                   onChange={(e) => setLiName(e.target.value)}
                   placeholder={isEn ? 'Full Name (LinkedIn)' : 'Nom complet (LinkedIn)'}
-                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)]"
                 />
                 <input
                   type="email"
                   value={liEmail}
                   onChange={(e) => setLiEmail(e.target.value)}
                   placeholder="E-mail"
-                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)]"
                 />
                 <input
                   type="text"
@@ -655,14 +655,14 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                   placeholder={
                     isEn ? 'LinkedIn Headline / Current Role' : 'Titre du profil LinkedIn / Poste'
                   }
-                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)]"
                 />
                 <input
                   type="text"
                   value={liLocation}
                   onChange={(e) => setLiLocation(e.target.value)}
                   placeholder={isEn ? 'City / Country' : 'Ville / Pays'}
-                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+                  className="min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)]"
                 />
               </div>
 
@@ -675,13 +675,13 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     ? 'Paste your LinkedIn About, Experiences, Education & Skills (or leave brief notes to build your CV)...'
                     : 'Collez ici vos rubriques LinkedIn (À propos, Expériences, Formation, Compétences) pour pré-remplir la recréation de votre CV...'
                 }
-                className="w-full p-3.5 text-sm bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] resize-y"
+                className="w-full p-3.5 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] resize-y"
               />
 
               <button
                 type="submit"
                 disabled={isAnalyzing}
-                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isAnalyzing ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -696,7 +696,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
           {error && (
             <div
               role="alert"
-              className="p-4 rounded-xl text-sm border space-y-3"
+              className="p-4 rounded-2xl text-sm border-2 border-b-4 space-y-3"
               style={{
                 backgroundColor: 'var(--status-err-bg)',
                 color: 'var(--status-err)',
@@ -708,7 +708,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                 <button
                   type="button"
                   onClick={onOpenBusinessUpgrade}
-                  className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
                 >
                   {isEn
                     ? 'Upgrade to Business Plan ($2.99/mo)'
@@ -719,7 +719,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
           )}
 
           {/* Quick-Test Samples */}
-          <div className="pt-4 border-t border-[var(--border-hairline)]">
+          <div className="pt-4 border-t-2 border-[var(--border-hairline)]">
             <p className="text-xs font-semibold text-[var(--text-secondary)] mb-2.5">
               {isEn ? 'Test with a sample CV:' : 'Tester avec un CV exemple :'}
             </p>
@@ -733,7 +733,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     onTargetRoleChange(sample.targetRole);
                     onAnalyzeText(sample.text, sample.fileName);
                   }}
-                  className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                  className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                 >
                   <FileText className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                   {sample.label}

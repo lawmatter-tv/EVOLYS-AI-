@@ -3,21 +3,25 @@ import {
   ArrowLeft,
   ArrowRight,
   Award,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
   Crown,
+  Dumbbell,
   Flame,
   GraduationCap,
   Heart,
   HelpCircle,
   Loader2,
   Lock,
+  Menu,
   Play,
   Plus,
   RotateCcw,
   Star,
   Target,
+  Trash2,
   Trophy,
   Volume2,
   VolumeX,
@@ -36,8 +40,10 @@ import {
 } from '../types';
 import {
   completeAcademyDayRequest,
+  deleteAcademyCourseRequest,
   fetchAcademyStateRequest,
   generateAcademyCourseRequest,
+  resetAcademyStateRequest,
 } from '../utils/api';
 import {
   isAcademySoundMuted,
@@ -58,8 +64,10 @@ interface SkillAcademyViewProps {
 
 type QuizCheckStatus = 'none' | 'correct' | 'wrong';
 type ArenaPhase = 'teaching' | 'quiz' | 'completed';
+type AcademySection = 'learn' | 'courses' | 'practice' | 'progress';
 
 const MAX_HEARTS = 5;
+const GUEST_STORAGE_KEY = 'evolys_academy_guest_v1';
 
 const PRESET_COMPETENCIES = [
   {
@@ -112,7 +120,30 @@ const PRESET_COMPETENCIES = [
   },
 ];
 
-// Lingo-inspired Coach Mascot SVG (original EVOLYS geometric owl/mentor crest, non-branded)
+function readGuestAcademyState(): AcademyState {
+  try {
+    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+    if (!raw) return { xpTotal: 0, streakDays: 0, courses: [] };
+    const parsed = JSON.parse(raw) as Partial<AcademyState>;
+    return {
+      xpTotal: Number(parsed.xpTotal || 0),
+      streakDays: Number(parsed.streakDays || 0),
+      lastCompletedDate: parsed.lastCompletedDate,
+      courses: Array.isArray(parsed.courses) ? parsed.courses : [],
+    };
+  } catch {
+    return { xpTotal: 0, streakDays: 0, courses: [] };
+  }
+}
+
+function writeGuestAcademyState(nextState: AcademyState): void {
+  try {
+    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(nextState));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
 const CoachAvatarSvg: React.FC<{ mood?: 'guide' | 'happy' | 'retry'; size?: number }> = ({
   mood = 'guide',
   size = 56,
@@ -151,7 +182,13 @@ const CoachAvatarSvg: React.FC<{ mood?: 'guide' | 'happy' | 'retry'; size?: numb
           strokeLinecap="round"
         />
       )}
-      <path d="M18 17l7-5 7 4 7-4 7 5" stroke={darkFill} strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="M18 17l7-5 7 4 7-4 7 5"
+        stroke={darkFill}
+        strokeWidth="3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 };
@@ -206,7 +243,6 @@ const StepVisualIllustration: React.FC<{
   );
 };
 
-// Eight-step repeating sinusoidal horizontal offset from Duolingo Clone LessonButton
 function getPathOffsetPx(index: number): number {
   const cycleIndex = index % 8;
   let indentationLevel = 0;
@@ -241,9 +277,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 }) => {
   const isEn = language === 'en';
   const [state, setState] = useState<AcademyState>({ xpTotal: 0, streakDays: 0, courses: [] });
+  const [isGuestMode, setIsGuestMode] = useState<boolean>(!bearerToken);
   const [activeCourseId, setActiveCourseId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // Navigation inside Formation (Lingo Sidebar + Mobile Slide-out Drawer)
+  const [section, setSection] = useState<AcademySection>('learn');
   const [showCreator, setShowCreator] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Course creation state
   const [skillTopic, setSkillTopic] = useState('');
@@ -253,11 +294,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [genStage, setGenStage] = useState<0 | 1 | 2>(0);
   const [error, setError] = useState<string | null>(null);
 
-  // Sound toggle
+  // Sound & Confirmation state
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isAcademySoundMuted());
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
 
-  // Focused Lesson / Quiz Arena state
+  // Focused Lesson / Practice Arena state
   const [arenaDayNum, setArenaDayNum] = useState<number | null>(null);
+  const [practiceQuestions, setPracticeQuestions] = useState<AcademyQuizQuestion[] | null>(null);
   const [arenaPhase, setArenaPhase] = useState<ArenaPhase>('teaching');
   const [teachIndex, setTeachIndex] = useState(0);
   const [revealedSteps, setRevealedSteps] = useState<Record<string, boolean>>({});
@@ -271,7 +315,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [lastGainedXp, setLastGainedXp] = useState<number>(0);
   const [completionError, setCompletionError] = useState<string | null>(null);
 
-  // CV-derived suggestions combined with preset competency tiles
   const cvSuggestedSkills = useMemo(() => {
     const items: string[] = [];
     if (analysis?.contentIssues?.length) {
@@ -291,16 +334,38 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     fetchAcademyStateRequest(bearerToken)
       .then((res) => {
         if (!mounted) return;
-        setState(res.state);
-        if (res.state.courses.length > 0) {
-          setActiveCourseId((prev) => prev || res.state.courses[0].id);
+        if (res.guest) {
+          setIsGuestMode(true);
+          const local = readGuestAcademyState();
+          setState(local);
+          if (local.courses.length > 0) {
+            setActiveCourseId((prev) => prev || local.courses[0].id);
+            setShowCreator(false);
+          } else {
+            setShowCreator(true);
+          }
+        } else {
+          setIsGuestMode(false);
+          setState(res.state);
+          if (res.state.courses.length > 0) {
+            setActiveCourseId((prev) => prev || res.state.courses[0].id);
+            setShowCreator(false);
+          } else {
+            setShowCreator(true);
+          }
+        }
+      })
+      .catch(() => {
+        if (!mounted) return;
+        setIsGuestMode(true);
+        const local = readGuestAcademyState();
+        setState(local);
+        if (local.courses.length > 0) {
+          setActiveCourseId((prev) => prev || local.courses[0].id);
           setShowCreator(false);
         } else {
           setShowCreator(true);
         }
-      })
-      .catch(() => {
-        if (mounted) setShowCreator(true);
       })
       .finally(() => {
         if (mounted) setLoading(false);
@@ -310,7 +375,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     };
   }, [bearerToken]);
 
-  // Stepwise generation progress indicator while waiting on AI response
   useEffect(() => {
     if (!generating) {
       setGenStage(0);
@@ -330,7 +394,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     [state.courses, activeCourseId]
   );
 
-  // Group lessons into Units cleanly (supports older courses lacking unitOrder)
   const units = useMemo(() => {
     if (!activeCourse) return [];
     const map = new Map<
@@ -378,9 +441,8 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     [activeCourse, arenaDayNum]
   );
 
-  // Build normalized teaching cards with fallback for legacy courses
   const teachingCards: AcademyInteractiveStep[] = useMemo(() => {
-    if (!activeDayModule) return [];
+    if (!activeDayModule || practiceQuestions) return [];
     if (Array.isArray(activeDayModule.interactiveSteps) && activeDayModule.interactiveSteps.length > 0) {
       return activeDayModule.interactiveSteps.map((st, idx) => ({
         ...st,
@@ -432,19 +494,20 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             : 'Parfait ! Passez maintenant aux défis interactifs pour gagner vos XP.'),
       },
     ];
-  }, [activeDayModule, isEn]);
+  }, [activeDayModule, practiceQuestions, isEn]);
 
   const activeQuestions: AcademyQuizQuestion[] = useMemo(
-    () => activeDayModule?.quiz || [],
-    [activeDayModule]
+    () => practiceQuestions || activeDayModule?.quiz || [],
+    [practiceQuestions, activeDayModule]
   );
 
   const currentQuestion = activeQuestions[quizIndex];
   const currentTeachCard = teachingCards[teachIndex];
 
-  // Progress bar across teaching cards + quiz challenges
+  const isInArena = Boolean(practiceQuestions || (arenaDayNum !== null && activeCourse && activeDayModule));
+
   const arenaProgressPct = useMemo(() => {
-    if (!activeDayModule) return 0;
+    if (!isInArena) return 0;
     if (arenaPhase === 'completed') return 100;
     const totalUnits = teachingCards.length + Math.max(1, activeQuestions.length);
     if (arenaPhase === 'teaching') {
@@ -452,7 +515,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     }
     const answeredUnits = teachingCards.length + quizIndex + (quizStatus === 'correct' ? 1 : 0);
     return Math.min(99, Math.round((answeredUnits / totalUnits) * 100));
-  }, [activeDayModule, arenaPhase, teachIndex, teachingCards.length, quizIndex, activeQuestions.length, quizStatus]);
+  }, [isInArena, arenaPhase, teachIndex, teachingCards.length, quizIndex, activeQuestions.length, quizStatus]);
 
   const handleToggleMute = () => {
     const next = !soundMuted;
@@ -482,8 +545,25 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         goal: learningGoal.trim() || undefined,
         language,
       });
-      setState(res.state);
+
+      if (res.guest || isGuestMode) {
+        setIsGuestMode(true);
+        setState((prev) => {
+          const nextState: AcademyState = {
+            ...prev,
+            courses: [
+              res.course,
+              ...prev.courses.filter((c) => c.skillTopic.toLowerCase() !== cleanTopic.toLowerCase()),
+            ].slice(0, 12),
+          };
+          writeGuestAcademyState(nextState);
+          return nextState;
+        });
+      } else {
+        setState(res.state);
+      }
       setActiveCourseId(res.course.id);
+      setSection('learn');
       setShowCreator(false);
       setSkillTopic('');
       setLearningGoal('');
@@ -502,8 +582,55 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     }
   };
 
+  const handleDeleteCourse = async (courseId: string) => {
+    playTapSound();
+    setDeletingCourseId(courseId);
+    try {
+      if (isGuestMode) {
+        setState((prev) => {
+          const nextCourses = prev.courses.filter((c) => c.id !== courseId);
+          const nextState = { ...prev, courses: nextCourses };
+          writeGuestAcademyState(nextState);
+          if (activeCourseId === courseId) {
+            setActiveCourseId(nextCourses[0]?.id || null);
+            if (nextCourses.length === 0) setShowCreator(true);
+          }
+          return nextState;
+        });
+      } else {
+        const res = await deleteAcademyCourseRequest(bearerToken, courseId);
+        if (res.state) {
+          setState(res.state);
+          if (activeCourseId === courseId) {
+            setActiveCourseId(res.state.courses[0]?.id || null);
+            if (res.state.courses.length === 0) setShowCreator(true);
+          }
+        }
+      }
+    } finally {
+      setDeletingCourseId(null);
+    }
+  };
+
+  const handleResetAllProgress = async () => {
+    playTapSound();
+    if (isGuestMode) {
+      const emptyState: AcademyState = { xpTotal: 0, streakDays: 0, courses: [] };
+      writeGuestAcademyState(emptyState);
+      setState(emptyState);
+    } else {
+      const res = await resetAcademyStateRequest(bearerToken);
+      setState(res.state);
+    }
+    setActiveCourseId(null);
+    setConfirmReset(false);
+    setSection('learn');
+    setShowCreator(true);
+  };
+
   const openLessonArena = useCallback((dayNum: number) => {
     playTapSound();
+    setPracticeQuestions(null);
     setArenaDayNum(dayNum);
     setArenaPhase('teaching');
     setTeachIndex(0);
@@ -518,38 +645,107 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     setCompletionError(null);
   }, []);
 
+  const openPracticeArena = useCallback((questions: AcademyQuizQuestion[]) => {
+    if (questions.length === 0) return;
+    playTapSound();
+    setArenaDayNum(null);
+    setPracticeQuestions(questions);
+    setArenaPhase('quiz');
+    setTeachIndex(0);
+    setQuizIndex(0);
+    setSelectedOption(undefined);
+    setQuizStatus('none');
+    setHearts(MAX_HEARTS);
+    setFirstTryCorrectCount(0);
+    setHadMistakeOnCurrentQ(false);
+    setLastGainedXp(0);
+    setCompletionError(null);
+  }, []);
+
   const closeLessonArena = useCallback(() => {
     playTapSound();
     setArenaDayNum(null);
+    setPracticeQuestions(null);
   }, []);
 
   const finishLessonAndSync = useCallback(async () => {
-    if (!activeCourse || !activeDayModule) return;
     setArenaPhase('completed');
     playFanfare();
+
+    if (practiceQuestions) {
+      // Quick practice session: award local/visual session summary without mutating course locks
+      setLastGainedXp(15);
+      if (isGuestMode) {
+        setState((prev) => {
+          const next = { ...prev, xpTotal: (prev.xpTotal || 0) + 15 };
+          writeGuestAcademyState(next);
+          return next;
+        });
+      }
+      return;
+    }
+
+    if (!activeCourse || !activeDayModule) return;
     setCompleting(true);
     setCompletionError(null);
     try {
-      const res = await completeAcademyDayRequest(bearerToken, {
-        courseId: activeCourse.id,
-        day: activeDayModule.day,
-      });
-      setState(res.state);
-      setLastGainedXp(res.gainedXp);
+      if (isGuestMode) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        let gainedXp = 0;
+        setState((prev) => {
+          const nextCourses = prev.courses.map((c) => {
+            if (c.id !== activeCourse.id) return c;
+            return {
+              ...c,
+              updatedAt: new Date().toISOString(),
+              days: c.days.map((d) => {
+                if (d.day !== activeDayModule.day) return d;
+                if (!d.completed) {
+                  gainedXp = d.xpReward || 25;
+                  return { ...d, completed: true, completedAt: new Date().toISOString() };
+                }
+                return d;
+              }),
+            };
+          });
+          let nextStreak = prev.streakDays || 0;
+          let nextDate = prev.lastCompletedDate;
+          if (gainedXp > 0 && prev.lastCompletedDate !== todayStr) {
+            nextStreak = prev.lastCompletedDate === yesterdayStr ? nextStreak + 1 : 1;
+            nextDate = todayStr;
+          }
+          const nextState: AcademyState = {
+            xpTotal: (prev.xpTotal || 0) + gainedXp,
+            streakDays: nextStreak,
+            lastCompletedDate: nextDate,
+            courses: nextCourses,
+          };
+          writeGuestAcademyState(nextState);
+          return nextState;
+        });
+        setLastGainedXp(gainedXp);
+      } else {
+        const res = await completeAcademyDayRequest(bearerToken, {
+          courseId: activeCourse.id,
+          day: activeDayModule.day,
+        });
+        if (res.state) setState(res.state);
+        setLastGainedXp(res.gainedXp);
+      }
     } catch (err) {
       setCompletionError(
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Could not save progress to server.'
+            ? 'Could not save progress.'
             : 'Erreur lors de la sauvegarde de la progression.'
       );
     } finally {
       setCompleting(false);
     }
-  }, [activeCourse, activeDayModule, bearerToken, isEn]);
+  }, [practiceQuestions, activeCourse, activeDayModule, bearerToken, isGuestMode, isEn]);
 
-  // 2-Phase Check -> Feedback -> Next / Retry handler (faithful to Duolingo Lingo quiz.tsx)
   const handleQuizPrimaryAction = useCallback(() => {
     if (!currentQuestion) return;
 
@@ -573,7 +769,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       return;
     }
 
-    // status === 'none' -> Check!
     if (selectedOption === undefined) return;
     if (selectedOption === currentQuestion.correctIndex) {
       playSuccessChime();
@@ -597,9 +792,8 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     hadMistakeOnCurrentQ,
   ]);
 
-  // Keyboard support: 1-4 for options, Enter for Check/Continue/Retry (guarded against input fields)
   useEffect(() => {
-    if (arenaDayNum === null) return;
+    if (!isInArena) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -655,7 +849,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    arenaDayNum,
+    isInArena,
     arenaPhase,
     teachIndex,
     teachingCards.length,
@@ -666,7 +860,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     closeLessonArena,
   ]);
 
-  // Helper: find next unlocked unfinished lesson across course
   const nextActiveDay = useMemo(() => {
     if (!activeCourse) return undefined;
     return activeCourse.days.find((d) => !d.completed) || activeCourse.days[0];
@@ -676,6 +869,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     () => (activeCourse ? activeCourse.days.filter((d) => d.completed).length : 0),
     [activeCourse]
   );
+
+  // Build quick practice pool from completed lessons (fallback to day 1 if none completed yet)
+  const quickPracticePool = useMemo(() => {
+    if (!activeCourse) return [];
+    const doneDays = activeCourse.days.filter((d) => d.completed);
+    const sourceDays = doneDays.length > 0 ? doneDays : activeCourse.days.slice(0, 2);
+    return sourceDays.flatMap((d) => d.quiz || []).slice(0, 6);
+  }, [activeCourse]);
 
   const levelBadgeLabel = (lvl: AcademyCourse['level']) => {
     if (isEn) return lvl === 'advanced' ? 'Advanced' : lvl === 'intermediate' ? 'Intermediate' : 'Beginner';
@@ -703,12 +904,17 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       : 100;
 
   // ============================================================================
-  // RENDER: DEDICATED FOCUSED LESSON & QUIZ ARENA (Lingo Fullscreen Rhythm)
+  // RENDER: DEDICATED FOCUSED LESSON & QUIZ ARENA
   // ============================================================================
-  if (arenaDayNum !== null && activeCourse && activeDayModule) {
+  if (isInArena) {
+    const arenaTitle = practiceQuestions
+      ? isEn
+        ? `Quick Revision · ${activeCourse?.skillTopic || ''}`
+        : `Révision rapide · ${activeCourse?.skillTopic || ''}`
+      : activeDayModule?.title || '';
+
     return (
       <div className="fixed inset-0 z-50 bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col">
-        {/* Arena Header: Close X + Progress Bar + Mute + Hearts */}
         <header className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 pt-4 sm:pt-7 pb-3 flex items-center justify-between gap-4 sm:gap-6 shrink-0">
           <button
             type="button"
@@ -719,8 +925,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             <X className="w-6 h-6" />
           </button>
 
-          {/* Animated Duolingo Progress Bar */}
-          <div className="flex-1 h-4 rounded-full bg-[var(--bg-elevated)] overflow-hidden relative" role="progressbar" aria-valuenow={arenaProgressPct} aria-valuemin={0} aria-valuemax={100}>
+          <div
+            className="flex-1 h-4 rounded-full bg-[var(--bg-elevated)] overflow-hidden relative"
+            role="progressbar"
+            aria-valuenow={arenaProgressPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+          >
             <div
               className="h-full rounded-full bg-[#58CC02] transition-all duration-300 relative"
               style={{ width: `${arenaProgressPct}%` }}
@@ -749,10 +960,9 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           </div>
         </header>
 
-        {/* Arena Main Content */}
         <main className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 sm:py-8 flex flex-col">
           <div className="w-full max-w-2xl mx-auto my-auto space-y-6">
-            {arenaPhase === 'teaching' && currentTeachCard && (
+            {arenaPhase === 'teaching' && activeDayModule && currentTeachCard && (
               <div className="space-y-6 animate-evolys-enter">
                 <div className="space-y-1">
                   <p className="text-xs font-semibold text-[#58CC02]">
@@ -764,7 +974,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </h1>
                 </div>
 
-                {/* Coach Speech Bubble */}
                 <div className="flex items-start gap-3 sm:gap-4">
                   <CoachAvatarSvg mood="guide" size={56} />
                   <div className="relative flex-1 px-4 py-3.5 rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] text-sm text-[var(--text-primary)] leading-relaxed">
@@ -775,7 +984,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 </div>
 
-                {/* Tactile Concept & Reveal Card */}
                 <div className="p-5 rounded-2xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] space-y-4">
                   <div className="flex items-center gap-4">
                     <StepVisualIllustration visualType={currentTeachCard.visualType} />
@@ -821,14 +1029,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       {quizTypeLabel(currentQuestion.type)} · {isEn ? 'Challenge' : 'Défi'} {quizIndex + 1}/
                       {activeQuestions.length}
                     </span>
-                    <span className="font-mono-tabular">+{activeDayModule.xpReward} XP</span>
+                    <span className="font-mono-tabular">
+                      +{practiceQuestions ? 15 : activeDayModule?.xpReward || 25} XP
+                    </span>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] leading-snug">
                     {currentQuestion.question}
                   </h2>
                 </div>
 
-                {/* Friendly Coach Bubble Framing */}
                 <div className="flex items-center gap-3">
                   <CoachAvatarSvg
                     mood={quizStatus === 'correct' ? 'happy' : quizStatus === 'wrong' ? 'retry' : 'guide'}
@@ -849,7 +1058,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 </div>
 
-                {/* Responsive Tactile Selectable Cards */}
                 <div
                   className={
                     currentQuestion.options.length <= 2 ||
@@ -921,7 +1129,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
             {arenaPhase === 'completed' && (
               <div className="relative text-center space-y-6 py-4">
-                {/* Subtle celebratory confetti burst honoring prefers-reduced-motion */}
                 <div className="pointer-events-none absolute left-1/2 top-14 -translate-x-1/2" aria-hidden="true">
                   {CONFETTI_SPECS.map((c, idx) => (
                     <span
@@ -942,16 +1149,21 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     <Trophy className="w-10 h-10 text-amber-500" />
                   </div>
                   <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)]">
-                    {isEn ? 'Lesson Complete!' : 'Leçon terminée !'}
+                    {practiceQuestions
+                      ? isEn
+                        ? 'Revision Complete!'
+                        : 'Révision terminée !'
+                      : isEn
+                        ? 'Lesson Complete!'
+                        : 'Leçon terminée !'}
                   </h1>
                   <p className="text-sm text-[var(--text-secondary)] max-w-md">
                     {isEn
-                      ? `You completed "${activeDayModule.title}". Consistency builds real mastery.`
-                      : `Tu as terminé « ${activeDayModule.title} ». Ta progression est enregistrée !`}
+                      ? `You completed "${arenaTitle}". Consistency builds real mastery.`
+                      : `Tu as terminé « ${arenaTitle} ». Ta progression est enregistrée !`}
                   </p>
                 </div>
 
-                {/* Lingo Result Cards: XP + Accuracy/Hearts */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md mx-auto">
                   <div className="rounded-2xl bg-[#FF9600] p-0.5 border-2 border-[#FF9600]">
                     <div className="py-1.5 text-center text-white font-bold text-xs uppercase tracking-wider">
@@ -983,15 +1195,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 </div>
 
-                {/* Practical Recap */}
-                <div className="p-4 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-left max-w-lg mx-auto space-y-1.5">
-                  <p className="text-xs font-bold text-[#46A302] dark:text-emerald-400">
-                    {isEn ? 'Takeaway & Next Action' : 'À retenir & Action concrète'}
-                  </p>
-                  <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
-                    {activeDayModule.recap || activeDayModule.practicalExercise}
-                  </p>
-                </div>
+                {activeDayModule && !practiceQuestions && (
+                  <div className="p-4 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-left max-w-lg mx-auto space-y-1.5">
+                    <p className="text-xs font-bold text-[#46A302] dark:text-emerald-400">
+                      {isEn ? 'Takeaway & Next Action' : 'À retenir & Action concrète'}
+                    </p>
+                    <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
+                      {activeDayModule.recap || activeDayModule.practicalExercise}
+                    </p>
+                  </div>
+                )}
 
                 {completionError && (
                   <p className="text-xs font-semibold text-rose-600">{completionError}</p>
@@ -1001,7 +1214,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           </div>
         </main>
 
-        {/* Pinned Two-Phase Bottom Footer */}
         <footer
           className={`w-full border-t-2 transition-colors shrink-0 ${
             arenaPhase === 'quiz' && quizStatus === 'correct'
@@ -1012,7 +1224,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           }`}
         >
           <div className="max-w-[1140px] mx-auto px-4 sm:px-10 py-4 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            {/* Left Feedback / Navigation */}
             <div className="flex-1 min-w-0">
               {arenaPhase === 'teaching' && (
                 <div className="flex items-center gap-3">
@@ -1030,13 +1241,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     </button>
                   ) : (
                     <p className="text-xs text-[var(--text-secondary)] hidden sm:block">
-                      {isEn ? 'Read the concept card, then press Continue.' : 'Parcours les cartes puis lance les défis.'}
+                      {isEn
+                        ? 'Read the concept card, then press Continue.'
+                        : 'Parcours les cartes puis lance les défis.'}
                     </p>
                   )}
                 </div>
               )}
 
-              {arenaPhase === 'quiz' && quizStatus === 'none' && (
+              {arenaPhase === 'quiz' && quizStatus === 'none' && !practiceQuestions && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1084,16 +1297,19 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               {arenaPhase === 'completed' && (
                 <button
                   type="button"
-                  onClick={() => openLessonArena(activeDayModule.day)}
+                  onClick={() =>
+                    practiceQuestions
+                      ? openPracticeArena(practiceQuestions)
+                      : activeDayModule && openLessonArena(activeDayModule.day)
+                  }
                   className="min-h-[46px] px-5 py-2.5 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] inline-flex items-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
-                  {isEn ? 'Practice again' : 'Refaire la leçon'}
+                  {isEn ? 'Practice again' : 'Refaire'}
                 </button>
               )}
             </div>
 
-            {/* Right Primary Action Button */}
             <div className="shrink-0">
               {arenaPhase === 'teaching' && (
                 <button
@@ -1168,7 +1384,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   }
 
   // ============================================================================
-  // RENDER: LOADING OR ENTRY / LEARNING PATH DASHBOARD
+  // LOADING STATE
   // ============================================================================
   if (loading) {
     return (
@@ -1179,616 +1395,967 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     );
   }
 
-  const showOnboardingScreen = showCreator || !activeCourse;
+  const navItems: Array<{
+    id: AcademySection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'learn', label: isEn ? 'Learn Path' : 'Apprendre', icon: BookOpen },
+    { id: 'courses', label: isEn ? 'My Skills' : 'Mes compétences', icon: GraduationCap },
+    { id: 'practice', label: isEn ? 'Quick Practice' : 'Révision rapide', icon: Dumbbell },
+    { id: 'progress', label: isEn ? 'Progress' : 'Progrès', icon: BarChart3 },
+  ];
 
-  return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
-      {/* Top Action & Stats Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] flex items-center justify-center text-white shrink-0">
+  const showOnboardingScreen = section === 'learn' && (showCreator || !activeCourse);
+
+  const renderSidebarContent = (onSelectDone?: () => void) => (
+    <div className="flex flex-col h-full justify-between gap-6">
+      <div className="space-y-4">
+        <div className="flex items-center gap-2.5 px-2">
+          <div className="w-9 h-9 rounded-xl bg-[#58CC02] border-b-4 border-[#46A302] flex items-center justify-center text-white shrink-0">
             <GraduationCap className="w-5 h-5" />
           </div>
-          <div>
-            <h1 className="text-lg sm:text-xl font-extrabold text-[var(--text-primary)] tracking-tight">
-              {isEn ? 'Skill Academy' : 'Formation Compétences'}
-            </h1>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {isEn
-                ? 'Interactive daily path · Bite-sized lessons & mastery challenges'
-                : 'Parcours interactif progressif · Leçons guidées & défis pratiques'}
+          <div className="min-w-0">
+            <p className="text-sm font-extrabold text-[var(--text-primary)] truncate">
+              {isEn ? 'Skill Academy' : 'Formation'}
+            </p>
+            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+              {isEn ? 'Practical Skills' : 'Parcours pratiques'}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleToggleMute}
-            aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
-            className="min-h-[42px] px-3 py-2 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] inline-flex items-center gap-1.5 text-xs font-bold text-[var(--text-primary)] cursor-pointer active:border-b-2"
-          >
-            {soundMuted ? (
-              <VolumeX className="w-4 h-4 text-[var(--text-secondary)]" />
-            ) : (
-              <Volume2 className="w-4 h-4 text-[#58CC02]" />
-            )}
-            <span className="hidden sm:inline">{soundMuted ? (isEn ? 'Muted' : 'Son coupé') : isEn ? 'Sound' : 'Son'}</span>
-          </button>
+        <nav className="space-y-1.5" aria-label={isEn ? 'Academy navigation' : 'Navigation Formation'}>
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id && !(item.id === 'learn' && showCreator);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  playTapSound();
+                  setSection(item.id);
+                  if (item.id === 'learn' && activeCourse) {
+                    setShowCreator(false);
+                  }
+                  onSelectDone?.();
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border-2 text-xs sm:text-sm font-extrabold flex items-center gap-3 cursor-pointer transition-all ${
+                  active
+                    ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60 text-[#1899D6] dark:text-sky-300'
+                    : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-          <div className="min-h-[42px] px-3.5 py-1.5 rounded-xl border-2 border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-2">
-            <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
-            <span className="text-sm font-extrabold font-mono-tabular text-[var(--text-primary)]">
-              {state.streakDays} {isEn ? 'd' : 'j'}
-            </span>
-          </div>
+        <button
+          type="button"
+          onClick={() => {
+            playTapSound();
+            setSection('learn');
+            setShowCreator(true);
+            setError(null);
+            onSelectDone?.();
+          }}
+          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border-2 border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:border-b-2 cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          <span>{isEn ? 'New Competency' : 'Nouvelle compétence'}</span>
+        </button>
+      </div>
 
-          <div className="min-h-[42px] px-3.5 py-1.5 rounded-xl border-2 border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-2">
-            <Zap className="w-4 h-4 text-[#FF9600] fill-[#FF9600]" />
-            <span className="text-sm font-extrabold font-mono-tabular text-[var(--text-primary)]">
-              {state.xpTotal} XP
-            </span>
-          </div>
-
-          {activeCourse && (
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound();
-                setShowCreator((prev) => !prev);
-                setError(null);
-              }}
-              className="min-h-[42px] px-4 py-2 rounded-xl border-2 border-b-4 border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/50 text-[#1899D6] dark:text-sky-300 text-xs font-extrabold inline-flex items-center gap-1.5 active:border-b-2 cursor-pointer"
-            >
-              {showOnboardingScreen ? <ArrowLeft className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
-              <span>
-                {showOnboardingScreen
-                  ? isEn
-                    ? 'Back to Path'
-                    : 'Voir mon parcours'
-                  : isEn
-                    ? 'New Skill'
-                    : 'Nouvelle compétence'}
-              </span>
-            </button>
+      {/* Bottom Preferences: Sound Toggle only (zero login control) */}
+      <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2">
+        <button
+          type="button"
+          onClick={handleToggleMute}
+          className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer hover:border-[var(--border-strong)]"
+        >
+          <span>{isEn ? 'Sound Effects' : 'Effets sonores'}</span>
+          {soundMuted ? (
+            <VolumeX className="w-4 h-4 text-[var(--text-secondary)]" />
+          ) : (
+            <Volume2 className="w-4 h-4 text-[#58CC02]" />
           )}
+        </button>
+      </div>
+    </div>
+  );
+
+  // ============================================================================
+  // MAIN FORMATION SHELL: DESKTOP LEFT SIDEBAR + MOBILE HEADER/DRAWER + VIEW
+  // ============================================================================
+  return (
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 sm:py-6">
+      {/* Compact Mobile Header (matches Lingo mobile header + drawer trigger) */}
+      <div className="lg:hidden flex items-center justify-between gap-3 mb-4 pb-3 border-b border-[var(--border-hairline)]">
+        <button
+          type="button"
+          onClick={() => {
+            playTapSound();
+            setMobileNavOpen(true);
+          }}
+          aria-label={isEn ? 'Open academy menu' : 'Ouvrir le menu formation'}
+          className="min-h-[40px] px-3 py-1.5 rounded-xl border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] inline-flex items-center gap-2 text-xs font-extrabold text-[var(--text-primary)] cursor-pointer"
+        >
+          <Menu className="w-4 h-4" />
+          <span>{navItems.find((n) => n.id === section)?.label}</span>
+        </button>
+
+        <div className="flex items-center gap-2">
+          <div className="px-2.5 py-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-1.5 text-xs font-extrabold font-mono-tabular">
+            <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
+            <span>{state.streakDays}</span>
+          </div>
+          <div className="px-2.5 py-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-1.5 text-xs font-extrabold font-mono-tabular">
+            <Zap className="w-4 h-4 text-[#FF9600] fill-[#FF9600]" />
+            <span>{state.xpTotal} XP</span>
+          </div>
         </div>
       </div>
 
-      {/* ======================================================================== */}
-      {/* SCREEN 1: IMMEDIATE ENTRY / SKILL DEFINITION SCREEN                      */}
-      {/* ======================================================================== */}
-      {showOnboardingScreen ? (
-        <div className="max-w-3xl mx-auto space-y-6 animate-evolys-enter">
-          <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-8 space-y-6">
-            <div className="flex items-start gap-4">
-              <CoachAvatarSvg mood="guide" size={60} />
-              <div className="space-y-1">
-                <h2 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] leading-tight">
-                  {isEn
-                    ? 'What skill do you want to master?'
-                    : 'Quelle compétence veux-tu maîtriser ?'}
-                </h2>
-                <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                  {isEn
-                    ? 'State any practical skill and your level. AI builds a progressive path with interactive lessons and real-case challenges.'
-                    : 'Saisis n’importe quelle compétence pratique et ton niveau. L’IA génère ton parcours progressif avec leçons guidées et défis quiz.'}
-                </p>
+      {/* Mobile Slide-Out Sidebar Drawer */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/45"
+            onClick={() => setMobileNavOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-64 max-w-[82vw] h-full bg-[var(--bg-surface)] border-r border-[var(--border-hairline)] p-5 shadow-2xl">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label={isEn ? 'Close menu' : 'Fermer le menu'}
+              className="absolute right-3 top-3 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            {renderSidebarContent(() => setMobileNavOpen(false))}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex flex-col lg:flex-row gap-6 items-start">
+        {/* Desktop Left Sidebar (~240px wide, Lingo style) */}
+        <aside className="hidden lg:block w-60 shrink-0 sticky top-20 bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-4">
+          {renderSidebarContent()}
+        </aside>
+
+        {/* Main Content Container */}
+        <div className="flex-1 min-w-0 w-full space-y-6">
+          {/* Top Desktop XP & Streak Strip */}
+          <div className="hidden lg:flex items-center justify-between gap-4 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl px-5 py-3">
+            <p className="text-xs font-semibold text-[var(--text-secondary)]">
+              {activeCourse
+                ? `${activeCourse.skillTopic} · ${levelBadgeLabel(activeCourse.level)}`
+                : isEn
+                  ? 'Adaptive Competency Training · Start learning immediately'
+                  : 'Formation interactive par compétences · Démarre sans contrainte'}
+            </p>
+            <div className="flex items-center gap-3">
+              <div className="flex items-center gap-1.5 text-sm font-extrabold font-mono-tabular text-[var(--text-primary)]">
+                <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
+                <span>
+                  {state.streakDays} {isEn ? 'd' : 'j'}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-sm font-extrabold font-mono-tabular text-[var(--text-primary)]">
+                <Zap className="w-4 h-4 text-[#FF9600] fill-[#FF9600]" />
+                <span>{state.xpTotal} XP</span>
               </div>
             </div>
+          </div>
 
-            {generating ? (
-              /* Reassuring AI Generation Loader */
-              <div className="p-6 rounded-2xl border-2 border-[#58CC02]/40 bg-[#D7FFB8]/30 dark:bg-emerald-950/30 space-y-4">
-                <div className="flex items-center gap-3">
-                  <Loader2 className="w-6 h-6 animate-spin text-[#58CC02] shrink-0" />
-                  <div>
-                    <p className="text-sm font-extrabold text-[var(--text-primary)]">
-                      {isEn
-                        ? 'Building your personalized learning path...'
-                        : 'Création de ton parcours personnalisé en cours...'}
-                    </p>
-                    <p className="text-xs text-[var(--text-secondary)]">
-                      {isEn
-                        ? 'Tailoring units, practical drills, and competency checks.'
-                        : 'Adaptation aux objectifs, exemples réels et défis interactifs.'}
-                    </p>
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW A: ONBOARDING / NEW SKILL DEFINITION SCREEN                   */}
+          {/* ------------------------------------------------------------------ */}
+          {showOnboardingScreen && (
+            <div className="max-w-3xl space-y-6 animate-evolys-enter">
+              <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-8 space-y-6">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-4">
+                    <CoachAvatarSvg mood="guide" size={60} />
+                    <div className="space-y-1">
+                      <h2 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] leading-tight">
+                        {isEn
+                          ? 'What skill do you want to master?'
+                          : 'Quelle compétence veux-tu maîtriser ?'}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                        {isEn
+                          ? 'State any practical skill and your level. AI builds a progressive path with interactive lessons and real-case challenges.'
+                          : 'Saisis n’importe quelle compétence pratique et ton niveau. L’IA génère ton parcours progressif avec leçons guidées et défis quiz.'}
+                      </p>
+                    </div>
                   </div>
+                  {activeCourse && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreator(false)}
+                      className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+                    >
+                      {isEn ? 'Cancel' : 'Annuler'}
+                    </button>
+                  )}
                 </div>
 
-                <div className="space-y-2.5 pt-1">
-                  {[
-                    isEn ? '1. Analyzing competency & profile context' : '1. Analyse de la compétence & de ton profil',
-                    isEn ? '2. Organizing progressive units & lessons' : '2. Organisation des unités & leçons progressives',
-                    isEn ? '3. Preparing practical drills & quiz challenges' : '3. Préparation des exercices & défis quiz',
-                  ].map((label, idx) => {
-                    const active = genStage === idx;
-                    const done = genStage > idx;
-                    return (
-                      <div key={label} className="flex items-center gap-2.5 text-xs font-semibold">
-                        <span
-                          className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
-                            done
-                              ? 'bg-[#58CC02] text-white'
-                              : active
-                                ? 'bg-[#1CB0F6] text-white'
-                                : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {done ? <Check className="w-3 h-3" /> : idx + 1}
-                        </span>
-                        <span className={done || active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}>
-                          {label}
-                        </span>
+                {generating ? (
+                  <div className="p-6 rounded-2xl border-2 border-[#58CC02]/40 bg-[#D7FFB8]/30 dark:bg-emerald-950/30 space-y-4">
+                    <div className="flex items-center gap-3">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#58CC02] shrink-0" />
+                      <div>
+                        <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                          {isEn
+                            ? 'Building your personalized learning path...'
+                            : 'Création de ton parcours personnalisé en cours...'}
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {isEn
+                            ? 'Tailoring units, practical drills, and competency checks.'
+                            : 'Adaptation aux objectifs, exemples réels et défis interactifs.'}
+                        </p>
                       </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={(e) => void handleGenerateCourse(e)} className="space-y-5">
-                <div className="space-y-2">
-                  <label htmlFor="acad-skill-input" className="text-xs font-bold text-[var(--text-secondary)]">
-                    {isEn ? 'Competency to learn' : 'Compétence souhaitée'}
-                  </label>
-                  <input
-                    id="acad-skill-input"
-                    type="text"
-                    value={skillTopic}
-                    onChange={(e) => setSkillTopic(e.target.value)}
-                    placeholder={
-                      isEn
-                        ? 'e.g. Excel Pivot Tables, Graphic Design, Public Speaking...'
-                        : 'Ex : Excel avancé, Design graphique, Prise de parole, React...'
-                    }
-                    className="w-full min-h-[48px] px-4 py-2.5 text-sm font-medium bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[#58CC02] rounded-2xl"
-                  />
-                </div>
+                    </div>
 
-                {/* Level Selector + Optional Goal */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <span className="text-xs font-bold text-[var(--text-secondary)] block">
-                      {isEn ? 'Current Level' : 'Ton niveau actuel'}
-                    </span>
-                    <div className="grid grid-cols-3 gap-2">
-                      {(
-                        [
-                          { id: 'beginner', fr: 'Débutant', en: 'Beginner' },
-                          { id: 'intermediate', fr: 'Intermédiaire', en: 'Intermediate' },
-                          { id: 'advanced', fr: 'Avancé', en: 'Advanced' },
-                        ] as const
-                      ).map((opt) => {
-                        const selected = level === opt.id;
+                    <div className="space-y-2.5 pt-1">
+                      {[
+                        isEn
+                          ? '1. Analyzing competency & profile context'
+                          : '1. Analyse de la compétence & de ton profil',
+                        isEn
+                          ? '2. Organizing progressive units & lessons'
+                          : '2. Organisation des unités & leçons progressives',
+                        isEn
+                          ? '3. Preparing practical drills & quiz challenges'
+                          : '3. Préparation des exercices & défis quiz',
+                      ].map((label, idx) => {
+                        const active = genStage === idx;
+                        const done = genStage > idx;
                         return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              playTapSound();
-                              setLevel(opt.id);
-                            }}
-                            className={`min-h-[42px] px-2 py-2 rounded-xl border-2 border-b-4 text-xs font-bold cursor-pointer transition-all ${
-                              selected
-                                ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60 text-[#1899D6] dark:text-sky-300'
-                                : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
-                            }`}
-                          >
-                            {isEn ? opt.en : opt.fr}
-                          </button>
+                          <div key={label} className="flex items-center gap-2.5 text-xs font-semibold">
+                            <span
+                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 ${
+                                done
+                                  ? 'bg-[#58CC02] text-white'
+                                  : active
+                                    ? 'bg-[#1CB0F6] text-white'
+                                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {done ? <Check className="w-3 h-3" /> : idx + 1}
+                            </span>
+                            <span
+                              className={
+                                done || active ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'
+                              }
+                            >
+                              {label}
+                            </span>
+                          </div>
                         );
                       })}
                     </div>
                   </div>
+                ) : (
+                  <form onSubmit={(e) => void handleGenerateCourse(e)} className="space-y-5">
+                    <div className="space-y-2">
+                      <label htmlFor="acad-skill-input" className="text-xs font-bold text-[var(--text-secondary)]">
+                        {isEn ? 'Competency to learn' : 'Compétence souhaitée'}
+                      </label>
+                      <input
+                        id="acad-skill-input"
+                        type="text"
+                        value={skillTopic}
+                        onChange={(e) => setSkillTopic(e.target.value)}
+                        placeholder={
+                          isEn
+                            ? 'e.g. Excel Pivot Tables, Graphic Design, Public Speaking...'
+                            : 'Ex : Excel avancé, Design graphique, Prise de parole, React...'
+                        }
+                        className="w-full min-h-[48px] px-4 py-2.5 text-sm font-medium bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[#58CC02] rounded-2xl"
+                      />
+                    </div>
 
-                  <div className="space-y-2">
-                    <label htmlFor="acad-goal-input" className="text-xs font-bold text-[var(--text-secondary)] block">
-                      {isEn ? 'Learning goal (optional)' : 'Objectif précis (optionnel)'}
-                    </label>
-                    <input
-                      id="acad-goal-input"
-                      type="text"
-                      value={learningGoal}
-                      onChange={(e) => setLearningGoal(e.target.value)}
-                      placeholder={
-                        isEn
-                          ? 'e.g. Pass technical interview next week'
-                          : 'Ex : Réussir un entretien ou automatiser mes tableaux'
-                      }
-                      className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-hairline)] focus:border-[#58CC02] rounded-xl"
-                    />
-                  </div>
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <span className="text-xs font-bold text-[var(--text-secondary)] block">
+                          {isEn ? 'Current Level' : 'Ton niveau actuel'}
+                        </span>
+                        <div className="grid grid-cols-3 gap-2">
+                          {(
+                            [
+                              { id: 'beginner', fr: 'Débutant', en: 'Beginner' },
+                              { id: 'intermediate', fr: 'Intermédiaire', en: 'Intermediate' },
+                              { id: 'advanced', fr: 'Avancé', en: 'Advanced' },
+                            ] as const
+                          ).map((opt) => {
+                            const selected = level === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  playTapSound();
+                                  setLevel(opt.id);
+                                }}
+                                className={`min-h-[42px] px-2 py-2 rounded-xl border-2 border-b-4 text-xs font-bold cursor-pointer transition-all ${
+                                  selected
+                                    ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60 text-[#1899D6] dark:text-sky-300'
+                                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+                                }`}
+                              >
+                                {isEn ? opt.en : opt.fr}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
 
-                {error && (
-                  <div
-                    role="alert"
-                    className="p-3.5 rounded-2xl border-2 border-rose-400 bg-[#FFDFE0] dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 text-xs sm:text-sm font-semibold flex items-center gap-2"
-                  >
-                    <XCircle className="w-4 h-4 shrink-0" />
-                    <span>{error}</span>
-                  </div>
-                )}
-
-                <button
-                  type="submit"
-                  className="w-full min-h-[50px] px-6 py-3 rounded-2xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
-                >
-                  <Play className="w-4 h-4 fill-white" />
-                  {isEn ? 'Generate My Course' : 'Créer mon parcours'}
-                </button>
-              </form>
-            )}
-          </div>
-
-          {/* Clickable Competency Cards Grid (Lingo /courses/list pattern) */}
-          <div className="space-y-3">
-            <p className="text-xs font-bold text-[var(--text-secondary)]">
-              {isEn ? 'Or choose a popular competency to start immediately:' : 'Ou clique sur une compétence populaire pour démarrer :'}
-            </p>
-
-            {cvSuggestedSkills.length > 0 && (
-              <div className="flex flex-wrap gap-2 pb-1">
-                {cvSuggestedSkills.map((sk) => (
-                  <button
-                    key={sk}
-                    type="button"
-                    disabled={generating}
-                    onClick={() => void handleGenerateCourse(undefined, sk)}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[#58CC02]/60 bg-[#D7FFB8]/40 dark:bg-emerald-950/40 text-xs font-bold text-[var(--text-primary)] hover:border-[#58CC02] cursor-pointer transition-all"
-                  >
-                    {isEn ? 'Recommended from CV:' : 'Conseillé pour ton CV :'} {sk}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {PRESET_COMPETENCIES.map((preset) => {
-                const title = isEn ? preset.labelEn : preset.labelFr;
-                const cat = isEn ? preset.catEn : preset.catFr;
-                const isSelected = skillTopic.trim().toLowerCase() === title.toLowerCase();
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    disabled={generating}
-                    onClick={() => {
-                      playTapSound();
-                      setSkillTopic(title);
-                    }}
-                    className={`p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all cursor-pointer active:border-b-2 ${
-                      isSelected
-                        ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60'
-                        : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-extrabold text-sm shrink-0"
-                        style={{ backgroundColor: preset.color }}
-                      >
-                        {title.charAt(0).toUpperCase()}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
-                          {title}
-                        </p>
-                        <p className="text-[11px] text-[var(--text-secondary)] truncate">{cat}</p>
+                      <div className="space-y-2">
+                        <label htmlFor="acad-goal-input" className="text-xs font-bold text-[var(--text-secondary)] block">
+                          {isEn ? 'Learning goal (optional)' : 'Objectif précis (optionnel)'}
+                        </label>
+                        <input
+                          id="acad-goal-input"
+                          type="text"
+                          value={learningGoal}
+                          onChange={(e) => setLearningGoal(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? 'e.g. Pass technical interview next week'
+                              : 'Ex : Réussir un entretien ou automatiser mes tableaux'
+                          }
+                          className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-hairline)] focus:border-[#58CC02] rounded-xl"
+                        />
                       </div>
                     </div>
-                    {isSelected && (
-                      <span className="w-6 h-6 rounded-md bg-[#1CB0F6] text-white flex items-center justify-center shrink-0">
-                        <Check className="w-4 h-4 stroke-[3]" />
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      ) : (
-        /* ====================================================================== */
-        /* SCREEN 2: DUOLINGO-STYLE COURSE OVERVIEW + WINDING LEARNING PATH       */
-        /* ====================================================================== */
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-          {/* LEFT / MAIN ZONE: Unit Banners & 8-Step Winding Path */}
-          <div className="lg:col-span-8 space-y-10">
-            {/* Course Switcher Bar (if user created multiple skills) */}
-            {state.courses.length > 1 && (
-              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                {state.courses.map((c) => {
-                  const active = c.id === activeCourse.id;
-                  const done = c.days.filter((d) => d.completed).length;
-                  return (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setActiveCourseId(c.id);
-                      }}
-                      className={`min-h-[40px] px-4 py-2 rounded-xl border-2 border-b-4 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
-                        active
-                          ? 'bg-[#58CC02] border-[#46A302] text-white'
-                          : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]'
-                      }`}
-                    >
-                      {c.skillTopic} · {done}/{c.days.length}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
 
-            {/* Units & Winding Nodes */}
-            {units.map((unit) => {
-              const firstOpenInUnit = unit.days.find((d) => !d.completed) || unit.days[0];
-              return (
-                <section key={unit.unitOrder} className="space-y-6">
-                  {/* Lingo Colored Unit Banner */}
-                  <div className="w-full rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="space-y-1">
-                      <h2 className="text-lg sm:text-xl font-extrabold leading-snug">
-                        {unit.unitTitle}
-                      </h2>
-                      <p className="text-xs sm:text-sm text-white/90 leading-relaxed max-w-xl">
-                        {unit.unitDescription}
-                      </p>
-                    </div>
-                    {firstOpenInUnit && (
-                      <button
-                        type="button"
-                        onClick={() => openLessonArena(firstOpenInUnit.day)}
-                        className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-white/40 border-b-4 text-white text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer active:border-b-2"
+                    {error && (
+                      <div
+                        role="alert"
+                        className="p-3.5 rounded-2xl border-2 border-rose-400 bg-[#FFDFE0] dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 text-xs sm:text-sm font-semibold flex items-center gap-2"
                       >
-                        <BookOpen className="w-4 h-4" />
-                        <span>
-                          {firstOpenInUnit.completed
-                            ? isEn
-                              ? 'Review'
-                              : 'Réviser'
-                            : isEn
-                              ? 'Continue'
-                              : 'Continuer'}
-                        </span>
-                      </button>
+                        <XCircle className="w-4 h-4 shrink-0" />
+                        <span>{error}</span>
+                      </div>
                     )}
-                  </div>
 
-                  {/* Winding Path Nodes */}
-                  <div className="flex flex-col items-center py-4 space-y-5 relative">
-                    {unit.days.map((dayItem, idx) => {
-                      const globalIndex = activeCourse.days.findIndex((d) => d.day === dayItem.day);
-                      const prevDone =
-                        globalIndex <= 0 || Boolean(activeCourse.days[globalIndex - 1]?.completed);
-                      const isUnlocked = prevDone || dayItem.completed;
-                      const isCurrent =
-                        nextActiveDay?.day === dayItem.day && !dayItem.completed && isUnlocked;
-                      const isLastNode = globalIndex === activeCourse.days.length - 1;
-                      const offsetPx = getPathOffsetPx(idx);
-
-                      const IconComp = dayItem.completed
-                        ? Check
-                        : isLastNode
-                          ? Crown
-                          : !isUnlocked
-                            ? Lock
-                            : Star;
-
-                      const ringRadius = 46;
-                      const ringCircumference = 2 * Math.PI * ringRadius;
-                      // Active node displays partial motivational progress ring; unlocked pending = 25%
-                      const ringProgress = dayItem.completed ? 100 : isCurrent ? 30 : 0;
-                      const dashOffset = ringCircumference * (1 - ringProgress / 100);
-
-                      return (
-                        <div
-                          key={dayItem.day}
-                          className="relative flex flex-col items-center"
-                          style={{ transform: `translateX(${offsetPx}px)` }}
-                        >
-                          {/* Floating "Démarrer" cue above current node */}
-                          {isCurrent && (
-                            <div className="mb-2 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-[#58CC02] font-extrabold text-xs uppercase tracking-wider shadow-sm animate-bounce relative z-10">
-                              {isEn ? 'Start' : 'Démarrer'}
-                              <div className="w-2.5 h-2.5 bg-[var(--bg-surface)] border-r-2 border-b-2 border-[var(--border-strong)] rotate-45 absolute -bottom-[7px] left-1/2 -translate-x-1/2" />
-                            </div>
-                          )}
-
-                          {/* 102px SVG Progress Ring around 70px Circular Node */}
-                          <div className="relative w-[102px] h-[102px] flex items-center justify-center">
-                            {isCurrent && (
-                              <svg
-                                width="102"
-                                height="102"
-                                viewBox="0 0 102 102"
-                                className="absolute inset-0 -rotate-90 pointer-events-none"
-                                aria-hidden="true"
-                              >
-                                <circle
-                                  cx="51"
-                                  cy="51"
-                                  r={ringRadius}
-                                  fill="none"
-                                  stroke="var(--bg-elevated)"
-                                  strokeWidth="7"
-                                />
-                                <circle
-                                  cx="51"
-                                  cy="51"
-                                  r={ringRadius}
-                                  fill="none"
-                                  stroke="#58CC02"
-                                  strokeWidth="7"
-                                  strokeLinecap="round"
-                                  strokeDasharray={ringCircumference}
-                                  strokeDashoffset={dashOffset}
-                                />
-                              </svg>
-                            )}
-
-                            <button
-                              type="button"
-                              disabled={!isUnlocked}
-                              onClick={() => openLessonArena(dayItem.day)}
-                              aria-label={`${isEn ? 'Lesson' : 'Leçon'} ${dayItem.day}: ${dayItem.title}`}
-                              className={`w-[70px] h-[70px] rounded-full flex items-center justify-center transition-all relative ${
-                                !isUnlocked
-                                  ? 'bg-[var(--bg-elevated)] border-b-[6px] border-[var(--border-strong)] text-[var(--text-tertiary)] opacity-75 cursor-not-allowed'
-                                  : dayItem.completed
-                                    ? 'bg-[#58CC02] hover:bg-[#52BF02] border-b-[6px] border-[#46A302] text-white cursor-pointer active:border-b-0 active:translate-y-1'
-                                    : 'bg-[#58CC02] hover:bg-[#52BF02] border-b-[6px] border-[#46A302] text-white cursor-pointer active:border-b-0 active:translate-y-1 shadow-md'
-                              }`}
-                            >
-                              <IconComp
-                                className={`w-7 h-7 ${
-                                  dayItem.completed || isCurrent ? 'stroke-[2.75]' : 'stroke-2'
-                                }`}
-                              />
-                            </button>
-                          </div>
-
-                          {/* Concise Caption beneath Node */}
-                          <button
-                            type="button"
-                            disabled={!isUnlocked}
-                            onClick={() => openLessonArena(dayItem.day)}
-                            className={`mt-1 max-w-[200px] text-center ${
-                              isUnlocked ? 'cursor-pointer hover:underline' : 'cursor-not-allowed opacity-60'
-                            }`}
-                          >
-                            <p className="text-xs font-bold text-[var(--text-primary)] leading-tight">
-                              {dayItem.day}. {dayItem.title}
-                            </p>
-                            <p className="text-[11px] text-[var(--text-secondary)]">
-                              {dayItem.durationLabel} · +{dayItem.xpReward} XP
-                            </p>
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              );
-            })}
-
-            {/* AI Draft Transparency Notice */}
-            <p className="text-[11px] text-[var(--text-tertiary)] text-center pt-2">
-              {isEn
-                ? 'Practice curriculum generated by EVOLYS AI as an adaptive training guide — does not replace formal accreditation.'
-                : 'Parcours d’entraînement généré par l’IA EVOLYS pour la pratique quotidienne (guide pédagogique sans valeur de diplôme officiel).'}
-            </p>
-          </div>
-
-          {/* RIGHT SIDE RAIL: Course Overview, Progress & Mastery Checklist */}
-          <aside className="lg:col-span-4 lg:sticky lg:top-20 space-y-4">
-            {/* Course Overview Card */}
-            <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-4">
-              <div className="space-y-1.5">
-                <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                  {levelBadgeLabel(activeCourse.level)}
-                  {activeCourse.estimatedDuration ? ` · ${activeCourse.estimatedDuration}` : ''}
-                </p>
-                <h2 className="text-lg font-extrabold text-[var(--text-primary)] leading-snug">
-                  {activeCourse.skillTopic}
-                </h2>
-                {activeCourse.goal && (
-                  <p className="text-xs text-[#1899D6] dark:text-sky-300 font-semibold flex items-center gap-1.5">
-                    <Target className="w-3.5 h-3.5 shrink-0" />
-                    <span>{activeCourse.goal}</span>
-                  </p>
+                    <button
+                      type="submit"
+                      className="w-full min-h-[50px] px-6 py-3 rounded-2xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
+                    >
+                      <Play className="w-4 h-4 fill-white" />
+                      {isEn ? 'Generate My Course' : 'Créer mon parcours'}
+                    </button>
+                  </form>
                 )}
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                  {activeCourse.estimatedOutcome}
+              </div>
+
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'Or choose a popular competency to start immediately:'
+                    : 'Ou clique sur une compétence populaire pour démarrer :'}
                 </p>
-              </div>
 
-              {/* Overall Completion Progress */}
-              <div className="space-y-1.5 pt-1">
-                <div className="flex items-center justify-between text-xs font-bold">
-                  <span className="text-[var(--text-secondary)]">
-                    {isEn ? 'Course Progress' : 'Avancement'}
-                  </span>
-                  <span className="font-mono-tabular text-[#58CC02]">
-                    {completedCount}/{activeCourse.days.length} {isEn ? 'lessons' : 'leçons'}
-                  </span>
-                </div>
-                <div className="h-3 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                  <div
-                    className="h-full rounded-full bg-[#58CC02] transition-all duration-300"
-                    style={{
-                      width: `${Math.round((completedCount / Math.max(1, activeCourse.days.length)) * 100)}%`,
-                    }}
-                  />
-                </div>
-              </div>
+                {cvSuggestedSkills.length > 0 && (
+                  <div className="flex flex-wrap gap-2 pb-1">
+                    {cvSuggestedSkills.map((sk) => (
+                      <button
+                        key={sk}
+                        type="button"
+                        disabled={generating}
+                        onClick={() => void handleGenerateCourse(undefined, sk)}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[#58CC02]/60 bg-[#D7FFB8]/40 dark:bg-emerald-950/40 text-xs font-bold text-[var(--text-primary)] hover:border-[#58CC02] cursor-pointer transition-all"
+                      >
+                        {isEn ? 'Recommended from CV:' : 'Conseillé pour ton CV :'} {sk}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-              {nextActiveDay && (
-                <button
-                  type="button"
-                  onClick={() => openLessonArena(nextActiveDay.day)}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-xs uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
-                >
-                  <Play className="w-4 h-4 fill-white" />
-                  {nextActiveDay.completed
-                    ? isEn
-                      ? 'Review Course'
-                      : 'Réviser le parcours'
-                    : isEn
-                      ? `Continue: Lesson ${nextActiveDay.day}`
-                      : `Continuer : Leçon ${nextActiveDay.day}`}
-                </button>
-              )}
-            </div>
-
-            {/* Mastery Rubric / Checklist */}
-            {Array.isArray(activeCourse.masteryChecklist) && activeCourse.masteryChecklist.length > 0 && (
-              <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
-                <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#58CC02]" />
-                  <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
-                    {isEn ? 'Mastery Checklist' : 'Grille de maîtrise'}
-                  </h3>
-                </div>
-                <ul className="space-y-2">
-                  {activeCourse.masteryChecklist.map((item, idx) => {
-                    const checked = completedCount >= Math.min(activeCourse.days.length, idx + 2);
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {PRESET_COMPETENCIES.map((preset) => {
+                    const title = isEn ? preset.labelEn : preset.labelFr;
+                    const cat = isEn ? preset.catEn : preset.catFr;
+                    const isSelected = skillTopic.trim().toLowerCase() === title.toLowerCase();
                     return (
-                      <li key={idx} className="flex items-start gap-2.5 text-xs text-[var(--text-secondary)]">
-                        <span
-                          className={`w-4 h-4 rounded flex items-center justify-center shrink-0 mt-0.5 ${
-                            checked
-                              ? 'bg-[#58CC02] text-white'
-                              : 'border border-[var(--border-strong)] bg-[var(--bg-grouped)]'
-                          }`}
-                        >
-                          {checked && <Check className="w-3 h-3 stroke-[3]" />}
-                        </span>
-                        <span className={checked ? 'text-[var(--text-primary)] font-medium' : ''}>{item}</span>
-                      </li>
+                      <button
+                        key={preset.id}
+                        type="button"
+                        disabled={generating}
+                        onClick={() => {
+                          playTapSound();
+                          setSkillTopic(title);
+                        }}
+                        className={`p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all cursor-pointer active:border-b-2 ${
+                          isSelected
+                            ? 'border-[#1CB0F6] bg-[#DDF4FF] dark:bg-sky-950/60'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span
+                            className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-extrabold text-sm shrink-0"
+                            style={{ backgroundColor: preset.color }}
+                          >
+                            {title.charAt(0).toUpperCase()}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+                              {title}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)] truncate">{cat}</p>
+                          </div>
+                        </div>
+                        {isSelected && (
+                          <span className="w-6 h-6 rounded-md bg-[#1CB0F6] text-white flex items-center justify-center shrink-0">
+                            <Check className="w-4 h-4 stroke-[3]" />
+                          </span>
+                        )}
+                      </button>
                     );
                   })}
-                </ul>
+                </div>
               </div>
-            )}
-
-            {/* Quick Summary Info Card */}
-            <div className="bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-2 text-xs text-[var(--text-secondary)]">
-              <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
-                <HelpCircle className="w-4 h-4 text-[#1CB0F6]" />
-                <span>{isEn ? 'Keyboard & Flow Tips' : 'Astuces d’entraînement'}</span>
-              </div>
-              <p className="leading-relaxed">
-                {isEn
-                  ? 'Inside any lesson, press keys 1–4 to pick a card and Enter to check or continue. Completed lessons remain open for practice anytime.'
-                  : 'Pendant un défi, utilise les touches 1 à 4 pour choisir une carte et Entrée pour vérifier. Les leçons validées restent révisables à tout moment.'}
-              </p>
             </div>
-          </aside>
+          )}
+
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW B: LEARNING PATH (UNITS + 8-STEP WINDING NODES + SIDE RAIL)   */}
+          {/* ------------------------------------------------------------------ */}
+          {section === 'learn' && !showOnboardingScreen && activeCourse && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+              <div className="xl:col-span-8 space-y-10">
+                {units.map((unit) => {
+                  const firstOpenInUnit = unit.days.find((d) => !d.completed) || unit.days[0];
+                  return (
+                    <section key={unit.unitOrder} className="space-y-6">
+                      <div className="w-full rounded-2xl bg-[#58CC02] border-b-4 border-[#46A302] p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <h2 className="text-lg sm:text-xl font-extrabold leading-snug">
+                            {unit.unitTitle}
+                          </h2>
+                          <p className="text-xs sm:text-sm text-white/90 leading-relaxed max-w-xl">
+                            {unit.unitDescription}
+                          </p>
+                        </div>
+                        {firstOpenInUnit && (
+                          <button
+                            type="button"
+                            onClick={() => openLessonArena(firstOpenInUnit.day)}
+                            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-white/40 border-b-4 text-white text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer active:border-b-2"
+                          >
+                            <BookOpen className="w-4 h-4" />
+                            <span>
+                              {firstOpenInUnit.completed
+                                ? isEn
+                                  ? 'Review'
+                                  : 'Réviser'
+                                : isEn
+                                  ? 'Continue'
+                                  : 'Continuer'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col items-center py-4 space-y-5 relative">
+                        {unit.days.map((dayItem, idx) => {
+                          const globalIndex = activeCourse.days.findIndex((d) => d.day === dayItem.day);
+                          const prevDone =
+                            globalIndex <= 0 || Boolean(activeCourse.days[globalIndex - 1]?.completed);
+                          const isUnlocked = prevDone || dayItem.completed;
+                          const isCurrent =
+                            nextActiveDay?.day === dayItem.day && !dayItem.completed && isUnlocked;
+                          const isLastNode = globalIndex === activeCourse.days.length - 1;
+                          const offsetPx = getPathOffsetPx(idx);
+
+                          const IconComp = dayItem.completed
+                            ? Check
+                            : isLastNode
+                              ? Crown
+                              : !isUnlocked
+                                ? Lock
+                                : Star;
+
+                          const ringRadius = 46;
+                          const ringCircumference = 2 * Math.PI * ringRadius;
+                          const ringProgress = dayItem.completed ? 100 : isCurrent ? 30 : 0;
+                          const dashOffset = ringCircumference * (1 - ringProgress / 100);
+
+                          return (
+                            <div
+                              key={dayItem.day}
+                              className="relative flex flex-col items-center"
+                              style={{ transform: `translateX(${offsetPx}px)` }}
+                            >
+                              {isCurrent && (
+                                <div className="mb-2 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-[#58CC02] font-extrabold text-xs uppercase tracking-wider shadow-sm animate-bounce relative z-10">
+                                  {isEn ? 'Start' : 'Démarrer'}
+                                  <div className="w-2.5 h-2.5 bg-[var(--bg-surface)] border-r-2 border-b-2 border-[var(--border-strong)] rotate-45 absolute -bottom-[7px] left-1/2 -translate-x-1/2" />
+                                </div>
+                              )}
+
+                              <div className="relative w-[102px] h-[102px] flex items-center justify-center">
+                                {isCurrent && (
+                                  <svg
+                                    width="102"
+                                    height="102"
+                                    viewBox="0 0 102 102"
+                                    className="absolute inset-0 -rotate-90 pointer-events-none"
+                                    aria-hidden="true"
+                                  >
+                                    <circle
+                                      cx="51"
+                                      cy="51"
+                                      r={ringRadius}
+                                      fill="none"
+                                      stroke="var(--bg-elevated)"
+                                      strokeWidth="7"
+                                    />
+                                    <circle
+                                      cx="51"
+                                      cy="51"
+                                      r={ringRadius}
+                                      fill="none"
+                                      stroke="#58CC02"
+                                      strokeWidth="7"
+                                      strokeLinecap="round"
+                                      strokeDasharray={ringCircumference}
+                                      strokeDashoffset={dashOffset}
+                                    />
+                                  </svg>
+                                )}
+
+                                <button
+                                  type="button"
+                                  disabled={!isUnlocked}
+                                  onClick={() => openLessonArena(dayItem.day)}
+                                  aria-label={`${isEn ? 'Lesson' : 'Leçon'} ${dayItem.day}: ${dayItem.title}`}
+                                  className={`w-[70px] h-[70px] rounded-full flex items-center justify-center transition-all relative ${
+                                    !isUnlocked
+                                      ? 'bg-[var(--bg-elevated)] border-b-[6px] border-[var(--border-strong)] text-[var(--text-tertiary)] opacity-75 cursor-not-allowed'
+                                      : 'bg-[#58CC02] hover:bg-[#52BF02] border-b-[6px] border-[#46A302] text-white cursor-pointer active:border-b-0 active:translate-y-1 shadow-md'
+                                  }`}
+                                >
+                                  <IconComp
+                                    className={`w-7 h-7 ${
+                                      dayItem.completed || isCurrent ? 'stroke-[2.75]' : 'stroke-2'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={!isUnlocked}
+                                onClick={() => openLessonArena(dayItem.day)}
+                                className={`mt-1 max-w-[200px] text-center ${
+                                  isUnlocked ? 'cursor-pointer hover:underline' : 'cursor-not-allowed opacity-60'
+                                }`}
+                              >
+                                <p className="text-xs font-bold text-[var(--text-primary)] leading-tight">
+                                  {dayItem.day}. {dayItem.title}
+                                </p>
+                                <p className="text-[11px] text-[var(--text-secondary)]">
+                                  {dayItem.durationLabel} · +{dayItem.xpReward} XP
+                                </p>
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })}
+
+                <p className="text-[11px] text-[var(--text-tertiary)] text-center pt-2">
+                  {isEn
+                    ? 'Practice curriculum generated by EVOLYS AI as an adaptive training guide — does not replace formal accreditation.'
+                    : 'Parcours d’entraînement généré par l’IA EVOLYS pour la pratique quotidienne (guide pédagogique sans valeur de diplôme officiel).'}
+                </p>
+              </div>
+
+              <aside className="xl:col-span-4 xl:sticky xl:top-20 space-y-4">
+                <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-4">
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                      {levelBadgeLabel(activeCourse.level)}
+                      {activeCourse.estimatedDuration ? ` · ${activeCourse.estimatedDuration}` : ''}
+                    </p>
+                    <h2 className="text-lg font-extrabold text-[var(--text-primary)] leading-snug">
+                      {activeCourse.skillTopic}
+                    </h2>
+                    {activeCourse.goal && (
+                      <p className="text-xs text-[#1899D6] dark:text-sky-300 font-semibold flex items-center gap-1.5">
+                        <Target className="w-3.5 h-3.5 shrink-0" />
+                        <span>{activeCourse.goal}</span>
+                      </p>
+                    )}
+                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                      {activeCourse.estimatedOutcome}
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center justify-between text-xs font-bold">
+                      <span className="text-[var(--text-secondary)]">
+                        {isEn ? 'Course Progress' : 'Avancement'}
+                      </span>
+                      <span className="font-mono-tabular text-[#58CC02]">
+                        {completedCount}/{activeCourse.days.length} {isEn ? 'lessons' : 'leçons'}
+                      </span>
+                    </div>
+                    <div className="h-3 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                      <div
+                        className="h-full rounded-full bg-[#58CC02] transition-all duration-300"
+                        style={{
+                          width: `${Math.round((completedCount / Math.max(1, activeCourse.days.length)) * 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  {nextActiveDay && (
+                    <button
+                      type="button"
+                      onClick={() => openLessonArena(nextActiveDay.day)}
+                      className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-xs uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all"
+                    >
+                      <Play className="w-4 h-4 fill-white" />
+                      {nextActiveDay.completed
+                        ? isEn
+                          ? 'Review Course'
+                          : 'Réviser le parcours'
+                        : isEn
+                          ? `Continue: Lesson ${nextActiveDay.day}`
+                          : `Continuer : Leçon ${nextActiveDay.day}`}
+                    </button>
+                  )}
+                </div>
+
+                {Array.isArray(activeCourse.masteryChecklist) && activeCourse.masteryChecklist.length > 0 && (
+                  <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Award className="w-4 h-4 text-[#58CC02]" />
+                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                        {isEn ? 'Mastery Checklist' : 'Grille de maîtrise'}
+                      </h3>
+                    </div>
+                    <ul className="space-y-2">
+                      {activeCourse.masteryChecklist.map((item, idx) => {
+                        const checked = completedCount >= Math.min(activeCourse.days.length, idx + 2);
+                        return (
+                          <li key={idx} className="flex items-start gap-2.5 text-xs text-[var(--text-secondary)]">
+                            <span
+                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 mt-0.5 ${
+                                checked
+                                  ? 'bg-[#58CC02] text-white'
+                                  : 'border border-[var(--border-strong)] bg-[var(--bg-grouped)]'
+                              }`}
+                            >
+                              {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                            </span>
+                            <span className={checked ? 'text-[var(--text-primary)] font-medium' : ''}>
+                              {item}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-2 text-xs text-[var(--text-secondary)]">
+                  <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
+                    <HelpCircle className="w-4 h-4 text-[#1CB0F6]" />
+                    <span>{isEn ? 'Keyboard & Flow Tips' : 'Astuces d’entraînement'}</span>
+                  </div>
+                  <p className="leading-relaxed">
+                    {isEn
+                      ? 'Inside any lesson, press keys 1–4 to pick a card and Enter to check or continue. Completed lessons remain open for practice anytime.'
+                      : 'Pendant un défi, utilise les touches 1 à 4 pour choisir une carte et Entrée pour vérifier. Les leçons validées restent révisables à tout moment.'}
+                  </p>
+                </div>
+              </aside>
+            </div>
+          )}
+
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW C: MY SKILLS / COMPETENCY CARD GRID (Lingo /courses pattern)  */}
+          {/* ------------------------------------------------------------------ */}
+          {section === 'courses' && (
+            <div className="space-y-5 animate-evolys-enter">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold text-[var(--text-primary)]">
+                    {isEn ? 'My Competencies' : 'Mes compétences'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                    {isEn
+                      ? 'Select an active competency path or add a new skill to learn.'
+                      : 'Sélectionne un parcours actif ou ajoute une nouvelle compétence à maîtriser.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound();
+                    setSection('learn');
+                    setShowCreator(true);
+                  }}
+                  className="min-h-[42px] px-4 py-2 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{isEn ? 'Add Skill' : 'Ajouter une compétence'}</span>
+                </button>
+              </div>
+
+              {state.courses.length === 0 ? (
+                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-8 text-center space-y-3">
+                  <GraduationCap className="w-9 h-9 text-[#58CC02] mx-auto" />
+                  <p className="text-sm font-bold text-[var(--text-primary)]">
+                    {isEn ? 'No saved competencies yet' : 'Aucune compétence enregistrée pour le moment'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection('learn');
+                      setShowCreator(true);
+                    }}
+                    className="min-h-[42px] px-5 py-2 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    {isEn ? 'Start First Skill' : 'Créer mon premier parcours'}
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {state.courses.map((course) => {
+                    const isSelected = course.id === activeCourse?.id;
+                    const done = course.days.filter((d) => d.completed).length;
+                    const pct = Math.round((done / Math.max(1, course.days.length)) * 100);
+                    return (
+                      <div
+                        key={course.id}
+                        className={`p-5 rounded-2xl border-2 border-b-4 flex flex-col justify-between gap-4 transition-all ${
+                          isSelected
+                            ? 'border-[#58CC02] bg-[var(--bg-surface)]'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
+                        }`}
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="text-xs font-bold text-[var(--text-secondary)]">
+                              {levelBadgeLabel(course.level)}
+                            </span>
+                            {isSelected && (
+                              <span className="w-6 h-6 rounded-md bg-[#58CC02] text-white flex items-center justify-center shrink-0">
+                                <Check className="w-4 h-4 stroke-[3]" />
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="text-base font-extrabold text-[var(--text-primary)] leading-snug">
+                            {course.skillTopic}
+                          </h3>
+                          <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
+                            {course.estimatedOutcome}
+                          </p>
+                        </div>
+
+                        <div className="space-y-3">
+                          <div className="space-y-1">
+                            <div className="flex justify-between text-[11px] font-bold font-mono-tabular">
+                              <span className="text-[var(--text-secondary)]">
+                                {done}/{course.days.length} {isEn ? 'lessons' : 'leçons'}
+                              </span>
+                              <span className="text-[#58CC02]">{pct}%</span>
+                            </div>
+                            <div className="h-2.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                              <div className="h-full rounded-full bg-[#58CC02]" style={{ width: `${pct}%` }} />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTapSound();
+                                setActiveCourseId(course.id);
+                                setSection('learn');
+                                setShowCreator(false);
+                              }}
+                              className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white text-xs font-extrabold cursor-pointer"
+                            >
+                              {isSelected
+                                ? isEn
+                                  ? 'Open Path'
+                                  : 'Ouvrir le parcours'
+                                : isEn
+                                  ? 'Select'
+                                  : 'Choisir'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={deletingCourseId === course.id}
+                              onClick={() => void handleDeleteCourse(course.id)}
+                              aria-label={isEn ? 'Remove skill' : 'Supprimer ce parcours'}
+                              className="min-h-[40px] w-10 rounded-xl border-2 border-[var(--border-hairline)] hover:border-rose-400 hover:text-rose-500 flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                            >
+                              {deletingCourseId === course.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Trash2 className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW D: QUICK PRACTICE / REVISION MODE                             */}
+          {/* ------------------------------------------------------------------ */}
+          {section === 'practice' && (
+            <div className="max-w-2xl space-y-5 animate-evolys-enter">
+              <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 sm:p-8 space-y-5">
+                <div className="flex items-start gap-4">
+                  <CoachAvatarSvg mood="happy" size={58} />
+                  <div className="space-y-1">
+                    <h2 className="text-xl font-extrabold text-[var(--text-primary)]">
+                      {isEn ? 'Quick Competency Drill' : 'Révision rapide & Entraînement'}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                      {activeCourse
+                        ? isEn
+                          ? `Reinforce your reflexes on "${activeCourse.skillTopic}" with a short mixed challenge session (+15 XP).`
+                          : `Renforce tes réflexes sur « ${activeCourse.skillTopic} » avec une session express de défis ciblés (+15 XP).`
+                        : isEn
+                          ? 'Create a competency path first to unlock personalized revision drills.'
+                          : 'Crée d’abord un parcours pour débloquer des sessions de révision personnalisées.'}
+                    </p>
+                  </div>
+                </div>
+
+                {activeCourse && quickPracticePool.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => openPracticeArena(quickPracticePool)}
+                    className="w-full min-h-[48px] px-6 py-3 rounded-2xl border-b-4 border-[#46A302] bg-[#58CC02] hover:bg-[#52BF02] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Dumbbell className="w-4 h-4" />
+                    <span>
+                      {isEn
+                        ? `Launch ${quickPracticePool.length}-Challenge Revision (+15 XP)`
+                        : `Lancer ${quickPracticePool.length} défis de révision (+15 XP)`}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection('learn');
+                      setShowCreator(true);
+                    }}
+                    className="min-h-[44px] px-5 py-2.5 rounded-xl border-b-4 border-[#46A302] bg-[#58CC02] text-white text-xs font-extrabold cursor-pointer"
+                  >
+                    {isEn ? 'Choose a Competency' : 'Choisir une compétence'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW E: PROGRESS SUMMARY & DATA RESET                              */}
+          {/* ------------------------------------------------------------------ */}
+          {section === 'progress' && (
+            <div className="max-w-3xl space-y-5 animate-evolys-enter">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                    {isEn ? 'Total Experience' : 'XP Accumulés'}
+                  </p>
+                  <p className="text-2xl font-extrabold font-mono-tabular text-[#FF9600]">
+                    {state.xpTotal} XP
+                  </p>
+                </div>
+                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                    {isEn ? 'Daily Streak' : 'Série active'}
+                  </p>
+                  <p className="text-2xl font-extrabold font-mono-tabular text-amber-500">
+                    {state.streakDays} {isEn ? 'day(s)' : 'jour(s)'}
+                  </p>
+                </div>
+                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-1">
+                  <p className="text-xs font-semibold text-[var(--text-secondary)]">
+                    {isEn ? 'Active Skills' : 'Parcours suivis'}
+                  </p>
+                  <p className="text-2xl font-extrabold font-mono-tabular text-[#58CC02]">
+                    {state.courses.length}
+                  </p>
+                </div>
+              </div>
+
+              <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
+                <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                  {isEn ? 'Training Data & Reset' : 'Gestion des données Formation'}
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  {isGuestMode
+                    ? isEn
+                      ? 'Your learning paths and XP are stored locally in your browser without requiring an account. You can clear all saved progress at any time.'
+                      : 'Tes parcours et points XP sont sauvegardés localement dans ton navigateur sans création de compte. Tu peux tout réinitialiser à tout moment.'
+                    : isEn
+                      ? 'Your learning paths and XP are synced to your workspace. You can reset your training paths at any time.'
+                      : 'Tes parcours et points XP sont enregistrés automatiquement. Tu peux réinitialiser tes parcours à tout moment.'}
+                </p>
+
+                {!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border-2 border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-300 text-xs font-bold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                  >
+                    {isEn ? 'Reset Training Progress' : 'Réinitialiser ma progression'}
+                  </button>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleResetAllProgress()}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#EA2B2B] text-white text-xs font-extrabold cursor-pointer"
+                    >
+                      {isEn ? 'Confirm Reset' : 'Confirmer la réinitialisation'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="min-h-[38px] px-4 py-1.5 rounded-xl border border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {isEn ? 'Cancel' : 'Annuler'}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 };

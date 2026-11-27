@@ -48,7 +48,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
               initial={{ scale: 0.84, opacity: 0, y: 10 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex items-center justify-center px-8 py-6 rounded-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-xl"
+              className="relative flex items-center justify-center px-8 py-6 rounded-3xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl"
             >
               {!imgError ? (
                 <img
