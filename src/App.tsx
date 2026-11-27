@@ -474,15 +474,19 @@ export default function App() {
     }
   }, [currentUser?.uid]);
 
-  // Sync workspace to server whenever history/apps/locality change (via cookie or bearer)
+  // Sync workspace to server whenever history/apps/locality change (debounced to keep UI snappy)
   useEffect(() => {
-    if (currentUser && (currentUser.authMethod === 'email_otp' || currentUser.authMethod === 'password')) {
+    if (!currentUser || (currentUser.authMethod !== 'email_otp' && currentUser.authMethod !== 'password')) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
       syncWorkspaceDataRequest(otpBearerToken, {
         cvs: history,
         applications,
         locality: userLocality,
       }).catch(() => {});
-    }
+    }, 850);
+    return () => window.clearTimeout(timer);
   }, [history, applications, userLocality, otpBearerToken, currentUser]);
 
   const handleConnectGmail = async () => {

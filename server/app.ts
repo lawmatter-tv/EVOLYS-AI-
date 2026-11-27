@@ -55,6 +55,8 @@ function resolvePersistentSessionSecret(): string {
   if (envSecret && envSecret.length >= 16) return envSecret;
 
   const tryDirs = [DEFAULT_DATA_DIR, FALLBACK_TMP_DIR];
+  let resolvedSecret = '';
+
   for (const dir of tryDirs) {
     try {
       if (!fs.existsSync(dir)) {
@@ -65,18 +67,38 @@ function resolvePersistentSessionSecret(): string {
         const existing = fs.readFileSync(secretFile, 'utf8').trim();
         if (existing.length >= 32) {
           activeDataDir = dir;
-          return existing;
+          resolvedSecret = existing;
+          break;
         }
       }
-      const generated = crypto.randomBytes(32).toString('hex');
-      fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
-      activeDataDir = dir;
-      return generated;
     } catch {
       // Try next writable directory
     }
   }
-  return crypto.randomBytes(32).toString('hex');
+
+  if (!resolvedSecret) {
+    resolvedSecret = crypto.randomBytes(32).toString('hex');
+  }
+
+  // Mirror secret across writable directories so session cookies stay valid
+  for (const dir of tryDirs) {
+    try {
+      if (!fs.existsSync(dir)) {
+        fs.mkdirSync(dir, { recursive: true });
+      }
+      const secretFile = path.join(dir, '.session-secret');
+      if (!fs.existsSync(secretFile)) {
+        fs.writeFileSync(secretFile, resolvedSecret, { encoding: 'utf8', mode: 0o600 });
+      }
+      if (activeDataDir === DEFAULT_DATA_DIR && dir === DEFAULT_DATA_DIR) {
+        activeDataDir = dir;
+      }
+    } catch {
+      // Ignore secondary directory mirror failure
+    }
+  }
+
+  return resolvedSecret;
 }
 
 const SESSION_SECRET = resolvePersistentSessionSecret();
@@ -502,12 +524,12 @@ function createEmptyStore(): StoreShape {
   };
 }
 
-function readStore(): StoreShape {
+let cachedStore: StoreShape | null = null;
+
+function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: number } | null {
   try {
-    const storePath = getStorePath();
-    if (!fs.existsSync(storePath)) {
-      return createEmptyStore();
-    }
+    if (!fs.existsSync(storePath)) return null;
+    const stat = fs.statSync(storePath);
     const raw = fs.readFileSync(storePath, 'utf8');
     const parsed = JSON.parse(raw);
     const savedProducts = (Array.isArray(parsed.boutiqueProducts) ? parsed.boutiqueProducts : []).filter(
@@ -515,29 +537,78 @@ function readStore(): StoreShape {
     );
     const { cleaned: cleanedNotifications } = pruneOldNotificationsInMap(parsed.notifications || {});
     return {
-      users: parsed.users || {},
-      workspaces: parsed.workspaces || {},
-      pendingCheckouts: parsed.pendingCheckouts || {},
-      redeemedTransactions: parsed.redeemedTransactions || {},
-      relayApplications: parsed.relayApplications || {},
-      deletedRelayTokens: parsed.deletedRelayTokens || {},
-      notifications: cleanedNotifications,
-      companyContacts: parsed.companyContacts || {},
-      newsletters: Array.isArray(parsed.newsletters) ? parsed.newsletters : [],
-      abuseIncidents: Array.isArray(parsed.abuseIncidents) ? parsed.abuseIncidents : [],
-      bannedIdentifiers: parsed.bannedIdentifiers || {},
-      businessClients: parsed.businessClients || {},
-      promoTasks: parsed.promoTasks || {},
-      academy: parsed.academy || {},
-      boutiqueProducts: savedProducts,
-      boutiqueOrders: Array.isArray(parsed.boutiqueOrders) ? parsed.boutiqueOrders : [],
+      mtimeMs: stat.mtimeMs || 0,
+      store: {
+        users: parsed.users || {},
+        workspaces: parsed.workspaces || {},
+        pendingCheckouts: parsed.pendingCheckouts || {},
+        redeemedTransactions: parsed.redeemedTransactions || {},
+        relayApplications: parsed.relayApplications || {},
+        deletedRelayTokens: parsed.deletedRelayTokens || {},
+        notifications: cleanedNotifications,
+        companyContacts: parsed.companyContacts || {},
+        newsletters: Array.isArray(parsed.newsletters) ? parsed.newsletters : [],
+        abuseIncidents: Array.isArray(parsed.abuseIncidents) ? parsed.abuseIncidents : [],
+        bannedIdentifiers: parsed.bannedIdentifiers || {},
+        businessClients: parsed.businessClients || {},
+        promoTasks: parsed.promoTasks || {},
+        academy: parsed.academy || {},
+        boutiqueProducts: savedProducts,
+        boutiqueOrders: Array.isArray(parsed.boutiqueOrders) ? parsed.boutiqueOrders : [],
+      },
     };
   } catch {
-    return createEmptyStore();
+    return null;
   }
 }
 
+function readStore(): StoreShape {
+  if (cachedStore) {
+    return cachedStore;
+  }
+
+  const candidates = [
+    path.join(activeDataDir, 'evolys-store.json'),
+    path.join(DEFAULT_DATA_DIR, 'evolys-store.json'),
+    path.join(FALLBACK_TMP_DIR, 'evolys-store.json'),
+  ].filter((p, idx, arr) => arr.indexOf(p) === idx);
+
+  const loaded = candidates
+    .map((p) => parseStoreFromFile(p))
+    .filter((item): item is { store: StoreShape; mtimeMs: number } => item !== null)
+    .sort((a, b) => {
+      const countDiff = Object.keys(b.store.users).length - Object.keys(a.store.users).length;
+      return countDiff !== 0 ? countDiff : b.mtimeMs - a.mtimeMs;
+    });
+
+  if (loaded.length === 0) {
+    cachedStore = createEmptyStore();
+    return cachedStore;
+  }
+
+  // Merge missing users/workspaces/academy across primary & backup files so nothing is ever lost
+  const base = loaded[0].store;
+  for (let i = 1; i < loaded.length; i += 1) {
+    const extra = loaded[i].store;
+    for (const [uid, rec] of Object.entries(extra.users)) {
+      if (!base.users[uid]) base.users[uid] = rec;
+    }
+    for (const [uid, ws] of Object.entries(extra.workspaces)) {
+      if (!base.workspaces[uid]) base.workspaces[uid] = ws;
+    }
+    for (const [uid, ac] of Object.entries(extra.academy)) {
+      if (!base.academy[uid]) base.academy[uid] = ac;
+    }
+  }
+
+  cachedStore = base;
+  return cachedStore;
+}
+
 function writeStore(store: StoreShape): void {
+  cachedStore = store;
+  const serialized = JSON.stringify(store);
+
   const persistToDir = (dir: string) => {
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
@@ -545,7 +616,7 @@ function writeStore(store: StoreShape): void {
     const target = path.join(dir, 'evolys-store.json');
     const tmpPath = `${target}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     try {
-      fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), 'utf8');
+      fs.writeFileSync(tmpPath, serialized, 'utf8');
       fs.renameSync(tmpPath, target);
     } catch (err) {
       try {
@@ -563,6 +634,14 @@ function writeStore(store: StoreShape): void {
     activeDataDir = FALLBACK_TMP_DIR;
     persistToDir(activeDataDir);
   }
+
+  if (activeDataDir !== FALLBACK_TMP_DIR) {
+    try {
+      persistToDir(FALLBACK_TMP_DIR);
+    } catch {
+      // Ignore secondary mirror write failure
+    }
+  }
 }
 
 function hashPassword(password: string, salt: string): string {
@@ -576,12 +655,84 @@ function verifyPassword(password: string, salt: string, storedHash: string): boo
   return crypto.timingSafeEqual(derived, storedBuf);
 }
 
+function normalizeIdentifierVariants(raw: string): {
+  isEmail: boolean;
+  canonicalKey: string;
+  digitsOnly: string;
+  localDigits: string;
+} {
+  const trimmed = String(raw || '').trim();
+  const isEmail = trimmed.includes('@');
+  if (isEmail) {
+    return {
+      isEmail: true,
+      canonicalKey: trimmed.toLowerCase(),
+      digitsOnly: '',
+      localDigits: '',
+    };
+  }
+  const compact = trimmed.replace(/[\s().-]+/g, '').toLowerCase();
+  const digitsOnly = compact.replace(/\D/g, '');
+  const localDigits = digitsOnly.length >= 8 ? digitsOnly.slice(-8) : digitsOnly;
+  return {
+    isEmail: false,
+    canonicalKey: digitsOnly ? (compact.startsWith('+') ? `+${digitsOnly}` : digitsOnly) : compact,
+    digitsOnly,
+    localDigits,
+  };
+}
+
+function findUserByIdentifier(store: StoreShape, rawIdentifier: string): ServerUserRecord | undefined {
+  const norm = normalizeIdentifierVariants(rawIdentifier);
+  if (!norm.canonicalKey) return undefined;
+
+  const users = Object.values(store.users);
+  if (norm.isEmail) {
+    return users.find(
+      (u) =>
+        u.identifierKey.toLowerCase() === norm.canonicalKey ||
+        (u.email && u.email.trim().toLowerCase() === norm.canonicalKey)
+    );
+  }
+
+  // Phone or non-email lookup: exact canonical match first, then normalized digits, then 8+ suffix
+  const exact = users.find((u) => {
+    const idNorm = normalizeIdentifierVariants(u.identifierKey);
+    const phoneNorm = u.phone ? normalizeIdentifierVariants(u.phone) : null;
+    return (
+      u.identifierKey.toLowerCase() === norm.canonicalKey ||
+      idNorm.canonicalKey === norm.canonicalKey ||
+      (norm.digitsOnly.length >= 6 &&
+        (idNorm.digitsOnly === norm.digitsOnly || phoneNorm?.digitsOnly === norm.digitsOnly))
+    );
+  });
+  if (exact) return exact;
+
+  if (norm.localDigits.length >= 8) {
+    const suffixMatches = users.filter((u) => {
+      if (u.identifierKey.includes('@') && !u.phone) return false;
+      const idNorm = normalizeIdentifierVariants(u.identifierKey);
+      const phoneNorm = u.phone ? normalizeIdentifierVariants(u.phone) : null;
+      return (
+        (idNorm.digitsOnly.length >= 8 && idNorm.digitsOnly.endsWith(norm.localDigits)) ||
+        (phoneNorm && phoneNorm.digitsOnly.length >= 8 && phoneNorm.digitsOnly.endsWith(norm.localDigits))
+      );
+    });
+    if (suffixMatches.length === 1) {
+      return suffixMatches[0];
+    }
+  }
+
+  return undefined;
+}
+
 function signAuthToken(user: ServerUserRecord): string {
   const exp = Date.now() + 30 * 24 * 60 * 60 * 1000;
   const payload = Buffer.from(
     JSON.stringify({
       uid: user.uid,
       exp,
+      identifierKey: user.identifierKey,
       profile: sanitizeUserResponse(user),
     })
   ).toString('base64url');
@@ -591,7 +742,7 @@ function signAuthToken(user: ServerUserRecord): string {
 
 function verifyAuthToken(
   token: string
-): { uid: string; profile?: ReturnType<typeof sanitizeUserResponse> } | null {
+): { uid: string; identifierKey?: string; profile?: ReturnType<typeof sanitizeUserResponse> } | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -608,12 +759,17 @@ function verifyAuthToken(
     const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
       uid?: string;
       exp?: number;
+      identifierKey?: string;
       profile?: ReturnType<typeof sanitizeUserResponse>;
     };
     if (!decoded.uid || !decoded.exp || Date.now() > decoded.exp) {
       return null;
     }
-    return { uid: String(decoded.uid), profile: decoded.profile };
+    return {
+      uid: String(decoded.uid),
+      identifierKey: decoded.identifierKey,
+      profile: decoded.profile,
+    };
   } catch {
     return null;
   }
@@ -635,9 +791,18 @@ function isBusinessPlanUser(user?: Pick<ServerUserRecord, 'plan' | 'subscription
 
 function isIdentifierBanned(store: StoreShape, ...identifiers: (string | undefined)[]): BannedIdentifierRecord | null {
   for (const id of identifiers) {
-    const clean = String(id || '').trim().toLowerCase();
-    if (clean && store.bannedIdentifiers[clean]) {
-      return store.bannedIdentifiers[clean];
+    const raw = String(id || '').trim();
+    if (!raw) continue;
+    const lower = raw.toLowerCase();
+    if (store.bannedIdentifiers[lower]) {
+      return store.bannedIdentifiers[lower];
+    }
+    const norm = normalizeIdentifierVariants(raw);
+    if (norm.canonicalKey && store.bannedIdentifiers[norm.canonicalKey]) {
+      return store.bannedIdentifiers[norm.canonicalKey];
+    }
+    if (norm.digitsOnly && store.bannedIdentifiers[norm.digitsOnly]) {
+      return store.bannedIdentifiers[norm.digitsOnly];
     }
   }
   return null;
@@ -706,27 +871,26 @@ function isHttpsRequest(req: Request): boolean {
   return origin.startsWith('https://');
 }
 
-function setSessionCookie(req: Request, res: Response, token: string): void {
+function getSessionCookieOptions(req: Request, includeMaxAge = true) {
   const secure = isHttpsRequest(req);
-  res.cookie(SESSION_COOKIE_NAME, token, {
+  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const isCrossSiteContext = secFetchSite === 'cross-site';
+  const base = {
     httpOnly: true,
     secure,
-    sameSite: secure ? 'none' : 'lax',
-    partitioned: secure,
-    maxAge: SESSION_TTL_MS,
+    sameSite: (secure && isCrossSiteContext ? 'none' : 'lax') as 'none' | 'lax',
+    partitioned: Boolean(secure && isCrossSiteContext),
     path: '/',
-  });
+  };
+  return includeMaxAge ? { ...base, maxAge: SESSION_TTL_MS } : base;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  res.cookie(SESSION_COOKIE_NAME, token, getSessionCookieOptions(req, true));
 }
 
 function clearSessionCookie(req: Request, res: Response): void {
-  const secure = isHttpsRequest(req);
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    secure,
-    sameSite: secure ? 'none' : 'lax',
-    partitioned: secure,
-    path: '/',
-  });
+  res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions(req, false));
 }
 
 function isSameOriginMutation(req: Request): boolean {
@@ -760,13 +924,70 @@ function extractRequestToken(req: Request): { token: string; usedCookieAuth: boo
   return { token: '', usedCookieAuth: false };
 }
 
+function rehydrateUserFromVerifiedToken(
+  store: StoreShape,
+  decoded: { uid: string; identifierKey?: string; profile?: ReturnType<typeof sanitizeUserResponse> }
+): ServerUserRecord | null {
+  const p = decoded.profile;
+  if (!p) return null;
+  const nowIso = new Date().toISOString();
+  const resolvedIdKey = String(
+    decoded.identifierKey || p.email || p.phone || decoded.uid
+  )
+    .trim()
+    .toLowerCase();
+  const restored: ServerUserRecord = {
+    uid: decoded.uid,
+    firstName: p.firstName || 'Membre',
+    lastName: p.lastName || 'EVOLYS',
+    email: p.email || '',
+    phone: p.phone || '',
+    identifierKey: resolvedIdKey,
+    passwordHash: '',
+    salt: '',
+    verified: true,
+    locality: p.locality || "Côte d'Ivoire",
+    plan: p.plan || 'trial',
+    subscriptionStatus: p.subscriptionStatus || 'trialing',
+    trialStartedAt: p.trialStartedAt || nowIso,
+    trialEndsAt:
+      p.trialEndsAt || new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+    stripeCustomerId: p.stripeCustomerId,
+    photoDataUrl: p.photoDataUrl,
+    targetRole: p.targetRole,
+    headline: p.headline,
+    profileLocked: p.profileLocked,
+    accountStatus: p.accountStatus || 'active',
+    createdAt: nowIso,
+  };
+  store.users[decoded.uid] = restored;
+  if (!store.workspaces[decoded.uid]) {
+    store.workspaces[decoded.uid] = { cvs: [], applications: [] };
+  }
+  writeStore(store);
+  return restored;
+}
+
 function resolveOptionalAuthUid(req: AuthenticatedRequest): string | undefined {
   const { token } = extractRequestToken(req);
   if (!token) return undefined;
   const decoded = verifyAuthToken(token);
   if (!decoded) return undefined;
   const store = readStore();
-  const user = store.users[decoded.uid];
+  let user: ServerUserRecord | undefined = store.users[decoded.uid];
+  if (!user && decoded.profile) {
+    if (
+      isIdentifierBanned(
+        store,
+        decoded.identifierKey,
+        decoded.profile.email,
+        decoded.profile.phone
+      )
+    ) {
+      return undefined;
+    }
+    user = rehydrateUserFromVerifiedToken(store, decoded) || undefined;
+  }
   if (user) {
     if (
       user.accountStatus === 'deleted' ||
@@ -779,7 +1000,7 @@ function resolveOptionalAuthUid(req: AuthenticatedRequest): string | undefined {
     req.authProfile = sanitizeUserResponse(user);
     return decoded.uid;
   }
-  if (decoded.profile && !isIdentifierBanned(store, decoded.profile.email, decoded.profile.phone)) {
+  if (decoded.profile && !isIdentifierBanned(store, decoded.identifierKey, decoded.profile.email, decoded.profile.phone)) {
     req.authUid = decoded.uid;
     req.authProfile = decoded.profile;
     return decoded.uid;
@@ -812,29 +1033,31 @@ function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextF
   }
 
   const store = readStore();
-  const user = store.users[decoded.uid];
-  const ban =
-    isIdentifierBanned(
-      store,
-      user?.identifierKey,
-      user?.email,
-      user?.phone,
-      decoded.profile?.email,
-      decoded.profile?.phone
-    ) ||
-    (!user && decoded.uid.startsWith('usr_')
-      ? { reason: 'Ce compte a été supprimé par l’administration EVOLYS.', bannedAt: '', bannedBy: '' }
-      : null);
+  let user: ServerUserRecord | undefined = store.users[decoded.uid];
+
+  const ban = isIdentifierBanned(
+    store,
+    user?.identifierKey,
+    user?.email,
+    user?.phone,
+    decoded.identifierKey,
+    decoded.profile?.email,
+    decoded.profile?.phone
+  );
 
   if (ban || user?.accountStatus === 'deleted' || user?.accountStatus === 'suspended') {
     clearSessionCookie(req, res);
     res.status(403).json({
       error:
         ban?.reason ||
-        'Votre compte a été suspendu ou supprimé pour utilisation commerciale non autorisée (Forfait Business 2,99 $/mois requis).',
+        'Votre compte a été suspendu ou supprimé par l’administration EVOLYS.',
       code: 'ACCOUNT_BANNED',
     });
     return;
+  }
+
+  if (!user && decoded.profile) {
+    user = rehydrateUserFromVerifiedToken(store, decoded) || undefined;
   }
 
   req.authUid = decoded.uid;
@@ -2099,6 +2322,7 @@ let lastKnownAppOrigin = (process.env.APP_URL || '').trim();
 
 export function createApiApp() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(
     express.json({
       limit: '25mb',
@@ -2149,8 +2373,9 @@ export function createApiApp() {
         return;
       }
 
-      const isEmail = cleanId.includes('@');
-      const identifierKey = cleanId.toLowerCase();
+      const norm = normalizeIdentifierVariants(cleanId);
+      const isEmail = norm.isEmail;
+      const identifierKey = norm.canonicalKey || cleanId.toLowerCase();
       const store = readStore();
 
       const ban = isIdentifierBanned(store, identifierKey, cleanId);
@@ -2162,10 +2387,8 @@ export function createApiApp() {
         return;
       }
 
-      const existingUser = Object.values(store.users).find(
-        (u) => u.identifierKey === identifierKey
-      );
-      if (existingUser && existingUser.verified) {
+      const existingUser = findUserByIdentifier(store, cleanId);
+      if (existingUser && existingUser.verified && existingUser.passwordHash) {
         if (existingUser.accountStatus === 'deleted' || existingUser.accountStatus === 'suspended') {
           res.status(403).json({
             error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
@@ -2174,7 +2397,7 @@ export function createApiApp() {
           return;
         }
         res.status(409).json({
-          error: 'Un compte vérifié existe déjà avec cet identifiant. Veuillez vous connecter.',
+          error: 'Un compte existe déjà avec cet identifiant. Cliquez sur « Se connecter ».',
         });
         return;
       }
@@ -2309,9 +2532,9 @@ export function createApiApp() {
   app.post('/api/auth/login', (req: Request, res: Response) => {
     try {
       const { identifier = '', password = '' } = req.body || {};
-      const key = String(identifier).trim().toLowerCase();
+      const cleanId = String(identifier).trim();
       const store = readStore();
-      const ban = isIdentifierBanned(store, key);
+      const ban = isIdentifierBanned(store, cleanId);
       if (ban) {
         res.status(403).json({
           error: `Ce compte a été supprimé définitivement : ${ban.reason}`,
@@ -2320,9 +2543,9 @@ export function createApiApp() {
         return;
       }
 
-      const user = Object.values(store.users).find((u) => u.identifierKey === key);
+      const user = findUserByIdentifier(store, cleanId);
 
-      if (!user || !verifyPassword(String(password), user.salt, user.passwordHash)) {
+      if (!user || !user.passwordHash || !verifyPassword(String(password), user.salt, user.passwordHash)) {
         res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
         return;
       }
@@ -2589,7 +2812,7 @@ export function createApiApp() {
         });
         return;
       }
-      let user = Object.values(store.users).find((u) => u.identifierKey === parsed.email);
+      let user = findUserByIdentifier(store, parsed.email);
       if (user && (user.accountStatus === 'deleted' || user.accountStatus === 'suspended')) {
         res.status(403).json({
           error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',

@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   CreditCard,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Lock,
@@ -41,6 +43,59 @@ interface AuthBillingModalProps {
   onLogout: () => Promise<void>;
 }
 
+const AUTH_HINT_STORAGE_KEY = 'evolys_auth_hint_v1';
+
+function readAuthHint(): { mode: 'register' | 'login'; lastIdentifier: string } {
+  try {
+    const raw = localStorage.getItem(AUTH_HINT_STORAGE_KEY);
+    if (!raw) return { mode: 'register', lastIdentifier: '' };
+    const parsed = JSON.parse(raw) as { mode?: string; lastIdentifier?: string };
+    return {
+      mode: parsed.mode === 'login' ? 'login' : 'register',
+      lastIdentifier: typeof parsed.lastIdentifier === 'string' ? parsed.lastIdentifier : '',
+    };
+  } catch {
+    return { mode: 'register', lastIdentifier: '' };
+  }
+}
+
+function saveAuthHint(mode: 'register' | 'login', lastIdentifier: string): void {
+  try {
+    localStorage.setItem(
+      AUTH_HINT_STORAGE_KEY,
+      JSON.stringify({ mode, lastIdentifier: lastIdentifier.trim() })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function storeBrowserPasswordCredential(
+  id: string,
+  pwd: string,
+  name: string
+): Promise<void> {
+  try {
+    const nav = navigator as Navigator & {
+      credentials?: { store?: (cred: unknown) => Promise<unknown> };
+    };
+    const PasswordCredCtor = (
+      window as unknown as {
+        PasswordCredential?: new (data: {
+          id: string;
+          password: string;
+          name?: string;
+        }) => unknown;
+      }
+    ).PasswordCredential;
+    if (nav.credentials?.store && PasswordCredCtor && id && pwd) {
+      await nav.credentials.store(new PasswordCredCtor({ id, password: pwd, name }));
+    }
+  } catch {
+    // Ignore if browser restricts Credential Management API inside iframe
+  }
+}
+
 export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   isOpen,
   initialTab = 'account',
@@ -57,12 +112,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const isEn = language === 'en';
   const [tab, setTab] = useState<'account' | 'billing'>(initialTab);
   const [selectedPlan, setSelectedPlan] = useState<'standard' | 'business'>(initialPlanChoice);
-  const [authMode, setAuthMode] = useState<'register' | 'login'>('register');
+  const [authMode, setAuthMode] = useState<'register' | 'login'>(() => readAuthHint().mode);
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [identifier, setIdentifier] = useState(() => readAuthHint().lastIdentifier);
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
 
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
@@ -87,11 +143,23 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       );
       setError(null);
       if (defaultLocality) setLocality(defaultLocality);
+      const hint = readAuthHint();
+      if (hint.lastIdentifier && !identifier) {
+        setIdentifier(hint.lastIdentifier);
+      }
+      if (hint.mode === 'login') {
+        setAuthMode('login');
+      }
+    }
+  }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
+
+  useEffect(() => {
+    if ((isOpen || embedded) && tab === 'billing' && !providerStatus) {
       getBillingProviderStatusRequest()
         .then((status) => setProviderStatus(status))
         .catch(() => {});
     }
-  }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
+  }, [isOpen, embedded, tab, providerStatus]);
 
   if (!isOpen && !embedded) return null;
 
@@ -110,13 +178,20 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setError(null);
     setNotice(null);
     try {
+      const cleanId = identifier.trim();
       const res = await registerAccountRequest({
         firstName,
         lastName,
-        identifier,
+        identifier: cleanId,
         password,
         locality,
       });
+      saveAuthHint('login', cleanId);
+      void storeBrowserPasswordCredential(
+        cleanId,
+        password,
+        `${firstName.trim()} ${lastName.trim()}`.trim()
+      );
       await onOtpLoginSuccess(res.user, res.token, true);
       setNotice(
         isEn
@@ -136,7 +211,14 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const res = await loginAccountRequest({ identifier, password });
+      const cleanId = identifier.trim();
+      const res = await loginAccountRequest({ identifier: cleanId, password });
+      saveAuthHint('login', cleanId);
+      void storeBrowserPasswordCredential(
+        cleanId,
+        password,
+        `${res.user.firstName} ${res.user.lastName}`.trim()
+      );
       await onOtpLoginSuccess(res.user, res.token, false);
       setNotice(isEn ? 'Welcome back!' : 'Connexion réussie !');
     } catch (err: unknown) {
@@ -445,10 +527,12 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 </div>
 
                 {authMode === 'register' && (
-                  <form onSubmit={handleRegisterSubmit} className="space-y-3">
+                  <form onSubmit={handleRegisterSubmit} autoComplete="on" className="space-y-3">
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
                         type="text"
+                        name="given-name"
+                        autoComplete="given-name"
                         required
                         value={firstName}
                         onChange={(e) => setFirstName(e.target.value)}
@@ -457,6 +541,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       />
                       <input
                         type="text"
+                        name="family-name"
+                        autoComplete="family-name"
                         required
                         value={lastName}
                         onChange={(e) => setLastName(e.target.value)}
@@ -467,6 +553,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <input
                         type="text"
+                        name="username"
+                        autoComplete="username"
                         required
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
@@ -477,21 +565,35 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       />
                       <input
                         type="text"
+                        name="country"
+                        autoComplete="country-name"
                         value={locality}
                         onChange={(e) => setLocality(e.target.value)}
                         placeholder={isEn ? 'Country (e.g. Mali, Côte d’Ivoire)' : 'Pays (ex : Mali, Côte d’Ivoire)'}
                         className="min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                       />
                     </div>
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={isEn ? 'Password (min. 6 chars) *' : 'Mot de passe (6 caractères min.) *'}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="new-password"
+                        autoComplete="new-password"
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={isEn ? 'Password (min. 6 chars) *' : 'Mot de passe (6 caractères min.) *'}
+                        className="w-full min-h-[44px] pl-3.5 pr-11 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                     <button
                       type="submit"
                       disabled={loading}
@@ -506,23 +608,37 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 )}
 
                 {authMode === 'login' && (
-                  <form onSubmit={handleLoginSubmit} className="space-y-3">
+                  <form onSubmit={handleLoginSubmit} autoComplete="on" className="space-y-3">
                     <input
                       type="text"
+                      name="username"
+                      autoComplete="username"
                       required
                       value={identifier}
                       onChange={(e) => setIdentifier(e.target.value)}
                       placeholder={isEn ? 'Email or phone number' : 'Numéro ou E-mail'}
                       className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
                     />
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder={isEn ? 'Password' : 'Mot de passe'}
-                      className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        name="password"
+                        autoComplete="current-password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={isEn ? 'Password' : 'Mot de passe'}
+                        className="w-full min-h-[44px] pl-3.5 pr-11 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                     <button
                       type="submit"
                       disabled={loading}

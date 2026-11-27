@@ -426,7 +426,7 @@ export function logoutAccountRequest(): Promise<{ ok: boolean }> {
 }
 
 export function getMeRequest(bearerToken?: string | null): Promise<{ user: UserAccountProfile }> {
-  return requestJson('/api/auth/me', { method: 'GET', bearerToken });
+  return requestJson('/api/auth/me', { method: 'GET', bearerToken, timeoutMs: 8000 });
 }
 
 export function fetchWorkspaceDataRequest(

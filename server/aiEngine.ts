@@ -1,4 +1,4 @@
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import net from 'net';
 
 export class HttpError extends Error {
@@ -531,12 +531,13 @@ async function callOpenAiCompatibleEndpoint(
   model: string,
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs = 16000
+  timeoutMs?: number
 ): Promise<Record<string, unknown>> {
+  const effectiveTimeout = timeoutMs ?? (endpoint.name === 'gpt-oss-20b-free' ? 4500 : 12000);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
-  try {
+  const runFetch = async (): Promise<Record<string, unknown>> => {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(endpoint.extraHeaders || {}),
@@ -568,7 +569,7 @@ async function callOpenAiCompatibleEndpoint(
 
     if (res.status === 402 || res.status === 429) {
       if (endpoint.name === 'gpt-oss-20b-free') {
-        anonymousOssCooldownUntil = Date.now() + 46000;
+        anonymousOssCooldownUntil = Date.now() + 180000;
       }
       throw new Error(`${endpoint.name}/${model} rate-limited (${res.status})`);
     }
@@ -589,6 +590,15 @@ async function callOpenAiCompatibleEndpoint(
       anonymousOssCooldownUntil = Date.now() + 46000;
     }
     return extractJsonObject(content);
+  };
+
+  try {
+    return await withTimeout(runFetch(), effectiveTimeout + 250, `${endpoint.name}/${model}`);
+  } catch (err) {
+    if (endpoint.name === 'gpt-oss-20b-free') {
+      anonymousOssCooldownUntil = Date.now() + 180000;
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -618,9 +628,10 @@ async function tryGeminiFallback(
         contents,
         config: {
           responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       }),
-      20000,
+      15000,
       'Gemini JSON fallback'
     );
     return extractJsonObject(response.text ?? '{}');
@@ -4873,14 +4884,10 @@ RÈGLE ABSOLUE DE QUALITÉ PÉDAGOGIQUE :
   * Si c'est Design graphique : enseigne concrètement la hiérarchie visuelle, la règle des tiers, les grilles, le contraste texte/fond, la règle 60-30-10, les associations typographiques, les marges !
   * Si c'est Programmation / Python / Web : enseigne concrètement la syntaxe, variables, boucles, conditions, fonctions avec de vrais petits exemples de code !
   * Si c'est Montage vidéo / Marketing / Comptabilité / Prise de parole : enseigne les vrais outils, formules, techniques et gestes du métier !
-- Chaque leçon doit être un COURS COMPLET, CLAIR ET COMPRÉHENSIBLE :
-  * "conceptSummary" : une explication complète et fluide (5 à 8 phrases claires, zéro jargon opaque, explique le POURQUOI et le COMMENT pas à pas).
-  * "example" : un exemple concret chiffré ou détaillé étape par étape que le débutant peut visualiser immédiatement.
-  * "interactiveSteps" : EXACTEMENT 3 cartes riches :
-    1. Comprendre la notion en détail (body long et clair, 400–900 caractères).
-    2. Exemple concret expliqué étape par étape (body avec exemple réel + règles).
-    3. Mise en pratique & erreurs à éviter (body avec exercice guidé + synthèse).
-  * "questions" : EXACTEMENT 4 questions quiz qui testent LA COMPRÉHENSION RÉELLE DU COURS (avec formules, cas réels, erreurs techniques à repérer — jamais de questions vagues !). Chaque question a "hint" (indice utile sans donner la réponse) et "explanation" (explication claire).
+- Chaque leçon doit être CONCISE, CONCRÈTE ET ACTIONNABLE :
+  * "conceptSummary" : 3 à 4 phrases claires, zéro jargon opaque, explique le POURQUOI et le COMMENT pas à pas.
+  * "example" : 1 exemple concret chiffré ou « Avant → Après » du domaine.
+  * "questions" : EXACTEMENT 4 questions quiz courtes et concrètes testant la compréhension réelle (avec "hint" et "explanation" en 1 phrase).
 
 Structure le cours en 2 Unités (Unité 1 = jours 1 à 3 bases et méthode ; Unité 2 = jours 4 à 6 pratique avancée et cas complet), soit 6 leçons progressives adaptées au niveau (${levelDisplay}).
 
@@ -4906,16 +4913,6 @@ Retourne UNIQUEMENT un objet JSON valide :
       "keyTakeaways": string[],
       "practicalDrill": string,
       "recap": string,
-      "interactiveSteps": [
-        {
-          "id": string,
-          "title": string,
-          "visualType": "concept" | "example" | "checklist" | "scenario" | "comparison",
-          "body": string,
-          "promptQuestion": string,
-          "revealAnswer": string
-        }
-      ],
       "questions": [
         {
           "id": string,
@@ -4934,11 +4931,16 @@ Retourne UNIQUEMENT un objet JSON valide :
   const academyUserPrompt = `Sujet du cours complet à enseigner : ${cleanTopic}
 Niveau de l’apprenant : ${levelDisplay}
 ${cleanGoal ? `Objectif précis de l’apprenant : ${cleanGoal}\n` : ''}Profil contextuel : ${roleLabel}${existingSkills ? ` (connaissances existantes : ${existingSkills})` : ''}
-Rappel : rédige des cours complets, concrets, clairs et immédiatement compréhensibles avec de vrais exemples pratiques du domaine « ${cleanTopic} ».`;
+Rappel : rédige des cours complets, concrets, clairs et immédiatement compréhensibles avec de vrais exemples pratiques chiffrés ou « Avant → Après » du domaine « ${cleanTopic} ».`;
 
   let rawCourseData: Record<string, unknown> | null = null;
 
-  // 1. Prefer direct Gemini 4 Hydrogen with 45s timeout for rich complete courses
+  // Instant zero-latency path for EVOLYS flagship curated French Excel course when no custom goal overrides it
+  if (isExcel && !isEn && !cleanGoal) {
+    return fallbackCourse;
+  }
+
+  // 1. Prefer direct Gemini 4 Hydrogen with low thinking latency & compact output
   const apiKey = process.env.GEMINI_API_KEY;
   if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
     try {
@@ -4952,9 +4954,10 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
           contents: `${academySystemPrompt}\n\n${academyUserPrompt}\n\nRetourne UNIQUEMENT l'objet JSON valide.`,
           config: {
             responseMimeType: 'application/json',
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         }),
-        45000,
+        9000,
         'Gemini Academy Full Course'
       );
       rawCourseData = extractJsonObject(response.text ?? '{}');
@@ -4963,15 +4966,31 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     }
   }
 
-  // 2. Resilient fallback chain if direct Gemini call unavailable
+  // 2. Try configured fast OSS endpoints (skip slow anonymous Pollinations for large 6-day courses)
   if (!rawCourseData || !Array.isArray(rawCourseData.days)) {
     try {
-      const aiResp = await runResilientJsonAi({
-        systemPrompt: academySystemPrompt,
-        userPrompt: academyUserPrompt,
-      });
-      if (aiResp?.data && Array.isArray(aiResp.data.days)) {
-        rawCourseData = aiResp.data;
+      const endpoints = getConfiguredOpenSourceEndpoints().filter(
+        (ep) => ep.name !== 'gpt-oss-20b-free'
+      );
+      for (const ep of endpoints) {
+        for (const model of ep.models) {
+          try {
+            const parsed = await callOpenAiCompatibleEndpoint(
+              ep,
+              model,
+              academySystemPrompt,
+              academyUserPrompt,
+              8500
+            );
+            if (Array.isArray(parsed.days)) {
+              rawCourseData = parsed;
+              break;
+            }
+          } catch {
+            // Try next endpoint or instant structured curriculum
+          }
+        }
+        if (rawCourseData && Array.isArray(rawCourseData.days)) break;
       }
     } catch {
       rawCourseData = null;

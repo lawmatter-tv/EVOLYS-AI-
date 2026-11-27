@@ -17,7 +17,7 @@ import {
   getDoc,
   getDocFromServer,
   getDocs,
-  getFirestore,
+  initializeFirestore,
   orderBy,
   query,
   serverTimestamp,
@@ -44,10 +44,16 @@ const resolvedDbId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-evolyscvstudio-e13bd49e-82e5-41bd-b60d-b1ce89be232b';
 
-export const db = getFirestore(app, resolvedDbId);
+export const db = initializeFirestore(
+  app,
+  {
+    experimentalForceLongPolling: true,
+  },
+  resolvedDbId
+);
 export const auth = getAuth(app);
 
-// Validate connection to Firestore on startup
+// Validate connection to Firestore on startup without false offline errors
 async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
@@ -57,7 +63,7 @@ async function testConnection() {
     }
   }
 }
-testConnection();
+void testConnection();
 
 export enum OperationType {
   CREATE = 'create',

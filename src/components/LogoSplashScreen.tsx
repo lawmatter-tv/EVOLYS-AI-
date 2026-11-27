@@ -11,23 +11,40 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
   language,
   onFinish,
 }) => {
-  const [visible, setVisible] = useState(true);
+  const [visible, setVisible] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('evolys_splash_shown') !== '1';
+    } catch {
+      return true;
+    }
+  });
   const [imgError, setImgError] = useState(false);
   const isEn = language === 'en';
 
   useEffect(() => {
+    if (!visible) {
+      onFinish();
+      return;
+    }
+    try {
+      sessionStorage.setItem('evolys_splash_shown', '1');
+    } catch {
+      // Ignore storage availability errors
+    }
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const duration = prefersReduced ? 350 : 1450;
+    const duration = prefersReduced ? 180 : 420;
 
     const timer = setTimeout(() => {
       setVisible(false);
-      setTimeout(onFinish, prefersReduced ? 80 : 320);
+      setTimeout(onFinish, prefersReduced ? 60 : 180);
     }, duration);
 
     return () => clearTimeout(timer);
-  }, [onFinish]);
+  }, [visible, onFinish]);
+
+  if (!visible) return null;
 
   return (
     <AnimatePresence>
@@ -35,10 +52,10 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
         <motion.div
           initial={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
           onClick={() => {
             setVisible(false);
-            setTimeout(onFinish, 180);
+            setTimeout(onFinish, 100);
           }}
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 select-none cursor-pointer"
           aria-label="EVOLYS"
