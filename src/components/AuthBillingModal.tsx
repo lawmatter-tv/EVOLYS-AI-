@@ -16,6 +16,7 @@ import {
 import { AppLanguage, SubscriptionPlan, UserAccountProfile } from '../types';
 import {
   BillingProviderStatus,
+  bridgeFirebaseSessionRequest,
   confirmCheckoutSessionRequest,
   createCheckoutSessionRequest,
   getBillingProviderStatusRequest,
@@ -23,6 +24,11 @@ import {
   registerAccountRequest,
   sanitizeHttpUrl,
 } from '../utils/api';
+import {
+  formatFirebaseAuthError,
+  getOrCreateFirestoreUserProfile,
+  signInWithGoogleAccount,
+} from '../firebase';
 import { EvolysEmblem } from './EvolysEmblem';
 
 interface AuthBillingModalProps {
@@ -44,6 +50,42 @@ interface AuthBillingModalProps {
 }
 
 const AUTH_HINT_STORAGE_KEY = 'evolys_auth_hint_v1';
+const ACCOUNT_VAULT_STORAGE_KEY = 'evolys_account_vaults_v1';
+
+function normalizeVaultLookupKey(identifier: string): string {
+  const trimmed = identifier.trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('@')) return trimmed.toLowerCase();
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 8 ? digits.slice(-8) : trimmed.toLowerCase();
+}
+
+function saveAccountVaultToken(identifier: string, vaultToken?: string): void {
+  if (!vaultToken) return;
+  const key = normalizeVaultLookupKey(identifier);
+  if (!key) return;
+  try {
+    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    map[key] = vaultToken;
+    localStorage.setItem(ACCOUNT_VAULT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readAccountVaultToken(identifier: string): string | undefined {
+  const key = normalizeVaultLookupKey(identifier);
+  if (!key) return undefined;
+  try {
+    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return typeof map[key] === 'string' ? map[key] : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function readAuthHint(): { mode: 'register' | 'login'; lastIdentifier: string } {
   try {
@@ -122,16 +164,22 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
 
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
-  const [sandboxSession, setSandboxSession] = useState<{
+  const [preparedCheckout, setPreparedCheckout] = useState<{
+    plan: 'standard' | 'business';
+    url: string;
     sessionId: string;
-    plan: 'standard' | 'business' | 'premium';
-    amountUsd: string;
-    amountXof: number;
   } | null>(null);
+  const [awaitingPaymentReturn, setAwaitingPaymentReturn] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+  const directPaystackUrl =
+    selectedPlan === 'business'
+      ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
+      : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t';
 
   useEffect(() => {
     if (isOpen || embedded) {
@@ -161,6 +209,64 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     }
   }, [isOpen, embedded, tab, providerStatus]);
 
+  useEffect(() => {
+    if ((!isOpen && !embedded) || tab !== 'billing') {
+      return;
+    }
+    let cancelled = false;
+    setPreparedCheckout((prev) => (prev && prev.plan === selectedPlan ? prev : null));
+    createCheckoutSessionRequest({
+      plan: selectedPlan,
+      email: currentUser?.email || identifier,
+      phone: currentUser?.phone,
+      firstName: currentUser?.firstName || firstName,
+      lastName: currentUser?.lastName || lastName,
+      uid: currentUser?.uid,
+      successUrl: window.location.href,
+      cancelUrl: window.location.href,
+    })
+      .then((session) => {
+        if (cancelled) return;
+        const rawUrl = session.checkoutUrl || session.paymentPageUrl || '';
+        const safeUrl = sanitizeHttpUrl(rawUrl);
+        if (!safeUrl || !safeUrl.startsWith('https://')) return;
+        try {
+          const parsedHost = new URL(safeUrl).hostname.toLowerCase();
+          const isPaystackHost =
+            parsedHost === 'paystack.com' ||
+            parsedHost.endsWith('.paystack.com') ||
+            parsedHost === 'paystack.shop' ||
+            parsedHost.endsWith('.paystack.shop');
+          if (isPaystackHost) {
+            setPreparedCheckout({
+              plan: selectedPlan,
+              url: safeUrl,
+              sessionId: session.sessionId,
+            });
+          }
+        } catch {
+          // Keep directPaystackUrl fallback
+        }
+      })
+      .catch(() => {
+        // Silently fall back to direct Paystack Shop redirect URL
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isOpen,
+    embedded,
+    tab,
+    selectedPlan,
+    currentUser?.uid,
+    currentUser?.email,
+    currentUser?.phone,
+    currentUser?.firstName,
+    currentUser?.lastName,
+  ]);
+
   if (!isOpen && !embedded) return null;
 
   const daysRemaining = currentUser
@@ -187,6 +293,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         locality,
       });
       saveAuthHint('login', cleanId);
+      saveAccountVaultToken(cleanId, res.accountVaultToken);
       void storeBrowserPasswordCredential(
         cleanId,
         password,
@@ -212,8 +319,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setNotice(null);
     try {
       const cleanId = identifier.trim();
-      const res = await loginAccountRequest({ identifier: cleanId, password });
+      const res = await loginAccountRequest({
+        identifier: cleanId,
+        password,
+        accountVaultToken: readAccountVaultToken(cleanId),
+      });
       saveAuthHint('login', cleanId);
+      saveAccountVaultToken(cleanId, res.accountVaultToken);
       void storeBrowserPasswordCredential(
         cleanId,
         password,
@@ -229,79 +341,65 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     }
   };
 
-  const handleStartCheckout = async () => {
+  const handleGoogleSignIn = async () => {
     setLoading(true);
     setError(null);
     setNotice(null);
     try {
-      const session = await createCheckoutSessionRequest({
-        plan: selectedPlan,
-        email: currentUser?.email || identifier,
-        phone: currentUser?.phone,
-        firstName: currentUser?.firstName || firstName,
-        lastName: currentUser?.lastName || lastName,
-        uid: currentUser?.uid,
-        successUrl: window.location.href,
-        cancelUrl: window.location.href,
-      });
-
-      if (
-        (session.mode === 'paystack_live' || session.mode === 'paystack_test') &&
-        session.checkoutUrl
-      ) {
-        const safeUrl = sanitizeHttpUrl(session.checkoutUrl);
-        let isPaystackHost = false;
-        if (safeUrl) {
-          try {
-            const parsedHost = new URL(safeUrl).hostname.toLowerCase();
-            isPaystackHost =
-              parsedHost === 'paystack.com' || parsedHost.endsWith('.paystack.com');
-          } catch {
-            isPaystackHost = false;
-          }
-        }
-        if (!safeUrl || !safeUrl.startsWith('https://') || !isPaystackHost) {
-          throw new Error('Lien de redirection Paystack invalide.');
-        }
-        window.location.assign(safeUrl);
-        return;
+      const { user: fbUser } = await signInWithGoogleAccount();
+      const idToken = await fbUser.getIdToken();
+      await getOrCreateFirestoreUserProfile(fbUser, 'google', locality).catch(() => null);
+      const bridged = await bridgeFirebaseSessionRequest({ idToken, locality });
+      if (bridged.user.email) {
+        saveAuthHint('login', bridged.user.email);
       }
-
-      setSandboxSession({
-        sessionId: session.sessionId,
-        plan: session.plan,
-        amountUsd: session.amountUsd,
-        amountXof: session.amountXof,
-      });
+      await onOtpLoginSuccess(bridged.user, bridged.token, false);
+      setNotice(isEn ? 'Signed in with Google!' : 'Connecté avec Google !');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de l’initialisation Paystack.');
+      setError(formatFirebaseAuthError(err, language));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleConfirmSandboxPayment = async () => {
-    if (!sandboxSession) return;
+  const resolvedPaystackUrl =
+    preparedCheckout && preparedCheckout.plan === selectedPlan
+      ? preparedCheckout.url
+      : directPaystackUrl;
+
+  const handleVerifyCompletedPayment = async () => {
     setLoading(true);
     setError(null);
+    setNotice(null);
     try {
       const res = await confirmCheckoutSessionRequest({
-        sessionId: sandboxSession.sessionId,
+        sessionId:
+          preparedCheckout && preparedCheckout.plan === selectedPlan
+            ? preparedCheckout.sessionId
+            : undefined,
+        verifyLatestByEmail: true,
+        plan: selectedPlan,
         uid: currentUser?.uid,
       });
       await onPlanActivated(res.plan, res.stripeCustomerId);
-      setSandboxSession(null);
+      setAwaitingPaymentReturn(false);
       setNotice(
         res.plan === 'business' || res.plan === 'premium'
           ? isEn
-            ? 'EVOLYS Business Plan ($2.99/mo) activated! Multi-client workspace unlocked.'
-            : 'Compte Business EVOLYS (2,99 $/mois) activé ! Espace multi-clients débloqué.'
+            ? 'EVOLYS Business Plan ($2.99/mo · 1,800 FCFA) activated! Returning to your workspace.'
+            : 'Compte Business EVOLYS (1 800 FCFA/mois) activé sur votre tableau de bord !'
           : isEn
-            ? 'EVOLYS Personal Pass ($0.99/mo) activated successfully!'
-            : 'Forfait Personnel EVOLYS (0,99 $/mois) activé avec succès !'
+            ? 'EVOLYS Essential Plan ($0.99/mo · 600 FCFA) activated!'
+            : 'Forfait Essentiel EVOLYS (600 FCFA/mois) activé avec succès !'
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur de confirmation.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'No confirmed Paystack transaction found yet. Complete payment on Paystack first.'
+            : 'Aucun paiement Paystack validé détecté pour l’instant. Finalisez le paiement sur la page Paystack.'
+      );
     } finally {
       setLoading(false);
     }
@@ -505,6 +603,45 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   </div>
                 </div>
 
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleGoogleSignIn}
+                  className="w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.37 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.37 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+                    />
+                  </svg>
+                  <span>
+                    {isEn
+                      ? 'Continue with Google (Permanent Cloud Account)'
+                      : 'Continuer avec Google (Compte Cloud permanent)'}
+                  </span>
+                </button>
+
+                <div className="relative flex items-center py-0.5">
+                  <div className="flex-grow border-t border-[var(--border-hairline)]" />
+                  <span className="shrink mx-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                    {isEn ? 'or with email / phone' : 'ou par e-mail / téléphone'}
+                  </span>
+                  <div className="flex-grow border-t border-[var(--border-hairline)]" />
+                </div>
+
                 <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl w-fit max-w-full">
                   <button
                     type="button"
@@ -698,7 +835,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedPlan('standard');
-                  setSandboxSession(null);
+                  setAwaitingPaymentReturn(false);
                 }}
                 className={`p-4 rounded-2xl border-2 border-b-4 text-left space-y-3 transition-all cursor-pointer active:border-b-2 active:translate-y-[1px] ${
                   selectedPlan === 'standard'
@@ -738,7 +875,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 type="button"
                 onClick={() => {
                   setSelectedPlan('business');
-                  setSandboxSession(null);
+                  setAwaitingPaymentReturn(false);
                 }}
                 className={`p-4 rounded-2xl border-2 border-b-4 text-left space-y-3 transition-all cursor-pointer active:border-b-2 active:translate-y-[1px] ${
                   selectedPlan === 'business'
@@ -803,76 +940,71 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 </span>
               </div>
 
-              {!sandboxSession ? (
-                <div className="space-y-2">
+              <div className="space-y-2">
+                <a
+                  href={resolvedPaystackUrl}
+                  target={isInIframe ? '_blank' : '_self'}
+                  rel={isInIframe ? 'noopener noreferrer' : undefined}
+                  onClick={() => {
+                    setError(null);
+                    setAwaitingPaymentReturn(true);
+                    setNotice(
+                      isInIframe
+                        ? isEn
+                          ? 'Paystack checkout opened in a secure tab. After paying, click verify below or return via Paystack redirect.'
+                          : 'Page Paystack ouverte dans un onglet sécurisé. Une fois le paiement validé, revenez automatiquement ou cliquez sur « Vérifier mon paiement ».'
+                        : isEn
+                          ? 'Redirecting to Paystack Live Checkout...'
+                          : 'Redirection vers la page de paiement sécurisée Paystack...'
+                    );
+                  }}
+                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  {selectedPlan === 'business'
+                    ? isEn
+                      ? 'Continue to Paystack — Business $2.99 (1,800 FCFA/mo)'
+                      : 'Continuer vers Paystack — Business 2,99 $ (1 800 FCFA/mois)'
+                    : isEn
+                      ? 'Continue to Paystack — Essential $0.99 (600 FCFA/mo)'
+                      : 'Continuer vers Paystack — Essentiel 0,99 $ (600 FCFA/mois)'}
+                </a>
+
+                {awaitingPaymentReturn && currentUser && (
                   <button
                     type="button"
                     disabled={loading}
-                    onClick={handleStartCheckout}
-                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
+                    onClick={handleVerifyCompletedPayment}
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:bg-[var(--accent-soft)]/80 border-2 border-[var(--accent)]/40 rounded-xl transition-all cursor-pointer disabled:opacity-60"
                   >
                     {loading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <ExternalLink className="w-4 h-4" />
+                      <CheckCircle2 className="w-3.5 h-3.5" />
                     )}
-                    {selectedPlan === 'business'
-                      ? isEn
-                        ? 'Continue to Paystack — Business $2.99 (1,800 FCFA/mo)'
-                        : 'Continuer vers Paystack — Business 2,99 $ (1 800 FCFA/mois)'
-                      : isEn
-                        ? 'Continue to Paystack — Essential $0.99 (600 FCFA/mo)'
-                        : 'Continuer vers Paystack — Essentiel 0,99 $ (600 FCFA/mois)'}
+                    {isEn
+                      ? 'I have completed payment · Verify & Activate'
+                      : 'J’ai effectué le paiement · Vérifier et activer'}
                   </button>
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
-                    <span>
-                      {isEn
-                        ? 'Automatic return to your dashboard after payment.'
-                        : 'Retour automatique vers votre tableau de bord après paiement.'}
-                    </span>
-                    <a
-                      href={
-                        selectedPlan === 'business'
-                          ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
-                          : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t'
-                      }
-                      className="font-semibold text-[var(--accent-text)] hover:underline whitespace-nowrap"
-                    >
-                      {isEn ? 'Direct Paystack page' : 'Page Paystack directe'}
-                    </a>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-4 bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--accent)] rounded-2xl space-y-3">
-                  <p className="text-xs font-bold text-[var(--text-primary)]">
+                )}
+
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
+                  <span>
                     {isEn
-                      ? `Confirm Paystack checkout: ${sandboxSession.plan === 'business' ? 'Business' : 'Personal'} ($${sandboxSession.amountUsd} · ${sandboxSession.amountXof} FCFA/mo)`
-                      : `Confirmation Paystack : ${sandboxSession.plan === 'business' ? 'Compte Business' : 'Forfait Personnel'} (${sandboxSession.amountUsd} $ · ${sandboxSession.amountXof} FCFA/mois)`}
-                  </p>
-                  <p className="text-xs text-[var(--text-secondary)]">
-                    {isEn
-                      ? 'Paystack test session ready. Set PAYSTACK_SECRET_KEY on your server for live redirect checkout, or confirm test activation below.'
-                      : 'Session test prête. Configurez PAYSTACK_SECRET_KEY sur votre serveur pour la redirection Paystack réelle, ou validez le test ci-dessous.'}
-                  </p>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={loading}
-                      onClick={handleConfirmSandboxPayment}
-                      className="flex-1 min-h-[42px] px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
-                    >
-                      {isEn ? 'Confirm & Activate Plan' : 'Confirmer et activer'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSandboxSession(null)}
-                      className="min-h-[42px] px-3.5 py-2 text-xs font-bold bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-xl text-[var(--text-secondary)] active:border-b-2 active:translate-y-[1px] cursor-pointer"
-                    >
-                      {isEn ? 'Cancel' : 'Annuler'}
-                    </button>
-                  </div>
+                      ? 'Automatic return to your dashboard after payment.'
+                      : 'Retour automatique vers votre tableau de bord après paiement.'}
+                  </span>
+                  <a
+                    href={directPaystackUrl}
+                    target={isInIframe ? '_blank' : '_self'}
+                    rel={isInIframe ? 'noopener noreferrer' : undefined}
+                    onClick={() => setAwaitingPaymentReturn(true)}
+                    className="font-semibold text-[var(--accent-text)] hover:underline whitespace-nowrap"
+                  >
+                    {isEn ? 'Direct Paystack link' : 'Lien Paystack direct'}
+                  </a>
                 </div>
-              )}
+              </div>
             </div>
           </div>
         )}

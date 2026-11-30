@@ -775,6 +775,170 @@ function verifyAuthToken(
   }
 }
 
+interface EncryptedAccountVaultPayload {
+  uid: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  identifierKey: string;
+  passwordHash: string;
+  salt: string;
+  locality: string;
+  plan: 'trial' | 'standard' | 'business' | 'premium';
+  subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
+  trialStartedAt: string;
+  trialEndsAt: string;
+  stripeCustomerId?: string;
+  paystackReference?: string;
+  createdAt: string;
+}
+
+function getAccountVaultAesKey(): Buffer {
+  return crypto.createHash('sha256').update(`evolys-vault:${SESSION_SECRET}`).digest();
+}
+
+function encryptAccountVault(user: ServerUserRecord): string {
+  const payload: EncryptedAccountVaultPayload = {
+    uid: user.uid,
+    firstName: user.firstName,
+    lastName: user.lastName,
+    email: user.email,
+    phone: user.phone,
+    identifierKey: user.identifierKey,
+    passwordHash: user.passwordHash,
+    salt: user.salt,
+    locality: user.locality,
+    plan: user.plan,
+    subscriptionStatus: user.subscriptionStatus,
+    trialStartedAt: user.trialStartedAt,
+    trialEndsAt: user.trialEndsAt,
+    stripeCustomerId: user.stripeCustomerId,
+    paystackReference: user.paystackReference,
+    createdAt: user.createdAt,
+  };
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getAccountVaultAesKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function decryptAccountVault(token: string): EncryptedAccountVaultPayload | null {
+  try {
+    const parts = String(token || '').trim().split('.');
+    if (parts.length !== 3) return null;
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const encrypted = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(), iv);
+    decipher.setAuthTag(tag);
+    const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(plain) as EncryptedAccountVaultPayload;
+    if (!parsed?.uid || !parsed?.passwordHash || !parsed?.salt) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+let cachedFirebaseProjectId: string | null = null;
+function getFirebaseProjectId(): string {
+  if (cachedFirebaseProjectId !== null) return cachedFirebaseProjectId;
+  try {
+    const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
+      cachedFirebaseProjectId = String(parsed.projectId || '').trim();
+      return cachedFirebaseProjectId;
+    }
+  } catch {
+    // Ignore missing firebase config
+  }
+  cachedFirebaseProjectId = '';
+  return '';
+}
+
+let cachedGoogleCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
+async function fetchGoogleSecureTokenCerts(): Promise<Record<string, string>> {
+  if (cachedGoogleCerts && Date.now() < cachedGoogleCerts.expiresAt) {
+    return cachedGoogleCerts.certs;
+  }
+  const resp = await fetch(
+    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
+  );
+  if (!resp.ok) {
+    throw new Error('Impossible de récupérer les certificats publics Firebase.');
+  }
+  const certs = (await resp.json()) as Record<string, string>;
+  const cacheControl = resp.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlMs = maxAgeMatch ? Math.max(60, Number(maxAgeMatch[1])) * 1000 : 3600 * 1000;
+  cachedGoogleCerts = { certs, expiresAt: Date.now() + ttlMs };
+  return certs;
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<{
+  uid: string;
+  email: string;
+  name: string;
+  picture: string;
+  provider: string;
+} | null> {
+  const projectId = getFirebaseProjectId();
+  if (!projectId) return null;
+  const parts = idToken.split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header: { alg?: string; kid?: string };
+  let payload: {
+    iss?: string;
+    aud?: string;
+    sub?: string;
+    exp?: number;
+    iat?: number;
+    email?: string;
+    name?: string;
+    picture?: string;
+    firebase?: { sign_in_provider?: string };
+  };
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (header.alg !== 'RS256' || !header.kid) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    !payload.sub ||
+    payload.aud !== projectId ||
+    payload.iss !== `https://securetoken.google.com/${projectId}` ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec
+  ) {
+    return null;
+  }
+
+  const certs = await fetchGoogleSecureTokenCerts();
+  const certPem = certs[header.kid];
+  if (!certPem) return null;
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const signatureOk = verifier.verify(certPem, Buffer.from(sigB64, 'base64url'));
+  if (!signatureOk) return null;
+
+  return {
+    uid: String(payload.sub),
+    email: String(payload.email || '').trim().toLowerCase(),
+    name: String(payload.name || '').trim(),
+    picture: String(payload.picture || '').trim(),
+    provider: String(payload.firebase?.sign_in_provider || 'google.com'),
+  };
+}
+
 function isAdminEmail(email?: string): boolean {
   const clean = String(email || '').trim().toLowerCase();
   return Boolean(clean && ADMIN_EMAILS.has(clean));
@@ -873,13 +1037,11 @@ function isHttpsRequest(req: Request): boolean {
 
 function getSessionCookieOptions(req: Request, includeMaxAge = true) {
   const secure = isHttpsRequest(req);
-  const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
-  const isCrossSiteContext = secFetchSite === 'cross-site';
   const base = {
     httpOnly: true,
     secure,
-    sameSite: (secure && isCrossSiteContext ? 'none' : 'lax') as 'none' | 'lax',
-    partitioned: Boolean(secure && isCrossSiteContext),
+    sameSite: (secure ? 'none' : 'lax') as 'none' | 'lax',
+    partitioned: Boolean(secure),
     path: '/',
   };
   return includeMaxAge ? { ...base, maxAge: SESSION_TTL_MS } : base;
@@ -2400,10 +2562,12 @@ export function createApiApp() {
       writeStore(store);
 
       const token = signAuthToken(newUser);
+      const accountVaultToken = encryptAccountVault(newUser);
       setSessionCookie(req, res, token);
       res.json({
         verified: true,
         token,
+        accountVaultToken,
         user: sanitizeUserResponse(newUser),
       });
     } catch (err) {
@@ -2499,7 +2663,7 @@ export function createApiApp() {
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
     try {
-      const { identifier = '', password = '' } = req.body || {};
+      const { identifier = '', password = '', accountVaultToken = '' } = req.body || {};
       const cleanId = String(identifier).trim();
       const store = readStore();
       const ban = isIdentifierBanned(store, cleanId);
@@ -2511,7 +2675,53 @@ export function createApiApp() {
         return;
       }
 
-      const user = findUserByIdentifier(store, cleanId);
+      let user = findUserByIdentifier(store, cleanId);
+
+      // Recover password-protected account from server-encrypted vault token if container restarted
+      if ((!user || !user.passwordHash || !user.salt) && typeof accountVaultToken === 'string' && accountVaultToken) {
+        const decrypted = decryptAccountVault(accountVaultToken);
+        if (decrypted) {
+          const reqNorm = normalizeIdentifierVariants(cleanId);
+          const vaultNorm = normalizeIdentifierVariants(decrypted.identifierKey);
+          const idMatches =
+            (reqNorm.canonicalKey && reqNorm.canonicalKey === vaultNorm.canonicalKey) ||
+            (reqNorm.isEmail && decrypted.email.toLowerCase() === reqNorm.canonicalKey) ||
+            (reqNorm.digitsOnly.length >= 8 &&
+              (vaultNorm.digitsOnly.endsWith(reqNorm.localDigits) ||
+                reqNorm.digitsOnly.endsWith(vaultNorm.localDigits)));
+          if (idMatches && !isIdentifierBanned(store, decrypted.identifierKey, decrypted.email, decrypted.phone)) {
+            const restored: ServerUserRecord = {
+              ...(user || {}),
+              uid: user?.uid || decrypted.uid,
+              firstName: user?.firstName || decrypted.firstName,
+              lastName: user?.lastName || decrypted.lastName,
+              email: user?.email || decrypted.email,
+              phone: user?.phone || decrypted.phone,
+              identifierKey: decrypted.identifierKey,
+              passwordHash: decrypted.passwordHash,
+              salt: decrypted.salt,
+              verified: true,
+              locality: user?.locality || decrypted.locality,
+              plan: user?.plan && user.plan !== 'trial' ? user.plan : decrypted.plan,
+              subscriptionStatus:
+                user?.subscriptionStatus && user.subscriptionStatus !== 'trialing'
+                  ? user.subscriptionStatus
+                  : decrypted.subscriptionStatus,
+              trialStartedAt: user?.trialStartedAt || decrypted.trialStartedAt,
+              trialEndsAt: user?.trialEndsAt || decrypted.trialEndsAt,
+              stripeCustomerId: user?.stripeCustomerId || decrypted.stripeCustomerId,
+              paystackReference: user?.paystackReference || decrypted.paystackReference,
+              createdAt: user?.createdAt || decrypted.createdAt,
+            };
+            store.users[restored.uid] = restored;
+            if (!store.workspaces[restored.uid]) {
+              store.workspaces[restored.uid] = { cvs: [], applications: [] };
+            }
+            writeStore(store);
+            user = restored;
+          }
+        }
+      }
 
       if (!user || !user.passwordHash || !verifyPassword(String(password), user.salt, user.passwordHash)) {
         res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
@@ -2534,9 +2744,11 @@ export function createApiApp() {
       }
 
       const token = signAuthToken(user);
+      const refreshedVault = encryptAccountVault(user);
       setSessionCookie(req, res, token);
       res.json({
         token,
+        accountVaultToken: refreshedVault,
         user: sanitizeUserResponse(user),
       });
     } catch (err) {
@@ -2651,6 +2863,92 @@ export function createApiApp() {
       const userPayload = {
         ...sanitizeUserResponse(userRecord),
         authMethod: resolvedMethod,
+      };
+      const token = signAuthToken(userRecord);
+      setSessionCookie(req, res, token);
+      res.json({ token, user: userPayload });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/firebase-bridge', async (req: Request, res: Response) => {
+    try {
+      const { idToken = '', locality = "Côte d'Ivoire" } = req.body || {};
+      if (!idToken || typeof idToken !== 'string') {
+        res.status(400).json({ error: 'Jeton Firebase manquant.' });
+        return;
+      }
+
+      const verified = await verifyFirebaseIdToken(idToken);
+      if (!verified) {
+        res.status(401).json({ error: 'Session Google / Firebase invalide ou expirée.' });
+        return;
+      }
+
+      const store = readStore();
+      const ban = isIdentifierBanned(store, verified.email, verified.uid);
+      if (ban) {
+        res.status(403).json({
+          error: `Accès refusé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      let existing =
+        store.users[verified.uid] ||
+        (verified.email ? findUserByIdentifier(store, verified.email) : undefined);
+
+      if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const parts = (verified.name || (verified.email ? verified.email.split('@')[0] : 'Membre EVOLYS'))
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const firstName = parts[0] || 'Membre';
+      const lastName = parts.slice(1).join(' ') || 'EVOLYS';
+      const now = new Date();
+      const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
+      const uid = existing?.uid || verified.uid;
+
+      const userRecord: ServerUserRecord = existing || {
+        uid,
+        firstName: firstName.slice(0, 100),
+        lastName: lastName.slice(0, 100),
+        email: verified.email.slice(0, 200),
+        phone: '',
+        identifierKey: (verified.email || uid).toLowerCase(),
+        passwordHash: '',
+        salt: '',
+        verified: true,
+        locality: String(locality || "Côte d'Ivoire").slice(0, 120),
+        plan: 'trial',
+        subscriptionStatus: 'trialing',
+        trialStartedAt: now.toISOString(),
+        trialEndsAt: trialEnds.toISOString(),
+        photoDataUrl: verified.picture || '',
+        createdAt: now.toISOString(),
+      };
+      if (verified.picture && !userRecord.photoDataUrl) {
+        userRecord.photoDataUrl = verified.picture;
+      }
+      store.users[uid] = userRecord;
+      if (!store.workspaces[uid]) {
+        store.workspaces[uid] = { cvs: [], applications: [] };
+      }
+      writeStore(store);
+
+      const resolvedMethod = verified.provider.includes('apple') ? 'apple' : 'google';
+      const userPayload = {
+        ...sanitizeUserResponse(userRecord),
+        authMethod: resolvedMethod as 'google' | 'apple',
       };
       const token = signAuthToken(userRecord);
       setSessionCookie(req, res, token);
@@ -3073,11 +3371,17 @@ export function createApiApp() {
 
   app.post('/api/billing/confirm-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { sessionId = '', transactionId = '', reference = '' } = req.body || {};
+      const {
+        sessionId = '',
+        transactionId = '',
+        reference = '',
+        verifyLatestByEmail = false,
+        plan: requestedPlanHint,
+      } = req.body || {};
       const cleanSessionId = String(sessionId).trim();
       const cleanRefInput = String(reference || transactionId).trim();
 
-      if (!cleanSessionId && !cleanRefInput) {
+      if (!cleanSessionId && !cleanRefInput && !verifyLatestByEmail) {
         res.status(400).json({ error: 'Identifiant de session ou référence Paystack manquant.' });
         return;
       }
@@ -3103,7 +3407,58 @@ export function createApiApp() {
         return;
       }
 
-      const resolvedRef = pending?.paystackReference || cleanRefInput;
+      let resolvedRef = pending?.paystackReference || cleanRefInput;
+
+      // If returning from a Paystack Shop Payment Page without ?reference= or polling after new-tab payment,
+      // look up the latest unredeemed successful Paystack transaction for the signed-in user's email.
+      if (!resolvedRef && verifyLatestByEmail && ps.configured && authUid) {
+        const authUser = store.users[authUid];
+        const lookupEmail = String(authUser?.email || '').trim().toLowerCase();
+        if (!lookupEmail) {
+          res.status(400).json({
+            error: 'Aucune adresse e-mail liée à ce compte pour retrouver la transaction Paystack.',
+          });
+          return;
+        }
+        const minWantedSubunits =
+          requestedPlanHint === 'business' || requestedPlanHint === 'premium' ? 180000 : 60000;
+        const listResp = await fetch(`${ps.apiBaseUrl}/transaction?status=success&perPage=20`, {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${ps.secretKey}`,
+            'Content-Type': 'application/json',
+          },
+        });
+        const listJson = (await listResp.json().catch(() => ({}))) as {
+          status?: boolean;
+          data?: Array<Record<string, unknown>>;
+        };
+        if (listResp.ok && listJson.status === true && Array.isArray(listJson.data)) {
+          const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+          const match = listJson.data.find((tx) => {
+            const ref = String(tx.reference || '').trim();
+            if (!ref || store.redeemedTransactions[ref]) return false;
+            const customer = (tx.customer || {}) as Record<string, unknown>;
+            const txEmail = String(customer.email || '').trim().toLowerCase();
+            if (txEmail !== lookupEmail) return false;
+            const txAmount = Number(tx.amount || 0);
+            if (txAmount < minWantedSubunits) return false;
+            const paidAt = Date.parse(String(tx.paid_at || tx.created_at || ''));
+            return !Number.isFinite(paidAt) || paidAt >= cutoffMs;
+          });
+          if (match && typeof match.reference === 'string') {
+            resolvedRef = match.reference.trim();
+          }
+        }
+        if (!resolvedRef) {
+          res.status(404).json({
+            error:
+              'Aucun paiement Paystack confirmé trouvé récemment pour cette adresse e-mail. Réessayez dans quelques secondes après validation sur Paystack.',
+          });
+          return;
+        }
+      }
+
       if (resolvedRef && store.redeemedTransactions[resolvedRef]) {
         const redeemed = store.redeemedTransactions[resolvedRef];
         if (!authUid || redeemed.uid !== authUid) {

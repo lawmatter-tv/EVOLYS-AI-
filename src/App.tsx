@@ -14,6 +14,7 @@ import {
 } from './types';
 import {
   analyzeCvRequest,
+  bridgeFirebaseSessionRequest,
   bridgeSupabaseSessionRequest,
   clearNotificationsRequest,
   confirmCheckoutSessionRequest,
@@ -41,6 +42,7 @@ import {
 import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
 import { showBrowserPushNotification } from './utils/notifications';
 import {
+  buildFallbackUserProfile,
   connectGmailComposeAccount,
   consumeFirebaseRedirectResult,
   deleteApplicationFromFirestore,
@@ -119,6 +121,7 @@ const STORAGE_LANG_KEY = 'evolys_cv_language_v1';
 const STORAGE_ROLE_KEY = 'evolys_cv_target_role_v1';
 const STORAGE_LOCALITY_KEY = 'evolys_cv_locality_v1';
 const STORAGE_THEME_KEY = 'evolys_theme_mode_v1';
+const STORAGE_SESSION_TOKEN_KEY = 'evolys_session_token_v1';
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -306,12 +309,37 @@ export default function App() {
       const method: 'google' | 'apple' = providerId.includes('apple') ? 'apple' : 'google';
 
       try {
-        const profile = await getOrCreateFirestoreUserProfile(fbUser, method, userLocality);
-        setCurrentUser((prev) => prev || profile);
+        const [profile, idToken] = await Promise.all([
+          getOrCreateFirestoreUserProfile(fbUser, method, userLocality).catch(() =>
+            buildFallbackUserProfile(fbUser, method, userLocality)
+          ),
+          fbUser.getIdToken().catch(() => ''),
+        ]);
+
+        if (idToken) {
+          const bridged = await bridgeFirebaseSessionRequest({
+            idToken,
+            locality: profile.locality || userLocality,
+          }).catch(() => null);
+          if (bridged?.user) {
+            setCurrentUser(bridged.user);
+            setActiveApiBearerToken(bridged.token);
+            setOtpBearerToken(bridged.token);
+            try {
+              localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, bridged.token);
+            } catch {
+              // Ignore storage quota errors
+            }
+          } else {
+            setCurrentUser((prev) => prev || profile);
+          }
+        } else {
+          setCurrentUser((prev) => prev || profile);
+        }
 
         const [remoteCvs, remoteApps] = await Promise.all([
-          listCvsFromFirestore(fbUser.uid),
-          listApplicationsFromFirestore(fbUser.uid),
+          listCvsFromFirestore(fbUser.uid).catch(() => []),
+          listApplicationsFromFirestore(fbUser.uid).catch(() => []),
         ]);
         if (remoteCvs.length > 0) setHistory(remoteCvs);
         if (remoteApps.length > 0) setApplications(remoteApps);
@@ -407,14 +435,25 @@ export default function App() {
       }
     });
 
-    // Restore persistent HttpOnly cookie session across browser/PWA restarts
-    getMeRequest(null)
+    // Restore persistent session (HttpOnly cookie OR stored signed session token) across browser/iframe restarts
+    let savedToken: string | null = null;
+    try {
+      savedToken = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+    } catch {
+      savedToken = null;
+    }
+    if (savedToken) {
+      setActiveApiBearerToken(savedToken);
+      setOtpBearerToken(savedToken);
+    }
+
+    getMeRequest(savedToken)
       .then(async (res) => {
         if (res?.user) {
           setCurrentUser(res.user);
           if (res.user.locality) setUserLocality(res.user.locality);
           if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
-          const ws = await fetchWorkspaceDataRequest(null).catch(() => null);
+          const ws = await fetchWorkspaceDataRequest(savedToken).catch(() => null);
           if (ws?.cvs?.length) setHistory(ws.cvs);
           if (ws?.applications?.length) setApplications(ws.applications);
         }
@@ -427,7 +466,13 @@ export default function App() {
               : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
           );
         }
+        try {
+          localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+        } catch {
+          // Ignore storage error
+        }
         setActiveApiBearerToken(null);
+        setOtpBearerToken(null);
       })
       .finally(() => {
         setAuthChecking(false);
@@ -458,10 +503,20 @@ export default function App() {
     }
 
     if (paystackSessionId || paystackRef || isPaystackPageReturn) {
-      if (paystackSessionId || paystackRef) {
+      const requestedPlanParam = params.get('plan');
+      const hintedPlan: 'standard' | 'business' | undefined =
+        requestedPlanParam === 'business' || requestedPlanParam === 'premium'
+          ? 'business'
+          : requestedPlanParam === 'standard'
+            ? 'standard'
+            : undefined;
+
+      if (paystackSessionId || paystackRef || (isPaystackPageReturn && currentUser?.email)) {
         confirmCheckoutSessionRequest({
           sessionId: paystackSessionId || undefined,
           reference: paystackRef || undefined,
+          verifyLatestByEmail: !paystackSessionId && !paystackRef && isPaystackPageReturn,
+          plan: hintedPlan,
           uid: currentUser?.uid,
         })
           .then(async (res) => {
@@ -481,16 +536,28 @@ export default function App() {
               );
             }
           })
-          .catch(() => {})
+          .catch(() => {
+            if (viewParam === 'dashboard') {
+              setAuthModalOpen(false);
+              setActiveView(
+                hintedPlan === 'business' ||
+                  currentUser?.plan === 'business' ||
+                  currentUser?.plan === 'premium'
+                  ? 'business'
+                  : currentAnalysis
+                    ? 'analysis'
+                    : 'import'
+              );
+            }
+          })
           .finally(() => {
             window.history.replaceState({}, document.title, window.location.pathname);
           });
       } else {
         if (viewParam === 'dashboard') {
           setAuthModalOpen(false);
-          const requestedPlan = params.get('plan');
           setActiveView(
-            requestedPlan === 'business' ||
+            hintedPlan === 'business' ||
               currentUser?.plan === 'business' ||
               currentUser?.plan === 'premium'
               ? 'business'
@@ -649,6 +716,11 @@ export default function App() {
     setActiveApiBearerToken(token);
     setCurrentUser(user);
     setOtpBearerToken(token);
+    try {
+      if (token) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+    } catch {
+      // Ignore storage error
+    }
     if (user.locality) setUserLocality(user.locality);
     if (user.targetRole && !targetRole) setTargetRole(user.targetRole);
     try {
@@ -673,6 +745,11 @@ export default function App() {
     if (newToken) {
       setActiveApiBearerToken(newToken);
       setOtpBearerToken(newToken);
+      try {
+        localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
+      } catch {
+        // Ignore storage error
+      }
     }
   };
 
@@ -702,6 +779,11 @@ export default function App() {
     await logoutAccountRequest().catch(() => {});
     await firebaseSignOut().catch(() => {});
     await signOutSupabase().catch(() => {});
+    try {
+      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+    } catch {
+      // Ignore storage error
+    }
     setActiveApiBearerToken(null);
     setCurrentUser(null);
     setGmailAccessToken(null);

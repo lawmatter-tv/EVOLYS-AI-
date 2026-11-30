@@ -394,6 +394,7 @@ export function registerAccountRequest(payload: {
 }): Promise<{
   verified: boolean;
   token: string;
+  accountVaultToken?: string;
   user: UserAccountProfile;
   pendingUid?: string;
   devOtpPreview?: string;
@@ -417,8 +418,16 @@ export function resendOtpRequest(payload: {
 export function loginAccountRequest(payload: {
   identifier: string;
   password: string;
-}): Promise<{ token: string; user: UserAccountProfile }> {
+  accountVaultToken?: string;
+}): Promise<{ token: string; accountVaultToken?: string; user: UserAccountProfile }> {
   return requestJson('/api/auth/login', { body: payload });
+}
+
+export function bridgeFirebaseSessionRequest(payload: {
+  idToken: string;
+  locality?: string;
+}): Promise<{ token: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/firebase-bridge', { body: payload });
 }
 
 export function logoutAccountRequest(): Promise<{ ok: boolean }> {
@@ -501,6 +510,8 @@ export function confirmCheckoutSessionRequest(payload: {
   sessionId?: string;
   transactionId?: string;
   reference?: string;
+  verifyLatestByEmail?: boolean;
+  plan?: Exclude<SubscriptionPlan, 'trial'>;
   uid?: string;
 }): Promise<{
   ok: boolean;

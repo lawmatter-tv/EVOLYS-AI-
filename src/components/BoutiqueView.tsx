@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
+  ExternalLink,
   Loader2,
   Minus,
   Plus,
@@ -58,6 +59,11 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
     sessionId: string;
     totalXof: number;
     totalUsd: number;
+  } | null>(null);
+  const [livePaystackCheckout, setLivePaystackCheckout] = useState<{
+    sessionId: string;
+    checkoutUrl: string;
+    totalXof: number;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -164,7 +170,16 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           }
         }
         if (safeCheckout && safeCheckout.startsWith('https://') && isPaystackHost) {
-          window.location.href = safeCheckout;
+          const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
+          if (!isInIframe) {
+            window.location.assign(safeCheckout);
+            return;
+          }
+          setLivePaystackCheckout({
+            sessionId: res.sessionId,
+            checkoutUrl: safeCheckout,
+            totalXof: res.totalXof,
+          });
           return;
         }
       }
@@ -504,6 +519,25 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {livePaystackCheckout && (
+                <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 space-y-2.5 text-xs">
+                  <p className="font-bold text-[var(--text-primary)]">
+                    {isEn
+                      ? `Paystack checkout ready (${livePaystackCheckout.totalXof.toLocaleString('fr-FR')} FCFA)`
+                      : `Lien Paystack prêt (${livePaystackCheckout.totalXof.toLocaleString('fr-FR')} FCFA)`}
+                  </p>
+                  <a
+                    href={livePaystackCheckout.checkoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent)] text-white font-bold border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all"
+                  >
+                    <ExternalLink className="w-4 h-4" />
+                    {isEn ? 'Open Paystack Live Checkout' : 'Ouvrir Paystack pour payer'}
+                  </a>
                 </div>
               )}
 
