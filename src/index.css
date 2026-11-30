@@ -1,12 +1,18 @@
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
+@theme {
+  --font-display: "Outfit", "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "Space Grotesk", "Outfit", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
 @layer base {
   :root,
   :root[data-theme="light"] {
-    --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --font-display: "Outfit", "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "Space Grotesk", "Outfit", -apple-system, BlinkMacSystemFont, sans-serif;
 
     /* Mode Clair — Crisp Executive Daylight */
     --bg-canvas: #f5f7f6;
@@ -16,11 +22,11 @@
     --bg-paper-mat: #e7ece9;
 
     --text-primary: #111814;
-    --text-secondary: #48544d;
-    --text-tertiary: #5d6a62;
+    --text-secondary: #424f47;
+    --text-tertiary: #5a6860;
 
-    --border-hairline: rgba(17, 24, 20, 0.1);
-    --border-strong: rgba(17, 24, 20, 0.18);
+    --border-hairline: rgba(17, 24, 20, 0.11);
+    --border-strong: rgba(17, 24, 20, 0.19);
 
     --accent: #0a4d30;
     --accent-hover: #073923;
@@ -46,11 +52,11 @@
     --bg-paper-mat: #101513;
 
     --text-primary: #f2f5f3;
-    --text-secondary: #b8c2bc;
-    --text-tertiary: #8f9d95;
+    --text-secondary: #c0cbc4;
+    --text-tertiary: #95a49b;
 
-    --border-hairline: rgba(242, 245, 243, 0.14);
-    --border-strong: rgba(242, 245, 243, 0.24);
+    --border-hairline: rgba(242, 245, 243, 0.15);
+    --border-strong: rgba(242, 245, 243, 0.25);
 
     --accent: #168050;
     --accent-hover: #1b965f;
@@ -82,6 +88,7 @@
     overscroll-behavior-y: contain;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
+    font-family: var(--font-sans);
   }
 
   body {
@@ -89,20 +96,29 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-size: 15px;
-    line-height: 1.5;
-    transition: background-color 180ms ease, color 180ms ease;
+    line-height: 1.55;
+    font-variant-numeric: tabular-nums;
+    transition: background-color 80ms ease, color 80ms ease;
+  }
+
+  @media (min-width: 768px) {
+    body {
+      font-size: 16px;
+    }
   }
 
   button,
   a,
   label,
   [role="button"] {
+    font-family: inherit;
     touch-action: manipulation;
   }
 
   input,
   textarea,
   select {
+    font-family: inherit;
     color: var(--text-primary);
     touch-action: manipulation;
   }
@@ -129,9 +145,11 @@
     font-family: var(--font-display);
   }
 
-  .font-mono-tabular {
+  .font-mono-tabular,
+  .font-mono {
     font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.01em;
   }
 
   button:focus-visible,
@@ -147,7 +165,7 @@
 @keyframes evolysFadeUp {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -165,12 +183,12 @@
 }
 
 .animate-evolys-enter {
-  animation: evolysFadeUp 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: evolysFadeUp 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-evolys-bar {
   transform-origin: left center;
-  animation: evolysScaleBar 850ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: evolysScaleBar 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -185,7 +203,8 @@
 }
 
 .tabular-nums {
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -208,67 +227,4 @@
   .no-print {
     display: none !important;
   }
-}
-
-/* Official Google Sign-In Button Styling */
-.gsi-material-button {
-  -moz-user-select: none;
-  -webkit-user-select: none;
-  -ms-user-select: none;
-  user-select: none;
-  -webkit-appearance: none;
-  appearance: none;
-  background-color: #ffffff;
-  background-image: none;
-  border: 1px solid #747775;
-  border-radius: 10px;
-  box-sizing: border-box;
-  color: #1f1f1f;
-  cursor: pointer;
-  font-family: "DM Sans", Roboto, Arial, sans-serif;
-  font-size: 14px;
-  font-weight: 600;
-  height: 44px;
-  letter-spacing: 0.15px;
-  outline: none;
-  overflow: hidden;
-  padding: 0 16px;
-  position: relative;
-  text-align: center;
-  transition: background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
-  vertical-align: middle;
-  white-space: nowrap;
-  width: 100%;
-}
-
-.gsi-material-button:hover {
-  box-shadow: 0 1px 2px 0 rgba(60, 64, 67, 0.28), 0 1px 3px 1px rgba(60, 64, 67, 0.14);
-  background-color: #f8f9fa;
-}
-
-.gsi-material-button:disabled {
-  cursor: default;
-  background-color: #ffffff61;
-  border-color: #1f1f1f1f;
-  opacity: 0.6;
-}
-
-.gsi-material-button-content-wrapper {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 100%;
-  width: 100%;
-}
-
-.gsi-material-button-icon {
-  height: 18px;
-  width: 18px;
-  min-width: 18px;
-}
-
-.gsi-material-button-contents {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }

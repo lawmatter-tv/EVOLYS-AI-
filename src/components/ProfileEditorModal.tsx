@@ -148,7 +148,7 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
       });
       onProfileUpdated(res.user, res.token);
       setNotice(isEn ? 'Profile updated!' : 'Profil mis à jour et verrouillé !');
-      setTimeout(() => onClose(), 550);
+      setTimeout(() => onClose(), 120);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de mettre à jour le profil.');
     } finally {
@@ -158,7 +158,7 @@ export const ProfileEditorModal: React.FC<ProfileEditorModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 overflow-y-auto"
       role="dialog"
       aria-modal="true"
     >

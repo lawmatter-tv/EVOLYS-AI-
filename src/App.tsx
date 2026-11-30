@@ -14,7 +14,6 @@ import {
 } from './types';
 import {
   analyzeCvRequest,
-  bridgeFirebaseSessionRequest,
   bridgeSupabaseSessionRequest,
   clearNotificationsRequest,
   confirmCheckoutSessionRequest,
@@ -41,22 +40,6 @@ import {
 } from './lib/supabaseAuth';
 import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
 import { showBrowserPushNotification } from './utils/notifications';
-import {
-  buildFallbackUserProfile,
-  connectGmailComposeAccount,
-  consumeFirebaseRedirectResult,
-  deleteApplicationFromFirestore,
-  firebaseSignOut,
-  getOrCreateFirestoreUserProfile,
-  listApplicationsFromFirestore,
-  listCvsFromFirestore,
-  saveApplicationToFirestore,
-  saveCvToFirestore,
-  subscribeFirebaseAuth,
-  updateApplicationStatusInFirestore,
-  updateFirestoreUserLocality,
-  updateFirestoreUserPlan,
-} from './firebase';
 import { ImportLanding } from './components/ImportLanding';
 import { AnalysisDashboard, WorkspaceToolTarget } from './components/AnalysisDashboard';
 import { CvRecreatorStudio } from './components/CvRecreatorStudio';
@@ -68,7 +51,6 @@ import { OnboardingGuideModal } from './components/OnboardingGuideModal';
 import { SharedAtsView } from './components/SharedAtsView';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { LogoSplashScreen } from './components/LogoSplashScreen';
 import { NotificationsCenter } from './components/NotificationsCenter';
 import { ProfileEditorModal } from './components/ProfileEditorModal';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -122,6 +104,7 @@ const STORAGE_ROLE_KEY = 'evolys_cv_target_role_v1';
 const STORAGE_LOCALITY_KEY = 'evolys_cv_locality_v1';
 const STORAGE_THEME_KEY = 'evolys_theme_mode_v1';
 const STORAGE_SESSION_TOKEN_KEY = 'evolys_session_token_v1';
+const STORAGE_ACTIVE_USER_KEY = 'evolys_active_user_v1';
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -174,11 +157,38 @@ export default function App() {
   const [recreateTab, setRecreateTab] = useState<'line-feedback' | 'recreate'>('recreate');
   const [offerToolTab, setOfferToolTab] = useState<OfferToolTab>('job-feed');
 
-  // Account, Trial & Gmail Auth State (HttpOnly cookie persisted + in-memory token)
-  const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(null);
-  const [authChecking, setAuthChecking] = useState(true);
+  // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session)
+  const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+      if (saved) setActiveApiBearerToken(saved);
+      return saved || null;
+    } catch {
+      return null;
+    }
+  });
+  const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
+      const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+      if (raw && token) {
+        return JSON.parse(raw) as UserAccountProfile;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  const [authChecking, setAuthChecking] = useState<boolean>(() => {
+    try {
+      const hasCachedUser = Boolean(localStorage.getItem(STORAGE_ACTIVE_USER_KEY));
+      const hasToken = Boolean(localStorage.getItem(STORAGE_SESSION_TOKEN_KEY));
+      return hasToken && !hasCachedUser;
+    } catch {
+      return false;
+    }
+  });
   const [gmailAccessToken, setGmailAccessToken] = useState<string | null>(null);
-  const [otpBearerToken, setOtpBearerToken] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalTab, setAuthModalTab] = useState<'account' | 'billing'>('account');
   const [authBillingPlanChoice, setAuthBillingPlanChoice] = useState<'standard' | 'business'>('standard');
@@ -196,11 +206,6 @@ export default function App() {
   const [recruiterFeedbackToken, setRecruiterFeedbackToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return new URLSearchParams(window.location.search).get('recruiter_feedback');
-  });
-  const [showSplash, setShowSplash] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    const p = new URLSearchParams(window.location.search);
-    return !p.get('recruiter_feedback') && !p.get('share');
   });
 
   const [notifications, setNotifications] = useState<SmartNotification[]>([]);
@@ -223,9 +228,6 @@ export default function App() {
   const [sharedError, setSharedError] = useState<string | null>(null);
 
   const isEn = language === 'en';
-  const isFirebaseUser =
-    currentUser !== null &&
-    (currentUser.authMethod === 'google' || currentUser.authMethod === 'apple');
 
   useEffect(() => {
     localStorage.setItem(STORAGE_LANG_KEY, language);
@@ -243,9 +245,6 @@ export default function App() {
 
   useEffect(() => {
     localStorage.setItem(STORAGE_LOCALITY_KEY, userLocality);
-    if (isFirebaseUser && currentUser) {
-      updateFirestoreUserLocality(currentUser.uid, userLocality).catch(() => {});
-    }
   }, [userLocality]);
 
   useEffect(() => {
@@ -288,66 +287,8 @@ export default function App() {
     };
   }, []);
 
-  // Restore persistent HttpOnly cookie session, Gmail redirect, LinkedIn OAuth redirect & shared ATS reports
+  // Restore persistent HttpOnly cookie / token session, LinkedIn OAuth redirect & shared ATS reports
   useEffect(() => {
-    consumeFirebaseRedirectResult().then((redir) => {
-      if (redir?.gmailAccessToken) {
-        setGmailAccessToken(redir.gmailAccessToken);
-      }
-    });
-
-    const unsubscribe = subscribeFirebaseAuth(async (fbUser, token) => {
-      if (!fbUser) {
-        setGmailAccessToken(null);
-        // Do not clear HttpOnly-cookie authenticated users on Firebase empty state
-        return;
-      }
-
-      if (token) setGmailAccessToken(token);
-
-      const providerId = fbUser.providerData?.[0]?.providerId || '';
-      const method: 'google' | 'apple' = providerId.includes('apple') ? 'apple' : 'google';
-
-      try {
-        const [profile, idToken] = await Promise.all([
-          getOrCreateFirestoreUserProfile(fbUser, method, userLocality).catch(() =>
-            buildFallbackUserProfile(fbUser, method, userLocality)
-          ),
-          fbUser.getIdToken().catch(() => ''),
-        ]);
-
-        if (idToken) {
-          const bridged = await bridgeFirebaseSessionRequest({
-            idToken,
-            locality: profile.locality || userLocality,
-          }).catch(() => null);
-          if (bridged?.user) {
-            setCurrentUser(bridged.user);
-            setActiveApiBearerToken(bridged.token);
-            setOtpBearerToken(bridged.token);
-            try {
-              localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, bridged.token);
-            } catch {
-              // Ignore storage quota errors
-            }
-          } else {
-            setCurrentUser((prev) => prev || profile);
-          }
-        } else {
-          setCurrentUser((prev) => prev || profile);
-        }
-
-        const [remoteCvs, remoteApps] = await Promise.all([
-          listCvsFromFirestore(fbUser.uid).catch(() => []),
-          listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-        ]);
-        if (remoteCvs.length > 0) setHistory(remoteCvs);
-        if (remoteApps.length > 0) setApplications(remoteApps);
-      } catch (err) {
-        console.warn('Firebase sync fallback:', err);
-      }
-    });
-
     const params = new URLSearchParams(window.location.search);
 
     // Load shared public ATS report if ?share= is present in URL
@@ -451,6 +392,11 @@ export default function App() {
       .then(async (res) => {
         if (res?.user) {
           setCurrentUser(res.user);
+          try {
+            localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(res.user));
+          } catch {
+            // Ignore storage quota errors
+          }
           if (res.user.locality) setUserLocality(res.user.locality);
           if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
           const ws = await fetchWorkspaceDataRequest(savedToken).catch(() => null);
@@ -459,27 +405,33 @@ export default function App() {
         }
       })
       .catch((err) => {
-        if ((err as { code?: string })?.code === 'ACCOUNT_BANNED') {
+        const status = (err as { status?: number })?.status;
+        const code = (err as { code?: string })?.code;
+        if (code === 'ACCOUNT_BANNED') {
           setAccountStatusNotice(
             err instanceof Error
               ? err.message
               : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
           );
         }
-        try {
-          localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-        } catch {
-          // Ignore storage error
+        // Only drop cached session if server explicitly rejected the token (401/403)
+        if (status === 401 || status === 403 || code === 'ACCOUNT_BANNED') {
+          try {
+            localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+            localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
+          } catch {
+            // Ignore storage error
+          }
+          setCurrentUser(null);
+          setActiveApiBearerToken(null);
+          setOtpBearerToken(null);
         }
-        setActiveApiBearerToken(null);
-        setOtpBearerToken(null);
       })
       .finally(() => {
         setAuthChecking(false);
       });
 
     return () => {
-      unsubscribe();
       unsubscribeSupabase();
     };
   }, []);
@@ -587,12 +539,9 @@ export default function App() {
   }, [history, applications, userLocality, otpBearerToken, currentUser]);
 
   const handleConnectGmail = async () => {
-    const { user, gmailAccessToken: token } = await connectGmailComposeAccount();
+    const fb = await import('./firebase');
+    const { gmailAccessToken: token } = await fb.connectGmailComposeAccount();
     if (token) setGmailAccessToken(token);
-    if (!currentUser) {
-      const profile = await getOrCreateFirestoreUserProfile(user, 'google', userLocality);
-      setCurrentUser(profile);
-    }
   };
 
   const refreshNotifications = async (firePushForNew = false) => {
@@ -693,13 +642,14 @@ export default function App() {
     }
 
     const pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       void refreshNotifications(true);
       void fetchWorkspaceDataRequest(otpBearerToken)
         .then((ws) => {
           if (ws?.applications?.length) setApplications(ws.applications);
         })
         .catch(() => {});
-    }, 15000);
+    }, 45000);
 
     return () => {
       clearInterval(pollTimer);
@@ -718,28 +668,32 @@ export default function App() {
     setOtpBearerToken(token);
     try {
       if (token) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+      localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
     } catch {
       // Ignore storage error
     }
     if (user.locality) setUserLocality(user.locality);
     if (user.targetRole && !targetRole) setTargetRole(user.targetRole);
-    try {
-      const ws = await fetchWorkspaceDataRequest(token);
-      if (ws.cvs?.length > 0) setHistory(ws.cvs);
-      if (ws.applications?.length > 0) setApplications(ws.applications);
-    } catch {
-      // Ignore empty workspace
-    }
-
     setAuthModalOpen(false);
     const seenKey = `evolys_onboarding_seen_${user.uid}`;
     if (isNewAccount || !localStorage.getItem(seenKey)) {
       setOnboardingOpen(true);
     }
+    fetchWorkspaceDataRequest(token)
+      .then((ws) => {
+        if (ws.cvs?.length > 0) setHistory(ws.cvs);
+        if (ws.applications?.length > 0) setApplications(ws.applications);
+      })
+      .catch(() => {});
   };
 
   const handleProfileUpdated = (updatedUser: UserAccountProfile, newToken?: string) => {
     setCurrentUser(updatedUser);
+    try {
+      localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(updatedUser));
+    } catch {
+      // Ignore storage error
+    }
     if (updatedUser.locality) setUserLocality(updatedUser.locality);
     if (updatedUser.targetRole) setTargetRole(updatedUser.targetRole);
     if (newToken) {
@@ -758,29 +712,31 @@ export default function App() {
     stripeCustomerId?: string
   ) => {
     if (!currentUser) return;
-    if (isFirebaseUser) {
-      await updateFirestoreUserPlan(currentUser.uid, plan, 'active', stripeCustomerId);
-    }
-    setCurrentUser((prev) =>
-      prev
-        ? {
-            ...prev,
-            plan,
-            subscriptionStatus: 'active',
-            accountStatus: plan === 'business' || plan === 'premium' ? 'active' : prev.accountStatus,
-            stripeCustomerId: stripeCustomerId || prev.stripeCustomerId,
-          }
-        : prev
-    );
+    setCurrentUser((prev) => {
+      if (!prev) return prev;
+      const next: UserAccountProfile = {
+        ...prev,
+        plan,
+        subscriptionStatus: 'active',
+        accountStatus: plan === 'business' || plan === 'premium' ? 'active' : prev.accountStatus,
+        stripeCustomerId: stripeCustomerId || prev.stripeCustomerId,
+      };
+      try {
+        localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
     setAnalyzeNeedsBusiness(false);
   };
 
   const handleLogout = async () => {
     await logoutAccountRequest().catch(() => {});
-    await firebaseSignOut().catch(() => {});
     await signOutSupabase().catch(() => {});
     try {
       localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+      localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
     } catch {
       // Ignore storage error
     }
@@ -808,9 +764,6 @@ export default function App() {
     setHistory((prev) =>
       [entry, ...prev.filter((h) => h.fileName !== analysis.fileName)].slice(0, 12)
     );
-    if (isFirebaseUser && currentUser) {
-      saveCvToFirestore(currentUser.uid, entry).catch((e) => console.error(e));
-    }
   };
 
   const applySmartAntiOverwriteProfileFill = async (result: CvAnalysisResult) => {
@@ -1052,32 +1005,22 @@ export default function App() {
     setCurrentAnalysis(updatedAnalysis);
 
     if (currentSessionId) {
-      setHistory((prev) => {
-        const updated = prev.map((item) =>
+      setHistory((prev) =>
+        prev.map((item) =>
           item.id === currentSessionId ? { ...item, analysis: updatedAnalysis } : item
-        );
-        const targetItem = updated.find((i) => i.id === currentSessionId);
-        if (targetItem && isFirebaseUser && currentUser) {
-          saveCvToFirestore(currentUser.uid, targetItem).catch((e) => console.error(e));
-        }
-        return updated;
-      });
+        )
+      );
     }
   };
 
   const handleRecreatedSaved = (res: RecreatedCvResult) => {
     setCurrentRecreated(res);
     if (currentSessionId) {
-      setHistory((prev) => {
-        const updated = prev.map((item) =>
+      setHistory((prev) =>
+        prev.map((item) =>
           item.id === currentSessionId ? { ...item, recreated: res } : item
-        );
-        const targetItem = updated.find((i) => i.id === currentSessionId);
-        if (targetItem && isFirebaseUser && currentUser) {
-          saveCvToFirestore(currentUser.uid, targetItem).catch((e) => console.error(e));
-        }
-        return updated;
-      });
+        )
+      );
     }
   };
 
@@ -1111,27 +1054,16 @@ export default function App() {
       id: `app_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     };
     setApplications((prev) => [created, ...prev]);
-    if (isFirebaseUser && currentUser) {
-      saveApplicationToFirestore(currentUser.uid, created).catch((e) => console.error(e));
-    }
   };
 
   const handleUpdateApplicationStatus = (id: string, status: ApplicationStatus) => {
     setApplications((prev) =>
       prev.map((item) => (item.id === id ? { ...item, status } : item))
     );
-    if (isFirebaseUser && currentUser) {
-      updateApplicationStatusInFirestore(currentUser.uid, id, status).catch((e) =>
-        console.error(e)
-      );
-    }
   };
 
   const handleDeleteApplication = (id: string) => {
     setApplications((prev) => prev.filter((item) => item.id !== id));
-    if (isFirebaseUser && currentUser) {
-      deleteApplicationFromFirestore(currentUser.uid, id).catch((e) => console.error(e));
-    }
   };
 
   const handleClearLocalData = () => {
@@ -1160,15 +1092,12 @@ export default function App() {
   return (
     <div
       className={`min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
-        currentUser ? 'pb-24 md:pb-0' : ''
+        currentUser ? 'pb-24 lg:pb-0' : ''
       }`}
     >
-      {showSplash && (
-        <LogoSplashScreen language={language} onFinish={() => setShowSplash(false)} />
-      )}
       {/* Executive SaaS 3-Zone Header / Mobile App Top Bar */}
-      <header className="sticky top-0 z-30 border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6">
+      <header className="sticky top-0 z-30 border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)]">
+        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: EVOLYS Brand Mark */}
           <button
             type="button"
@@ -1196,12 +1125,12 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Clean Grouped Dropdown Menus (shown when signed in) */}
+          {/* Zone 2: Clean Grouped Dropdown Menus (shown on desktop >=1024px when signed in) */}
           {currentUser && (
             <nav
               ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
-              className="hidden md:flex items-center gap-2 text-sm font-medium text-[var(--text-secondary)]"
+              className="hidden lg:flex items-center gap-1.5 text-sm font-medium text-[var(--text-secondary)]"
             >
               {/* Menu 1: Espace CV */}
               <div className="relative">
@@ -1956,12 +1885,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile App Bottom Tab Bar (Streamlined: 4 clean tabs + Drawer Menu) */}
+      {/* Mobile & Tablet App Bottom Tab Bar (Streamlined: 4 clean tabs + Drawer Menu) */}
       {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
         <>
           <nav
             aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-            className="md:hidden fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_20px_rgba(0,0,0,0.06)]"
+            className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
           >
             {[
               {
@@ -2014,7 +1943,7 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={tab.onClick}
-                  className={`min-w-[60px] min-h-[46px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-xl text-[10px] font-semibold transition-colors whitespace-nowrap ${
+                  className={`min-w-[64px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
                     tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
                   }`}
                 >
@@ -2026,7 +1955,7 @@ export default function App() {
           </nav>
 
           {mobileDrawerOpen && (
-            <div className="md:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/50 backdrop-blur-xs">
+            <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/55">
               <div className="bg-[var(--bg-surface)] border-t-2 border-[var(--border-strong)] rounded-t-3xl p-5 pb-20 space-y-2 shadow-2xl max-h-[82vh] overflow-y-auto">
                 <div className="flex items-center justify-between pb-2 border-b-2 border-[var(--border-hairline)]">
                   <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
@@ -2165,8 +2094,8 @@ export default function App() {
         }}
       />
 
-      {/* Desktop Footer (hidden on mobile app view) */}
-      <footer className="hidden md:block border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] py-5 px-4 sm:px-6 lg:px-8">
+      {/* Desktop Footer (hidden on mobile/tablet app view) */}
+      <footer className="hidden lg:block border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] py-5 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
           <p>
             EVOLYS · {isEn ? 'Building Tomorrow’s Skills' : 'Construire les compétences de demain'} ·{' '}

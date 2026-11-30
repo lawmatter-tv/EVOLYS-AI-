@@ -2033,7 +2033,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {/* Mandatory Explicit Gmail Send Confirmation Modal */}
       {showGmailConfirmModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
           role="dialog"
           aria-modal="true"
         >
@@ -2093,7 +2093,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {/* LinkedIn-style EVOLYS Easy Apply Modal (Auto-filled Contact + Fast Questionnaire) */}
       {easyApplyJob && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
           role="dialog"
           aria-modal="true"
         >

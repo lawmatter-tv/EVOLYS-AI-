@@ -146,7 +146,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'EVOLYS Quick Start Guide' : 'Guide de démarrage EVOLYS'}

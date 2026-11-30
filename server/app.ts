@@ -104,7 +104,7 @@ function resolvePersistentSessionSecret(): string {
 const SESSION_SECRET = resolvePersistentSessionSecret();
 const TRIAL_DAYS = 3;
 const SESSION_COOKIE_NAME = 'evolys_session';
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_VERSION = process.env.APP_VERSION || '2026.05.29-launch';
 const ADMIN_EMAILS = new Set(['evolys.support@icloud.com', 'artifexoption@gmail.com']);
@@ -727,7 +727,7 @@ function findUserByIdentifier(store: StoreShape, rawIdentifier: string): ServerU
 }
 
 function signAuthToken(user: ServerUserRecord): string {
-  const exp = Date.now() + 30 * 24 * 60 * 60 * 1000;
+  const exp = Date.now() + SESSION_TTL_MS;
   const payload = Buffer.from(
     JSON.stringify({
       uid: user.uid,
