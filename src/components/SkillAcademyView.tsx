@@ -1196,7 +1196,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       : activeDayModule?.title || '';
 
     return (
-      <div className="fixed inset-0 z-50 bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col">
+      <div className="fixed inset-0 z-50 h-dvh max-h-dvh overflow-hidden bg-[var(--bg-surface)] text-[var(--text-primary)] flex flex-col">
         <header className="w-full max-w-[1140px] mx-auto px-4 sm:px-8 pt-4 sm:pt-7 pb-3 flex items-center justify-between gap-4 sm:gap-6 shrink-0">
           <button
             type="button"
@@ -1504,7 +1504,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         </main>
 
         <footer
-          className={`w-full border-t-2 transition-colors shrink-0 ${
+          className={`w-full border-t-2 transition-colors shrink-0 safe-bottom-nav ${
             arenaPhase === 'quiz' && quizStatus === 'correct'
               ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]'
               : arenaPhase === 'quiz' && quizStatus === 'wrong'

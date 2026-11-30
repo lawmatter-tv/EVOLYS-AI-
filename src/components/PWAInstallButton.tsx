@@ -34,10 +34,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             type="button"
             onClick={applyAppUpdate}
             title={isEn ? 'Update EVOLYS' : 'Mettre à jour EVOLYS'}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden lg:inline">{isEn ? 'Update' : 'Mise à jour'}</span>
+            <span className="hidden xl:inline">{isEn ? 'Update' : 'Mise à jour'}</span>
           </button>
         ) : (
           <button
@@ -48,10 +48,10 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 ? 'Install EVOLYS (Mac, iOS, Android, Windows, Linux)'
                 : 'Installer l’application EVOLYS (Mac, iOS, Android, Windows, Linux)'
             }
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden lg:inline">
+            <span className="hidden xl:inline">
               {isEn ? 'Install App' : 'Installer l’app'}
             </span>
           </button>

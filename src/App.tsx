@@ -268,7 +268,7 @@ export default function App() {
   }, [otpBearerToken]);
 
   useEffect(() => {
-    const handleOutsideClick = (event: MouseEvent) => {
+    const handleOutsideClick = (event: PointerEvent) => {
       if (navRef.current && !navRef.current.contains(event.target as Node)) {
         setOpenNavDropdown(null);
       }
@@ -279,10 +279,10 @@ export default function App() {
         setMobileDrawerOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('pointerdown', handleOutsideClick);
     document.addEventListener('keydown', handleEsc);
     return () => {
-      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('pointerdown', handleOutsideClick);
       document.removeEventListener('keydown', handleEsc);
     };
   }, []);
@@ -1048,6 +1048,36 @@ export default function App() {
     setActiveView('analysis');
   };
 
+  const openCvDependentView = (
+    targetView: 'analysis' | 'recreate' | 'tools',
+    options?: { recreateTab?: 'line-feedback' | 'recreate'; offerTab?: OfferToolTab }
+  ) => {
+    if (options?.recreateTab) setRecreateTab(options.recreateTab);
+    if (options?.offerTab) setOfferToolTab(options.offerTab);
+
+    if (currentAnalysis) {
+      setActiveView(targetView);
+      return;
+    }
+
+    if (history.length > 0) {
+      const latest = history[0];
+      setCurrentSessionId(latest.id);
+      setCurrentAnalysis(latest.analysis);
+      setCurrentRecreated(latest.recreated || null);
+      if (latest.targetRole && !targetRole) setTargetRole(latest.targetRole);
+      setActiveView(targetView);
+      return;
+    }
+
+    setActiveView('import');
+    setCvMismatchNotice(
+      isEn
+        ? 'Import a CV or test a sample below first to open ATS tools, PDF recreation, and local offers.'
+        : 'Importez un CV ou testez un exemple ci-dessous pour ouvrir la recréation PDF et les offres locales.'
+    );
+  };
+
   const handleAddApplication = (appItem: Omit<CandidateApplication, 'id'>) => {
     const created: CandidateApplication = {
       ...appItem,
@@ -1091,13 +1121,13 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
-        currentUser ? 'pb-24 lg:pb-0' : ''
+      className={`min-h-dvh w-full max-w-full overflow-x-clip flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+        currentUser ? 'pb-24 md:pb-0' : ''
       }`}
     >
       {/* Executive SaaS 3-Zone Header / Mobile App Top Bar */}
-      <header className="sticky top-0 z-30 border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)]">
-        <div className="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-4">
+      <header className="sticky top-0 z-30 w-full border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
           {/* Zone 1: EVOLYS Brand Mark */}
           <button
             type="button"
@@ -1116,21 +1146,21 @@ export default function App() {
                 src="/assets/aistudio/image_74900d68.png"
                 alt="EVOLYS"
                 onError={() => setLogoLoadError(true)}
-                className="h-6 sm:h-7 w-auto object-contain dark:brightness-0 dark:invert"
+                className="h-5 sm:h-7 w-auto object-contain dark:brightness-0 dark:invert"
               />
             ) : (
-              <span className="font-display text-lg font-extrabold tracking-tight text-[var(--accent-text)]">
+              <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--accent-text)]">
                 EVOLYS
               </span>
             )}
           </button>
 
-          {/* Zone 2: Clean Grouped Dropdown Menus (shown on desktop >=1024px when signed in) */}
+          {/* Zone 2: Clean Grouped Dropdown Menus (shown on tablet & desktop >=768px when signed in) */}
           {currentUser && (
             <nav
               ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
-              className="hidden lg:flex items-center gap-1.5 text-sm font-medium text-[var(--text-secondary)]"
+              className="hidden md:flex items-center gap-1 lg:gap-1.5 text-xs lg:text-sm font-medium text-[var(--text-secondary)] min-w-0"
             >
               {/* Menu 1: Espace CV */}
               <div className="relative">
@@ -1138,43 +1168,39 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
                   aria-expanded={openNavDropdown === 'cv'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'import' || activeView === 'analysis' || activeView === 'recreate'
                       ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
                       : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  <span>{isEn ? 'CV Studio' : 'Espace CV'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                  <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <span className="xl:hidden">{isEn ? 'CV' : 'CV'}</span>
+                  <span className="hidden xl:inline">{isEn ? 'CV Studio' : 'Espace CV'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
                 </button>
                 {openNavDropdown === 'cv' && (
-                  <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView(currentAnalysis ? 'analysis' : 'import');
+                        openCvDependentView('analysis');
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'ATS Audit & Score' : 'Analyse ATS & Diagnostic'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        if (currentAnalysis) {
-                          setRecreateTab('recreate');
-                          setActiveView('recreate');
-                        } else {
-                          setActiveView('import');
-                        }
+                        openCvDependentView('recreate', { recreateTab: 'recreate' });
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <FileCheck2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <FileCheck2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Recreate CV & Export PDF' : 'Recréer CV & Export PDF'}
                     </button>
                     <button
@@ -1185,7 +1211,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Import New CV' : 'Importer un nouveau CV'}
                     </button>
                   </div>
@@ -1198,40 +1224,39 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'jobs' ? null : 'jobs'))}
                   aria-expanded={openNavDropdown === 'jobs'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'tools' || activeView === 'applications'
                       ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
                       : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  <span>{isEn ? 'Jobs & Tracker' : 'Offres & Suivi'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                  <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <span className="xl:hidden">{isEn ? 'Jobs' : 'Offres'}</span>
+                  <span className="hidden xl:inline">{isEn ? 'Jobs & Tracker' : 'Offres & Suivi'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
                 </button>
                 {openNavDropdown === 'jobs' && (
-                  <div className="absolute left-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
-                        setOfferToolTab('job-feed');
-                        setActiveView(currentAnalysis ? 'tools' : 'import');
+                        openCvDependentView('tools', { offerTab: 'job-feed' });
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Local Job Feed & Easy Apply' : 'Offres locales & Postuler 1-clic'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setOfferToolTab('interview');
-                        setActiveView(currentAnalysis ? 'tools' : 'import');
+                        openCvDependentView('tools', { offerTab: 'interview' });
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Cover Letter & Interview Prep' : 'Lettre, Gmail & Entretien'}
                     </button>
                     <button
@@ -1242,7 +1267,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
                     </button>
                   </div>
@@ -1255,18 +1280,19 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'learn' ? null : 'learn'))}
                   aria-expanded={openNavDropdown === 'learn'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'academy' || activeView === 'missions' || activeView === 'boutique'
                       ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
                       : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  <span>{isEn ? 'Academy & Shop' : 'Formation & Boutique'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                  <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <span className="xl:hidden">{isEn ? 'Academy' : 'Formation'}</span>
+                  <span className="hidden xl:inline">{isEn ? 'Academy & Shop' : 'Formation & Boutique'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
                 </button>
                 {openNavDropdown === 'learn' && (
-                  <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute right-0 lg:left-0 lg:right-auto mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1275,7 +1301,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'AI Skill Academy (6-Day Path)' : 'Formation IA (Parcours 6 jours)'}
                     </button>
                     <button
@@ -1286,7 +1312,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Gift className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <Gift className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)'}
                     </button>
                     <button
@@ -1297,7 +1323,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
                     </button>
                   </div>
@@ -1310,18 +1336,19 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'space' ? null : 'space'))}
                   aria-expanded={openNavDropdown === 'space'}
-                  className={`min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'business' || activeView === 'settings' || activeView === 'admin'
                       ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
                       : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <Settings className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  <span>{isEn ? 'Workspace' : 'Mon Espace'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+                  <Settings className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <span className="xl:hidden">{isEn ? 'Space' : 'Espace'}</span>
+                  <span className="hidden xl:inline">{isEn ? 'Workspace' : 'Mon Espace'}</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
                 </button>
                 {openNavDropdown === 'space' && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-40 space-y-0.5">
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1330,7 +1357,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Business Agency ($2.99)' : 'Espace Business (2,99 $)'}
                     </button>
                     <button
@@ -1341,7 +1368,7 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Settings className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <Settings className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Settings & Preferences' : 'Réglages & Compte'}
                     </button>
                     {currentUser.isAdmin && (
@@ -1353,7 +1380,7 @@ export default function App() {
                         }}
                         className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--accent-text)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                         Console Admin EVOLYS
                       </button>
                     )}
@@ -1364,7 +1391,7 @@ export default function App() {
           )}
 
           {/* Zone 3: Language (when guest) + Theme Mode + Account + Primary Action */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             {!currentUser && (
               <button
                 type="button"
@@ -1396,14 +1423,14 @@ export default function App() {
                     title={m.label}
                     aria-label={m.label}
                     aria-pressed={active}
-                    className={`min-h-[30px] min-w-[30px] inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[28px] min-w-[28px] sm:min-h-[30px] sm:min-w-[30px] inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 py-1 text-[11px] font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
                       active
                         ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] border border-b-2 border-[var(--border-strong)]'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5 shrink-0" />
-                    <span className="hidden xl:inline">{m.label}</span>
+                    <span className="hidden 2xl:inline">{m.label}</span>
                   </button>
                 );
               })}
@@ -1443,6 +1470,10 @@ export default function App() {
                   }}
                   onNavigateView={(view) => {
                     if (view === 'admin' && !currentUser.isAdmin) return;
+                    if (view === 'analysis' || view === 'recreate' || view === 'tools') {
+                      openCvDependentView(view);
+                      return;
+                    }
                     setActiveView(view);
                   }}
                 />
@@ -1451,7 +1482,7 @@ export default function App() {
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
                   title={isEn ? 'Edit Profile & Photo' : 'Modifier mon profil & photo'}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 pl-1.5 pr-2.5 py-1 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[36px] sm:min-h-[38px] inline-flex items-center gap-1.5 p-1 sm:pl-1.5 sm:pr-2.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {currentUser.photoDataUrl ? (
                     <img
@@ -1464,7 +1495,7 @@ export default function App() {
                       {`${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.toUpperCase() || 'EV'}
                     </span>
                   )}
-                  <span className="hidden lg:inline">{currentUser.firstName}</span>
+                  <span className="hidden xl:inline">{currentUser.firstName}</span>
                 </button>
 
                 <button
@@ -1476,10 +1507,10 @@ export default function App() {
                         : 'standard'
                     )
                   }
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className="hidden sm:inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">
+                  <span className="hidden lg:inline">
                     {currentUser.plan === 'business' || currentUser.plan === 'premium'
                       ? 'Business'
                       : currentUser.plan === 'standard'
@@ -1497,9 +1528,10 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView('import')}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[36px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">CV</span>
                   <span className="hidden sm:inline">{isEn ? 'Import CV' : 'Nouveau CV'}</span>
                 </button>
               </>
@@ -1511,7 +1543,7 @@ export default function App() {
       <OfflineIndicator language={language} />
 
       {/* Main Content Layer */}
-      <main className="flex-1">
+      <main className="flex-1 w-full min-w-0">
         {recruiterFeedbackToken ? (
           <RecruiterFeedbackView
             token={recruiterFeedbackToken}
@@ -1885,12 +1917,12 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile & Tablet App Bottom Tab Bar (Streamlined: 4 clean tabs + Drawer Menu) */}
+      {/* Mobile App Bottom Tab Bar (<768px) */}
       {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
         <>
           <nav
             aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-            className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)] px-2 pt-1 safe-bottom-nav flex items-center justify-around shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+            className="md:hidden fixed bottom-0 left-0 right-0 z-40 w-full border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 pt-1 safe-bottom-nav flex items-stretch justify-around shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
           >
             {[
               {
@@ -1900,7 +1932,11 @@ export default function App() {
                 active: activeView === 'analysis' || activeView === 'import' || activeView === 'recreate',
                 onClick: () => {
                   setMobileDrawerOpen(false);
-                  setActiveView(currentAnalysis ? 'analysis' : 'import');
+                  if (currentAnalysis || history.length > 0) {
+                    openCvDependentView('analysis');
+                  } else {
+                    setActiveView('import');
+                  }
                 },
               },
               {
@@ -1910,7 +1946,7 @@ export default function App() {
                 active: activeView === 'tools' || activeView === 'applications',
                 onClick: () => {
                   setMobileDrawerOpen(false);
-                  setActiveView(currentAnalysis ? 'tools' : 'import');
+                  openCvDependentView('tools', { offerTab: 'job-feed' });
                 },
               },
               {
@@ -1943,20 +1979,26 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={tab.onClick}
-                  className={`min-w-[64px] min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                  className={`flex-1 min-w-0 min-h-[50px] flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer select-none ${
                     tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
                   }`}
                 >
-                  <Icon className="w-4 h-4" />
-                  <span>{tab.label}</span>
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate max-w-full">{tab.label}</span>
                 </button>
               );
             })}
           </nav>
 
           {mobileDrawerOpen && (
-            <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/55">
-              <div className="bg-[var(--bg-surface)] border-t-2 border-[var(--border-strong)] rounded-t-3xl p-5 pb-20 space-y-2 shadow-2xl max-h-[82vh] overflow-y-auto">
+            <div
+              onClick={() => setMobileDrawerOpen(false)}
+              className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/55"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="bg-[var(--bg-surface)] border-t-2 border-[var(--border-strong)] rounded-t-3xl p-5 pb-8 space-y-2 shadow-2xl max-h-[85dvh] overflow-y-auto safe-bottom-nav"
+              >
                 <div className="flex items-center justify-between pb-2 border-b-2 border-[var(--border-hairline)]">
                   <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                     {isEn ? 'All EVOLYS Sections' : 'Menu EVOLYS'}
@@ -1964,7 +2006,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setMobileDrawerOpen(false)}
-                    className="p-1.5 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)]"
+                    className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center p-1.5 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
@@ -1975,14 +2017,7 @@ export default function App() {
                     id: 'recreate' as const,
                     label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
                     icon: FileCheck2,
-                    run: () => {
-                      if (currentAnalysis) {
-                        setRecreateTab('recreate');
-                        setActiveView('recreate');
-                      } else {
-                        setActiveView('import');
-                      }
-                    },
+                    run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
                   },
                   {
                     id: 'applications' as const,
@@ -2007,6 +2042,17 @@ export default function App() {
                     label: isEn ? 'Business Agency ($2.99/mo)' : 'Compte Business (2,99 $/mois)',
                     icon: Building2,
                     run: () => setActiveView('business'),
+                  },
+                  {
+                    id: 'billing' as const,
+                    label: isEn ? 'Plans & Subscription (Paystack)' : 'Forfaits & Abonnement (Paystack)',
+                    icon: UserCheck,
+                    run: () =>
+                      openBillingForPlan(
+                        currentUser.plan === 'business' || currentUser.plan === 'premium'
+                          ? 'business'
+                          : 'standard'
+                      ),
                   },
                   {
                     id: 'settings' as const,
@@ -2034,7 +2080,7 @@ export default function App() {
                         item.run();
                         setMobileDrawerOpen(false);
                       }}
-                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border-2 border-b-4 text-xs font-bold text-left transition-all active:border-b-2 active:translate-y-[1px] ${
+                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border-2 border-b-4 text-xs font-bold text-left transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer ${
                         activeView === item.id
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
                           : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-primary)]'
@@ -2094,8 +2140,8 @@ export default function App() {
         }}
       />
 
-      {/* Desktop Footer (hidden on mobile/tablet app view) */}
-      <footer className="hidden lg:block border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] py-5 px-4 sm:px-6 lg:px-8">
+      {/* Desktop Footer (hidden on mobile app view) */}
+      <footer className="hidden md:block border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] py-5 px-4 sm:px-6 lg:px-8">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
           <p>
             EVOLYS · {isEn ? 'Building Tomorrow’s Skills' : 'Construire les compétences de demain'} ·{' '}

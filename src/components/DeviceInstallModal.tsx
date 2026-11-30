@@ -239,7 +239,7 @@ Categories=Office;Utility;
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-lg bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl shadow-2xl p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl shadow-2xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <img

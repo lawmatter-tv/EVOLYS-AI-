@@ -81,30 +81,24 @@
     }
   }
 
-  html,
-  body {
-    overflow-x: hidden;
+  html {
+    font-size: 15px;
     touch-action: manipulation;
-    overscroll-behavior-y: contain;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
     font-family: var(--font-sans);
   }
 
   body {
+    overflow-x: clip;
+    touch-action: manipulation;
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-size: 15px;
-    line-height: 1.55;
+    line-height: 1.5;
     font-variant-numeric: tabular-nums;
     transition: background-color 80ms ease, color 80ms ease;
-  }
-
-  @media (min-width: 768px) {
-    body {
-      font-size: 16px;
-    }
   }
 
   button,

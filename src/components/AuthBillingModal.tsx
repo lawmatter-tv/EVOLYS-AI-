@@ -431,15 +431,15 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       }
     >
       {/* Header */}
-      <div className="px-4 sm:px-6 py-3.5 sm:py-4 border-b-2 border-[var(--border-hairline)] flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1.5 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl">
+      <div className="px-3.5 sm:px-6 py-3.5 sm:py-4 border-b-2 border-[var(--border-hairline)] flex items-center justify-between gap-2 sm:gap-3">
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl min-w-0 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={() => {
               setTab('account');
               setError(null);
             }}
-            className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap transition-all ${
+            className={`min-h-[34px] px-2.5 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap shrink-0 transition-all ${
               tab === 'account'
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                 : 'text-[var(--text-secondary)]'
@@ -453,13 +453,14 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
               setTab('billing');
               setError(null);
             }}
-            className={`min-h-[36px] px-3 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap transition-all ${
+            className={`min-h-[34px] px-2.5 sm:px-3.5 py-1.5 text-xs font-bold rounded-lg cursor-pointer whitespace-nowrap shrink-0 transition-all ${
               tab === 'billing'
                 ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
                 : 'text-[var(--text-secondary)]'
             }`}
           >
-            {isEn ? 'Plans · $0.99 / $2.99' : 'Forfaits · 0,99 $ / 2,99 $'}
+            <span className="sm:hidden">{isEn ? 'Plans' : 'Forfaits'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Plans · $0.99 / $2.99' : 'Forfaits · 0,99 $ / 2,99 $'}</span>
           </button>
         </div>
 
@@ -478,8 +479,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       <div
         className={
           embedded
-            ? 'p-5 sm:p-6 space-y-5'
-            : 'p-4 sm:p-6 space-y-5 max-h-[82vh] sm:max-h-[84vh] overflow-y-auto'
+            ? 'p-4 sm:p-6 space-y-5'
+            : 'p-4 sm:p-6 space-y-5 max-h-[82dvh] sm:max-h-[84dvh] overflow-y-auto'
         }
       >
         {error && (
