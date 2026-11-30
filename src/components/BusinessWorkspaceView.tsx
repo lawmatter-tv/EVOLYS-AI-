@@ -363,13 +363,13 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
               <p className="text-lg font-extrabold font-mono-tabular text-[var(--text-primary)]">
                 2,99 $ / mois{' '}
                 <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  (≈ 1 800 FCFA via FedaPay)
+                  (≈ 1 800 FCFA via Paystack)
                 </span>
               </p>
               <p className="text-[11px] text-[var(--text-secondary)]">
                 {isEn
-                  ? 'Instant activation after FedaPay checkout'
-                  : 'Activation immédiate après paiement FedaPay'}
+                  ? 'Instant activation after Paystack checkout'
+                  : 'Activation immédiate après paiement Paystack'}
               </p>
             </div>
             <button

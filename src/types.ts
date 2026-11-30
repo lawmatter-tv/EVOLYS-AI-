@@ -581,9 +581,9 @@ export interface BoutiqueOrder {
   totalXof: number;
   totalUsd: number;
   status: 'pending' | 'paid' | 'fulfilled';
-  paymentMode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
+  paymentMode: 'paystack_live' | 'paystack_test' | 'sandbox';
   sessionId: string;
-  fedapayTransactionId?: string;
+  paystackReference?: string;
   createdAt: string;
   paidAt?: string;
 }

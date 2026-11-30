@@ -446,18 +446,19 @@ export function syncWorkspaceDataRequest(
   return requestJson('/api/workspace/sync', { body: payload, bearerToken });
 }
 
-// --- Subscription Billing (FedaPay: $0.99 Personal & $2.99 Business Plans + 3-Day Free Trial) ---
+// --- Subscription Billing (Paystack: $0.99 Personal & $2.99 Business Plans + 3-Day Free Trial) ---
 export interface BillingProviderStatus {
-  provider: 'fedapay';
+  provider: 'paystack';
   configured: boolean;
   publicKeyConfigured: boolean;
-  environment: 'sandbox' | 'live';
+  publicKey?: string;
+  environment: 'test' | 'live';
   apiBaseUrl: string;
   trialDays?: number;
   plans: {
-    standard: { usd: string; xof: number };
-    business?: { usd: string; xof: number };
-    premium?: { usd: string; xof: number };
+    standard: { usd: string; xof: number; pageUrl?: string };
+    business?: { usd: string; xof: number; pageUrl?: string };
+    premium?: { usd: string; xof: number; pageUrl?: string };
   };
   endpoints: {
     createCheckout: string;
@@ -472,7 +473,7 @@ export function getBillingProviderStatusRequest(): Promise<BillingProviderStatus
 
 export function createCheckoutSessionRequest(payload: {
   plan?: Exclude<SubscriptionPlan, 'trial'>;
-  paymentMethod?: 'fedapay_hosted' | 'card' | 'mobile_money';
+  paymentMethod?: 'paystack_hosted' | 'card' | 'mobile_money';
   email?: string;
   phone?: string;
   firstName?: string;
@@ -481,11 +482,13 @@ export function createCheckoutSessionRequest(payload: {
   successUrl?: string;
   cancelUrl?: string;
 }): Promise<{
-  mode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
-  provider: 'fedapay';
+  mode: 'paystack_live' | 'paystack_test' | 'sandbox';
+  provider: 'paystack';
   sessionId: string;
   transactionId?: string;
+  reference?: string;
   checkoutUrl?: string;
+  paymentPageUrl?: string;
   plan: 'standard' | 'business' | 'premium';
   paymentMethod?: string;
   amountUsd: string;
@@ -497,6 +500,7 @@ export function createCheckoutSessionRequest(payload: {
 export function confirmCheckoutSessionRequest(payload: {
   sessionId?: string;
   transactionId?: string;
+  reference?: string;
   uid?: string;
 }): Promise<{
   ok: boolean;
@@ -1169,7 +1173,7 @@ export function resetAcademyStateRequest(
   });
 }
 
-// --- EVOLYS Boutique Storefront & FedaPay Checkout ---
+// --- EVOLYS Boutique Storefront & Paystack Checkout ---
 export function fetchBoutiqueProductsRequest(): Promise<{ products: BoutiqueProduct[] }> {
   return requestJson('/api/boutique/products', { method: 'GET' });
 }
@@ -1187,10 +1191,11 @@ export function checkoutBoutiqueCartRequest(
     successUrl?: string;
   }
 ): Promise<{
-  mode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
+  mode: 'paystack_live' | 'paystack_test' | 'sandbox';
   sessionId: string;
   orderId: string;
   transactionId?: string;
+  reference?: string;
   checkoutUrl?: string;
   totalXof: number;
   totalUsd: number;
@@ -1204,7 +1209,7 @@ export function checkoutBoutiqueCartRequest(
 
 export function confirmBoutiqueOrderRequest(
   bearerToken: string | null | undefined,
-  payload: { sessionId?: string; transactionId?: string }
+  payload: { sessionId?: string; transactionId?: string; reference?: string }
 ): Promise<{ ok: boolean; order: BoutiqueOrder }> {
   return requestJson('/api/boutique/confirm-order', {
     body: payload,

@@ -246,12 +246,22 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       });
 
       if (
-        (session.mode === 'fedapay_live' || session.mode === 'fedapay_sandbox') &&
+        (session.mode === 'paystack_live' || session.mode === 'paystack_test') &&
         session.checkoutUrl
       ) {
         const safeUrl = sanitizeHttpUrl(session.checkoutUrl);
-        if (!safeUrl || !safeUrl.startsWith('https://')) {
-          throw new Error('Lien de redirection FedaPay invalide.');
+        let isPaystackHost = false;
+        if (safeUrl) {
+          try {
+            const parsedHost = new URL(safeUrl).hostname.toLowerCase();
+            isPaystackHost =
+              parsedHost === 'paystack.com' || parsedHost.endsWith('.paystack.com');
+          } catch {
+            isPaystackHost = false;
+          }
+        }
+        if (!safeUrl || !safeUrl.startsWith('https://') || !isPaystackHost) {
+          throw new Error('Lien de redirection Paystack invalide.');
         }
         window.location.assign(safeUrl);
         return;
@@ -264,7 +274,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         amountXof: session.amountXof,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors de l’initialisation FedaPay.');
+      setError(err instanceof Error ? err.message : 'Erreur lors de l’initialisation Paystack.');
     } finally {
       setLoading(false);
     }
@@ -776,54 +786,73 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 : 'Sécurité anti-abus IA : le forfait à 0,99 $/mois est réservé à votre seul CV. Modifier ou créer des CV pour d’autres personnes sans compte Business (2,99 $/mois) entraîne un blocage immédiat et la suppression définitive du compte.'}
             </div>
 
-            {/* Direct FedaPay Redirect Checkout */}
+            {/* Direct Paystack Redirect Checkout */}
             <div className="space-y-3 pt-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-[var(--text-primary)]">
                   {isEn
-                    ? 'FedaPay Redirect Checkout (pick your method on FedaPay)'
-                    : 'Lien direct FedaPay (choisissez votre moyen de paiement sur FedaPay)'}
+                    ? 'Paystack Secure Checkout (Card or Mobile Money)'
+                    : 'Paiement sécurisé Paystack (Carte bancaire ou Mobile Money)'}
                 </p>
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-secondary)] shrink-0">
                   {providerStatus?.configured
                     ? providerStatus.environment === 'live'
-                      ? 'FedaPay Live'
-                      : 'FedaPay Sandbox'
-                    : 'FedaPay'}
+                      ? 'Paystack Live'
+                      : 'Paystack Test'
+                    : 'Paystack'}
                 </span>
               </div>
 
               {!sandboxSession ? (
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={handleStartCheckout}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
-                >
-                  {loading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <ExternalLink className="w-4 h-4" />
-                  )}
-                  {selectedPlan === 'business'
-                    ? isEn
-                      ? 'Continue to FedaPay — Business $2.99 (1,800 FCFA/mo)'
-                      : 'Continuer vers FedaPay — Business 2,99 $ (1 800 FCFA/mois)'
-                    : isEn
-                      ? 'Continue to FedaPay — Personal $0.99 (600 FCFA/mo)'
-                      : 'Continuer vers FedaPay — Personnel 0,99 $ (600 FCFA/mois)'}
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={handleStartCheckout}
+                    className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {loading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ExternalLink className="w-4 h-4" />
+                    )}
+                    {selectedPlan === 'business'
+                      ? isEn
+                        ? 'Continue to Paystack — Business $2.99 (1,800 FCFA/mo)'
+                        : 'Continuer vers Paystack — Business 2,99 $ (1 800 FCFA/mois)'
+                      : isEn
+                        ? 'Continue to Paystack — Essential $0.99 (600 FCFA/mo)'
+                        : 'Continuer vers Paystack — Essentiel 0,99 $ (600 FCFA/mois)'}
+                  </button>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
+                    <span>
+                      {isEn
+                        ? 'Automatic return to your dashboard after payment.'
+                        : 'Retour automatique vers votre tableau de bord après paiement.'}
+                    </span>
+                    <a
+                      href={
+                        selectedPlan === 'business'
+                          ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
+                          : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t'
+                      }
+                      className="font-semibold text-[var(--accent-text)] hover:underline whitespace-nowrap"
+                    >
+                      {isEn ? 'Direct Paystack page' : 'Page Paystack directe'}
+                    </a>
+                  </div>
+                </div>
               ) : (
                 <div className="p-4 bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--accent)] rounded-2xl space-y-3">
                   <p className="text-xs font-bold text-[var(--text-primary)]">
                     {isEn
-                      ? `Confirm FedaPay checkout: ${sandboxSession.plan === 'business' ? 'Business' : 'Personal'} ($${sandboxSession.amountUsd} · ${sandboxSession.amountXof} FCFA/mo)`
-                      : `Confirmation FedaPay : ${sandboxSession.plan === 'business' ? 'Compte Business' : 'Forfait Personnel'} (${sandboxSession.amountUsd} $ · ${sandboxSession.amountXof} FCFA/mois)`}
+                      ? `Confirm Paystack checkout: ${sandboxSession.plan === 'business' ? 'Business' : 'Personal'} ($${sandboxSession.amountUsd} · ${sandboxSession.amountXof} FCFA/mo)`
+                      : `Confirmation Paystack : ${sandboxSession.plan === 'business' ? 'Compte Business' : 'Forfait Personnel'} (${sandboxSession.amountUsd} $ · ${sandboxSession.amountXof} FCFA/mois)`}
                   </p>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {isEn
-                      ? 'FedaPay test session ready. Set FEDAPAY_SECRET_KEY on Vercel/server for live redirect checkout, or confirm test activation below.'
-                      : 'Session test prête. Ajoutez FEDAPAY_SECRET_KEY sur votre serveur/Vercel pour la redirection FedaPay réelle, ou validez le test ci-dessous.'}
+                      ? 'Paystack test session ready. Set PAYSTACK_SECRET_KEY on your server for live redirect checkout, or confirm test activation below.'
+                      : 'Session test prête. Configurez PAYSTACK_SECRET_KEY sur votre serveur pour la redirection Paystack réelle, ou validez le test ci-dessous.'}
                   </p>
                   <div className="flex items-center gap-2">
                     <button

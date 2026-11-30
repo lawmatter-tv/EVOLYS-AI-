@@ -80,6 +80,7 @@ import {
   AlertTriangle,
   Briefcase,
   Building2,
+  CheckCircle2,
   ChevronDown,
   FileCheck2,
   FilePlus2,
@@ -186,6 +187,7 @@ export default function App() {
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [analyzeNeedsBusiness, setAnalyzeNeedsBusiness] = useState(false);
   const [accountStatusNotice, setAccountStatusNotice] = useState<string | null>(null);
+  const [paymentReturnNotice, setPaymentReturnNotice] = useState<string | null>(null);
   const [logoLoadError, setLogoLoadError] = useState(false);
 
   const [recruiterFeedbackToken, setRecruiterFeedbackToken] = useState<string | null>(() => {
@@ -437,42 +439,70 @@ export default function App() {
     };
   }, []);
 
-  // Verify returning FedaPay checkout session (plan OR boutique order)
+  // Verify returning Paystack checkout session (plan OR boutique order) and return user to dashboard
   useEffect(() => {
+    if (authChecking) return;
     const params = new URLSearchParams(window.location.search);
     const boutiqueSession = params.get('boutique_session');
-    const fedapaySessionId = params.get('fedapay_session') || params.get('checkout_session');
-    const fedapayTxId = params.get('id');
-    const statusParam = params.get('status');
+    const paystackSessionId = params.get('paystack_session') || params.get('checkout_session');
+    const isPaystackPageReturn = params.get('paystack_page') === '1';
+    const viewParam = params.get('view');
+    const paystackRef = params.get('reference') || params.get('trxref') || params.get('id');
 
     if (boutiqueSession) {
       setPendingBoutiqueSessionId(boutiqueSession);
-      if (fedapayTxId) setPendingBoutiqueTxId(fedapayTxId);
+      if (paystackRef) setPendingBoutiqueTxId(paystackRef);
       setActiveView('boutique');
       window.history.replaceState({}, document.title, window.location.pathname);
       return;
     }
 
-    if (
-      fedapaySessionId ||
-      (fedapayTxId && (!statusParam || statusParam === 'approved' || statusParam === 'transferred'))
-    ) {
-      confirmCheckoutSessionRequest({
-        sessionId: fedapaySessionId || undefined,
-        transactionId: fedapayTxId || undefined,
-        uid: currentUser?.uid,
-      })
-        .then(async (res) => {
-          if (res.ok) {
-            await handlePlanActivated(res.plan, res.stripeCustomerId);
-          }
+    if (paystackSessionId || paystackRef || isPaystackPageReturn) {
+      if (paystackSessionId || paystackRef) {
+        confirmCheckoutSessionRequest({
+          sessionId: paystackSessionId || undefined,
+          reference: paystackRef || undefined,
+          uid: currentUser?.uid,
         })
-        .catch(() => {})
-        .finally(() => {
-          window.history.replaceState({}, document.title, window.location.pathname);
-        });
+          .then(async (res) => {
+            if (res.ok) {
+              await handlePlanActivated(res.plan, res.stripeCustomerId);
+              setAuthModalOpen(false);
+              const isBiz = res.plan === 'business' || res.plan === 'premium';
+              setActiveView(isBiz ? 'business' : currentAnalysis ? 'analysis' : 'import');
+              setPaymentReturnNotice(
+                isBiz
+                  ? isEn
+                    ? 'EVOLYS Business ($2.99/mo · 1,800 FCFA) is now active on your dashboard!'
+                    : 'Votre abonnement EVOLYS Business (1 800 FCFA/mois) est actif sur votre tableau de bord !'
+                  : isEn
+                    ? 'EVOLYS Essential ($0.99/mo · 600 FCFA) is now active on your dashboard!'
+                    : 'Votre abonnement EVOLYS Essentiel (600 FCFA/mois) est actif sur votre tableau de bord !'
+              );
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            window.history.replaceState({}, document.title, window.location.pathname);
+          });
+      } else {
+        if (viewParam === 'dashboard') {
+          setAuthModalOpen(false);
+          const requestedPlan = params.get('plan');
+          setActiveView(
+            requestedPlan === 'business' ||
+              currentUser?.plan === 'business' ||
+              currentUser?.plan === 'premium'
+              ? 'business'
+              : currentAnalysis
+                ? 'analysis'
+                : 'import'
+          );
+        }
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
     }
-  }, [currentUser?.uid]);
+  }, [authChecking, currentUser?.uid]);
 
   // Sync workspace to server whenever history/apps/locality change (debounced to keep UI snappy)
   useEffect(() => {
@@ -1603,6 +1633,31 @@ export default function App() {
                     className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] text-white font-bold cursor-pointer whitespace-nowrap transition-all"
                   >
                     {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $)'}
+                  </button>
+                </div>
+              </div>
+            )}
+            {paymentReturnNotice && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+                <div
+                  role="status"
+                  className="p-3.5 rounded-2xl border-2 border-b-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  style={{
+                    backgroundColor: 'var(--status-ok-bg)',
+                    color: 'var(--status-ok)',
+                    borderColor: 'var(--status-ok)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2 font-bold">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    {paymentReturnNotice}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPaymentReturnNotice(null)}
+                    className="font-bold opacity-80 hover:opacity-100 cursor-pointer"
+                  >
+                    ×
                   </button>
                 </div>
               </div>

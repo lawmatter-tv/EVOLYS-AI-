@@ -784,7 +784,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {overview.stats.estimatedMrrUsd} $
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              0,99 $ Perso & 2,99 $ Business · FedaPay
+              0,99 $ Perso & 2,99 $ Business · Paystack
             </p>
           </div>
 

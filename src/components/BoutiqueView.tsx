@@ -153,7 +153,17 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
       });
       if (res.checkoutUrl) {
         const safeCheckout = sanitizeHttpUrl(res.checkoutUrl);
+        let isPaystackHost = false;
         if (safeCheckout) {
+          try {
+            const parsedHost = new URL(safeCheckout).hostname.toLowerCase();
+            isPaystackHost =
+              parsedHost === 'paystack.com' || parsedHost.endsWith('.paystack.com');
+          } catch {
+            isPaystackHost = false;
+          }
+        }
+        if (safeCheckout && safeCheckout.startsWith('https://') && isPaystackHost) {
           window.location.href = safeCheckout;
           return;
         }
@@ -208,8 +218,8 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           </h1>
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
             {isEn
-              ? 'Instant digital assets and dedicated interview coaching payable via Mobile Money or bank card (FedaPay).'
-              : 'Complétez votre candidature avec des modèles ATS haute couture et des sessions 1-à-1 payables par Mobile Money ou carte via FedaPay.'}
+              ? 'Instant digital assets and dedicated interview coaching payable via Mobile Money or bank card (Paystack).'
+              : 'Complétez votre candidature avec des modèles ATS haute couture et des sessions 1-à-1 payables par Mobile Money ou carte via Paystack.'}
           </p>
         </div>
 
@@ -500,7 +510,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
               {sandboxSession && (
                 <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 space-y-2.5 text-xs">
                   <p className="font-bold text-[var(--text-primary)]">
-                    Validation FedaPay Test ({sandboxSession.totalXof.toLocaleString('fr-FR')} FCFA)
+                    Validation Paystack Test ({sandboxSession.totalXof.toLocaleString('fr-FR')} FCFA)
                   </p>
                   <button
                     type="button"
@@ -533,7 +543,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                   ) : (
                     <ShoppingBag className="w-4 h-4" />
                   )}
-                  {isEn ? 'Pay with FedaPay' : 'Payer avec FedaPay'}
+                  {isEn ? 'Pay with Paystack' : 'Payer avec Paystack'}
                 </button>
               </div>
             )}

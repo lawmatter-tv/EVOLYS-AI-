@@ -481,7 +481,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <p className="text-xs text-[var(--text-secondary)]">
               {isEn
                 ? 'Need help with your account, billing or applications?'
-                : 'Une question sur votre compte, un paiement FedaPay ou une candidature ?'}
+                : 'Une question sur votre compte, un paiement Paystack ou une candidature ?'}
             </p>
           </div>
         </div>

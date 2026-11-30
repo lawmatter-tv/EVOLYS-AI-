@@ -300,7 +300,7 @@ interface ServerUserRecord {
   trialStartedAt: string;
   trialEndsAt: string;
   stripeCustomerId?: string;
-  fedapayTransactionId?: string;
+  paystackReference?: string;
   photoDataUrl?: string;
   targetRole?: string;
   headline?: string;
@@ -313,7 +313,7 @@ interface PendingCheckoutRecord {
   plan: 'standard' | 'business' | 'premium';
   paymentMethod: string;
   amountXof: number;
-  fedapayTransactionId?: string;
+  paystackReference?: string;
   uid?: string;
   email?: string;
   createdAt: number;
@@ -433,8 +433,8 @@ interface BoutiqueOrderServer {
   totalXof: number;
   totalUsd: number;
   status: 'pending' | 'paid' | 'fulfilled';
-  paymentMode: 'fedapay_live' | 'fedapay_sandbox' | 'sandbox';
-  fedapayTransactionId?: string;
+  paymentMode: 'paystack_live' | 'paystack_test' | 'sandbox';
+  paystackReference?: string;
   sessionId: string;
   createdAt: string;
   paidAt?: string;
@@ -1655,88 +1655,56 @@ function handleApiError(res: Response, err: unknown) {
   res.status(500).json({ error: message });
 }
 
-function getFedaPayConfig() {
-  const secretKey = (process.env.FEDAPAY_SECRET_KEY || '').trim();
-  const publicKey = (process.env.FEDAPAY_PUBLIC_KEY || '').trim();
-  const webhookSecret = (process.env.FEDAPAY_WEBHOOK_SECRET || '').trim();
+function getPaystackConfig() {
+  const secretKey = (process.env.PAYSTACK_SECRET_KEY || '').trim();
+  const publicKey = (process.env.PAYSTACK_PUBLIC_KEY || '').trim();
+  const essentielPlanCode = (process.env.PAYSTACK_PLAN_ESSENTIEL || 'PLN_zyaxolw2szbix35').trim();
+  const businessPlanCode = (process.env.PAYSTACK_PLAN_BUSINESS || 'PLN_g9uaguycx3kl39a').trim();
+  const essentielPageUrl = (
+    process.env.PAYSTACK_PAGE_ESSENTIEL_URL || 'https://paystack.shop/pay/i1ym0xne1t'
+  ).trim();
+  const businessPageUrl = (
+    process.env.PAYSTACK_PAGE_BUSINESS_URL || 'https://paystack.shop/pay/b02czkbb73'
+  ).trim();
   const configured = Boolean(secretKey && !secretKey.startsWith('MY_'));
   const envRaw = (
-    process.env.FEDAPAY_ENVIRONMENT ||
-    (secretKey.startsWith('sk_live_') ? 'live' : 'sandbox')
+    process.env.PAYSTACK_ENVIRONMENT ||
+    (secretKey.startsWith('sk_live_') ? 'live' : 'test')
   )
     .trim()
     .toLowerCase();
-  const environment: 'sandbox' | 'live' = envRaw === 'live' ? 'live' : 'sandbox';
-  const apiBaseUrl =
-    environment === 'live'
-      ? 'https://api.fedapay.com/v1'
-      : 'https://sandbox-api.fedapay.com/v1';
+  const environment: 'test' | 'live' = envRaw === 'live' ? 'live' : 'test';
+  const apiBaseUrl = 'https://api.paystack.co';
 
   return {
     secretKey,
     publicKey,
-    webhookSecret,
+    essentielPlanCode,
+    businessPlanCode,
+    essentielPageUrl,
+    businessPageUrl,
     configured,
     environment,
     apiBaseUrl,
   };
 }
 
-function extractFedaPayTxObject(payload: Record<string, unknown>): Record<string, unknown> {
-  if (payload && typeof payload === 'object') {
-    const v1Slash = payload['v1/transaction'];
-    if (v1Slash && typeof v1Slash === 'object') {
-      return v1Slash as Record<string, unknown>;
-    }
-    const v1 = (payload as { v1?: unknown }).v1;
-    if (v1 && typeof v1 === 'object') {
-      const inner = (v1 as { transaction?: unknown }).transaction;
-      if (inner && typeof inner === 'object') return inner as Record<string, unknown>;
-      return v1 as Record<string, unknown>;
-    }
-    const tx = (payload as { transaction?: unknown }).transaction;
-    if (tx && typeof tx === 'object') return tx as Record<string, unknown>;
-    const data = (payload as { data?: unknown }).data;
-    if (data && typeof data === 'object' && !Array.isArray(data)) {
-      return data as Record<string, unknown>;
-    }
-  }
-  return payload;
-}
-
-function verifyFedaPayWebhookSignature(
+function verifyPaystackWebhookSignature(
   rawBody: Buffer | undefined,
   signatureHeader: string,
-  webhookSecret: string
+  secretKey: string
 ): boolean {
-  if (!rawBody || !signatureHeader || !webhookSecret) return false;
-  const trimmedHeader = signatureHeader.trim();
-  const parts = Object.fromEntries(
-    trimmedHeader
-      .split(',')
-      .map((pair) => pair.split('=').map((s) => s.trim()))
-      .filter((kv) => kv.length === 2)
-  );
-
-  const candidateSig = parts.s || trimmedHeader;
-  const signedPayload = parts.t ? `${parts.t}.${rawBody.toString('utf8')}` : rawBody.toString('utf8');
+  if (!rawBody || !signatureHeader || !secretKey) return false;
+  const candidateSig = signatureHeader.trim().toLowerCase();
   const expectedHex = crypto
-    .createHmac('sha256', webhookSecret)
-    .update(signedPayload)
-    .digest('hex');
+    .createHmac('sha512', secretKey)
+    .update(rawBody)
+    .digest('hex')
+    .toLowerCase();
 
   const a = Buffer.from(candidateSig, 'utf8');
   const b = Buffer.from(expectedHex, 'utf8');
-  if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
-    return true;
-  }
-
-  const fallbackHex = crypto
-    .createHmac('sha256', webhookSecret)
-    .update(rawBody)
-    .digest('hex');
-  const c = Buffer.from(fallbackHex, 'utf8');
-  return a.length === c.length && crypto.timingSafeEqual(a, c);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 function getLinkedInConfig() {
@@ -2889,24 +2857,25 @@ export function createApiApp() {
     res.json({ ok: true });
   });
 
-  // --- BILLING & SUBSCRIPTIONS VIA FEDAPAY ($0.99 Personal & $2.99 Business plans after 3-day Trial) ---
+  // --- BILLING & SUBSCRIPTIONS VIA PAYSTACK ($0.99 Personal & $2.99 Business plans after 3-day Trial) ---
   app.get('/api/billing/provider-status', (_req: Request, res: Response) => {
-    const fp = getFedaPayConfig();
+    const ps = getPaystackConfig();
     res.json({
-      provider: 'fedapay',
-      configured: fp.configured,
-      publicKeyConfigured: Boolean(fp.publicKey && !fp.publicKey.startsWith('MY_')),
-      environment: fp.environment,
-      apiBaseUrl: fp.apiBaseUrl,
+      provider: 'paystack',
+      configured: ps.configured,
+      publicKeyConfigured: Boolean(ps.publicKey && !ps.publicKey.startsWith('MY_')),
+      publicKey: ps.publicKey && !ps.publicKey.startsWith('MY_') ? ps.publicKey : undefined,
+      environment: ps.environment,
+      apiBaseUrl: ps.apiBaseUrl,
       trialDays: TRIAL_DAYS,
       plans: {
-        standard: { usd: '0.99', xof: 600 },
-        business: { usd: '2.99', xof: 1800 },
+        standard: { usd: '0.99', xof: 600, pageUrl: ps.essentielPageUrl },
+        business: { usd: '2.99', xof: 1800, pageUrl: ps.businessPageUrl },
       },
       endpoints: {
         createCheckout: '/api/billing/create-checkout-session',
         confirmSession: '/api/billing/confirm-session',
-        webhook: '/api/billing/fedapay-webhook',
+        webhook: '/api/billing/paystack-webhook',
       },
     });
   });
@@ -2915,12 +2884,11 @@ export function createApiApp() {
     try {
       const {
         plan: requestedPlan = 'standard',
-        paymentMethod = 'fedapay_hosted',
+        paymentMethod = 'paystack_hosted',
         email = '',
         phone = '',
         firstName = '',
         lastName = '',
-        uid = '',
         successUrl,
       } = req.body || {};
 
@@ -2928,17 +2896,21 @@ export function createApiApp() {
       const plan: 'standard' | 'business' = isBusinessTier ? 'business' : 'standard';
       const amountCents = isBusinessTier ? 299 : 99;
       const amountXof = isBusinessTier ? 1800 : 600;
+      const amountSubunits = amountXof * 100;
       const amountUsd = (amountCents / 100).toFixed(2);
       const planTitle = isBusinessTier
         ? 'EVOLYS Business — Multi-Clients & Agence (2,99 $/mois · 1 800 FCFA)'
-        : 'EVOLYS Personnel — Mon CV Illimité (0,99 $/mois · 600 FCFA)';
+        : 'EVOLYS Essentiel — Mon CV Illimité (0,99 $/mois · 600 FCFA)';
 
-      const fp = getFedaPayConfig();
-      const sessionId = `fp_chk_${crypto.randomBytes(12).toString('hex')}`;
+      const ps = getPaystackConfig();
+      const targetPlanCode = isBusinessTier ? ps.businessPlanCode : ps.essentielPlanCode;
+      const targetPageUrl = isBusinessTier ? ps.businessPageUrl : ps.essentielPageUrl;
+      const sessionId = `ps_chk_${crypto.randomBytes(12).toString('hex')}`;
+      const generatedRef = `EVOLYS_${plan.toUpperCase()}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       const cleanMethod =
         paymentMethod === 'card' || paymentMethod === 'mobile_money'
           ? paymentMethod
-          : 'fedapay_hosted';
+          : 'paystack_hosted';
 
       const authUid = resolveOptionalAuthUid(req);
       const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
@@ -2978,84 +2950,67 @@ export function createApiApp() {
       const normalizedPhone = String(phone || existingUser?.phone || '')
         .replace(/[^\d+]/g, '')
         .slice(0, 24);
+      const paystackEmail = isValidEmailAddress(resolvedEmail) ? resolvedEmail : 'client@evolys-cv.com';
 
-      if (fp.configured) {
-        const customerPayload: Record<string, unknown> = {
-          firstname: resolvedFirst || 'Candidat',
-          lastname: resolvedLast || 'EVOLYS',
-          email: isValidEmailAddress(resolvedEmail) ? resolvedEmail : 'client@evolys-cv.com',
+      if (ps.configured) {
+        const initPayload: Record<string, unknown> = {
+          email: paystackEmail,
+          amount: amountSubunits,
+          currency: 'XOF',
+          reference: generatedRef,
+          plan: targetPlanCode || undefined,
+          callback_url: `${callbackOrigin}/?paystack_session=${encodeURIComponent(sessionId)}&plan=${plan}&view=dashboard`,
+          metadata: {
+            type: 'subscription',
+            sessionId,
+            uid: boundUid,
+            plan,
+            planCode: targetPlanCode,
+            paymentMethod: cleanMethod,
+            phone: normalizedPhone || undefined,
+            custom_fields: [
+              {
+                display_name: 'Client EVOLYS',
+                variable_name: 'client_name',
+                value: `${resolvedFirst} ${resolvedLast}`.trim(),
+              },
+              {
+                display_name: 'Forfait',
+                variable_name: 'evolys_plan',
+                value: planTitle,
+              },
+            ],
+          },
         };
-        if (normalizedPhone.length >= 8) {
-          customerPayload.phone_number = {
-            number: normalizedPhone,
-            country: 'ci',
-          };
+        if (cleanMethod === 'card') {
+          initPayload.channels = ['card'];
+        } else if (cleanMethod === 'mobile_money') {
+          initPayload.channels = ['mobile_money'];
         }
 
-        const createTxResp = await fetch(`${fp.apiBaseUrl}/transactions`, {
+        const initResp = await fetch(`${ps.apiBaseUrl}/transaction/initialize`, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${fp.secretKey}`,
+            Authorization: `Bearer ${ps.secretKey}`,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({
-            description: planTitle,
-            amount: amountXof,
-            currency: { iso: 'XOF' },
-            callback_url: `${callbackOrigin}/?fedapay_session=${encodeURIComponent(sessionId)}&plan=${plan}`,
-            custom_metadata: {
-              sessionId,
-              uid: boundUid,
-              plan,
-              paymentMethod: cleanMethod,
-            },
-            customer: customerPayload,
-          }),
+          body: JSON.stringify(initPayload),
         });
 
-        const txJson = (await createTxResp.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!createTxResp.ok) {
-          const fpMsg =
-            (txJson.message as string) ||
-            'Impossible de créer la transaction FedaPay. Vérifiez vos clés API.';
-          throw new Error(fpMsg);
-        }
-
-        const txObj = extractFedaPayTxObject(txJson);
-        const txId = txObj.id ? String(txObj.id) : '';
-        if (!txId) {
-          throw new Error('Réponse FedaPay incomplète : identifiant de transaction absent.');
-        }
-
-        const tokenResp = await fetch(
-          `${fp.apiBaseUrl}/transactions/${encodeURIComponent(txId)}/token`,
-          {
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${fp.secretKey}`,
-              'Content-Type': 'application/json',
-            },
-          }
-        );
-
-        const tokenJson = (await tokenResp.json().catch(() => ({}))) as Record<string, unknown>;
-        const nestedV1Token =
-          (tokenJson['v1/token'] as Record<string, unknown> | undefined) ||
-          (tokenJson.v1 as Record<string, unknown> | undefined) ||
-          (typeof tokenJson.token === 'object'
-            ? (tokenJson.token as Record<string, unknown>)
-            : undefined);
+        const initJson = (await initResp.json().catch(() => ({}))) as Record<string, unknown>;
+        const initData = (initJson.data || {}) as Record<string, unknown>;
         const resolvedCheckoutUrl =
-          (typeof tokenJson.url === 'string' && tokenJson.url) ||
-          (typeof nestedV1Token?.url === 'string' && nestedV1Token.url) ||
-          (typeof txObj.payment_url === 'string' && txObj.payment_url) ||
-          '';
+          typeof initData.authorization_url === 'string' ? initData.authorization_url : '';
+        const verifiedRef =
+          typeof initData.reference === 'string' && initData.reference
+            ? initData.reference
+            : generatedRef;
 
-        if (!tokenResp.ok || !resolvedCheckoutUrl) {
-          throw new Error(
-            (tokenJson.message as string) ||
-              'Impossible de générer le lien de paiement FedaPay.'
-          );
+        if (!initResp.ok || initJson.status !== true || !resolvedCheckoutUrl) {
+          const psMsg =
+            (initJson.message as string) ||
+            'Impossible d’initialiser le paiement Paystack. Vérifiez vos clés API.';
+          throw new Error(psMsg);
         }
 
         store.pendingCheckouts[sessionId] = {
@@ -3063,19 +3018,21 @@ export function createApiApp() {
           plan,
           paymentMethod: cleanMethod,
           amountXof,
-          fedapayTransactionId: txId,
+          paystackReference: verifiedRef,
           uid: boundUid || undefined,
-          email: resolvedEmail || undefined,
+          email: paystackEmail,
           createdAt: Date.now(),
         };
         writeStore(store);
 
         res.json({
-          mode: fp.environment === 'live' ? 'fedapay_live' : 'fedapay_sandbox',
-          provider: 'fedapay',
+          mode: ps.environment === 'live' ? 'paystack_live' : 'paystack_test',
+          provider: 'paystack',
           sessionId,
-          transactionId: txId,
+          transactionId: verifiedRef,
+          reference: verifiedRef,
           checkoutUrl: resolvedCheckoutUrl,
+          paymentPageUrl: targetPageUrl,
           plan,
           paymentMethod: cleanMethod,
           amountUsd,
@@ -3102,7 +3059,7 @@ export function createApiApp() {
 
       res.json({
         mode: 'sandbox',
-        provider: 'fedapay',
+        provider: 'paystack',
         sessionId,
         plan,
         paymentMethod: cleanMethod,
@@ -3116,28 +3073,28 @@ export function createApiApp() {
 
   app.post('/api/billing/confirm-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { sessionId = '', transactionId = '' } = req.body || {};
+      const { sessionId = '', transactionId = '', reference = '' } = req.body || {};
       const cleanSessionId = String(sessionId).trim();
-      const cleanTxIdInput = String(transactionId).trim();
+      const cleanRefInput = String(reference || transactionId).trim();
 
-      if (!cleanSessionId && !cleanTxIdInput) {
-        res.status(400).json({ error: 'Identifiant de session ou de transaction FedaPay manquant.' });
+      if (!cleanSessionId && !cleanRefInput) {
+        res.status(400).json({ error: 'Identifiant de session ou référence Paystack manquant.' });
         return;
       }
 
-      if (cleanTxIdInput && !/^[a-zA-Z0-9_-]{1,64}$/.test(cleanTxIdInput)) {
-        res.status(400).json({ error: 'Identifiant de transaction FedaPay invalide.' });
+      if (cleanRefInput && !/^[a-zA-Z0-9_-]{1,100}$/.test(cleanRefInput)) {
+        res.status(400).json({ error: 'Référence de transaction Paystack invalide.' });
         return;
       }
 
       const authUid = resolveOptionalAuthUid(req);
-      const fp = getFedaPayConfig();
+      const ps = getPaystackConfig();
       const store = readStore();
       const pending =
         (cleanSessionId ? store.pendingCheckouts[cleanSessionId] : undefined) ||
-        (cleanTxIdInput
+        (cleanRefInput
           ? Object.values(store.pendingCheckouts).find(
-              (item) => item.fedapayTransactionId === cleanTxIdInput
+              (item) => item.paystackReference === cleanRefInput
             )
           : undefined);
 
@@ -3146,19 +3103,19 @@ export function createApiApp() {
         return;
       }
 
-      const resolvedTxId = pending?.fedapayTransactionId || cleanTxIdInput;
-      if (resolvedTxId && store.redeemedTransactions[resolvedTxId]) {
-        const redeemed = store.redeemedTransactions[resolvedTxId];
+      const resolvedRef = pending?.paystackReference || cleanRefInput;
+      if (resolvedRef && store.redeemedTransactions[resolvedRef]) {
+        const redeemed = store.redeemedTransactions[resolvedRef];
         if (!authUid || redeemed.uid !== authUid) {
-          res.status(409).json({ error: 'Cette transaction FedaPay a déjà été utilisée.' });
+          res.status(409).json({ error: 'Cette référence Paystack a déjà été utilisée.' });
           return;
         }
         res.json({
           ok: true,
           plan: redeemed.plan,
           subscriptionStatus: 'active',
-          transactionId: resolvedTxId,
-          stripeCustomerId: `fedapay_tx_${resolvedTxId}`.slice(0, 120),
+          transactionId: resolvedRef,
+          stripeCustomerId: `paystack_ref_${resolvedRef}`.slice(0, 120),
         });
         return;
       }
@@ -3167,49 +3124,58 @@ export function createApiApp() {
         pending?.plan === 'business' || pending?.plan === 'premium' ? 'business' : 'standard';
       let metaUid = '';
 
-      if (fp.configured && resolvedTxId) {
+      if (ps.configured && resolvedRef) {
         const txCheck = await fetch(
-          `${fp.apiBaseUrl}/transactions/${encodeURIComponent(resolvedTxId)}`,
+          `${ps.apiBaseUrl}/transaction/verify/${encodeURIComponent(resolvedRef)}`,
           {
             method: 'GET',
             headers: {
-              Authorization: `Bearer ${fp.secretKey}`,
+              Authorization: `Bearer ${ps.secretKey}`,
               'Content-Type': 'application/json',
             },
           }
         );
 
         const txJson = (await txCheck.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!txCheck.ok) {
+        if (!txCheck.ok || txJson.status !== true) {
           res.status(502).json({
-            error: 'Impossible de vérifier le statut de la transaction auprès de FedaPay.',
+            error: 'Impossible de vérifier le statut de la transaction auprès de Paystack.',
           });
           return;
         }
 
-        const txObj = extractFedaPayTxObject(txJson);
+        const txObj = (txJson.data || {}) as Record<string, unknown>;
         const status = String(txObj.status || '').toLowerCase();
-        if (status !== 'approved' && status !== 'transferred') {
+        if (status !== 'success') {
           res.status(402).json({
-            error: `Paiement FedaPay non finalisé (statut : ${status || 'en attente'}).`,
+            error: `Paiement Paystack non finalisé (statut : ${status || 'en attente'}).`,
           });
           return;
         }
-        const meta = (txObj.custom_metadata || {}) as Record<string, unknown>;
+
+        const meta = (txObj.metadata || {}) as Record<string, unknown>;
+        const planObj = (txObj.plan_object || {}) as Record<string, unknown>;
+        const txPlanCode = String(planObj.plan_code || txObj.plan || meta.planCode || '').trim();
         metaUid = String(meta.uid || '').trim();
-        const txAmount = Number(txObj.amount || 0);
-        if (
+        const txAmountSubunits = Number(txObj.amount || 0);
+        const wantsBusiness =
+          txPlanCode === ps.businessPlanCode ||
           meta.plan === 'business' ||
           meta.plan === 'premium' ||
           pending?.plan === 'business' ||
-          txAmount >= 1700
-        ) {
-          verifiedPlan = 'business';
-        } else {
-          verifiedPlan = 'standard';
+          txAmountSubunits >= 180000;
+
+        const minRequiredSubunits = wantsBusiness ? 180000 : 60000;
+        if (txAmountSubunits < minRequiredSubunits) {
+          res.status(402).json({
+            error: 'Montant Paystack insuffisant pour activer ce forfait EVOLYS.',
+          });
+          return;
         }
+
+        verifiedPlan = wantsBusiness && txAmountSubunits >= 180000 ? 'business' : 'standard';
       } else if (!pending) {
-        res.status(404).json({ error: 'Session de paiement FedaPay introuvable ou expirée.' });
+        res.status(404).json({ error: 'Session de paiement Paystack introuvable ou expirée.' });
         return;
       } else {
         if (!authUid || (pending.uid && pending.uid !== authUid)) {
@@ -3220,7 +3186,7 @@ export function createApiApp() {
 
       const targetUid = authUid || metaUid || pending?.uid || '';
       if (metaUid && authUid && metaUid !== authUid) {
-        res.status(403).json({ error: 'Cette transaction FedaPay est rattachée à un autre compte.' });
+        res.status(403).json({ error: 'Cette transaction Paystack est rattachée à un autre compte.' });
         return;
       }
 
@@ -3228,8 +3194,8 @@ export function createApiApp() {
       if (pending) {
         delete store.pendingCheckouts[pending.sessionId];
       }
-      if (resolvedTxId && targetUid) {
-        store.redeemedTransactions[resolvedTxId] = {
+      if (resolvedRef && targetUid) {
+        store.redeemedTransactions[resolvedRef] = {
           uid: targetUid,
           plan: finalPlan,
           redeemedAt: new Date().toISOString(),
@@ -3243,9 +3209,9 @@ export function createApiApp() {
           store.users[targetUid].accountStatus = 'active';
           store.users[targetUid].lastWarningMessage = '';
         }
-        if (resolvedTxId) {
-          store.users[targetUid].fedapayTransactionId = resolvedTxId;
-          store.users[targetUid].stripeCustomerId = `fedapay_tx_${resolvedTxId}`.slice(0, 120);
+        if (resolvedRef) {
+          store.users[targetUid].paystackReference = resolvedRef;
+          store.users[targetUid].stripeCustomerId = `paystack_ref_${resolvedRef}`.slice(0, 120);
         }
         pushNotificationInStore(store, targetUid, {
           title:
@@ -3266,107 +3232,151 @@ export function createApiApp() {
         ok: true,
         plan: finalPlan,
         subscriptionStatus: 'active',
-        transactionId: resolvedTxId || undefined,
-        stripeCustomerId: resolvedTxId ? `fedapay_tx_${resolvedTxId}`.slice(0, 120) : undefined,
+        transactionId: resolvedRef || undefined,
+        stripeCustomerId: resolvedRef ? `paystack_ref_${resolvedRef}`.slice(0, 120) : undefined,
       });
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  app.post('/api/billing/fedapay-webhook', async (req: Request, res: Response) => {
+  app.post('/api/billing/paystack-webhook', async (req: Request, res: Response) => {
     try {
-      const fp = getFedaPayConfig();
-      if (!fp.configured && !fp.webhookSecret) {
-        res.status(503).json({ error: 'FedaPay webhook non configuré sur ce serveur.' });
+      const ps = getPaystackConfig();
+      if (!ps.configured) {
+        res.status(503).json({ error: 'Paystack webhook non configuré sur ce serveur.' });
         return;
       }
 
-      if (fp.webhookSecret) {
-        const sigHeader = String(req.headers['x-fedapay-signature'] || '');
-        const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
-        if (!verifyFedaPayWebhookSignature(rawBody, sigHeader, fp.webhookSecret)) {
-          res.status(401).json({ error: 'Signature webhook FedaPay invalide.' });
-          return;
-        }
+      const sigHeader = String(req.headers['x-paystack-signature'] || '');
+      const rawBody = (req as Request & { rawBody?: Buffer }).rawBody;
+      if (!verifyPaystackWebhookSignature(rawBody, sigHeader, ps.secretKey)) {
+        res.status(401).json({ error: 'Signature webhook Paystack invalide.' });
+        return;
       }
 
       const body = (req.body || {}) as Record<string, unknown>;
-      const entity = (body.entity || body.object || body.data || {}) as Record<string, unknown>;
-      const txId = entity.id ? String(entity.id) : '';
-      if (!txId || !/^[a-zA-Z0-9_-]{1,64}$/.test(txId)) {
-        res.status(400).json({ error: 'Identifiant de transaction webhook invalide.' });
+      const eventName = String(body.event || '').toLowerCase();
+      if (eventName !== 'charge.success') {
+        res.json({ received: true });
         return;
       }
 
-      let verifiedStatus = String(entity.status || '').toLowerCase();
-      let meta = (entity.custom_metadata || {}) as Record<string, unknown>;
-      let verifiedAmount = Number(entity.amount || 0);
-
-      if (fp.configured) {
-        const verifyResp = await fetch(
-          `${fp.apiBaseUrl}/transactions/${encodeURIComponent(txId)}`,
-          {
-            method: 'GET',
-            headers: {
-              Authorization: `Bearer ${fp.secretKey}`,
-              'Content-Type': 'application/json',
-            },
-          }
-        );
-        if (!verifyResp.ok) {
-          res.status(502).json({ error: 'Échec vérification FedaPay API.' });
-          return;
-        }
-        const verifiedJson = (await verifyResp.json().catch(() => ({}))) as Record<
-          string,
-          unknown
-        >;
-        const txObj = extractFedaPayTxObject(verifiedJson);
-        verifiedStatus = String(txObj.status || '').toLowerCase();
-        meta = (txObj.custom_metadata || meta || {}) as Record<string, unknown>;
-        verifiedAmount = Number(txObj.amount || verifiedAmount || 0);
+      const data = (body.data || {}) as Record<string, unknown>;
+      const ref = data.reference ? String(data.reference).trim() : '';
+      if (!ref || !/^[a-zA-Z0-9_-]{1,100}$/.test(ref)) {
+        res.status(400).json({ error: 'Référence de transaction webhook invalide.' });
+        return;
       }
 
-      if (verifiedStatus === 'approved' || verifiedStatus === 'transferred') {
+      const verifyResp = await fetch(
+        `${ps.apiBaseUrl}/transaction/verify/${encodeURIComponent(ref)}`,
+        {
+          method: 'GET',
+          headers: {
+            Authorization: `Bearer ${ps.secretKey}`,
+            'Content-Type': 'application/json',
+          },
+        }
+      );
+      if (!verifyResp.ok) {
+        res.status(502).json({ error: 'Échec vérification Paystack API.' });
+        return;
+      }
+
+      const verifiedJson = (await verifyResp.json().catch(() => ({}))) as Record<string, unknown>;
+      if (verifiedJson.status !== true) {
+        res.status(502).json({ error: 'Réponse de vérification Paystack invalide.' });
+        return;
+      }
+
+      const txObj = (verifiedJson.data || {}) as Record<string, unknown>;
+      const verifiedStatus = String(txObj.status || '').toLowerCase();
+      const meta = (txObj.metadata || {}) as Record<string, unknown>;
+      const verifiedAmountSubunits = Number(txObj.amount || 0);
+
+      if (verifiedStatus === 'success') {
         const store = readStore();
+
+        // Handle Boutique order payments via webhook
+        if (meta.type === 'boutique_order') {
+          const order = (store.boutiqueOrders || []).find(
+            (o) =>
+              o.paystackReference === ref ||
+              (meta.sessionId && o.sessionId === String(meta.sessionId)) ||
+              (meta.orderId && o.id === String(meta.orderId))
+          );
+          if (order && order.status === 'pending' && verifiedAmountSubunits >= order.totalXof * 100) {
+            order.status = 'paid';
+            order.paidAt = new Date().toISOString();
+            order.paystackReference = ref;
+            pushNotificationInStore(store, order.ownerUid, {
+              title: 'Commande Boutique EVOLYS confirmée',
+              body: `Merci pour votre commande (${order.items.map((i) => i.title).join(', ')}). Notre équipe prépare votre accès / rendez-vous.`,
+              category: 'boutique',
+              actionView: 'boutique',
+            });
+            notifyAllAdmins(store, {
+              title: `Nouvelle commande Boutique · ${order.buyerName}`,
+              body: `Montant : ${order.totalXof} FCFA (${order.totalUsd} $) — ${order.items.map((i) => i.title).join(', ')}`,
+              category: 'boutique',
+              actionView: 'admin',
+            });
+            writeStore(store);
+          }
+          res.json({ received: true });
+          return;
+        }
+
+        // Handle Subscription plan upgrades via webhook (including direct Paystack Payment Page purchases)
         const matchingPending = Object.values(store.pendingCheckouts).find(
-          (item) => item.fedapayTransactionId === txId
+          (item) =>
+            item.paystackReference === ref ||
+            (meta.sessionId && item.sessionId === String(meta.sessionId))
         );
-        const targetUid = String(meta.uid || matchingPending?.uid || '').trim();
-        const existingRedeemed = store.redeemedTransactions[txId];
+        const customerObj = (txObj.customer || {}) as Record<string, unknown>;
+        const customerEmail = String(customerObj.email || '').trim().toLowerCase();
+        const matchedByEmail = customerEmail ? findUserByIdentifier(store, customerEmail) : undefined;
+        const targetUid = String(meta.uid || matchingPending?.uid || matchedByEmail?.uid || '').trim();
+        const existingRedeemed = store.redeemedTransactions[ref];
         if (existingRedeemed && targetUid && existingRedeemed.uid !== targetUid) {
           res.status(409).json({ error: 'Transaction déjà attribuée à un autre compte.' });
           return;
         }
 
-        const plan: 'standard' | 'business' =
-          meta.plan === 'business' ||
-          meta.plan === 'premium' ||
-          matchingPending?.plan === 'business' ||
-          verifiedAmount >= 1700
-            ? 'business'
-            : 'standard';
+        const planObj = (txObj.plan_object || {}) as Record<string, unknown>;
+        const txPlanCode = String(planObj.plan_code || txObj.plan || meta.planCode || '').trim();
+        if (verifiedAmountSubunits >= 60000) {
+          const plan: 'standard' | 'business' =
+            verifiedAmountSubunits >= 180000 &&
+            (txPlanCode === ps.businessPlanCode ||
+              meta.plan === 'business' ||
+              meta.plan === 'premium' ||
+              matchingPending?.plan === 'business' ||
+              verifiedAmountSubunits >= 180000)
+              ? 'business'
+              : 'standard';
 
-        if (targetUid && store.users[targetUid]) {
-          store.users[targetUid].plan = plan;
-          store.users[targetUid].subscriptionStatus = 'active';
-          if (store.users[targetUid].accountStatus === 'warned' && plan === 'business') {
-            store.users[targetUid].accountStatus = 'active';
-            store.users[targetUid].lastWarningMessage = '';
+          if (targetUid && store.users[targetUid]) {
+            store.users[targetUid].plan = plan;
+            store.users[targetUid].subscriptionStatus = 'active';
+            if (store.users[targetUid].accountStatus === 'warned' && plan === 'business') {
+              store.users[targetUid].accountStatus = 'active';
+              store.users[targetUid].lastWarningMessage = '';
+            }
+            store.users[targetUid].paystackReference = ref;
+            store.users[targetUid].stripeCustomerId = `paystack_ref_${ref}`.slice(0, 120);
+            store.redeemedTransactions[ref] = {
+              uid: targetUid,
+              plan,
+              redeemedAt: new Date().toISOString(),
+            };
           }
-          store.users[targetUid].fedapayTransactionId = txId;
-          store.users[targetUid].stripeCustomerId = `fedapay_tx_${txId}`.slice(0, 120);
-          store.redeemedTransactions[txId] = {
-            uid: targetUid,
-            plan,
-            redeemedAt: new Date().toISOString(),
-          };
+          if (matchingPending) {
+            delete store.pendingCheckouts[matchingPending.sessionId];
+          }
+          writeStore(store);
         }
-        if (matchingPending) {
-          delete store.pendingCheckouts[matchingPending.sessionId];
-        }
-        writeStore(store);
       }
 
       res.json({ received: true });
@@ -6306,7 +6316,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  // --- EVOLYS BOUTIQUE STOREFRONT & FEDAPAY CHECKOUT ---
+  // --- EVOLYS BOUTIQUE STOREFRONT & PAYSTACK CHECKOUT ---
   app.get('/api/boutique/products', (_req: Request, res: Response) => {
     try {
       const store = readStore();
@@ -6376,71 +6386,56 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       totalUsd = Number(totalUsd.toFixed(2));
       const sessionId = `btq_chk_${crypto.randomBytes(10).toString('hex')}`;
       const orderId = `ord_${crypto.randomBytes(7).toString('hex')}`;
+      const generatedRef = `EVOLYS_BTQ_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
       const appOrigin = resolveAppOrigin(req, typeof req.body?.successUrl === 'string' ? req.body.successUrl : undefined);
-      const fp = getFedaPayConfig();
+      const ps = getPaystackConfig();
 
-      if (fp.configured) {
-        const customerPayload: Record<string, unknown> = {
-          firstname: user.firstName || 'Client',
-          lastname: user.lastName || 'EVOLYS',
-          email: isValidEmailAddress(user.email) ? user.email : 'client@evolys-cv.com',
-        };
-        const normalizedPhone = (user.phone || '').replace(/[^\d+]/g, '');
-        if (normalizedPhone.length >= 8) {
-          customerPayload.phone_number = { number: normalizedPhone, country: 'ci' };
-        }
-
-        const createTxResp = await fetch(`${fp.apiBaseUrl}/transactions`, {
+      if (ps.configured) {
+        const buyerEmail = isValidEmailAddress(user.email) ? user.email : 'client@evolys-cv.com';
+        const initResp = await fetch(`${ps.apiBaseUrl}/transaction/initialize`, {
           method: 'POST',
           headers: {
-            Authorization: `Bearer ${fp.secretKey}`,
+            Authorization: `Bearer ${ps.secretKey}`,
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            description: `EVOLYS Boutique : ${orderItems.map((i) => `${i.quantity}x ${i.title}`).join(', ').slice(0, 180)}`,
-            amount: totalXof,
-            currency: { iso: 'XOF' },
+            email: buyerEmail,
+            amount: totalXof * 100,
+            currency: 'XOF',
+            reference: generatedRef,
             callback_url: `${appOrigin}/?boutique_session=${encodeURIComponent(sessionId)}`,
-            custom_metadata: {
+            metadata: {
               sessionId,
               orderId,
               uid,
               type: 'boutique_order',
+              custom_fields: [
+                {
+                  display_name: 'Client',
+                  variable_name: 'buyer_name',
+                  value: `${user.firstName} ${user.lastName}`.trim(),
+                },
+                {
+                  display_name: 'Commande EVOLYS Boutique',
+                  variable_name: 'order_summary',
+                  value: orderItems.map((i) => `${i.quantity}x ${i.title}`).join(', ').slice(0, 140),
+                },
+              ],
             },
-            customer: customerPayload,
           }),
         });
 
-        const txJson = (await createTxResp.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!createTxResp.ok) {
-          throw new Error((txJson.message as string) || 'Erreur lors de l’initialisation FedaPay.');
-        }
-        const txObj = extractFedaPayTxObject(txJson);
-        const txId = txObj.id ? String(txObj.id) : '';
-        if (!txId) {
-          throw new Error('Identifiant de transaction FedaPay absent.');
-        }
-
-        const tokenResp = await fetch(`${fp.apiBaseUrl}/transactions/${encodeURIComponent(txId)}/token`, {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${fp.secretKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
-        const tokenJson = (await tokenResp.json().catch(() => ({}))) as Record<string, unknown>;
-        const nestedV1Token =
-          (tokenJson['v1/token'] as Record<string, unknown> | undefined) ||
-          (tokenJson.v1 as Record<string, unknown> | undefined) ||
-          (typeof tokenJson.token === 'object' ? (tokenJson.token as Record<string, unknown>) : undefined);
+        const initJson = (await initResp.json().catch(() => ({}))) as Record<string, unknown>;
+        const initData = (initJson.data || {}) as Record<string, unknown>;
         const checkoutUrl =
-          (typeof tokenJson.url === 'string' && tokenJson.url) ||
-          (typeof nestedV1Token?.url === 'string' && nestedV1Token.url) ||
-          (typeof txObj.payment_url === 'string' && txObj.payment_url) ||
-          '';
+          typeof initData.authorization_url === 'string' ? initData.authorization_url : '';
+        const verifiedRef =
+          typeof initData.reference === 'string' && initData.reference
+            ? initData.reference
+            : generatedRef;
 
-        if (!tokenResp.ok || !checkoutUrl) {
-          throw new Error((tokenJson.message as string) || 'Impossible de générer le lien de paiement.');
+        if (!initResp.ok || initJson.status !== true || !checkoutUrl) {
+          throw new Error((initJson.message as string) || 'Erreur lors de l’initialisation Paystack.');
         }
 
         const order: BoutiqueOrderServer = {
@@ -6452,8 +6447,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           totalXof,
           totalUsd,
           status: 'pending',
-          paymentMode: fp.environment === 'live' ? 'fedapay_live' : 'fedapay_sandbox',
-          fedapayTransactionId: txId,
+          paymentMode: ps.environment === 'live' ? 'paystack_live' : 'paystack_test',
+          paystackReference: verifiedRef,
           sessionId,
           createdAt: new Date().toISOString(),
         };
@@ -6464,7 +6459,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           mode: order.paymentMode,
           sessionId,
           orderId,
-          transactionId: txId,
+          transactionId: verifiedRef,
+          reference: verifiedRef,
           checkoutUrl,
           totalXof,
           totalUsd,
@@ -6505,12 +6501,12 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       const store = readStore();
       const uid = req.authUid!;
       const cleanSessionId = String(req.body?.sessionId || '').trim();
-      const cleanTxId = String(req.body?.transactionId || '').trim();
+      const cleanRef = String(req.body?.reference || req.body?.transactionId || '').trim();
       const order = (store.boutiqueOrders || []).find(
         (o) =>
           o.ownerUid === uid &&
           ((cleanSessionId && o.sessionId === cleanSessionId) ||
-            (cleanTxId && o.fedapayTransactionId === cleanTxId))
+            (cleanRef && o.paystackReference === cleanRef))
       );
       if (!order) {
         res.status(404).json({ error: 'Commande EVOLYS Boutique introuvable.' });
@@ -6522,25 +6518,33 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         return;
       }
 
-      const fp = getFedaPayConfig();
-      const txToCheck = order.fedapayTransactionId || cleanTxId;
-      if (fp.configured && txToCheck) {
-        const txCheck = await fetch(`${fp.apiBaseUrl}/transactions/${encodeURIComponent(txToCheck)}`, {
-          method: 'GET',
-          headers: {
-            Authorization: `Bearer ${fp.secretKey}`,
-            'Content-Type': 'application/json',
-          },
-        });
+      const ps = getPaystackConfig();
+      const refToCheck = order.paystackReference || cleanRef;
+      if (ps.configured && refToCheck) {
+        const txCheck = await fetch(
+          `${ps.apiBaseUrl}/transaction/verify/${encodeURIComponent(refToCheck)}`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${ps.secretKey}`,
+              'Content-Type': 'application/json',
+            },
+          }
+        );
         const txJson = (await txCheck.json().catch(() => ({}))) as Record<string, unknown>;
-        if (!txCheck.ok) {
-          res.status(502).json({ error: 'Impossible de vérifier le statut FedaPay.' });
+        if (!txCheck.ok || txJson.status !== true) {
+          res.status(502).json({ error: 'Impossible de vérifier le statut Paystack.' });
           return;
         }
-        const txObj = extractFedaPayTxObject(txJson);
+        const txObj = (txJson.data || {}) as Record<string, unknown>;
         const status = String(txObj.status || '').toLowerCase();
-        if (status !== 'approved' && status !== 'transferred') {
+        const verifiedAmountSubunits = Number(txObj.amount || 0);
+        if (status !== 'success') {
           res.status(402).json({ error: `Paiement en attente (statut : ${status || 'en attente'}).` });
+          return;
+        }
+        if (verifiedAmountSubunits < order.totalXof * 100) {
+          res.status(402).json({ error: 'Montant Paystack insuffisant pour valider cette commande.' });
           return;
         }
       }
