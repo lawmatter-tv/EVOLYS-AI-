@@ -1,5 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import net from 'net';
+import { buildFlagshipDomainDaysFr } from './academyCurricula';
 
 export class HttpError extends Error {
   status: number;
@@ -3869,10 +3870,19 @@ export interface GeneratedAcademyInteractiveStep {
 
 export interface GeneratedAcademyQuizQuestion {
   id: string;
-  type: 'mcq' | 'scenario' | 'error_spotting' | 'best_step' | 'true_false';
+  type:
+    | 'mcq'
+    | 'scenario'
+    | 'error_spotting'
+    | 'best_step'
+    | 'true_false'
+    | 'fill_blank'
+    | 'order_steps';
   prompt: string;
+  snippet?: string;
   options: string[];
   correctIndex: number;
+  orderedItems?: string[];
   hint: string;
   explanation: string;
 }
@@ -3939,7 +3949,8 @@ export async function generateAcademyCourseAi(params: {
     options: string[],
     correctIndex: number,
     hint: string,
-    explanation: string
+    explanation: string,
+    extra?: { snippet?: string; orderedItems?: string[] }
   ): GeneratedAcademyQuizQuestion => ({
     id,
     type,
@@ -3948,6 +3959,8 @@ export async function generateAcademyCourseAi(params: {
     correctIndex,
     hint,
     explanation,
+    ...(extra?.snippet ? { snippet: extra.snippet } : {}),
+    ...(extra?.orderedItems ? { orderedItems: extra.orderedItems } : {}),
   });
 
   const buildStepsForDay = (d: {
@@ -3991,11 +4004,14 @@ export async function generateAcademyCourseAi(params: {
     },
   ];
 
-  // Rich, subject-specific fallback curriculum when model is unreachable
+  // Rich, subject-specific fallback curriculum when model is unreachable or for flagship instant paths
   const topicLower = cleanTopic.toLowerCase();
   const isExcel = /excel|tableur|calc|sheets|donn[eé]es|bi/.test(topicLower);
   const isDesign = /design|graph|ui|ux|figma|canva|photoshop|visuel/.test(topicLower);
-  const isCode = /prog|code|python|javascript|react|web|html|sql|dev/.test(topicLower);
+  const isCode = /prog|code|python|javascript|react|web|html|sql|dev|automat/.test(topicLower);
+  const isSpeaking = /parole|pitch|pr[eé]sentation|oral|entretien|leadership/.test(topicLower);
+  const isVideo = /vid[eé]o|montage|capcut|premiere|reels|storytelling|m[eé]dia/.test(topicLower);
+  const isMarketing = /marketing|vente|r[eé]seaux|croissance|tunnel|conversion|pub/.test(topicLower);
 
   const unit1Title = isEn
     ? `Unit 1 · Core Concepts of ${cleanTopic}`
@@ -4037,12 +4053,14 @@ export async function generateAcademyCourseAi(params: {
         recap: 'Formules maîtrisées : =SOMME(), =MOYENNE(), =NB.SI() et référence absolue $A$1.',
         interactiveSteps: [],
         questions: [
-          mkQ('d1_q1', 'mcq', 'Quelle formule additionne correctement toutes les cellules de B2 jusqu’à B15 ?', [
-            '=SOMME(B2:B15)',
-            'SOMME(B2-B15)',
-            '=ADDITION(B2;B15)',
-            '=B2+B15',
-          ], 0, 'Indice : toute formule commence par = et utilise deux-points (:) pour désigner une plage continue.', 'Exact ! =SOMME(B2:B15) additionne toute la plage de B2 à B15.'),
+          mkQ('d1_q1', 'fill_blank', 'Complète la formule pour additionner toutes les ventes de la colonne B (de B2 jusqu’à B15) :', [
+            'B15',
+            'B2',
+            'A15',
+            'B2:B15',
+          ], 0, 'Indice : après les deux-points (:), on indique la dernière cellule de la colonne.', 'Exact ! =SOMME(B2:B15) additionne toute la plage de B2 jusqu’à B15.', {
+            snippet: '=SOMME(B2:___)',
+          }),
           mkQ('d1_q2', 'scenario', 'Tu écris =B2*F1 en C2, puis tu tires la formule vers C3, C4... Mais Excel transforme F1 en F2, F3 ! Comment bloquer F1 ?', [
             'Écrire =B2*$F$1',
             'Écrire =B2*#F1',
@@ -4096,12 +4114,14 @@ export async function generateAcademyCourseAi(params: {
             'On veut multiplier le résultat par 3',
             'On démarre à la ligne 3',
           ], 0, 'Indice : le 3e argument indique dans quelle colonne lire la réponse.', 'Bravo ! Le 3 indique la 3e colonne à partir de la gauche du tableau sélectionné.'),
-          mkQ('d2_q3', 'error_spotting', 'Pourquoi mettre FAUX (ou 0) à la fin de =RECHERCHEV(..., FAUX) est-il indispensable ?', [
-            'Pour exiger une correspondance exacte et éviter des résultats faux',
-            'Pour accélérer l’affichage des couleurs',
-            'Pour trier le tableau automatiquement',
-            'Pour ignorer les chiffres',
-          ], 0, 'Indice : sans FAUX, Excel cherche une valeur « approchante » et peut renvoyer la mauvaise ligne.', 'Exact ! Sans FAUX, Excel fait une recherche approximative dangereuse sur les codes ou noms.'),
+          mkQ('d2_q3', 'fill_blank', 'Complète le dernier argument de RECHERCHEV pour exiger une correspondance exacte (obligatoire sur des codes produits) :', [
+            'FAUX',
+            'VRAI',
+            'MAX',
+            'B2',
+          ], 0, 'Indice : sans FAUX, Excel cherche une valeur « approchante » et peut renvoyer la mauvaise ligne.', 'Exact ! Mettre FAUX garantit une correspondance exacte sur tes codes ou références.', {
+            snippet: '=RECHERCHEV(A2; Tarif!$A$2:$B$50; 2; ___)',
+          }),
           mkQ('d2_q4', 'scenario', 'Tu veux uniquement le total des ventes de la catégorie "Téléphones" (colonne A) dont les montants sont en colonne C (lignes 2 à 100). Quelle formule utiliser ?', [
             '=SOMME.SI(A2:A100; "Téléphones"; C2:C100)',
             '=SOMME(A2:C100)',
@@ -4180,12 +4200,19 @@ export async function generateAcademyCourseAi(params: {
         recap: '4 zones du TCD (Filtres, Colonnes, Lignes, Valeurs) + Actualiser = synthèses instantanées.',
         interactiveSteps: [],
         questions: [
-          mkQ('d4_q1', 'mcq', 'Dans un Tableau Croisé Dynamique, dans quelle zone glisser le champ « Montant des ventes » pour obtenir le total financier ?', [
-            'Valeurs',
-            'Lignes',
-            'Filtres',
-            'En-têtes',
-          ], 0, 'Indice : c’est la zone dédiée aux calculs (Somme, Moyenne, Nombre).', 'Exact ! Tout champ à additionner ou compter va dans la zone Valeurs.'),
+          mkQ('d4_q1', 'order_steps', 'Remets dans l’ordre les 4 étapes exactes pour créer un Tableau Croisé Dynamique exploitable :', [
+            'Vérifier que le tableau source n’a ni fusions ni lignes vides',
+            'Cliquer sur Insertion → Tableau Croisé Dynamique',
+            'Glisser « Ville » dans LIGNES et « Montant » dans VALEURS',
+            'Insérer un Segment pour filtrer en un clic',
+          ], 0, 'Indice : base propre → insertion du TCD → placement des champs → filtre interactif.', 'Exact ! En respectant ces 4 étapes, tu résumes des milliers de lignes en 15 secondes.', {
+            orderedItems: [
+              'Vérifier que le tableau source n’a ni fusions ni lignes vides',
+              'Cliquer sur Insertion → Tableau Croisé Dynamique',
+              'Glisser « Ville » dans LIGNES et « Montant » dans VALEURS',
+              'Insérer un Segment pour filtrer en un clic',
+            ],
+          }),
           mkQ('d4_q2', 'error_spotting', 'Tu modifies une vente dans ton tableau source, mais le Tableau Croisé Dynamique affiche encore l’ancien total. Que faire ?', [
             'Faire Clic droit sur le TCD puis cliquer sur Actualiser',
             'Recréer tout le TCD depuis zéro',
@@ -4274,12 +4301,14 @@ export async function generateAcademyCourseAi(params: {
         recap: 'Bravo ! Tu maîtrises la chaîne complète : tableau propre → formules (=SOMME, =SI, =RECHERCHEV, =SIERREUR) → TCD → graphique + Segment.',
         interactiveSteps: [],
         questions: [
-          mkQ('d6_q1', 'mcq', 'Que renvoie =SIERREUR(100/0; "À vérifier") ?', [
-            'À vérifier',
-            '#DIV/0!',
-            '100',
-            '0',
-          ], 0, 'Indice : 100/0 provoque une erreur, donc SIERREUR affiche le second argument.', 'Exact ! SIERREUR attrape #DIV/0! et affiche proprement "À vérifier".'),
+          mkQ('d6_q1', 'fill_blank', 'Complète cette formule pour afficher proprement 0 si C2 vaut 0 (et éviter #DIV/0! dans le tableau) :', [
+            'SIERREUR',
+            'SOMME.SI',
+            'NB.SI',
+            'SUPPRESPACE',
+          ], 0, 'Indice : quelle fonction intercepte une erreur Excel et la remplace par la valeur de secours ?', 'Exact ! =SIERREUR(B2/C2; 0) remplace proprement #DIV/0! par 0 sans casser les totaux.', {
+            snippet: '=___(B2/C2; 0)',
+          }),
           mkQ('d6_q2', 'scenario', 'Une cellule affiche #N/A après une fonction RECHERCHEV. Que signifie ce code ?', [
             'La valeur cherchée n’a pas été trouvée dans la première colonne du tableau de référence',
             'Tu as divisé par zéro',
@@ -4299,8 +4328,28 @@ export async function generateAcademyCourseAi(params: {
         ],
       },
     ];
+  } else if (!isEn && (isDesign || isCode || isSpeaking || isVideo || isMarketing)) {
+    const flagshipDomain = isDesign
+      ? 'design'
+      : isCode
+        ? 'code'
+        : isSpeaking
+          ? 'speaking'
+          : isVideo
+            ? 'video'
+            : 'marketing';
+    fallbackDays = buildFlagshipDomainDaysFr({
+      domain: flagshipDomain,
+      unit1Title,
+      unit1Desc,
+      unit2Title,
+      unit2Desc,
+    }).map((d) => ({
+      ...d,
+      interactiveSteps: [],
+    }));
   } else {
-    // Clear, comprehensive, subject-focused curriculum for Design, Code, or any custom skill
+    // Clear, comprehensive, subject-focused curriculum for English or any custom skill
     const domainFocusNote = isDesign
       ? isEn
         ? 'Focus strictly on real visual design skills: visual hierarchy, contrast, grid alignment, color balance (60-30-10), typography pairing, spacing, and real Figma/Canva layout execution.'
@@ -4916,17 +4965,20 @@ Retourne UNIQUEMENT un objet JSON valide :
       "questions": [
         {
           "id": string,
-          "type": "mcq" | "scenario" | "error_spotting" | "best_step" | "true_false",
+          "type": "mcq" | "scenario" | "error_spotting" | "best_step" | "true_false" | "fill_blank" | "order_steps",
           "prompt": string,
+          "snippet": "optional code/formula/sentence with ___ when type is fill_blank",
           "options": string[],
           "correctIndex": integer,
+          "orderedItems": ["optional 3-4 steps in correct chronological order when type is order_steps"],
           "hint": string,
           "explanation": string
         }
       ]
     }
   ]
-}`;
+}
+Inclue si possible 1 question "fill_blank" (avec "snippet" contenant ___) ou "order_steps" (avec "orderedItems") par leçon pour rendre les exercices plus interactifs.`;
 
   const academyUserPrompt = `Sujet du cours complet à enseigner : ${cleanTopic}
 Niveau de l’apprenant : ${levelDisplay}
@@ -4935,8 +4987,8 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
 
   let rawCourseData: Record<string, unknown> | null = null;
 
-  // Instant zero-latency path for EVOLYS flagship curated French Excel course when no custom goal overrides it
-  if (isExcel && !isEn && !cleanGoal) {
+  // Instant zero-latency path for all 6 EVOLYS flagship curated French tracks when no custom goal overrides them
+  if (!isEn && !cleanGoal && (isExcel || isDesign || isCode || isSpeaking || isVideo || isMarketing)) {
     return fallbackCourse;
   }
 
@@ -5015,19 +5067,32 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
             const rawIdx = Number(q.correctIndex ?? 0);
             const safeIdx =
               Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < validOpts.length ? rawIdx : 0;
-            const qType =
-              q.type === 'scenario' ||
-              q.type === 'error_spotting' ||
-              q.type === 'best_step' ||
-              q.type === 'true_false'
-                ? q.type
-                : 'mcq';
+            const qTypeRaw = q.type;
+            const rawSnippet = typeof q.snippet === 'string' ? q.snippet.trim() : '';
+            const rawOrdered = Array.isArray(q.orderedItems)
+              ? q.orderedItems.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 5)
+              : [];
+
+            const qType: GeneratedAcademyQuizQuestion['type'] =
+              qTypeRaw === 'fill_blank' && rawSnippet.includes('___')
+                ? 'fill_blank'
+                : qTypeRaw === 'order_steps' && rawOrdered.length >= 3
+                  ? 'order_steps'
+                  : qTypeRaw === 'scenario' ||
+                      qTypeRaw === 'error_spotting' ||
+                      qTypeRaw === 'best_step' ||
+                      qTypeRaw === 'true_false'
+                    ? qTypeRaw
+                    : 'mcq';
+
             return {
               id: String(q.id || `d${idx + 1}_q${qIdx + 1}`),
               type: qType,
               prompt: String(q.prompt || fbQ.prompt).trim(),
-              options: validOpts,
-              correctIndex: safeIdx,
+              ...(qType === 'fill_blank' && rawSnippet ? { snippet: rawSnippet } : {}),
+              options: qType === 'order_steps' ? rawOrdered : validOpts,
+              correctIndex: qType === 'order_steps' ? 0 : safeIdx,
+              ...(qType === 'order_steps' ? { orderedItems: rawOrdered } : {}),
               hint: String(q.hint || fbQ.hint).trim(),
               explanation: String(q.explanation || fbQ.explanation).trim(),
             };

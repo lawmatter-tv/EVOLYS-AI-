@@ -50,13 +50,44 @@ const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
 let activeDataDir = DEFAULT_DATA_DIR;
 
-function resolvePersistentSessionSecret(): string {
+function deriveDeterministicFallbackSecret(): string {
+  const parts: string[] = ['evolys-cv-studio-v2-session-anchor'];
+  try {
+    const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
+    if (fs.existsSync(cfgPath)) {
+      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
+        projectId?: string;
+        appId?: string;
+        firestoreDatabaseId?: string;
+      };
+      if (parsed.projectId) parts.push(parsed.projectId);
+      if (parsed.appId) parts.push(parsed.appId);
+      if (parsed.firestoreDatabaseId) parts.push(parsed.firestoreDatabaseId);
+    }
+  } catch {
+    // Ignore missing firebase config
+  }
+  const stableEnvHints = [
+    process.env.PAYSTACK_PUBLIC_KEY,
+    process.env.LINKEDIN_CLIENT_ID,
+    process.env.RESEND_FROM_EMAIL,
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v && !v.startsWith('MY_'));
+  parts.push(...stableEnvHints);
+  return crypto.createHash('sha256').update(parts.join('::')).digest('hex');
+}
+
+function resolveSessionSecrets(): { primary: string; accepted: string[] } {
+  const accepted = new Set<string>();
   const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
-  if (envSecret && envSecret.length >= 16) return envSecret;
+  const deterministicSecret = deriveDeterministicFallbackSecret();
+  const primary = envSecret.length >= 16 ? envSecret : deterministicSecret;
+
+  accepted.add(primary);
+  accepted.add(deterministicSecret);
 
   const tryDirs = [DEFAULT_DATA_DIR, FALLBACK_TMP_DIR];
-  let resolvedSecret = '';
-
   for (const dir of tryDirs) {
     try {
       if (!fs.existsSync(dir)) {
@@ -65,43 +96,23 @@ function resolvePersistentSessionSecret(): string {
       const secretFile = path.join(dir, '.session-secret');
       if (fs.existsSync(secretFile)) {
         const existing = fs.readFileSync(secretFile, 'utf8').trim();
-        if (existing.length >= 32) {
+        if (existing.length >= 16) {
+          accepted.add(existing);
           activeDataDir = dir;
-          resolvedSecret = existing;
-          break;
         }
       }
-    } catch {
-      // Try next writable directory
-    }
-  }
-
-  if (!resolvedSecret) {
-    resolvedSecret = crypto.randomBytes(32).toString('hex');
-  }
-
-  // Mirror secret across writable directories so session cookies stay valid
-  for (const dir of tryDirs) {
-    try {
-      if (!fs.existsSync(dir)) {
-        fs.mkdirSync(dir, { recursive: true });
-      }
-      const secretFile = path.join(dir, '.session-secret');
       if (!fs.existsSync(secretFile)) {
-        fs.writeFileSync(secretFile, resolvedSecret, { encoding: 'utf8', mode: 0o600 });
-      }
-      if (activeDataDir === DEFAULT_DATA_DIR && dir === DEFAULT_DATA_DIR) {
-        activeDataDir = dir;
+        fs.writeFileSync(secretFile, primary, { encoding: 'utf8', mode: 0o600 });
       }
     } catch {
-      // Ignore secondary directory mirror failure
+      // Ignore directory permission or read-only filesystem error
     }
   }
 
-  return resolvedSecret;
+  return { primary, accepted: Array.from(accepted) };
 }
 
-const SESSION_SECRET = resolvePersistentSessionSecret();
+const { primary: SESSION_SECRET, accepted: ACCEPTED_SESSION_SECRETS } = resolveSessionSecrets();
 const TRIAL_DAYS = 3;
 const SESSION_COOKIE_NAME = 'evolys_session';
 const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
@@ -369,10 +380,19 @@ interface AcademyDayModuleServer {
   }[];
   quiz: {
     id?: string;
-    type?: 'mcq' | 'scenario' | 'error_spotting' | 'best_step' | 'true_false';
+    type?:
+      | 'mcq'
+      | 'scenario'
+      | 'error_spotting'
+      | 'best_step'
+      | 'true_false'
+      | 'fill_blank'
+      | 'order_steps';
     question: string;
+    snippet?: string;
     options: string[];
     correctIndex: number;
+    orderedItems?: string[];
     hint?: string;
     explanation: string;
   }[];
@@ -661,12 +681,14 @@ function normalizeIdentifierVariants(raw: string): {
   digitsOnly: string;
   localDigits: string;
 } {
-  const trimmed = String(raw || '').trim();
+  const trimmed = String(raw || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim();
   const isEmail = trimmed.includes('@');
   if (isEmail) {
     return {
       isEmail: true,
-      canonicalKey: trimmed.toLowerCase(),
+      canonicalKey: trimmed.replace(/\s+/g, '').toLowerCase(),
       digitsOnly: '',
       localDigits: '',
     };
@@ -743,16 +765,19 @@ function signAuthToken(user: ServerUserRecord): string {
 function verifyAuthToken(
   token: string
 ): { uid: string; identifierKey?: string; profile?: ReturnType<typeof sanitizeUserResponse> } | null {
-  const parts = token.split('.');
+  const parts = String(token || '').trim().split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(payload)
-    .digest('base64url');
   const sigBuf = Buffer.from(sig);
-  const expBuf = Buffer.from(expectedSig);
-  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+  const signatureValid = ACCEPTED_SESSION_SECRETS.some((secret) => {
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(payload)
+      .digest('base64url');
+    const expBuf = Buffer.from(expectedSig);
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+  });
+  if (!signatureValid) {
     return null;
   }
   try {
@@ -794,8 +819,8 @@ interface EncryptedAccountVaultPayload {
   createdAt: string;
 }
 
-function getAccountVaultAesKey(): Buffer {
-  return crypto.createHash('sha256').update(`evolys-vault:${SESSION_SECRET}`).digest();
+function getAccountVaultAesKey(secret = SESSION_SECRET): Buffer {
+  return crypto.createHash('sha256').update(`evolys-vault:${secret}`).digest();
 }
 
 function encryptAccountVault(user: ServerUserRecord): string {
@@ -818,7 +843,7 @@ function encryptAccountVault(user: ServerUserRecord): string {
     createdAt: user.createdAt,
   };
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getAccountVaultAesKey(), iv);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getAccountVaultAesKey(SESSION_SECRET), iv);
   const encrypted = Buffer.concat([cipher.update(JSON.stringify(payload), 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
@@ -832,12 +857,21 @@ function decryptAccountVault(token: string): EncryptedAccountVaultPayload | null
     const tag = Buffer.from(parts[1], 'base64url');
     const encrypted = Buffer.from(parts[2], 'base64url');
     if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
-    const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(), iv);
-    decipher.setAuthTag(tag);
-    const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
-    const parsed = JSON.parse(plain) as EncryptedAccountVaultPayload;
-    if (!parsed?.uid || !parsed?.passwordHash || !parsed?.salt) return null;
-    return parsed;
+
+    for (const secret of ACCEPTED_SESSION_SECRETS) {
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(secret), iv);
+        decipher.setAuthTag(tag);
+        const plain = Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+        const parsed = JSON.parse(plain) as EncryptedAccountVaultPayload;
+        if (parsed?.uid && parsed?.passwordHash && parsed?.salt) {
+          return parsed;
+        }
+      } catch {
+        // Try next accepted secret
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -1092,39 +1126,46 @@ function rehydrateUserFromVerifiedToken(
 ): ServerUserRecord | null {
   const p = decoded.profile;
   if (!p) return null;
+  const existing = store.users[decoded.uid] || findUserByIdentifier(store, p.email || p.phone || '');
   const nowIso = new Date().toISOString();
   const resolvedIdKey = String(
-    decoded.identifierKey || p.email || p.phone || decoded.uid
+    existing?.identifierKey || decoded.identifierKey || p.email || p.phone || decoded.uid
   )
     .trim()
     .toLowerCase();
   const restored: ServerUserRecord = {
-    uid: decoded.uid,
-    firstName: p.firstName || 'Membre',
-    lastName: p.lastName || 'EVOLYS',
-    email: p.email || '',
-    phone: p.phone || '',
+    ...(existing || {}),
+    uid: existing?.uid || decoded.uid,
+    firstName: existing?.firstName || p.firstName || 'Membre',
+    lastName: existing?.lastName || p.lastName || 'EVOLYS',
+    email: existing?.email || p.email || '',
+    phone: existing?.phone || p.phone || '',
     identifierKey: resolvedIdKey,
-    passwordHash: '',
-    salt: '',
+    passwordHash: existing?.passwordHash || '',
+    salt: existing?.salt || '',
     verified: true,
-    locality: p.locality || "Côte d'Ivoire",
-    plan: p.plan || 'trial',
-    subscriptionStatus: p.subscriptionStatus || 'trialing',
-    trialStartedAt: p.trialStartedAt || nowIso,
+    locality: existing?.locality || p.locality || "Côte d'Ivoire",
+    plan: existing?.plan && existing.plan !== 'trial' ? existing.plan : p.plan || 'trial',
+    subscriptionStatus:
+      existing?.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
+        ? existing.subscriptionStatus
+        : p.subscriptionStatus || 'trialing',
+    trialStartedAt: existing?.trialStartedAt || p.trialStartedAt || nowIso,
     trialEndsAt:
-      p.trialEndsAt || new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-    stripeCustomerId: p.stripeCustomerId,
-    photoDataUrl: p.photoDataUrl,
-    targetRole: p.targetRole,
-    headline: p.headline,
-    profileLocked: p.profileLocked,
-    accountStatus: p.accountStatus || 'active',
-    createdAt: nowIso,
+      existing?.trialEndsAt ||
+      p.trialEndsAt ||
+      new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+    stripeCustomerId: existing?.stripeCustomerId || p.stripeCustomerId,
+    photoDataUrl: existing?.photoDataUrl || p.photoDataUrl,
+    targetRole: existing?.targetRole || p.targetRole,
+    headline: existing?.headline || p.headline,
+    profileLocked: existing?.profileLocked ?? p.profileLocked,
+    accountStatus: existing?.accountStatus || p.accountStatus || 'active',
+    createdAt: existing?.createdAt || nowIso,
   };
-  store.users[decoded.uid] = restored;
-  if (!store.workspaces[decoded.uid]) {
-    store.workspaces[decoded.uid] = { cvs: [], applications: [] };
+  store.users[restored.uid] = restored;
+  if (!store.workspaces[restored.uid]) {
+    store.workspaces[restored.uid] = { cvs: [], applications: [] };
   }
   writeStore(store);
   return restored;
@@ -1335,9 +1376,9 @@ function syncWorkspaceRelayApp(store: StoreShape, relay: RelayApplicationRecordS
 
   const statusNote =
     relay.status === 'queued_10m'
-      ? 'Soumise à EVOLYS · Envoi entreprise programmé (10 min)'
+      ? 'Candidature enregistrée · Préparation du dossier en cours'
       : relay.status === 'sent_to_company'
-        ? `Transmise à ${relay.company} par EVOLYS (${SUPPORT_EMAIL})`
+        ? `Transmise à ${relay.company} par EVOLYS`
         : relay.status === 'interview_invited'
           ? `Entretien confirmé chez ${relay.company}`
           : `Réponse recruteur reçue (${relay.company})`;
@@ -1672,16 +1713,16 @@ async function dispatchRelayApplication(
 
   const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:auto;color:#111814;line-height:1.55;">
     <div style="background:linear-gradient(135deg,#0a4d30 0%,#0f6e45 70%,#10b981 100%);color:#fff;padding:22px 26px;border-radius:16px 16px 0 0;">
-      <p style="margin:0;font-size:11.5px;letter-spacing:1.2px;text-transform:uppercase;opacity:.9;">EVOLYS · Relais Candidatures (${escapeHtml(APPLICATION_SENDER_EMAIL)})</p>
+      <p style="margin:0;font-size:11.5px;letter-spacing:1.2px;text-transform:uppercase;opacity:.9;">EVOLYS · Espace Candidatures (${escapeHtml(APPLICATION_SENDER_EMAIL)})</p>
       <h2 style="margin:6px 0 0;font-size:20px;">Dossier complet de ${escapeHtml(relay.candidateName)} — ${escapeHtml(relay.jobTitle)}</h2>
     </div>
     <div style="border:1px solid #d7e0db;border-top:0;padding:24px;border-radius:0 0 16px 16px;background:#ffffff;">
       <p>Bonjour l'équipe recrutement de <strong>${escapeHtml(relay.company)}</strong>,</p>
-      <p>Le pôle candidatures EVOLYS (<strong>${escapeHtml(APPLICATION_SENDER_EMAIL)}</strong>) vous transmet en pièces jointes les <strong>3 documents officiels</strong> pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong> :</p>
+      <p>EVOLYS (<strong>${escapeHtml(APPLICATION_SENDER_EMAIL)}</strong>) vous transmet en pièces jointes le <strong>dossier complet</strong> pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong> :</p>
       <ul style="background:#f4f7f5;padding:14px 18px 14px 32px;border-radius:12px;margin:14px 0;font-size:13.5px;">
-        <li><strong>Pièce 1 (PDF) :</strong> CV Structuré ATS de ${escapeHtml(relay.candidateName)}</li>
-        <li><strong>Pièce 2 (PDF) :</strong> Lettre de motivation personnalisée pour ${escapeHtml(relay.company)}</li>
-        <li><strong>Pièce 3 (PDF + HTML Radar animé) :</strong> Fiche d'analyse IA, Radar de compatibilité (${d.matchScore}%) &amp; score ATS (${d.atsScore}/100)</li>
+        <li><strong>CV structuré :</strong> Parcours optimisé de ${escapeHtml(relay.candidateName)}</li>
+        <li><strong>Lettre de motivation :</strong> Lettre adaptée pour ${escapeHtml(relay.company)}</li>
+        <li><strong>Synthèse d’adéquation :</strong> Compatibilité (${d.matchScore}%) &amp; score profil (${d.atsScore}/100)</li>
       </ul>
       <div style="background:#ecfdf5;border:1px solid #a7f3d0;padding:16px;border-radius:12px;margin:16px 0;">
         <p style="margin:0 0 6px;font-weight:700;color:#065f46;">Synthèse EVOLYS — Compatibilité ${d.matchScore}% · Score ATS ${d.atsScore}/100</p>
@@ -2663,8 +2704,13 @@ export function createApiApp() {
 
   app.post('/api/auth/login', (req: Request, res: Response) => {
     try {
-      const { identifier = '', password = '', accountVaultToken = '' } = req.body || {};
-      const cleanId = String(identifier).trim();
+      const {
+        identifier = '',
+        password = '',
+        accountVaultToken = '',
+        accountVaultTokens = [],
+      } = req.body || {};
+      const cleanId = String(identifier).replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
       const store = readStore();
       const ban = isIdentifierBanned(store, cleanId);
       if (ban) {
@@ -2677,19 +2723,40 @@ export function createApiApp() {
 
       let user = findUserByIdentifier(store, cleanId);
 
-      // Recover password-protected account from server-encrypted vault token if container restarted
-      if ((!user || !user.passwordHash || !user.salt) && typeof accountVaultToken === 'string' && accountVaultToken) {
-        const decrypted = decryptAccountVault(accountVaultToken);
-        if (decrypted) {
-          const reqNorm = normalizeIdentifierVariants(cleanId);
+      // Gather candidate vault tokens sent by browser to recover account across restarts
+      const candidateVaults: string[] = [];
+      if (typeof accountVaultToken === 'string' && accountVaultToken.trim()) {
+        candidateVaults.push(accountVaultToken.trim());
+      }
+      if (Array.isArray(accountVaultTokens)) {
+        for (const t of accountVaultTokens) {
+          if (typeof t === 'string' && t.trim() && !candidateVaults.includes(t.trim())) {
+            candidateVaults.push(t.trim());
+          }
+        }
+      }
+
+      if ((!user || !user.passwordHash || !user.salt) && candidateVaults.length > 0) {
+        const reqNorm = normalizeIdentifierVariants(cleanId);
+        for (const vToken of candidateVaults) {
+          const decrypted = decryptAccountVault(vToken);
+          if (!decrypted) continue;
           const vaultNorm = normalizeIdentifierVariants(decrypted.identifierKey);
+          const emailNorm = decrypted.email ? normalizeIdentifierVariants(decrypted.email) : null;
+          const phoneNorm = decrypted.phone ? normalizeIdentifierVariants(decrypted.phone) : null;
           const idMatches =
             (reqNorm.canonicalKey && reqNorm.canonicalKey === vaultNorm.canonicalKey) ||
-            (reqNorm.isEmail && decrypted.email.toLowerCase() === reqNorm.canonicalKey) ||
-            (reqNorm.digitsOnly.length >= 8 &&
-              (vaultNorm.digitsOnly.endsWith(reqNorm.localDigits) ||
-                reqNorm.digitsOnly.endsWith(vaultNorm.localDigits)));
-          if (idMatches && !isIdentifierBanned(store, decrypted.identifierKey, decrypted.email, decrypted.phone)) {
+            (reqNorm.isEmail && emailNorm && emailNorm.canonicalKey === reqNorm.canonicalKey) ||
+            (reqNorm.digitsOnly.length >= 6 &&
+              (vaultNorm.digitsOnly === reqNorm.digitsOnly ||
+                phoneNorm?.digitsOnly === reqNorm.digitsOnly ||
+                (reqNorm.localDigits.length >= 8 &&
+                  (vaultNorm.digitsOnly.endsWith(reqNorm.localDigits) ||
+                    reqNorm.digitsOnly.endsWith(vaultNorm.localDigits)))));
+          if (
+            idMatches &&
+            !isIdentifierBanned(store, decrypted.identifierKey, decrypted.email, decrypted.phone)
+          ) {
             const restored: ServerUserRecord = {
               ...(user || {}),
               uid: user?.uid || decrypted.uid,
@@ -2719,12 +2786,22 @@ export function createApiApp() {
             }
             writeStore(store);
             user = restored;
+            break;
           }
         }
       }
 
-      if (!user || !user.passwordHash || !verifyPassword(String(password), user.salt, user.passwordHash)) {
-        res.status(401).json({ error: 'Identifiant ou mot de passe incorrect.' });
+      if (!user) {
+        res.status(404).json({
+          error:
+            'Aucun compte enregistré avec cet identifiant sur cet appareil. Créez votre accès en 1 clic ci-dessous.',
+          code: 'ACCOUNT_NOT_FOUND',
+        });
+        return;
+      }
+
+      if (!user.passwordHash || !verifyPassword(String(password), user.salt, user.passwordHash)) {
+        res.status(401).json({ error: 'Mot de passe incorrect pour cet identifiant.' });
         return;
       }
 
@@ -3124,7 +3201,13 @@ export function createApiApp() {
     const store = readStore();
     const user = store.users[req.authUid!];
     if (user) {
-      res.json({ user: sanitizeUserResponse(user) });
+      const freshToken = signAuthToken(user);
+      setSessionCookie(req, res, freshToken);
+      res.json({
+        user: sanitizeUserResponse(user),
+        token: freshToken,
+        accountVaultToken: user.passwordHash ? encryptAccountVault(user) : undefined,
+      });
       return;
     }
     if (req.authProfile) {
@@ -5010,8 +5093,8 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
       const { targetRole = user?.targetRole || '', locality = user?.locality || "Côte d'Ivoire", language = 'fr' } =
         req.body || {};
 
-      let title = `Conseil Carrière IA · ${locality}`;
-      let body = `Ciblez les postes « ${targetRole || 'votre métier'} » sur les portails locaux de ${locality} et utilisez « Candidature simple EVOLYS » pour transmettre votre dossier complet en 3 pièces.`;
+      let title = `Conseil Carrière · ${locality}`;
+      let body = `Ciblez les postes « ${targetRole || 'votre métier'} » disponibles dans ${locality} et postulez en un clic avec votre dossier optimisé EVOLYS.`;
 
       try {
         const aiResp = await runResilientJsonAi({
@@ -5138,7 +5221,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       pushNotificationInStore(store, uid, {
         title: `Candidature enregistrée · ${company}`,
-        body: `Votre dossier (CV adapté, lettre et fiche IA) a été transmis au pôle EVOLYS. Envoi vers ${company} programmé sous 10 min.`,
+        body: `Votre dossier complet pour ${company} (${jobTitle}) a été préparé et va être transmis automatiquement.`,
         category: 'application',
         actionView: 'applications',
         meta: { relayId, company, jobTitle },
@@ -5872,7 +5955,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       let body =
         audience === 'companies'
           ? `Bonjour,\n\nEVOLYS accompagne des candidats qualifiés et pré-auditables (CV structuré ATS, lettre ciblée et fiche de statistiques IA). Répondez simplement à ${SUPPORT_EMAIL} ou utilisez nos liens directs recruteurs pour recevoir des profils adaptés à vos besoins.\n\nCordialement,\nL'équipe EVOLYS (${SUPPORT_EMAIL})`
-          : `Bonjour,\n\nDe nouvelles opportunités locales correspondant à votre profil sont disponibles sur EVOLYS. Pensez à utiliser la « Candidature simple EVOLYS » pour envoyer votre dossier en 3 pièces et recevoir le retour recruteur en temps réel.\n\nL'équipe EVOLYS`;
+          : `Bonjour,\n\nDe nouvelles opportunités locales correspondant à votre profil sont disponibles sur EVOLYS. Postulez en un clic avec votre dossier complet et suivez les réponses des recruteurs en temps réel.\n\nL'équipe EVOLYS`;
 
       const aiResp = await runResilientJsonAi({
         systemPrompt: `Tu es responsable communication d'EVOLYS (${SUPPORT_EMAIL}). Rédige une newsletter professionnelle et concise.
@@ -6531,8 +6614,12 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             id: q.id,
             type: q.type,
             question: q.prompt,
+            ...(q.snippet ? { snippet: q.snippet } : {}),
             options: q.options || [],
             correctIndex: q.correctIndex ?? 0,
+            ...(Array.isArray(q.orderedItems) && q.orderedItems.length >= 2
+              ? { orderedItems: q.orderedItems }
+              : {}),
             hint: q.hint || '',
             explanation: q.explanation || '',
           })),

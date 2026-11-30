@@ -323,8 +323,8 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
               {
                 title: isEn ? 'Unlimited Client CVs' : 'CV clients illimités',
                 desc: isEn
-                  ? 'Analyze, rebuild, tailor and export CVs for dozens of different people without AI anti-abuse blocks.'
-                  : 'Analysez, recréez, adaptez et exportez les CV de vos clients sans blocage de sécurité.',
+                  ? 'Analyze, rebuild, tailor and export CVs for all your clients seamlessly.'
+                  : 'Analysez, recréez, adaptez et exportez les CV de tous vos clients sans limite.',
               },
               {
                 title: isEn ? 'Dedicated Client Dossiers' : 'Portefeuille dossiers clients',
@@ -339,10 +339,10 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                   : 'Générez des PDF ATS et lettres de motivation sur mesure pour chaque client en 1 clic.',
               },
               {
-                title: isEn ? 'Protected Account Standing' : 'Conformité & Protection du compte',
+                title: isEn ? 'Commercial Usage License' : 'Licence commerciale incluse',
                 desc: isEn
-                  ? 'Avoid automatic warnings and permanent account suspension triggered by multi-CV activity on $0.99 plans.'
-                  : 'Évitez les avertissements IA et la suppression définitive appliqués aux comptes 0,99 $ utilisés commercialement.',
+                  ? 'Full multi-candidate workspace tailored for freelancers, typing centers and HR firms.'
+                  : 'Espace conçu pour les prestataires CV, secrétariats professionnels et cabinets RH.',
               },
             ].map((item) => (
               <div

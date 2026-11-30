@@ -55,6 +55,12 @@ import {
   setAcademySoundMuted,
 } from '../utils/soundFx';
 import { EvolysEmblem } from './EvolysEmblem';
+import imgExcel from '../assets/images/academy_excel_data_1796079797113.jpg';
+import imgDesign from '../assets/images/academy_design_ui_1796079797698.jpg';
+import imgSpeaking from '../assets/images/academy_speaking_pitch_1796079797282.jpg';
+import imgVideo from '../assets/images/academy_video_media_1796079796773.jpg';
+import imgCode from '../assets/images/academy_code_auto_1796079797857.jpg';
+import imgMarketing from '../assets/images/academy_marketing_sales_1796079796834.jpg';
 
 interface SkillAcademyViewProps {
   language: AppLanguage;
@@ -145,7 +151,7 @@ function writeGuestAcademyState(nextState: AcademyState): void {
   }
 }
 
-type SkillDomainKind = 'excel' | 'design' | 'code' | 'speaking' | 'marketing' | 'general';
+type SkillDomainKind = 'excel' | 'design' | 'code' | 'speaking' | 'video' | 'marketing' | 'general';
 
 function detectSkillDomain(topic: string): SkillDomainKind {
   const t = String(topic || '').toLowerCase();
@@ -153,8 +159,39 @@ function detectSkillDomain(topic: string): SkillDomainKind {
   if (/design|graph|ui|ux|figma|canva|photoshop|visuel/.test(t)) return 'design';
   if (/prog|code|python|javascript|react|web|html|sql|dev|automat/.test(t)) return 'code';
   if (/parole|pitch|pr[eé]sentation|oral|entretien|leadership/.test(t)) return 'speaking';
-  if (/marketing|vente|vid[eé]o|contenu|r[eé]seaux|croissance/.test(t)) return 'marketing';
+  if (/vid[eé]o|montage|capcut|premiere|reels|storytelling|m[eé]dia/.test(t)) return 'video';
+  if (/marketing|vente|r[eé]seaux|croissance|tunnel|conversion|pub/.test(t)) return 'marketing';
   return 'general';
+}
+
+function getDomainIllustration(topic: string): string {
+  const d = detectSkillDomain(topic);
+  if (d === 'excel') return imgExcel;
+  if (d === 'design') return imgDesign;
+  if (d === 'code') return imgCode;
+  if (d === 'speaking') return imgSpeaking;
+  if (d === 'video') return imgVideo;
+  if (d === 'marketing') return imgMarketing;
+  return imgExcel;
+}
+
+function getDeterministicShuffledSteps(question: AcademyQuizQuestion): string[] {
+  const items = Array.isArray(question.orderedItems) && question.orderedItems.length >= 2
+    ? [...question.orderedItems]
+    : [...(question.options || [])];
+  if (items.length <= 1) return items;
+  // Deterministic permutation ensuring order differs from sorted answer
+  const seed = String(question.id || question.question || '')
+    .split('')
+    .reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const rotated = items.map((_, i) => items[(i + 1 + (seed % Math.max(1, items.length - 1))) % items.length]);
+  // Ensure rotated isn't accidentally identical to items
+  if (rotated.every((val, idx) => val === items[idx]) && rotated.length >= 2) {
+    const tmp = rotated[0];
+    rotated[0] = rotated[rotated.length - 1];
+    rotated[rotated.length - 1] = tmp;
+  }
+  return rotated;
 }
 
 const ConcreteLessonVisual: React.FC<{
@@ -167,6 +204,14 @@ const ConcreteLessonVisual: React.FC<{
   const domain = detectSkillDomain(topic);
   const [afterMode, setAfterMode] = useState<boolean>(true);
   const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({ 0: true });
+
+  // Interactive domain sandbox states
+  const [excelFormulaKey, setExcelFormulaKey] = useState<'somme' | 'moyenne' | 'si' | 'abs'>('somme');
+  const [designGridOn, setDesignGridOn] = useState<boolean>(true);
+  const [codeQte, setCodeQte] = useState<number>(2);
+  const [pitchPhase, setPitchPhase] = useState<0 | 1 | 2>(0);
+  const [videoZone, setVideoZone] = useState<0 | 1 | 2>(0);
+  const [marketingCtr, setMarketingCtr] = useState<1 | 3 | 5>(5);
 
   const toggleItem = (idx: number) => {
     playTapSound();
@@ -232,13 +277,41 @@ const ConcreteLessonVisual: React.FC<{
     );
   }
 
-  // Domain-Rich Concrete Visual Example + Animated Before/After Simulator
+  // Domain-Rich Interactive Mini-Sandbox + Before/After Simulator
   if (visualType === 'example' || visualType === 'comparison') {
+    const excelFormulaMap = {
+      somme: {
+        fx: '=SOMME(B2:B4)',
+        result: '65 000 FCFA',
+        noteFr: 'Additionne toute la plage B2 à B4 en ignorant le texte.',
+        noteEn: 'Sums entire B2:B4 range cleanly.',
+      },
+      moyenne: {
+        fx: '=MOYENNE(B2:B4)',
+        result: '21 667 FCFA',
+        noteFr: 'Calcule la moyenne des 3 ventes sans divisé à la main.',
+        noteEn: 'Computes average across 3 entries automatically.',
+      },
+      si: {
+        fx: '=SI(B3>=20000;"Top";"Standard")',
+        result: 'Top (30 000 >= 20 000)',
+        noteFr: 'Renvoie "Top" dès que le montant atteint 20 000.',
+        noteEn: 'Returns "Top" when amount >= 20,000.',
+      },
+      abs: {
+        fx: '=B2*$E$1 (TVA 18%)',
+        result: '2 700 FCFA (verrouillé)',
+        noteFr: 'Les $ bloquent E1 même quand on tire vers B3 et B4.',
+        noteEn: '$ signs lock cell E1 when dragging down.',
+      },
+    };
+    const activeExcel = excelFormulaMap[excelFormulaKey];
+
     return (
       <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-            {isEn ? 'Concrete Visual Example' : 'Exemple visuel concret'}
+            {isEn ? 'Interactive Practice Lab' : 'Atelier pratique interactif'}
           </span>
           <div className="inline-flex rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-0.5">
             <button
@@ -273,106 +346,203 @@ const ConcreteLessonVisual: React.FC<{
         </div>
 
         {domain === 'excel' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden text-xs font-mono-tabular">
-            <div className="px-3 py-1.5 bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)] flex items-center gap-2">
-              <span className="font-bold text-[var(--accent-text)]">fx</span>
-              <span className={afterMode ? 'text-[var(--accent-text)] font-semibold' : 'text-[var(--status-err)]'}>
-                {afterMode ? '=SOMME(B2:B4)' : '=B2+"15000 FCFA"'}
-              </span>
-            </div>
-            <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)]">
-              <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">A (Produit)</div>
-              <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">B (Montant)</div>
-              <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">C (TVA $E$1)</div>
-            </div>
-            <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
-              <div className="p-2">Pack Pro</div>
-              <div className={`p-2 transition-colors ${afterMode ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
-                {afterMode ? '15 000' : '15 000 FCFA'}
-              </div>
-              <div className="p-2">{afterMode ? '2 700' : '#VALEUR!'}</div>
-            </div>
-            <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
-              <div className="p-2">Audit Express</div>
-              <div className={`p-2 transition-colors ${afterMode ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
-                {afterMode ? '30 000' : '30 000 FCFA'}
-              </div>
-              <div className="p-2">{afterMode ? '5 400' : '#REF!'}</div>
-            </div>
-            <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] font-bold">
-              <div className="p-2">TOTAL</div>
-              <div className={`p-2 ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                {afterMode ? '45 000 FCFA' : '#VALEUR!'}
-              </div>
-              <div className={`p-2 ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                {afterMode ? '8 100' : 'Erreur'}
-              </div>
-            </div>
-          </div>
-        ) : domain === 'design' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 transition-all duration-150">
-            {afterMode ? (
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="h-3 w-28 rounded bg-[var(--accent)]" />
-                  <span className="text-[10px] font-bold text-[var(--accent-text)]">Grille 8px · Contraste AAA</span>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="col-span-2 p-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/30 space-y-1.5">
-                    <div className="h-2.5 w-3/4 rounded bg-[var(--text-primary)]/80" />
-                    <div className="h-2 w-1/2 rounded bg-[var(--text-secondary)]/50" />
-                  </div>
-                  <div className="p-2.5 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center text-[11px] font-bold">
-                    CTA Clair
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-1.5 opacity-85">
-                <div className="flex gap-1 items-center">
-                  <div className="h-4 w-16 bg-rose-400/70 rounded-none" />
-                  <div className="h-2 w-24 bg-amber-400/70 ml-2" />
-                  <span className="text-[10px] font-bold text-[var(--status-err)] ml-auto">Désaligné</span>
-                </div>
-                <div className="p-1.5 bg-slate-200 dark:bg-slate-800 text-[10px] text-slate-400">
-                  Texte faible contraste sans marges ni hiérarchie claire
-                </div>
+          <div className="space-y-2.5">
+            {afterMode && (
+              <div className="flex flex-wrap gap-1.5">
+                {(
+                  [
+                    { id: 'somme', label: '=SOMME()' },
+                    { id: 'moyenne', label: '=MOYENNE()' },
+                    { id: 'si', label: '=SI()' },
+                    { id: 'abs', label: '$E$1' },
+                  ] as const
+                ).map((btn) => (
+                  <button
+                    key={btn.id}
+                    type="button"
+                    onClick={() => {
+                      playTapSound();
+                      setExcelFormulaKey(btn.id);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-tabular font-bold border transition-colors cursor-pointer ${
+                      excelFormulaKey === btn.id
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
               </div>
             )}
+
+            <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden text-xs font-mono-tabular">
+              <div className="px-3 py-1.5 bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="font-bold text-[var(--accent-text)]">fx</span>
+                  <span className={`truncate ${afterMode ? 'text-[var(--accent-text)] font-semibold' : 'text-[var(--status-err)]'}`}>
+                    {afterMode ? activeExcel.fx : '=B2+"15000 FCFA"'}
+                  </span>
+                </div>
+                {afterMode && (
+                  <span className="text-[11px] font-bold text-[var(--accent-text)] shrink-0">
+                    → {activeExcel.result}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)]">
+                <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">A (Produit)</div>
+                <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">B (Montant)</div>
+                <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">E1 (TVA 18%)</div>
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
+                <div className="p-2">Pack Pro</div>
+                <div className={`p-2 transition-colors ${afterMode && (excelFormulaKey === 'somme' || excelFormulaKey === 'moyenne' || excelFormulaKey === 'abs') ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
+                  {afterMode ? '15 000' : '15 000 FCFA'}
+                </div>
+                <div className={`p-2 ${afterMode && excelFormulaKey === 'abs' ? 'bg-[var(--accent-soft)] font-bold text-[var(--accent-text)]' : ''}`}>
+                  {afterMode ? '2 700' : '#VALEUR!'}
+                </div>
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
+                <div className="p-2">Audit Express</div>
+                <div className={`p-2 transition-colors ${afterMode && (excelFormulaKey === 'somme' || excelFormulaKey === 'moyenne' || excelFormulaKey === 'si') ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
+                  {afterMode ? '30 000' : '30 000 FCFA'}
+                </div>
+                <div className="p-2">{afterMode ? '5 400' : '#REF!'}</div>
+              </div>
+              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
+                <div className="p-2">Atelier Live</div>
+                <div className={`p-2 transition-colors ${afterMode && (excelFormulaKey === 'somme' || excelFormulaKey === 'moyenne') ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
+                  {afterMode ? '20 000' : '20 000 FCFA'}
+                </div>
+                <div className="p-2">{afterMode ? '3 600' : '#N/A'}</div>
+              </div>
+            </div>
+            {afterMode && (
+              <p className="text-[11px] font-medium text-[var(--text-secondary)]">
+                {isEn ? activeExcel.noteEn : activeExcel.noteFr}
+              </p>
+            )}
+          </div>
+        ) : domain === 'design' ? (
+          <div className="space-y-2.5">
+            {afterMode && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTapSound();
+                    setDesignGridOn((v) => !v);
+                  }}
+                  className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer ${
+                    designGridOn
+                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-strong)]'
+                  }`}
+                >
+                  {designGridOn ? (isEn ? '8px Grid: ON' : 'Grille 8px : ACTIVE') : (isEn ? '8px Grid: OFF' : 'Grille 8px : MASQUÉE')}
+                </button>
+                <span className="font-mono-tabular font-semibold text-[var(--accent-text)]">
+                  60% neutre · 30% struct · 10% accent
+                </span>
+              </div>
+            )}
+            <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 transition-all duration-150">
+              {afterMode ? (
+                <div className={`space-y-2.5 ${designGridOn ? 'outline-1 outline-dashed outline-[var(--accent)]/45 p-2 rounded-lg' : ''}`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-[var(--text-primary)]">Offre Mensuelle</span>
+                    <span className="text-[10px] font-bold text-[var(--accent-text)]">AA/AAA 7.4:1</span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-2 p-2.5 rounded-lg bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1">
+                      <p className="text-xs font-bold text-[var(--text-primary)]">Hiérarchie nette (24px / 14px)</p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">Marge interne 16px, aligné à gauche.</p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center text-[11px] font-bold">
+                      CTA 10%
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1.5 opacity-85">
+                  <div className="flex gap-1 items-center">
+                    <div className="h-4 w-16 bg-rose-400/70 rounded-none" />
+                    <div className="h-2 w-24 bg-amber-400/70 ml-2" />
+                    <span className="text-[10px] font-bold text-[var(--status-err)] ml-auto">Désaligné</span>
+                  </div>
+                  <div className="p-1.5 bg-slate-200 dark:bg-slate-800 text-[10px] text-slate-400">
+                    Texte faible contraste sans marges ni hiérarchie claire
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         ) : domain === 'code' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-mono-tabular text-xs space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-mono-tabular text-xs space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="font-bold text-[var(--text-secondary)]">
-                {afterMode ? (isEn ? 'Structured & Typed' : 'Code structuré & typé') : (isEn ? 'Fragile Code' : 'Code fragile')}
+                {afterMode ? (isEn ? 'Live Parameter Test' : 'Testeur de fonction en direct') : (isEn ? 'Fragile Code' : 'Code fragile')}
               </span>
-              <span className={afterMode ? 'text-[var(--accent-text)] font-bold' : 'text-[var(--status-err)] font-bold'}>
-                {afterMode ? (isEn ? '0 errors · Tested' : '0 erreur · Testé') : 'Bug / Crash'}
-              </span>
+              {afterMode && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[var(--text-secondary)]">qte =</span>
+                  {[0, 1, 3].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setCodeQte(q);
+                      }}
+                      className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                        codeQte === q
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)] border-[var(--border-strong)]'
+                      }`}
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <pre className="p-2.5 rounded-lg bg-[var(--bg-grouped)] overflow-x-auto text-[11px] leading-relaxed text-[var(--text-primary)]">
               {afterMode
-                ? `function calcTotal(prix, qte) {\n  if (qte <= 0) return 0;\n  return prix * qte;\n}`
-                : `function calc(a, b) {\n  return a * b; // plante si vide\n}`}
+                ? `function calcTotal(prix, qte) {\n  if (qte <= 0) return 0;\n  return prix * qte;\n}\n// calcTotal(2500, ${codeQte}) -> ${codeQte <= 0 ? '0 (protégé)' : `${2500 * codeQte} FCFA`}`
+                : `function calc(a, b) {\n  return a * b; // plante si vide ou texte !\n}`}
             </pre>
           </div>
         ) : domain === 'speaking' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2 transition-all duration-150">
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2.5">
             {afterMode ? (
-              <div className="grid grid-cols-3 gap-2">
-                <div className="p-2 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/30">
-                  <p className="text-[10px] font-extrabold text-[var(--accent-text)]">1. ACCROCHE</p>
-                  <p className="text-[11px] text-[var(--text-primary)] mt-0.5">« -35 % de retards sur nos livraisons »</p>
+              <>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['1. Accroche', '2. Preuve STAR', '3. Décision'] as const).map((label, idx) => (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setPitchPhase(idx as 0 | 1 | 2);
+                      }}
+                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
+                        pitchPhase === idx
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                          : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
-                <div className="p-2 rounded-lg bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
-                  <p className="text-[10px] font-extrabold text-[var(--text-primary)]">2. PREUVE STAR</p>
-                  <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">Tableau de suivi + 2 réunions ciblées</p>
+                <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--text-primary)] text-xs leading-relaxed">
+                  {pitchPhase === 0 && '« J’aide les équipes commerciales à réduire de 35 % les retards de livraison dès le premier mois. »'}
+                  {pitchPhase === 1 && '« Situation : 2 h perdues/jour. Action : tableau relié aux codes + rituel court. Résultat : 0 écart sur 3 mois. »'}
+                  {pitchPhase === 2 && '« On teste cette méthode sur une première équipe dès lundi matin à 9 h ? »'}
                 </div>
-                <div className="p-2 rounded-lg bg-[var(--accent)] text-white">
-                  <p className="text-[10px] font-extrabold">3. DÉCISION</p>
-                  <p className="text-[11px] mt-0.5">« Validons le pilote lundi »</p>
-                </div>
-              </div>
+              </>
             ) : (
               <div className="p-2.5 rounded-lg bg-[var(--status-err-bg)] border border-[var(--status-err)]/40 text-[var(--status-err)]">
                 <p className="font-bold text-[11px]">{isEn ? 'Unstructured Speech' : 'Discours flou sans repère'}</p>
@@ -382,15 +552,76 @@ const ConcreteLessonVisual: React.FC<{
               </div>
             )}
           </div>
+        ) : domain === 'video' ? (
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2.5">
+            {afterMode ? (
+              <>
+                <div className="grid grid-cols-3 gap-1.5 font-mono-tabular">
+                  {[
+                    { idx: 0, label: '0–3s Hook', sub: 'Cut serré' },
+                    { idx: 1, label: '3–22s B-Roll', sub: 'J-Cut -0.4s' },
+                    { idx: 2, label: '22–30s CTA', sub: 'Zone sûre' },
+                  ].map((slot) => (
+                    <button
+                      key={slot.idx}
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setVideoZone(slot.idx as 0 | 1 | 2);
+                      }}
+                      className={`p-2 rounded-lg text-left border cursor-pointer transition-colors ${
+                        videoZone === slot.idx
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)] border-[var(--border-hairline)]'
+                      }`}
+                    >
+                      <div className="text-[11px] font-extrabold">{slot.label}</div>
+                      <div className={`text-[10px] ${videoZone === slot.idx ? 'text-white/85' : 'text-[var(--text-secondary)]'}`}>{slot.sub}</div>
+                    </button>
+                  ))}
+                </div>
+                <div className="p-2.5 rounded-lg bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-[var(--text-primary)]">
+                    {videoZone === 0 && 'Zéro blanc au démarrage : résultat visuel dès 0,0 s.'}
+                    {videoZone === 1 && 'Voix à -6 dB + musique -22 dB + plan d’illustration.'}
+                    {videoZone === 2 && 'Sous-titres centrés hors zone des icônes + invitation claire.'}
+                  </span>
+                  <span className="font-mono-tabular font-bold text-[var(--accent-text)] shrink-0">-6 dB / -22 dB</span>
+                </div>
+              </>
+            ) : (
+              <div className="p-2.5 rounded-lg bg-[var(--status-err-bg)] border border-[var(--status-err)]/40 text-[var(--status-err)] text-[11px]">
+                3 s d’attente au début + musique aussi forte que la voix + sous-titres coupés en bas.
+              </div>
+            )}
+          </div>
         ) : domain === 'marketing' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2 transition-all duration-150">
-            <div className="flex items-center justify-between text-[11px]">
+          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2.5 transition-all duration-150">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <span className="font-bold text-[var(--text-secondary)]">
-                {afterMode ? (isEn ? 'Targeted Offer + Proof' : 'Offre ciblée + Preuve') : (isEn ? 'Generic Ad' : 'Message générique')}
+                {afterMode ? (isEn ? 'Live Funnel Simulator' : 'Simulateur de tunnel (1 000 vues)') : (isEn ? 'Generic Ad' : 'Message générique')}
               </span>
-              <span className={`font-mono-tabular font-bold ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                {afterMode ? 'CTR 4.8% · +32 leads' : 'CTR 0.4% · 0 vente'}
-              </span>
+              {afterMode && (
+                <div className="flex items-center gap-1 font-mono-tabular">
+                  {([1, 3, 5] as const).map((ctr) => (
+                    <button
+                      key={ctr}
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setMarketingCtr(ctr);
+                      }}
+                      className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
+                        marketingCtr === ctr
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)] border-[var(--border-strong)]'
+                      }`}
+                    >
+                      CTR {ctr}%
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="grid grid-cols-3 gap-2 font-mono-tabular">
               <div className="p-2 rounded-lg bg-[var(--bg-grouped)] text-center">
@@ -400,13 +631,13 @@ const ConcreteLessonVisual: React.FC<{
               <div className="p-2 rounded-lg bg-[var(--bg-grouped)] text-center">
                 <div className="text-[10px] text-[var(--text-secondary)]">Clics</div>
                 <div className={`font-bold ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                  {afterMode ? '48' : '4'}
+                  {afterMode ? marketingCtr * 10 : '4'}
                 </div>
               </div>
               <div className={`p-2 rounded-lg text-center ${afterMode ? 'bg-[var(--accent-soft)]' : 'bg-[var(--status-err-bg)]'}`}>
-                <div className="text-[10px] text-[var(--text-secondary)]">Clients</div>
+                <div className="text-[10px] text-[var(--text-secondary)]">Clients (20%)</div>
                 <div className={`font-bold ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                  {afterMode ? '12' : '0'}
+                  {afterMode ? Math.max(1, Math.round(marketingCtr * 2)) : '0'}
                 </div>
               </div>
             </div>
@@ -582,8 +813,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [revealedSteps, setRevealedSteps] = useState<Record<string, boolean>>({});
   const [quizIndex, setQuizIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | undefined>(undefined);
+  const [selectedOrderSteps, setSelectedOrderSteps] = useState<string[]>([]);
   const [quizStatus, setQuizStatus] = useState<QuizCheckStatus>('none');
   const [hearts, setHearts] = useState<number>(MAX_HEARTS);
+  const [comboStreak, setComboStreak] = useState<number>(0);
   const [firstTryCorrectCount, setFirstTryCorrectCount] = useState<number>(0);
   const [hadMistakeOnCurrentQ, setHadMistakeOnCurrentQ] = useState<boolean>(false);
   const [completing, setCompleting] = useState(false);
@@ -786,6 +1019,25 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const currentQuestion = activeQuestions[quizIndex];
   const currentTeachCard = teachingCards[teachIndex];
 
+  const shuffledOrderPool = useMemo(() => {
+    if (!currentQuestion || currentQuestion.type !== 'order_steps') return [];
+    return getDeterministicShuffledSteps(currentQuestion);
+  }, [currentQuestion]);
+
+  const targetOrderItems = useMemo(() => {
+    if (!currentQuestion || currentQuestion.type !== 'order_steps') return [];
+    return Array.isArray(currentQuestion.orderedItems) && currentQuestion.orderedItems.length >= 2
+      ? currentQuestion.orderedItems
+      : currentQuestion.options;
+  }, [currentQuestion]);
+
+  const isOrderQuestion = currentQuestion?.type === 'order_steps' && targetOrderItems.length >= 2;
+  const isFillBlankQuestion =
+    currentQuestion?.type === 'fill_blank' && Boolean(currentQuestion.snippet?.includes('___'));
+  const hasQuizAnswerReady = isOrderQuestion
+    ? selectedOrderSteps.length === targetOrderItems.length
+    : selectedOption !== undefined;
+
   const isInArena = Boolean(practiceQuestions || (arenaDayNum !== null && activeCourse && activeDayModule));
 
   const arenaProgressPct = useMemo(() => {
@@ -919,8 +1171,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     setRevealedSteps({});
     setQuizIndex(0);
     setSelectedOption(undefined);
+    setSelectedOrderSteps([]);
     setQuizStatus('none');
     setHearts(MAX_HEARTS);
+    setComboStreak(0);
     setFirstTryCorrectCount(0);
     setHadMistakeOnCurrentQ(false);
     setLastGainedXp(0);
@@ -936,8 +1190,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     setTeachIndex(0);
     setQuizIndex(0);
     setSelectedOption(undefined);
+    setSelectedOrderSteps([]);
     setQuizStatus('none');
     setHearts(MAX_HEARTS);
+    setComboStreak(0);
     setFirstTryCorrectCount(0);
     setHadMistakeOnCurrentQ(false);
     setLastGainedXp(0);
@@ -1035,6 +1291,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       playTapSound();
       setQuizStatus('none');
       setSelectedOption(undefined);
+      setSelectedOrderSteps([]);
       return;
     }
 
@@ -1045,16 +1302,24 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       } else {
         setQuizIndex((prev) => prev + 1);
         setSelectedOption(undefined);
+        setSelectedOrderSteps([]);
         setQuizStatus('none');
         setHadMistakeOnCurrentQ(false);
       }
       return;
     }
 
-    if (selectedOption === undefined) return;
-    if (selectedOption === currentQuestion.correctIndex) {
+    if (!hasQuizAnswerReady) return;
+
+    const isCorrectAnswer = isOrderQuestion
+      ? selectedOrderSteps.length === targetOrderItems.length &&
+        selectedOrderSteps.every((step, idx) => step === targetOrderItems[idx])
+      : selectedOption === currentQuestion.correctIndex;
+
+    if (isCorrectAnswer) {
       playSuccessChime();
       setQuizStatus('correct');
+      setComboStreak((s) => s + 1);
       if (!hadMistakeOnCurrentQ) {
         setFirstTryCorrectCount((c) => c + 1);
       }
@@ -1062,6 +1327,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       playErrorTone();
       setQuizStatus('wrong');
       setHadMistakeOnCurrentQ(true);
+      setComboStreak(0);
       setHearts((h) => Math.max(0, h - 1));
     }
   }, [
@@ -1070,6 +1336,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     quizIndex,
     activeQuestions.length,
     finishLessonAndSync,
+    hasQuizAnswerReady,
+    isOrderQuestion,
+    selectedOrderSteps,
+    targetOrderItems,
     selectedOption,
     hadMistakeOnCurrentQ,
   ]);
@@ -1103,19 +1373,25 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
       if (arenaPhase === 'quiz' && currentQuestion) {
         const num = Number(e.key);
-        if (
-          quizStatus === 'none' &&
-          Number.isInteger(num) &&
-          num >= 1 &&
-          num <= currentQuestion.options.length
-        ) {
-          e.preventDefault();
-          playTapSound();
-          setSelectedOption(num - 1);
-          return;
+        if (quizStatus === 'none' && Number.isInteger(num) && num >= 1) {
+          if (isOrderQuestion && num <= shuffledOrderPool.length) {
+            const candidate = shuffledOrderPool[num - 1];
+            if (candidate && !selectedOrderSteps.includes(candidate)) {
+              e.preventDefault();
+              playTapSound();
+              setSelectedOrderSteps((prev) => [...prev, candidate]);
+            }
+            return;
+          }
+          if (!isOrderQuestion && num <= currentQuestion.options.length) {
+            e.preventDefault();
+            playTapSound();
+            setSelectedOption(num - 1);
+            return;
+          }
         }
         if (e.key === 'Enter') {
-          if (quizStatus === 'none' && selectedOption === undefined) return;
+          if (quizStatus === 'none' && !hasQuizAnswerReady) return;
           e.preventDefault();
           handleQuizPrimaryAction();
         }
@@ -1137,7 +1413,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     teachingCards.length,
     currentQuestion,
     quizStatus,
-    selectedOption,
+    hasQuizAnswerReady,
+    isOrderQuestion,
+    shuffledOrderPool,
+    selectedOrderSteps,
     handleQuizPrimaryAction,
     closeLessonArena,
   ]);
@@ -1167,12 +1446,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
   const quizTypeLabel = (type?: AcademyQuizQuestion['type']) => {
     if (isEn) {
+      if (type === 'fill_blank') return 'Complete Formula / Snippet';
+      if (type === 'order_steps') return 'Sequence Builder';
       if (type === 'scenario') return 'Workplace Scenario';
       if (type === 'error_spotting') return 'Spot the Mistake';
       if (type === 'best_step') return 'Choose the Best Step';
       if (type === 'true_false') return 'True or False';
       return 'Competency Check';
     }
+    if (type === 'fill_blank') return 'Compléter la formule / règle';
+    if (type === 'order_steps') return 'Remettre dans l’ordre';
     if (type === 'scenario') return 'Mise en situation';
     if (type === 'error_spotting') return 'Repérer l’erreur';
     if (type === 'best_step') return 'Meilleur réflexe';
@@ -1256,6 +1539,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </h1>
                 </div>
 
+                {teachIndex === 0 && activeCourse && (
+                  <div className="h-28 sm:h-36 w-full rounded-2xl overflow-hidden border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)]">
+                    <img
+                      src={getDomainIllustration(activeCourse.skillTopic)}
+                      alt={activeCourse.skillTopic}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+
                 <div className="flex items-start gap-3 sm:gap-4">
                   <EvolysEmblem mood="guide" size={50} />
                   <div className="relative flex-1 px-4 py-3.5 rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] text-sm text-[var(--text-primary)] leading-relaxed">
@@ -1314,9 +1607,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               <div className="space-y-6 animate-evolys-enter">
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)]">
-                    <span>
-                      {quizTypeLabel(currentQuestion.type)} · {isEn ? 'Challenge' : 'Défi'} {quizIndex + 1}/
-                      {activeQuestions.length}
+                    <span className="flex items-center gap-2">
+                      <span>
+                        {quizTypeLabel(currentQuestion.type)} · {isEn ? 'Challenge' : 'Défi'} {quizIndex + 1}/
+                        {activeQuestions.length}
+                      </span>
+                      {comboStreak >= 2 && (
+                        <span className="font-mono-tabular font-extrabold text-[var(--accent-text)]">
+                          · {isEn ? `Streak x${comboStreak}` : `Série x${comboStreak}`}
+                        </span>
+                      )}
                     </span>
                     <span className="font-mono-tabular">
                       +{practiceQuestions ? 15 : activeDayModule?.xpReward || 25} XP
@@ -1334,12 +1634,20 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   />
                   <div className="px-4 py-2.5 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs sm:text-sm text-[var(--text-secondary)]">
                     {quizStatus === 'none'
-                      ? isEn
-                        ? 'Select the best answer card (or press keys 1–4), then click Check.'
-                        : 'Choisis la meilleure carte réponse (ou touche 1–4), puis clique sur Vérifier.'
+                      ? isOrderQuestion
+                        ? isEn
+                          ? 'Tap the steps in exact chronological order, then press Check.'
+                          : 'Clique sur les étapes dans le bon ordre chronologique, puis clique sur Vérifier.'
+                        : isFillBlankQuestion
+                          ? isEn
+                            ? 'Pick the exact token below to complete the formula/snippet.'
+                            : 'Sélectionne la brique exacte ci-dessous pour compléter le trou [ ___ ].'
+                          : isEn
+                            ? 'Select the best answer card (or press keys 1–4), then click Check.'
+                            : 'Choisis la meilleure carte réponse (ou touche 1–4), puis clique sur Vérifier.'
                       : quizStatus === 'wrong'
                         ? isEn
-                          ? 'Not quite! Read the hint below and try another choice.'
+                          ? 'Not quite! Read the hint below and try again.'
                           : 'Pas tout à fait ! Lis l’indice ci-dessous et réessaie.'
                         : isEn
                           ? 'Spot on! Ready for the next challenge.'
@@ -1347,72 +1655,203 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 </div>
 
-                <div
-                  className={
-                    currentQuestion.options.length <= 2 ||
-                    currentQuestion.options.some((o) => o.length > 52)
-                      ? 'grid grid-cols-1 gap-3'
-                      : 'grid grid-cols-1 sm:grid-cols-2 gap-3'
-                  }
-                >
-                  {currentQuestion.options.map((opt, idx) => {
-                    const isSelected = selectedOption === idx;
-                    const isCorrectVisual = isSelected && quizStatus === 'correct';
-                    const isWrongVisual = isSelected && quizStatus === 'wrong';
-                    const isDisabled = quizStatus !== 'none';
-
-                    let cardClasses =
-                      'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]';
-                    let badgeClasses =
-                      'border-[var(--border-strong)] text-[var(--text-secondary)]';
-
-                    if (isSelected && quizStatus === 'none') {
-                      cardClasses =
-                        'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]';
-                      badgeClasses = 'border-[var(--accent)] text-[var(--accent-text)]';
-                    } else if (isCorrectVisual) {
-                      cardClasses =
-                        'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]';
-                      badgeClasses = 'border-[var(--status-ok)] text-[var(--status-ok)]';
-                    } else if (isWrongVisual) {
-                      cardClasses =
-                        'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]';
-                      badgeClasses = 'border-[var(--status-err)] text-[var(--status-err)]';
-                    }
-
-                    return (
-                      <button
-                        key={idx}
-                        type="button"
-                        disabled={isDisabled}
-                        onClick={() => {
-                          if (isDisabled) return;
-                          playTapSound();
-                          setSelectedOption(idx);
-                        }}
-                        aria-pressed={isSelected}
-                        className={`w-full min-h-[58px] p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all duration-150 ${
-                          isDisabled ? 'cursor-default' : 'cursor-pointer active:border-b-2 active:translate-y-[1px]'
-                        } ${cardClasses}`}
-                      >
-                        <span className="text-xs sm:text-sm font-semibold leading-snug flex-1">
-                          {opt}
-                        </span>
-                        <span
-                          className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center text-xs font-bold shrink-0 font-mono-tabular ${badgeClasses}`}
-                        >
-                          {isCorrectVisual ? (
-                            <Check className="w-4 h-4 stroke-[3]" />
-                          ) : isWrongVisual ? (
-                            <X className="w-4 h-4 stroke-[3]" />
-                          ) : (
-                            idx + 1
+                {/* INTERACTIVE MODE 1: FILL IN THE BLANK */}
+                {isFillBlankQuestion && currentQuestion.snippet && (
+                  <div className="rounded-2xl border-2 border-[var(--accent)]/45 bg-[var(--bg-grouped)] p-4 sm:p-5 space-y-2">
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-text)] block">
+                      {isEn ? 'Live Completion Workbench' : 'Zone à compléter'}
+                    </span>
+                    <pre className="font-mono-tabular text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
+                      {currentQuestion.snippet.split('___').map((part, idx, arr) => (
+                        <React.Fragment key={idx}>
+                          <span>{part}</span>
+                          {idx < arr.length - 1 && (
+                            <span
+                              className={`inline-flex items-center px-2.5 py-0.5 mx-1 rounded-lg border-2 font-extrabold transition-colors ${
+                                selectedOption === undefined
+                                  ? 'border-dashed border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
+                                  : quizStatus === 'correct'
+                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]'
+                                    : quizStatus === 'wrong'
+                                      ? 'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]'
+                                      : 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                              }`}
+                            >
+                              {selectedOption !== undefined
+                                ? currentQuestion.options[selectedOption]
+                                : '___'}
+                            </span>
                           )}
+                        </React.Fragment>
+                      ))}
+                    </pre>
+                  </div>
+                )}
+
+                {/* INTERACTIVE MODE 2: SEQUENCE / ORDER BUILDER */}
+                {isOrderQuestion ? (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+                          {isEn ? 'Your Sequence Order' : 'Ta séquence ordonnée'} ({selectedOrderSteps.length}/{targetOrderItems.length})
                         </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                        {quizStatus === 'none' && selectedOrderSteps.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playTapSound();
+                              setSelectedOrderSteps([]);
+                            }}
+                            className="text-[11px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {isEn ? 'Clear' : 'Tout effacer'}
+                          </button>
+                        )}
+                      </div>
+
+                      {selectedOrderSteps.length === 0 ? (
+                        <p className="py-3 text-xs text-[var(--text-tertiary)] italic">
+                          {isEn
+                            ? 'Tap the cards below in order from Step 1 to the last step...'
+                            : 'Touchez les étapes ci-dessous dans l’ordre de la 1re à la dernière...'}
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {selectedOrderSteps.map((stepText, sIdx) => {
+                            const isExactSlot = quizStatus === 'correct';
+                            const isWrongSlot = quizStatus === 'wrong' && targetOrderItems[sIdx] !== stepText;
+                            return (
+                              <button
+                                key={`${stepText}-${sIdx}`}
+                                type="button"
+                                disabled={quizStatus !== 'none'}
+                                onClick={() => {
+                                  if (quizStatus !== 'none') return;
+                                  playTapSound();
+                                  setSelectedOrderSteps((prev) => prev.filter((_, i) => i !== sIdx));
+                                }}
+                                className={`w-full p-3 rounded-xl border-2 text-left flex items-center gap-3 text-xs sm:text-sm font-semibold transition-all ${
+                                  isExactSlot
+                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]'
+                                    : isWrongSlot
+                                      ? 'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]'
+                                      : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] cursor-pointer hover:opacity-85'
+                                }`}
+                              >
+                                <span className="w-6 h-6 rounded-md bg-[var(--accent)] text-white text-xs font-extrabold flex items-center justify-center shrink-0 font-mono-tabular">
+                                  {sIdx + 1}
+                                </span>
+                                <span className="flex-1 leading-snug">{stepText}</span>
+                                {quizStatus === 'none' && (
+                                  <X className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {shuffledOrderPool.map((stepText, idx) => {
+                        const alreadyPlaced = selectedOrderSteps.includes(stepText);
+                        return (
+                          <button
+                            key={`${stepText}-${idx}`}
+                            type="button"
+                            disabled={alreadyPlaced || quizStatus !== 'none'}
+                            onClick={() => {
+                              if (alreadyPlaced || quizStatus !== 'none') return;
+                              playTapSound();
+                              setSelectedOrderSteps((prev) => [...prev, stepText]);
+                            }}
+                            className={`w-full min-h-[50px] p-3.5 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all duration-150 ${
+                              alreadyPlaced
+                                ? 'border-dashed border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-tertiary)] opacity-45 cursor-default'
+                                : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] cursor-pointer active:border-b-2'
+                            }`}
+                          >
+                            <span className="text-xs sm:text-sm font-semibold leading-snug flex-1">
+                              {stepText}
+                            </span>
+                            <span className="w-7 h-7 rounded-lg border border-[var(--border-strong)] flex items-center justify-center text-xs font-bold font-mono-tabular text-[var(--text-secondary)] shrink-0">
+                              {alreadyPlaced ? <Check className="w-3.5 h-3.5" /> : idx + 1}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : (
+                  /* INTERACTIVE MODE 3: OPTION CARDS (MCQ / FILL_BLANK / SCENARIO / TRUE_FALSE) */
+                  <div
+                    className={
+                      currentQuestion.options.length <= 2 ||
+                      currentQuestion.options.some((o) => o.length > 52)
+                        ? 'grid grid-cols-1 gap-3'
+                        : 'grid grid-cols-1 sm:grid-cols-2 gap-3'
+                    }
+                  >
+                    {currentQuestion.options.map((opt, idx) => {
+                      const isSelected = selectedOption === idx;
+                      const isCorrectVisual = isSelected && quizStatus === 'correct';
+                      const isWrongVisual = isSelected && quizStatus === 'wrong';
+                      const isDisabled = quizStatus !== 'none';
+
+                      let cardClasses =
+                        'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]';
+                      let badgeClasses =
+                        'border-[var(--border-strong)] text-[var(--text-secondary)]';
+
+                      if (isSelected && quizStatus === 'none') {
+                        cardClasses =
+                          'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]';
+                        badgeClasses = 'border-[var(--accent)] text-[var(--accent-text)]';
+                      } else if (isCorrectVisual) {
+                        cardClasses =
+                          'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]';
+                        badgeClasses = 'border-[var(--status-ok)] text-[var(--status-ok)]';
+                      } else if (isWrongVisual) {
+                        cardClasses =
+                          'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]';
+                        badgeClasses = 'border-[var(--status-err)] text-[var(--status-err)]';
+                      }
+
+                      return (
+                        <button
+                          key={idx}
+                          type="button"
+                          disabled={isDisabled}
+                          onClick={() => {
+                            if (isDisabled) return;
+                            playTapSound();
+                            setSelectedOption(idx);
+                          }}
+                          aria-pressed={isSelected}
+                          className={`w-full min-h-[58px] p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all duration-150 ${
+                            isDisabled ? 'cursor-default' : 'cursor-pointer active:border-b-2 active:translate-y-[1px]'
+                          } ${cardClasses}`}
+                        >
+                          <span className={`text-xs sm:text-sm font-semibold leading-snug flex-1 ${isFillBlankQuestion ? 'font-mono-tabular' : ''}`}>
+                            {opt}
+                          </span>
+                          <span
+                            className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center text-xs font-bold shrink-0 font-mono-tabular ${badgeClasses}`}
+                          >
+                            {isCorrectVisual ? (
+                              <Check className="w-4 h-4 stroke-[3]" />
+                            ) : isWrongVisual ? (
+                              <X className="w-4 h-4 stroke-[3]" />
+                            ) : (
+                              idx + 1
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1628,14 +2067,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               {arenaPhase === 'quiz' && (
                 <button
                   type="button"
-                  disabled={quizStatus === 'none' && selectedOption === undefined}
+                  disabled={quizStatus === 'none' && !hasQuizAnswerReady}
                   onClick={handleQuizPrimaryAction}
                   className={`w-full sm:w-auto min-w-[160px] min-h-[48px] px-7 py-3 rounded-xl font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-all duration-150 ${
                     quizStatus === 'wrong'
                       ? 'bg-[var(--status-err)] hover:opacity-90 border-b-4 border-rose-900 text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
                       : quizStatus === 'correct'
                         ? 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-b-4 border-[var(--accent-depth)] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
-                        : selectedOption === undefined
+                        : !hasQuizAnswerReady
                           ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-b-4 border-slate-300 dark:border-slate-700 cursor-not-allowed'
                           : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-b-4 border-[var(--accent-depth)] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
                   }`}
@@ -2068,11 +2507,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   {PRESET_COMPETENCIES.map((preset) => {
                     const title = isEn ? preset.labelEn : preset.labelFr;
                     const cat = isEn ? preset.catEn : preset.catFr;
                     const isSelected = skillTopic.trim().toLowerCase() === title.toLowerCase();
+                    const coverImg = getDomainIllustration(title);
                     return (
                       <button
                         key={preset.id}
@@ -2082,31 +2522,31 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           playTapSound();
                           setSkillTopic(title);
                         }}
-                        className={`p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all duration-150 cursor-pointer active:border-b-2 ${
+                        className={`overflow-hidden rounded-2xl border-2 border-b-4 text-left flex flex-col transition-all duration-150 cursor-pointer active:border-b-2 ${
                           isSelected
                             ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
                             : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span
-                            className="w-10 h-10 rounded-xl flex items-center justify-center text-white font-extrabold text-sm shrink-0"
-                            style={{ backgroundColor: preset.color }}
-                          >
-                            {title.charAt(0).toUpperCase()}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
-                              {title}
-                            </p>
-                            <p className="text-[11px] text-[var(--text-secondary)] truncate">{cat}</p>
-                          </div>
+                        <div className="relative h-28 w-full overflow-hidden bg-[var(--bg-grouped)]">
+                          <img
+                            src={coverImg}
+                            alt={title}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          {isSelected && (
+                            <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center shadow">
+                              <Check className="w-4 h-4 stroke-[3]" />
+                            </span>
+                          )}
                         </div>
-                        {isSelected && (
-                          <span className="w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
-                            <Check className="w-4 h-4 stroke-[3]" />
-                          </span>
-                        )}
+                        <div className="p-3.5 space-y-0.5">
+                          <p className="text-[11px] font-bold text-[var(--accent-text)] truncate">{cat}</p>
+                          <p className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] leading-snug">
+                            {title}
+                          </p>
+                        </div>
                       </button>
                     );
                   })}
@@ -2272,7 +2712,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               </div>
 
               <aside className="xl:col-span-4 xl:sticky xl:top-20 space-y-4">
-                <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-4">
+                <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl overflow-hidden">
+                  <div className="h-32 w-full overflow-hidden bg-[var(--bg-grouped)] border-b border-[var(--border-hairline)]">
+                    <img
+                      src={getDomainIllustration(activeCourse.skillTopic)}
+                      alt={activeCourse.skillTopic}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="p-5 space-y-4">
                   <div className="space-y-1.5">
                     <p className="text-xs font-semibold text-[var(--text-secondary)]">
                       {levelBadgeLabel(activeCourse.level)}
@@ -2327,6 +2775,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           : `Continuer : Leçon ${nextActiveDay.day}`}
                     </button>
                   )}
+                  </div>
                 </div>
 
                 {Array.isArray(activeCourse.masteryChecklist) && activeCourse.masteryChecklist.length > 0 && (
@@ -2432,13 +2881,22 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     return (
                       <div
                         key={course.id}
-                        className={`p-5 rounded-2xl border-2 border-b-4 flex flex-col justify-between gap-4 transition-all duration-150 ${
+                        className={`rounded-2xl border-2 border-b-4 overflow-hidden flex flex-col justify-between transition-all duration-150 ${
                           isSelected
                             ? 'border-[var(--accent)] bg-[var(--bg-surface)]'
                             : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
                         }`}
                       >
-                        <div className="space-y-3">
+                        <div className="h-28 w-full overflow-hidden bg-[var(--bg-grouped)] border-b border-[var(--border-hairline)]">
+                          <img
+                            src={getDomainIllustration(course.skillTopic)}
+                            alt={course.skillTopic}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                        <div className="space-y-2.5">
                           <div className="flex items-start justify-between gap-2">
                             <span className="text-xs font-bold text-[var(--text-secondary)]">
                               {levelBadgeLabel(course.level)}
@@ -2504,6 +2962,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               )}
                             </button>
                           </div>
+                        </div>
                         </div>
                       </div>
                     );

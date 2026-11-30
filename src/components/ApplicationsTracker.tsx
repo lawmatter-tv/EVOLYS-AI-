@@ -251,8 +251,8 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                         <Clock className="w-3 h-3" />
                         {app.relayStatus === 'queued_10m'
                           ? isEn
-                            ? 'EVOLYS 10m Relay Queue'
-                            : 'File EVOLYS (envoi sous 10 min)'
+                            ? 'Preparing Delivery'
+                            : 'Préparation de l’envoi'
                           : app.relayStatus === 'sent_to_company'
                             ? isEn
                               ? 'Dispatched by EVOLYS'

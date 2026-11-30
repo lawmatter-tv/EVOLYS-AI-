@@ -105,7 +105,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
       <div className="max-w-3xl mx-auto px-4 py-20 text-center space-y-3">
         <Loader2 className="w-7 h-7 animate-spin text-[var(--accent-text)] mx-auto" />
         <p className="text-sm font-semibold text-[var(--text-secondary)]">
-          Chargement du dossier candidat EVOLYS (3 pièces)...
+          Chargement du dossier candidat EVOLYS...
         </p>
       </div>
     );

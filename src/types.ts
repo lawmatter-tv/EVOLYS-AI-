@@ -497,10 +497,19 @@ export interface AcademyInteractiveStep {
 
 export interface AcademyQuizQuestion {
   id?: string;
-  type?: 'mcq' | 'scenario' | 'error_spotting' | 'best_step' | 'true_false';
+  type?:
+    | 'mcq'
+    | 'scenario'
+    | 'error_spotting'
+    | 'best_step'
+    | 'true_false'
+    | 'fill_blank'
+    | 'order_steps';
   question: string;
+  snippet?: string;
   options: string[];
   correctIndex: number;
+  orderedItems?: string[];
   hint?: string;
   explanation: string;
 }

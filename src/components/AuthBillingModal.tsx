@@ -20,8 +20,11 @@ import {
   createCheckoutSessionRequest,
   getBillingProviderStatusRequest,
   loginAccountRequest,
+  readAccountVaultToken,
+  readAllAccountVaultTokens,
   registerAccountRequest,
   sanitizeHttpUrl,
+  saveAccountVaultTokens,
 } from '../utils/api';
 import { EvolysEmblem } from './EvolysEmblem';
 
@@ -44,48 +47,6 @@ interface AuthBillingModalProps {
 }
 
 const AUTH_HINT_STORAGE_KEY = 'evolys_auth_hint_v1';
-const ACCOUNT_VAULT_STORAGE_KEY = 'evolys_account_vaults_v1';
-
-function normalizeVaultLookupKey(identifier: string): string {
-  const trimmed = identifier.trim();
-  if (!trimmed) return '';
-  if (trimmed.includes('@')) return trimmed.toLowerCase();
-  const digits = trimmed.replace(/\D/g, '');
-  return digits.length >= 8 ? digits.slice(-8) : trimmed.toLowerCase();
-}
-
-function saveAccountVaultToken(
-  identifiers: string | Array<string | undefined>,
-  vaultToken?: string
-): void {
-  if (!vaultToken) return;
-  const list = Array.isArray(identifiers) ? identifiers : [identifiers];
-  const keys = list.map((id) => normalizeVaultLookupKey(String(id || ''))).filter(Boolean);
-  if (keys.length === 0) return;
-  try {
-    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
-    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    for (const key of keys) {
-      map[key] = vaultToken;
-    }
-    localStorage.setItem(ACCOUNT_VAULT_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-function readAccountVaultToken(identifier: string): string | undefined {
-  const key = normalizeVaultLookupKey(identifier);
-  if (!key) return undefined;
-  try {
-    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
-    if (!raw) return undefined;
-    const map = JSON.parse(raw) as Record<string, string>;
-    return typeof map[key] === 'string' ? map[key] : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 function readAuthHint(): { mode: 'register' | 'login'; lastIdentifier: string } {
   try {
@@ -293,7 +254,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         locality,
       });
       saveAuthHint('login', cleanId);
-      saveAccountVaultToken([cleanId, res.user.email, res.user.phone], res.accountVaultToken);
+      saveAccountVaultTokens([cleanId, res.user.email, res.user.phone], res.accountVaultToken);
       void storeBrowserPasswordCredential(
         cleanId,
         password,
@@ -303,7 +264,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       setNotice(
         isEn
           ? 'Account created! Your 3-day free trial is now active.'
-          : 'Compte créé en 1 clic ! Votre essai gratuit de 3 jours est actif.'
+          : 'Compte créé ! Votre essai gratuit de 3 jours est actif.'
       );
     } catch (err) {
       const status = (err as { status?: number })?.status;
@@ -333,9 +294,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         identifier: cleanId,
         password,
         accountVaultToken: readAccountVaultToken(cleanId),
+        accountVaultTokens: readAllAccountVaultTokens(),
       });
       saveAuthHint('login', cleanId);
-      saveAccountVaultToken([cleanId, res.user.email, res.user.phone], res.accountVaultToken);
+      saveAccountVaultTokens([cleanId, res.user.email, res.user.phone], res.accountVaultToken);
       void storeBrowserPasswordCredential(
         cleanId,
         password,
@@ -344,8 +306,17 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       await onOtpLoginSuccess(res.user, res.token, false);
       setNotice(isEn ? 'Welcome back!' : 'Connexion réussie !');
     } catch (err: unknown) {
-      const eObj = err as Error;
-      setError(eObj.message || 'Identifiants incorrects.');
+      const eObj = err as Error & { code?: string; status?: number };
+      if (eObj.code === 'ACCOUNT_NOT_FOUND' || eObj.status === 404) {
+        setAuthMode('register');
+        setNotice(
+          isEn
+            ? 'No account was found on this device yet. Add your first and last name to finalize your access in one click.'
+            : 'Aucun compte encore enregistré avec cet identifiant. Complétez votre prénom et nom ci-dessous pour activer votre accès.'
+        );
+      } else {
+        setError(eObj.message || (isEn ? 'Incorrect password.' : 'Mot de passe incorrect.'));
+      }
     } finally {
       setLoading(false);
     }
@@ -396,30 +367,30 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   const personalFeatures = isEn
     ? [
-        'Strictly for your own personal CV (anti-commercial AI shield active)',
-        'Unlimited cloud CV history, ATS audits & 6-axis role radar',
-        'Classic, Modern & Minimalist PDF exports + LinkedIn autofill',
-        'Local job feed, Easy Apply 3-piece relay & STAR Interview Coach',
+        'Unlimited personal CV optimization & ATS audits',
+        '6-axis target role match & tailored PDF exports',
+        'Classic, Modern & Minimalist layouts + LinkedIn import',
+        'Local opportunities, 1-click apply & interview coach',
       ]
     : [
-        'Strictement réservé à votre CV personnel (protection anti-abus IA)',
-        'Double score ATS, radar poste visé & sauvegarde cloud illimitée',
-        'Modèles Classique / Moderne / Minimaliste & export PDF ATS',
-        'Offres locales prioritaires, Candidature simple & coach entretien STAR',
+        'Optimisation illimitée de votre CV & audit ATS complet',
+        'Radar d’adéquation poste visé & historique sauvegardé',
+        'Modèles Classique / Moderne / Minimaliste & export PDF',
+        'Offres ciblées, candidature en 1 clic & coach entretien',
       ];
 
   const businessFeatures = isEn
     ? [
-        'Create, audit, recreate & export CVs for unlimited third-party clients',
-        'Dedicated Business Agency Workspace with client dossiers & notes',
-        'Full PDF ATS & tailored cover letter packs per client',
-        'Authorized for freelance CV writers, cybercafés & recruitment agencies',
+        'Unlimited client profiles, audits & tailored CV creations',
+        'Dedicated multi-client workspace with dossiers & notes',
+        'Full PDF & custom cover letter packs per candidate',
+        'Built for HR agencies, career coaches & typing centers',
       ]
     : [
-        'Créez, auditez, recréez et exportez les CV de multiples clients sans limite',
-        'Espace Business & Agence dédié avec dossiers clients & suivi ATS',
-        'Packs complets PDF ATS & lettres adaptées pour chaque client',
-        'Autorisé pour prestataires CV, secrétariats, cybercafés & cabinets RH',
+        'Création, audit et refonte illimitée de CV multi-clients',
+        'Espace professionnel dédié avec dossiers clients & suivi',
+        'Exports PDF & lettres de motivation sur mesure par client',
+        'Conçu pour prestataires CV, cabinets RH & centres pro',
       ];
 
   const cardInner = (
@@ -522,7 +493,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       </p>
                       <p className="text-xs text-[var(--text-secondary)] truncate">
                         {currentUser.email || currentUser.phone} ·{' '}
-                        {isEn ? 'Persistent EVOLYS Session' : 'Session EVOLYS persistante'}
+                        {isEn ? 'Verified Account' : 'Compte vérifié'}
                       </p>
                     </div>
                   </div>
@@ -870,8 +841,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
             <div className="p-3 rounded-xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-[11px] text-[var(--text-secondary)]">
               {isEn
-                ? 'Anti-abuse notice: Personal accounts ($0.99/mo) are monitored by AI. Modifying or creating CVs for other people without a Business account ($2.99/mo) triggers an automatic block and may lead to permanent account removal.'
-                : 'Sécurité anti-abus IA : le forfait à 0,99 $/mois est réservé à votre seul CV. Modifier ou créer des CV pour d’autres personnes sans compte Business (2,99 $/mois) entraîne un blocage immédiat et la suppression définitive du compte.'}
+                ? 'Personal Plan ($0.99/mo) covers your individual career. Choose Business ($2.99/mo) to manage multiple candidates or clients.'
+                : 'Le forfait Personnel (0,99 $/mois) accompagne votre parcours individuel. Pour gérer plusieurs candidats ou clients, optez pour EVOLYS Business (2,99 $/mois).'}
             </div>
 
             {/* Direct Paystack Redirect Checkout */}
@@ -879,15 +850,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold text-[var(--text-primary)]">
                   {isEn
-                    ? 'Paystack Secure Checkout (Card or Mobile Money)'
+                    ? 'Secure Checkout via Paystack (Card or Mobile Money)'
                     : 'Paiement sécurisé Paystack (Carte bancaire ou Mobile Money)'}
                 </p>
                 <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-strong)] text-[var(--text-secondary)] shrink-0">
-                  {providerStatus?.configured
-                    ? providerStatus.environment === 'live'
-                      ? 'Paystack Live'
-                      : 'Paystack Test'
-                    : 'Paystack'}
+                  {isEn ? 'Encrypted' : 'Sécurisé'}
                 </span>
               </div>
 

@@ -519,15 +519,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2">
             <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? 'Employer Application Relay' : 'Adresse Envoi Candidatures'}
+              {isEn ? 'Application Dispatch Address' : 'Adresse d’envoi des candidatures'}
             </p>
             <p className="text-xs font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
               artifexoption@gmail.com
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
               {isEn
-                ? 'Used by EVOLYS to dispatch your 3-file dossier to employers.'
-                : 'Utilisée par EVOLYS pour transmettre vos 3 pièces officielles aux entreprises.'}
+                ? 'Used by EVOLYS when forwarding your official candidate dossier to employers.'
+                : 'Utilisée par EVOLYS pour transmettre votre dossier officiel aux recruteurs.'}
             </p>
           </div>
         </div>

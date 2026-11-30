@@ -27,6 +27,7 @@ import {
   logoutAccountRequest,
   markNotificationsReadRequest,
   redeemLinkedInTokenRequest,
+  saveAccountVaultTokens,
   setActiveApiBearerToken,
   SharedAtsReport,
   syncWorkspaceDataRequest,
@@ -392,6 +393,19 @@ export default function App() {
       .then(async (res) => {
         if (res?.user) {
           setCurrentUser(res.user);
+          const effectiveToken = res.token || savedToken;
+          if (res.token) {
+            setActiveApiBearerToken(res.token);
+            setOtpBearerToken(res.token);
+            try {
+              localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, res.token);
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
+          if (res.accountVaultToken) {
+            saveAccountVaultTokens([res.user.email, res.user.phone], res.accountVaultToken);
+          }
           try {
             localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(res.user));
           } catch {
@@ -399,7 +413,7 @@ export default function App() {
           }
           if (res.user.locality) setUserLocality(res.user.locality);
           if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
-          const ws = await fetchWorkspaceDataRequest(savedToken).catch(() => null);
+          const ws = await fetchWorkspaceDataRequest(effectiveToken).catch(() => null);
           if (ws?.cvs?.length) setHistory(ws.cvs);
           if (ws?.applications?.length) setApplications(ws.applications);
         }

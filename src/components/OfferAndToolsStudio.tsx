@@ -666,8 +666,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       }
       setEasyApplyNotice(
         isEn
-          ? `Easy Apply received! EVOLYS will forward your 3-piece application to ${easyApplyJob.company} within 10 minutes.`
-          : `Candidature simple reçue par EVOLYS ! Votre dossier (CV + Lettre + Fiche IA) sera transmis à ${easyApplyJob.company} dans un délai max de 10 min.`
+          ? `Application sent! EVOLYS is preparing and forwarding your complete file to ${easyApplyJob.company}.`
+          : `Candidature enregistrée ! EVOLYS prépare et transmet votre dossier complet à ${easyApplyJob.company}.`
       );
       setEasyApplyJob(null);
     } catch (err) {
@@ -2131,13 +2131,13 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                     ? `Company contact auto-filled (${easyApplyCompanyEmail})`
                     : `Contact entreprise détecté automatiquement (${easyApplyCompanyEmail})`
                   : isEn
-                    ? 'Automatic EVOLYS Admin / 10-min AI Relay'
-                    : 'Transmission automatique EVOLYS sous 10 min (evolys.support@icloud.com)'}
+                    ? 'Direct EVOLYS Application Delivery'
+                    : 'Envoi direct EVOLYS vers le recruteur'}
               </p>
               <p>
                 {isEn
-                  ? 'No email re-entry needed. Answer the quick questionnaire below and EVOLYS transmits your tailored CV, cover letter, AI evaluation sheet, and recruiter decision link.'
-                  : 'Aucune adresse à ressaisir : répondez simplement au mini-questionnaire ci-dessous et notre IA envoie votre pack complet (CV adapté + Lettre + Fiche d’analyse & stats de compatibilité).'}
+                  ? 'Answer the quick questions below and EVOLYS transmits your tailored CV, cover letter, and compatibility summary directly.'
+                  : 'Complétez ces quelques informations : EVOLYS prépare et transmet directement votre dossier complet (CV optimisé, lettre adaptée et synthèse profil).'}
               </p>
             </div>
 

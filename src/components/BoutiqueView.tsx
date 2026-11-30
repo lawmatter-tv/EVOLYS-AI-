@@ -536,7 +536,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent)] text-white font-bold border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all"
                   >
                     <ExternalLink className="w-4 h-4" />
-                    {isEn ? 'Open Paystack Live Checkout' : 'Ouvrir Paystack pour payer'}
+                    {isEn ? 'Proceed to Paystack Checkout' : 'Continuer vers Paystack'}
                   </a>
                 </div>
               )}
@@ -544,7 +544,9 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
               {sandboxSession && (
                 <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 space-y-2.5 text-xs">
                   <p className="font-bold text-[var(--text-primary)]">
-                    Validation Paystack Test ({sandboxSession.totalXof.toLocaleString('fr-FR')} FCFA)
+                    {isEn
+                      ? `Order confirmation (${sandboxSession.totalXof.toLocaleString('fr-FR')} FCFA)`
+                      : `Finalisation de commande (${sandboxSession.totalXof.toLocaleString('fr-FR')} FCFA)`}
                   </p>
                   <button
                     type="button"

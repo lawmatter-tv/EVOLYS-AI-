@@ -415,10 +415,67 @@ export function resendOtpRequest(payload: {
   return requestJson('/api/auth/resend-otp', { body: payload });
 }
 
+const ACCOUNT_VAULT_STORAGE_KEY = 'evolys_account_vaults_v1';
+
+export function normalizeVaultLookupKey(identifier: string): string {
+  const trimmed = identifier.replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+  if (!trimmed) return '';
+  if (trimmed.includes('@')) return trimmed.replace(/\s+/g, '').toLowerCase();
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 8 ? digits.slice(-8) : trimmed.toLowerCase();
+}
+
+export function saveAccountVaultTokens(
+  identifiers: string | Array<string | undefined>,
+  vaultToken?: string
+): void {
+  if (!vaultToken) return;
+  const list = Array.isArray(identifiers) ? identifiers : [identifiers];
+  const keys = list.map((id) => normalizeVaultLookupKey(String(id || ''))).filter(Boolean);
+  if (keys.length === 0) return;
+  try {
+    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    for (const key of keys) {
+      map[key] = vaultToken;
+    }
+    localStorage.setItem(ACCOUNT_VAULT_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function readAccountVaultToken(identifier: string): string | undefined {
+  const key = normalizeVaultLookupKey(identifier);
+  if (!key) return undefined;
+  try {
+    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
+    if (!raw) return undefined;
+    const map = JSON.parse(raw) as Record<string, string>;
+    return typeof map[key] === 'string' ? map[key] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function readAllAccountVaultTokens(): string[] {
+  try {
+    const raw = localStorage.getItem(ACCOUNT_VAULT_STORAGE_KEY);
+    if (!raw) return [];
+    const map = JSON.parse(raw) as Record<string, string>;
+    return Array.from(
+      new Set(Object.values(map).filter((v): v is string => typeof v === 'string' && v.length > 10))
+    );
+  } catch {
+    return [];
+  }
+}
+
 export function loginAccountRequest(payload: {
   identifier: string;
   password: string;
   accountVaultToken?: string;
+  accountVaultTokens?: string[];
 }): Promise<{ token: string; accountVaultToken?: string; user: UserAccountProfile }> {
   return requestJson('/api/auth/login', { body: payload });
 }
@@ -434,7 +491,11 @@ export function logoutAccountRequest(): Promise<{ ok: boolean }> {
   return requestJson('/api/auth/logout', { method: 'POST', body: {} });
 }
 
-export function getMeRequest(bearerToken?: string | null): Promise<{ user: UserAccountProfile }> {
+export function getMeRequest(bearerToken?: string | null): Promise<{
+  user: UserAccountProfile;
+  token?: string;
+  accountVaultToken?: string;
+}> {
   return requestJson('/api/auth/me', { method: 'GET', bearerToken, timeoutMs: 8000 });
 }
 
