@@ -87,6 +87,7 @@ function resolveSessionSecrets(): { primary: string; accepted: string[] } {
   accepted.add(primary);
   accepted.add(deterministicSecret);
 
+  let pinnedActiveDir = false;
   const tryDirs = [DEFAULT_DATA_DIR, FALLBACK_TMP_DIR];
   for (const dir of tryDirs) {
     try {
@@ -98,11 +99,13 @@ function resolveSessionSecrets(): { primary: string; accepted: string[] } {
         const existing = fs.readFileSync(secretFile, 'utf8').trim();
         if (existing.length >= 16) {
           accepted.add(existing);
-          activeDataDir = dir;
         }
-      }
-      if (!fs.existsSync(secretFile)) {
+      } else {
         fs.writeFileSync(secretFile, primary, { encoding: 'utf8', mode: 0o600 });
+      }
+      if (!pinnedActiveDir) {
+        activeDataDir = dir;
+        pinnedActiveDir = true;
       }
     } catch {
       // Ignore directory permission or read-only filesystem error
@@ -300,6 +303,11 @@ interface ServerUserRecord {
   otpCode?: string;
   otpExpiresAt?: number;
   otpAttempts?: number;
+  resetCodeHash?: string;
+  resetCodeSalt?: string;
+  resetCodeExpiresAt?: number;
+  resetCodeAttempts?: number;
+  resetCodeLastSentAt?: number;
   locality: string;
   plan: 'trial' | 'standard' | 'business' | 'premium';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
@@ -2841,11 +2849,363 @@ export function createApiApp() {
   app.get('/api/auth/providers-status', (_req: Request, res: Response) => {
     const sb = getSupabaseServerConfig();
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
+    const resendReady = Boolean(resendKey && !resendKey.startsWith('MY_'));
     res.json({
       instantBackend: true,
       supabaseConfigured: sb.configured,
-      emailOtpConfigured: Boolean(resendKey && !resendKey.startsWith('MY_')),
+      emailOtpConfigured: resendReady,
+      passwordResetEmailConfigured: resendReady,
     });
+  });
+
+  app.post('/api/auth/cloud-restore', async (req: Request, res: Response) => {
+    try {
+      const {
+        idToken = '',
+        identifier = '',
+        password = '',
+        profile = null,
+        cvs = [],
+        applications = [],
+        academy = null,
+      } = req.body || {};
+
+      if (!idToken || typeof idToken !== 'string') {
+        res.status(400).json({ error: 'Jeton Cloud manquant.' });
+        return;
+      }
+
+      const verified = await verifyFirebaseIdToken(idToken);
+      if (!verified) {
+        res.status(401).json({ error: 'Session Cloud invalide ou expirée.' });
+        return;
+      }
+
+      const store = readStore();
+      const profileEmail = String(profile?.email || verified.email || '').trim();
+      const effectiveEmail = profileEmail.endsWith('@phone.evolys.app') ? '' : profileEmail;
+      const profilePhone = String(profile?.phone || '').trim();
+      const cleanIdInput = String(identifier || effectiveEmail || profilePhone || verified.uid).trim();
+
+      const ban = isIdentifierBanned(store, effectiveEmail, profilePhone, cleanIdInput, verified.uid);
+      if (ban) {
+        res.status(403).json({
+          error: `Accès refusé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const norm = normalizeIdentifierVariants(cleanIdInput || effectiveEmail || profilePhone);
+      let existing =
+        store.users[verified.uid] ||
+        (effectiveEmail ? findUserByIdentifier(store, effectiveEmail) : undefined) ||
+        (profilePhone ? findUserByIdentifier(store, profilePhone) : undefined);
+
+      if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const uid = existing?.uid || verified.uid;
+      const now = new Date();
+      const defaultTrialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+      const cleanPwd = typeof password === 'string' ? password.trim() : '';
+      const hasNewPwd = cleanPwd.length >= 6;
+      const nextSalt = hasNewPwd
+        ? crypto.randomBytes(16).toString('hex')
+        : existing?.salt || crypto.randomBytes(16).toString('hex');
+      const nextHash = hasNewPwd
+        ? hashPassword(cleanPwd, nextSalt)
+        : existing?.passwordHash || crypto.randomBytes(32).toString('hex');
+
+      const cloudPlan =
+        profile?.plan === 'business' || profile?.plan === 'premium' || profile?.plan === 'standard'
+          ? profile.plan
+          : existing?.plan || 'trial';
+      const cloudStatus =
+        profile?.subscriptionStatus === 'active' ||
+        profile?.subscriptionStatus === 'expired' ||
+        profile?.subscriptionStatus === 'canceled'
+          ? profile.subscriptionStatus
+          : existing?.subscriptionStatus || 'trialing';
+
+      const restoredUser: ServerUserRecord = {
+        ...(existing || {}),
+        uid,
+        firstName: String(profile?.firstName || existing?.firstName || verified.name.split(/\s+/)[0] || 'Membre').slice(0, 100),
+        lastName: String(profile?.lastName || existing?.lastName || verified.name.split(/\s+/).slice(1).join(' ') || 'EVOLYS').slice(0, 100),
+        email: (effectiveEmail || existing?.email || '').slice(0, 200),
+        phone: (profilePhone || existing?.phone || '').slice(0, 40),
+        identifierKey: existing?.identifierKey || norm.canonicalKey || (effectiveEmail || uid).toLowerCase(),
+        passwordHash: nextHash,
+        salt: nextSalt,
+        verified: true,
+        locality: String(profile?.locality || existing?.locality || "Côte d'Ivoire").slice(0, 120),
+        plan: existing?.plan && existing.plan !== 'trial' ? existing.plan : cloudPlan,
+        subscriptionStatus:
+          existing?.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
+            ? existing.subscriptionStatus
+            : cloudStatus,
+        trialStartedAt: String(profile?.trialStartedAt || existing?.trialStartedAt || now.toISOString()),
+        trialEndsAt: String(profile?.trialEndsAt || existing?.trialEndsAt || defaultTrialEnds),
+        stripeCustomerId: profile?.stripeCustomerId || existing?.stripeCustomerId,
+        createdAt: existing?.createdAt || now.toISOString(),
+      };
+
+      store.users[uid] = restoredUser;
+
+      const currentWs = store.workspaces[uid] || { cvs: [], applications: [] };
+      const incomingCvs = Array.isArray(cvs) ? cvs : [];
+      const incomingApps = Array.isArray(applications) ? applications : [];
+      if (currentWs.cvs.length === 0 && incomingCvs.length > 0) {
+        currentWs.cvs = incomingCvs.slice(0, 25);
+      }
+      if (currentWs.applications.length === 0 && incomingApps.length > 0) {
+        currentWs.applications = incomingApps.slice(0, 100);
+      }
+      store.workspaces[uid] = currentWs;
+
+      if (academy && typeof academy === 'object' && Array.isArray(academy.courses)) {
+        const curAc = store.academy[uid];
+        if (!curAc || curAc.courses.length === 0 || Number(academy.xpTotal || 0) > (curAc.xpTotal || 0)) {
+          store.academy[uid] = {
+            xpTotal: Number(academy.xpTotal || 0),
+            streakDays: Number(academy.streakDays || 0),
+            lastCompletedDate: academy.lastCompletedDate ? String(academy.lastCompletedDate) : undefined,
+            courses: academy.courses.slice(0, 15),
+          };
+        }
+      }
+
+      writeStore(store);
+
+      const token = signAuthToken(restoredUser);
+      const accountVaultToken = encryptAccountVault(restoredUser);
+      setSessionCookie(req, res, token);
+      res.json({
+        token,
+        accountVaultToken,
+        user: sanitizeUserResponse(restoredUser),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+    try {
+      const { email = '' } = req.body || {};
+      const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        res.status(400).json({ error: 'Veuillez saisir une adresse e-mail valide.' });
+        return;
+      }
+
+      const resendKey = (process.env.RESEND_API_KEY || '').trim();
+      const fromEmail = (process.env.RESEND_FROM_EMAIL || 'EVOLYS CV <onboarding@resend.dev>').trim();
+      if (!resendKey || resendKey.startsWith('MY_')) {
+        res.status(503).json({
+          configured: false,
+          error:
+            'L’envoi d’e-mail de réinitialisation nécessite la clé RESEND_API_KEY sur le serveur.',
+        });
+        return;
+      }
+
+      const store = readStore();
+      const ban = isIdentifierBanned(store, cleanEmail);
+      if (ban) {
+        res.status(403).json({
+          error: `Ce compte a été suspendu ou supprimé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const user = findUserByIdentifier(store, cleanEmail);
+      if (!user) {
+        res.status(404).json({
+          error: 'Aucun compte EVOLYS trouvé avec cette adresse e-mail.',
+          code: 'ACCOUNT_NOT_FOUND',
+        });
+        return;
+      }
+
+      if (user.accountStatus === 'deleted' || user.accountStatus === 'suspended') {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      if (user.resetCodeLastSentAt && Date.now() - user.resetCodeLastSentAt < 45 * 1000) {
+        res.status(429).json({
+          error: 'Un code vient d’être envoyé. Patienter 45 secondes avant de redemander.',
+        });
+        return;
+      }
+
+      const code = String(crypto.randomInt(100000, 1000000));
+      const salt = crypto.randomBytes(16).toString('hex');
+      const codeHash = crypto
+        .createHmac('sha256', SESSION_SECRET)
+        .update(`pwd-reset:${user.uid}:${salt}:${code}`)
+        .digest('hex');
+
+      user.resetCodeHash = codeHash;
+      user.resetCodeSalt = salt;
+      user.resetCodeExpiresAt = Date.now() + 15 * 60 * 1000;
+      user.resetCodeAttempts = 0;
+      user.resetCodeLastSentAt = Date.now();
+      store.users[user.uid] = user;
+      writeStore(store);
+
+      const safeFirst = String(user.firstName || 'Membre').replace(/[<>&"']/g, '');
+      const mailResp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [cleanEmail],
+          subject: 'EVOLYS — Code de réinitialisation de mot de passe',
+          html: `<div style="font-family:Inter,Arial,sans-serif;padding:28px;max-width:520px;margin:auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;">
+            <p style="font-size:12px;font-weight:700;letter-spacing:1px;color:#0a4d30;margin:0 0 8px;">EVOLYS · SÉCURITÉ COMPTE</p>
+            <h2 style="color:#111827;margin:0 0 12px;font-size:20px;">Réinitialisation de votre mot de passe</h2>
+            <p style="color:#4b5563;font-size:14px;line-height:1.5;margin:0 0 18px;">Bonjour ${safeFirst}, voici votre code confidentiel à 6 chiffres (valable 15 minutes) :</p>
+            <div style="background:#ecfdf5;border:2px solid #0a4d30;border-radius:12px;padding:16px;text-align:center;margin:0 0 18px;">
+              <span style="font-size:32px;font-weight:800;letter-spacing:8px;color:#0a4d30;font-family:monospace;">${code}</span>
+            </div>
+            <p style="color:#6b7280;font-size:12px;line-height:1.5;margin:0;">Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail.</p>
+          </div>`,
+        }),
+      });
+
+      if (!mailResp.ok) {
+        const errBody = await mailResp.text().catch(() => '');
+        throw new Error(`Échec envoi Resend (${mailResp.status}): ${errBody.slice(0, 140)}`);
+      }
+
+      res.json({
+        ok: true,
+        expiresMinutes: 15,
+        maskedEmail: cleanEmail.replace(/(.{2}).*(@.*)/, '$1***$2'),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/reset-password', (req: Request, res: Response) => {
+    try {
+      const { email = '', code = '', newPassword = '' } = req.body || {};
+      const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
+      const cleanCode = String(code).trim();
+      const cleanPassword = String(newPassword).trim();
+
+      if (!cleanEmail || !cleanEmail.includes('@')) {
+        res.status(400).json({ error: 'Adresse e-mail invalide.' });
+        return;
+      }
+      if (!/^\d{6}$/.test(cleanCode)) {
+        res.status(400).json({ error: 'Le code de réinitialisation doit contenir 6 chiffres.' });
+        return;
+      }
+      if (cleanPassword.length < 6) {
+        res.status(400).json({ error: 'Le nouveau mot de passe doit contenir au moins 6 caractères.' });
+        return;
+      }
+
+      const store = readStore();
+      const user = findUserByIdentifier(store, cleanEmail);
+      if (!user) {
+        res.status(404).json({ error: 'Compte introuvable.' });
+        return;
+      }
+      if (user.accountStatus === 'deleted' || user.accountStatus === 'suspended') {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      if (!user.resetCodeHash || !user.resetCodeSalt || !user.resetCodeExpiresAt) {
+        res.status(400).json({ error: 'Aucune demande de réinitialisation active pour cet e-mail.' });
+        return;
+      }
+      if (Date.now() > user.resetCodeExpiresAt) {
+        delete user.resetCodeHash;
+        delete user.resetCodeSalt;
+        delete user.resetCodeExpiresAt;
+        delete user.resetCodeAttempts;
+        writeStore(store);
+        res.status(410).json({ error: 'Ce code a expiré. Demandez un nouveau code.' });
+        return;
+      }
+      if ((user.resetCodeAttempts || 0) >= 5) {
+        delete user.resetCodeHash;
+        delete user.resetCodeSalt;
+        delete user.resetCodeExpiresAt;
+        delete user.resetCodeAttempts;
+        writeStore(store);
+        res.status(429).json({ error: 'Trop de tentatives erronées. Veuillez demander un nouveau code.' });
+        return;
+      }
+
+      const providedHash = crypto
+        .createHmac('sha256', SESSION_SECRET)
+        .update(`pwd-reset:${user.uid}:${user.resetCodeSalt}:${cleanCode}`)
+        .digest('hex');
+
+      const expectedBuf = Buffer.from(user.resetCodeHash, 'hex');
+      const providedBuf = Buffer.from(providedHash, 'hex');
+      if (
+        expectedBuf.length === 0 ||
+        expectedBuf.length !== providedBuf.length ||
+        !crypto.timingSafeEqual(expectedBuf, providedBuf)
+      ) {
+        user.resetCodeAttempts = (user.resetCodeAttempts || 0) + 1;
+        store.users[user.uid] = user;
+        writeStore(store);
+        res.status(401).json({ error: 'Code de réinitialisation incorrect.' });
+        return;
+      }
+
+      const newSalt = crypto.randomBytes(16).toString('hex');
+      user.salt = newSalt;
+      user.passwordHash = hashPassword(cleanPassword, newSalt);
+      user.verified = true;
+      delete user.resetCodeHash;
+      delete user.resetCodeSalt;
+      delete user.resetCodeExpiresAt;
+      delete user.resetCodeAttempts;
+      delete user.resetCodeLastSentAt;
+      store.users[user.uid] = user;
+      if (!store.workspaces[user.uid]) {
+        store.workspaces[user.uid] = { cvs: [], applications: [] };
+      }
+      writeStore(store);
+
+      const token = signAuthToken(user);
+      const accountVaultToken = encryptAccountVault(user);
+      setSessionCookie(req, res, token);
+      res.json({
+        ok: true,
+        token,
+        accountVaultToken,
+        user: sanitizeUserResponse(user),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
   });
 
   app.post('/api/auth/supabase-bridge', async (req: Request, res: Response) => {
@@ -6753,6 +7113,41 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       store.academy[uid] = nextState;
       writeStore(store);
       res.json({ ok: true, state: nextState });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/sync', (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      if (!uid) {
+        res.json({ ok: true, guest: true });
+        return;
+      }
+      const incomingState = req.body?.state as AcademyStateServer | undefined;
+      if (!incomingState || !Array.isArray(incomingState.courses)) {
+        res.status(400).json({ error: 'État Formation invalide.' });
+        return;
+      }
+      const store = readStore();
+      const existing = store.academy[uid];
+      if (
+        !existing ||
+        existing.courses.length === 0 ||
+        Number(incomingState.xpTotal || 0) >= (existing.xpTotal || 0)
+      ) {
+        store.academy[uid] = {
+          xpTotal: Math.max(0, Number(incomingState.xpTotal || 0)),
+          streakDays: Math.max(0, Number(incomingState.streakDays || 0)),
+          lastCompletedDate: incomingState.lastCompletedDate
+            ? String(incomingState.lastCompletedDate)
+            : undefined,
+          courses: incomingState.courses.slice(0, 15),
+        };
+        writeStore(store);
+      }
+      res.json({ ok: true, state: store.academy[uid] });
     } catch (err) {
       handleApiError(res, err);
     }

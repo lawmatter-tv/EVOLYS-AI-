@@ -480,6 +480,41 @@ export function loginAccountRequest(payload: {
   return requestJson('/api/auth/login', { body: payload });
 }
 
+export function cloudRestoreSessionRequest(payload: {
+  idToken: string;
+  identifier?: string;
+  password?: string;
+  profile?: UserAccountProfile;
+  cvs?: SavedCvHistoryItem[];
+  applications?: CandidateApplication[];
+  academy?: AcademyState | null;
+}): Promise<{ token: string; accountVaultToken?: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/cloud-restore', { body: payload });
+}
+
+export function forgotPasswordRequest(payload: {
+  email: string;
+}): Promise<{ ok: boolean; expiresMinutes?: number; maskedEmail?: string }> {
+  return requestJson('/api/auth/forgot-password', { body: payload });
+}
+
+export function resetPasswordRequest(payload: {
+  email: string;
+  code: string;
+  newPassword: string;
+}): Promise<{ ok: boolean; token: string; accountVaultToken?: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/reset-password', { body: payload });
+}
+
+export function fetchAuthProvidersStatusRequest(): Promise<{
+  instantBackend: boolean;
+  supabaseConfigured: boolean;
+  emailOtpConfigured: boolean;
+  passwordResetEmailConfigured?: boolean;
+}> {
+  return requestJson('/api/auth/providers-status', { method: 'GET' });
+}
+
 export function bridgeFirebaseSessionRequest(payload: {
   idToken: string;
   locality?: string;
@@ -1241,6 +1276,17 @@ export function resetAcademyStateRequest(
   return requestJson('/api/academy/reset', {
     method: 'POST',
     body: {},
+    bearerToken,
+  });
+}
+
+export function syncAcademyStateRequest(
+  bearerToken: string | null | undefined,
+  state: AcademyState
+): Promise<{ ok: boolean; guest?: boolean; state?: AcademyState }> {
+  return requestJson('/api/academy/sync', {
+    method: 'POST',
+    body: { state },
     bearerToken,
   });
 }

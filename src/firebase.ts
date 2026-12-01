@@ -1,13 +1,17 @@
 import { initializeApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
   OAuthProvider,
   onAuthStateChanged,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updatePassword,
+  updateProfile,
   User,
 } from 'firebase/auth';
 import {
@@ -27,6 +31,7 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 import {
+  AcademyState,
   ApplicationStatus,
   CandidateApplication,
   CvAnalysisResult,
@@ -52,6 +57,9 @@ export const db = initializeFirestore(
   resolvedDbId
 );
 export const auth = getAuth(app);
+
+export const FIREBASE_CONSOLE_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
 // Validate connection to Firestore on startup without false offline errors
 async function testConnection() {
@@ -142,18 +150,16 @@ export function subscribeFirebaseAuth(
   });
 }
 
-export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
-
 export function formatFirebaseAuthError(err: unknown, language: 'fr' | 'en' = 'fr'): string {
   const isEn = language === 'en';
   const code = (err as { code?: string })?.code || '';
   const msg = err instanceof Error ? err.message : String(err || '');
-  const host = typeof window !== 'undefined' ? window.location.hostname : 'votre-domaine.vercel.app';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'votre-domaine.app';
 
   if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
     return isEn
-      ? `Google/Apple login is blocked on "${host}" until you add "${host}" in Firebase Console → Authentication → Settings → Authorized domains. Or use the instant 1-click form right below (works immediately, no OTP).`
-      : `Google et Apple demandent d’ajouter « ${host} » dans Firebase Console → Authentication → Settings → Authorized domains. Sinon, utilisez le formulaire instantané en 1 clic ci-dessous (immédiat, sans code OTP).`;
+      ? `Domain "${host}" must be authorized in Firebase Console → Authentication → Settings.`
+      : `Le domaine « ${host} » doit être autorisé dans Firebase Console → Authentication → Settings.`;
   }
 
   if (
@@ -163,34 +169,17 @@ export function formatFirebaseAuthError(err: unknown, language: 'fr' | 'en' = 'f
     msg.includes('configuration-not-found')
   ) {
     return isEn
-      ? 'This sign-in provider (Apple or Google) is not enabled yet in Firebase Console → Authentication → Sign-in method. Use the instant 1-click form below.'
-      : 'Ce fournisseur (Apple ou Google) n’est pas encore activé dans Firebase Console → Authentication → Sign-in method. Utilisez le formulaire instantané en 1 clic ci-dessous.';
-  }
-
-  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
-    return isEn
-      ? 'Sign-in popup was blocked by your browser. Redirecting or allow popups for this site.'
-      : 'La fenêtre de connexion a été bloquée par votre navigateur. Autorisez les pop-ups ou utilisez la connexion instantanée ci-dessous.';
-  }
-
-  if (
-    code === 'auth/popup-closed-by-user' ||
-    code === 'auth/cancelled-popup-request' ||
-    msg.includes('popup-closed-by-user') ||
-    msg.includes('cancelled-popup-request')
-  ) {
-    return isEn
-      ? 'Sign-in window was closed before completing authentication. Please try again.'
-      : 'La fenêtre de connexion a été fermée avant la validation. Réessayez ou utilisez le formulaire en 1 clic ci-dessous.';
+      ? 'Email/Password sign-in provider is not enabled yet in Firebase Console.'
+      : 'La connexion E-mail/Mot de passe n’est pas encore activée dans Firebase Console.';
   }
 
   if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
     return isEn
-      ? 'Network error while contacting Firebase Authentication. Please check your connection.'
-      : 'Erreur réseau lors de la connexion à Firebase. Vérifiez votre connexion internet.';
+      ? 'Network error while contacting Firebase. Please check your connection.'
+      : 'Erreur réseau lors de la connexion au cloud. Vérifiez votre connexion internet.';
   }
 
-  return msg || (isEn ? 'Authentication failed.' : 'Échec de la connexion Firebase.');
+  return msg || (isEn ? 'Cloud authentication failed.' : 'Échec de l’authentification cloud.');
 }
 
 export async function consumeFirebaseRedirectResult(): Promise<{
@@ -211,31 +200,6 @@ export async function consumeFirebaseRedirectResult(): Promise<{
   } catch (err) {
     console.warn('[EVOLYS Firebase Redirect]', err);
     return null;
-  }
-}
-
-export async function signInWithGoogleAccount(): Promise<{
-  user: User;
-  gmailAccessToken: string | null;
-}> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-
-  isSigningIn = true;
-  try {
-    const result = await signInWithPopup(auth, provider);
-    return {
-      user: result.user,
-      gmailAccessToken: cachedGmailAccessToken,
-    };
-  } catch (err) {
-    const code = (err as { code?: string })?.code || '';
-    if (code === 'auth/popup-blocked') {
-      await signInWithRedirect(auth, provider);
-    }
-    throw err;
-  } finally {
-    isSigningIn = false;
   }
 }
 
@@ -289,33 +253,25 @@ export async function signInWithAppleAccount(): Promise<{ user: User }> {
   }
 }
 
-export function buildFallbackUserProfile(
-  user: User,
-  authMethod: 'google' | 'apple',
-  defaultLocality = "Côte d'Ivoire"
-): UserAccountProfile {
-  const displayName = (user.displayName || '').trim();
-  const parts = displayName.split(/\s+/).filter(Boolean);
-  const now = new Date();
-  const trialEnds = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
-  return {
-    uid: user.uid,
-    firstName: clampStr(parts[0] || 'Membre', 100),
-    lastName: clampStr(parts.slice(1).join(' ') || 'EVOLYS', 100),
-    email: clampStr(user.email || `${user.uid}@evolys.local`, 200),
-    phone: clampStr(user.phoneNumber || '', 40),
-    authMethod,
-    locality: clampStr(defaultLocality, 120),
-    plan: 'trial',
-    subscriptionStatus: 'trialing',
-    trialStartedAt: now.toISOString(),
-    trialEndsAt: trialEnds.toISOString(),
-  };
-}
-
 export async function firebaseSignOut(): Promise<void> {
   cachedGmailAccessToken = null;
   await signOut(auth);
+}
+
+// --- Helpers for Cloud Identity & Volumetric Safety ---
+
+export function toFirebaseAuthEmail(identifier: string): string | null {
+  const clean = String(identifier || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!clean) return null;
+  if (clean.includes('@')) return clean;
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length >= 6) {
+    return `p_${digits}@phone.evolys.app`;
+  }
+  return null;
 }
 
 // Strip undefined properties recursively for Firestore Maps
@@ -344,25 +300,25 @@ function sanitizeDocId(raw: string): string {
   return cleaned || `id_${Date.now()}`;
 }
 
-export async function getOrCreateFirestoreUserProfile(
-  user: User,
-  authMethod: 'google' | 'apple' = 'google',
+export async function ensureFirestoreUserProfile(
+  fbUser: User,
+  seed?: Partial<UserAccountProfile>,
   defaultLocality = "Côte d'Ivoire"
 ): Promise<UserAccountProfile> {
-  const path = `users/${user.uid}`;
-  const ref = doc(db, 'users', user.uid);
+  const path = `users/${fbUser.uid}`;
+  const ref = doc(db, 'users', fbUser.uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data();
       return {
-        uid: String(data.uid || user.uid),
-        firstName: String(data.firstName || ''),
-        lastName: String(data.lastName || ''),
-        email: String(data.email || user.email || ''),
-        phone: String(data.phone || ''),
-        authMethod: (data.authMethod as UserAccountProfile['authMethod']) || authMethod,
-        locality: String(data.locality || defaultLocality),
+        uid: String(data.uid || fbUser.uid),
+        firstName: String(data.firstName || seed?.firstName || ''),
+        lastName: String(data.lastName || seed?.lastName || ''),
+        email: String(data.email || fbUser.email || seed?.email || ''),
+        phone: String(data.phone || seed?.phone || ''),
+        authMethod: (data.authMethod as UserAccountProfile['authMethod']) || 'password',
+        locality: String(data.locality || seed?.locality || defaultLocality),
         plan: (data.plan as SubscriptionPlan) || 'trial',
         subscriptionStatus: (data.subscriptionStatus as SubscriptionStatus) || 'trialing',
         trialStartedAt: String(data.trialStartedAt || new Date().toISOString()),
@@ -371,46 +327,89 @@ export async function getOrCreateFirestoreUserProfile(
       };
     }
 
-    const displayName = (user.displayName || '').trim();
+    const displayName = (fbUser.displayName || '').trim();
     const parts = displayName.split(/\s+/).filter(Boolean);
-    const firstName = clampStr(parts[0] || 'Membre', 100);
-    const lastName = clampStr(parts.slice(1).join(' ') || 'EVOLYS', 100);
+    const firstName = clampStr(seed?.firstName || parts[0] || 'Membre', 100);
+    const lastName = clampStr(seed?.lastName || parts.slice(1).join(' ') || 'EVOLYS', 100);
     const now = new Date();
     const trialEnds = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+    const rawEmail = seed?.email || fbUser.email || `${fbUser.uid}@evolys.local`;
+    const isSyntheticPhoneEmail = rawEmail.endsWith('@phone.evolys.app');
 
+    // Create rule requires initial plan='trial' & subscriptionStatus='trialing'
     const profilePayload = {
-      uid: user.uid,
+      uid: fbUser.uid,
       firstName,
       lastName,
-      email: clampStr(user.email || `${user.uid}@evolys.local`, 200),
-      phone: clampStr(user.phoneNumber || '', 40),
-      authMethod,
-      locality: clampStr(defaultLocality, 120),
+      email: clampStr(isSyntheticPhoneEmail ? '' : rawEmail, 200) || `${fbUser.uid}@evolys.local`,
+      phone: clampStr(seed?.phone || fbUser.phoneNumber || '', 40),
+      authMethod: (seed?.authMethod || 'password') as 'password' | 'google' | 'apple' | 'email_otp',
+      locality: clampStr(seed?.locality || defaultLocality, 120),
       plan: 'trial' as const,
       subscriptionStatus: 'trialing' as const,
-      trialStartedAt: now.toISOString(),
-      trialEndsAt: trialEnds.toISOString(),
+      trialStartedAt: seed?.trialStartedAt || now.toISOString(),
+      trialEndsAt: seed?.trialEndsAt || trialEnds.toISOString(),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
 
     await setDoc(ref, profilePayload);
 
+    // If caller already had an active paid plan on backend, sync plan via allowed transition update
+    if (seed?.plan && seed.plan !== 'trial' && seed.subscriptionStatus) {
+      await updateDoc(ref, {
+        plan: seed.plan,
+        subscriptionStatus: seed.subscriptionStatus,
+        ...(seed.stripeCustomerId
+          ? { stripeCustomerId: clampStr(seed.stripeCustomerId, 120) }
+          : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
     return {
-      uid: user.uid,
+      uid: fbUser.uid,
       firstName,
       lastName,
       email: profilePayload.email,
       phone: profilePayload.phone,
-      authMethod,
+      authMethod: profilePayload.authMethod,
       locality: profilePayload.locality,
-      plan: 'trial',
-      subscriptionStatus: 'trialing',
+      plan: seed?.plan || 'trial',
+      subscriptionStatus: seed?.subscriptionStatus || 'trialing',
       trialStartedAt: profilePayload.trialStartedAt,
       trialEndsAt: profilePayload.trialEndsAt,
+      stripeCustomerId: seed?.stripeCustomerId,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function getOrCreateFirestoreUserProfile(
+  user: User,
+  authMethod: 'password' | 'google' | 'apple' = 'password',
+  defaultLocality = "Côte d'Ivoire"
+): Promise<UserAccountProfile> {
+  return ensureFirestoreUserProfile(user, { authMethod }, defaultLocality);
+}
+
+export async function updateFirestoreUserProfileDetails(
+  uid: string,
+  details: { firstName?: string; lastName?: string; phone?: string; locality?: string }
+): Promise<void> {
+  const path = `users/${uid}`;
+  try {
+    const updateData: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (details.firstName !== undefined) updateData.firstName = clampStr(details.firstName, 100);
+    if (details.lastName !== undefined) updateData.lastName = clampStr(details.lastName, 100);
+    if (details.phone !== undefined) updateData.phone = clampStr(details.phone, 40);
+    if (details.locality !== undefined) updateData.locality = clampStr(details.locality, 120);
+    await updateDoc(doc(db, 'users', uid), updateData);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
@@ -437,15 +436,7 @@ export async function updateFirestoreUserPlan(
 }
 
 export async function updateFirestoreUserLocality(uid: string, locality: string): Promise<void> {
-  const path = `users/${uid}`;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      locality: clampStr(locality, 120),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, path);
-  }
+  return updateFirestoreUserProfileDetails(uid, { locality });
 }
 
 export async function saveCvToFirestore(
@@ -534,31 +525,52 @@ export async function saveApplicationToFirestore(
   const appId = sanitizeDocId(appItem.id);
   const path = `users/${uid}/applications/${appId}`;
   try {
-    const payload: Record<string, unknown> = {
-      id: appId,
-      ownerUid: uid,
-      candidateName: clampStr(appItem.candidateName || 'Candidat', 160),
-      company: clampStr(appItem.company || 'Entreprise', 160),
-      jobTitle: clampStr(appItem.jobTitle || 'Poste', 200),
-      status: appItem.status,
-      appliedDate: clampStr(appItem.appliedDate, 40),
-      atsScoreSnapshot: Math.max(0, Math.min(100, Math.round(appItem.atsScoreSnapshot || 0))),
-      notes: clampStr(appItem.notes || '', 1000),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (appItem.recipientEmail) {
-      payload.recipientEmail = clampStr(appItem.recipientEmail, 200);
+    const ref = doc(db, 'users', uid, 'applications', appId);
+    const existingSnap = await getDoc(ref);
+
+    if (existingSnap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        status: appItem.status,
+        notes: clampStr(appItem.notes || '', 1000),
+        updatedAt: serverTimestamp(),
+      };
+      if (appItem.recipientEmail) {
+        updatePayload.recipientEmail = clampStr(appItem.recipientEmail, 200);
+      }
+      if (appItem.coverLetterSnapshot) {
+        updatePayload.coverLetterSnapshot = clampStr(appItem.coverLetterSnapshot, 15000);
+      }
+      if (appItem.gmailMessageId) {
+        updatePayload.gmailMessageId = clampStr(appItem.gmailMessageId, 160);
+      }
+      await updateDoc(ref, updatePayload);
+    } else {
+      const payload: Record<string, unknown> = {
+        id: appId,
+        ownerUid: uid,
+        candidateName: clampStr(appItem.candidateName || 'Candidat', 160),
+        company: clampStr(appItem.company || 'Entreprise', 160),
+        jobTitle: clampStr(appItem.jobTitle || 'Poste', 200),
+        status: appItem.status,
+        appliedDate: clampStr(appItem.appliedDate || new Date().toISOString().slice(0, 10), 40),
+        atsScoreSnapshot: Math.max(0, Math.min(100, Math.round(appItem.atsScoreSnapshot || 0))),
+        notes: clampStr(appItem.notes || '', 1000),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (appItem.recipientEmail) {
+        payload.recipientEmail = clampStr(appItem.recipientEmail, 200);
+      }
+      if (appItem.coverLetterSnapshot) {
+        payload.coverLetterSnapshot = clampStr(appItem.coverLetterSnapshot, 15000);
+      }
+      if (appItem.gmailMessageId) {
+        payload.gmailMessageId = clampStr(appItem.gmailMessageId, 160);
+      }
+      await setDoc(ref, payload);
     }
-    if (appItem.coverLetterSnapshot) {
-      payload.coverLetterSnapshot = clampStr(appItem.coverLetterSnapshot, 15000);
-    }
-    if (appItem.gmailMessageId) {
-      payload.gmailMessageId = clampStr(appItem.gmailMessageId, 160);
-    }
-    await setDoc(doc(db, 'users', uid, 'applications', appId), payload);
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, path);
+    handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
 
@@ -623,5 +635,203 @@ export async function listApplicationsFromFirestore(uid: string): Promise<Candid
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function saveAcademyStateToFirestore(
+  uid: string,
+  academyState: AcademyState
+): Promise<void> {
+  const stateId = 'state';
+  const path = `users/${uid}/academy/${stateId}`;
+  try {
+    const ref = doc(db, 'users', uid, 'academy', stateId);
+    const snap = await getDoc(ref);
+    const boundedCourses = sanitizeForFirestore((academyState.courses || []).slice(0, 15));
+    const xpTotal = Math.max(0, Math.min(1000000, Math.round(academyState.xpTotal || 0)));
+    const streakDays = Math.max(0, Math.min(36500, Math.round(academyState.streakDays || 0)));
+    const lastCompletedDate = academyState.lastCompletedDate
+      ? clampStr(academyState.lastCompletedDate, 40)
+      : undefined;
+
+    if (snap.exists()) {
+      const updatePayload: Record<string, unknown> = {
+        xpTotal,
+        streakDays,
+        courses: boundedCourses,
+        updatedAt: serverTimestamp(),
+      };
+      if (lastCompletedDate) {
+        updatePayload.lastCompletedDate = lastCompletedDate;
+      }
+      await updateDoc(ref, updatePayload);
+    } else {
+      const createPayload: Record<string, unknown> = {
+        id: stateId,
+        ownerUid: uid,
+        xpTotal,
+        streakDays,
+        courses: boundedCourses,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (lastCompletedDate) {
+        createPayload.lastCompletedDate = lastCompletedDate;
+      }
+      await setDoc(ref, createPayload);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function getAcademyStateFromFirestore(uid: string): Promise<AcademyState | null> {
+  const path = `users/${uid}/academy/state`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'academy', 'state'));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      xpTotal: Number(data.xpTotal || 0),
+      streakDays: Number(data.streakDays || 0),
+      lastCompletedDate: data.lastCompletedDate ? String(data.lastCompletedDate) : undefined,
+      courses: Array.isArray(data.courses) ? (data.courses as AcademyState['courses']) : [],
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+}
+
+// --- High-Level Cloud Sync Wrappers (Never Block Local Auth if Firebase Email/Password isn't toggled yet) ---
+
+export async function syncFirebaseCloudRegister(params: {
+  identifier: string;
+  password: string;
+  user: UserAccountProfile;
+}): Promise<{ ok: boolean; idToken?: string; providerDisabled?: boolean }> {
+  const fbEmail = toFirebaseAuthEmail(params.identifier);
+  if (!fbEmail || !params.password) return { ok: false };
+
+  isSigningIn = true;
+  try {
+    let fbUser: User | null = null;
+    try {
+      const cred = await createUserWithEmailAndPassword(auth, fbEmail, params.password);
+      fbUser = cred.user;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/email-already-in-use') {
+        const signed = await signInWithEmailAndPassword(auth, fbEmail, params.password).catch(
+          () => null
+        );
+        fbUser = signed?.user || null;
+      } else if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+        return { ok: false, providerDisabled: true };
+      } else {
+        throw err;
+      }
+    }
+
+    if (!fbUser) return { ok: false };
+
+    const fullName = `${params.user.firstName} ${params.user.lastName}`.trim();
+    if (fullName && fbUser.displayName !== fullName) {
+      await updateProfile(fbUser, { displayName: fullName }).catch(() => {});
+    }
+
+    await ensureFirestoreUserProfile(fbUser, { ...params.user, authMethod: 'password' });
+    const idToken = await fbUser.getIdToken();
+    return { ok: true, idToken };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+      return { ok: false, providerDisabled: true };
+    }
+    console.warn('[EVOLYS Cloud Register Sync]', err);
+    return { ok: false };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function syncFirebaseCloudLogin(params: {
+  identifier: string;
+  password: string;
+  seedProfile?: UserAccountProfile;
+}): Promise<{
+  ok: boolean;
+  providerDisabled?: boolean;
+  idToken?: string;
+  profile?: UserAccountProfile;
+  cvs?: SavedCvHistoryItem[];
+  applications?: CandidateApplication[];
+  academy?: AcademyState | null;
+}> {
+  const fbEmail = toFirebaseAuthEmail(params.identifier);
+  if (!fbEmail || !params.password) return { ok: false };
+
+  isSigningIn = true;
+  try {
+    let fbUser: User | null = null;
+    try {
+      const cred = await signInWithEmailAndPassword(auth, fbEmail, params.password);
+      fbUser = cred.user;
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+        return { ok: false, providerDisabled: true };
+      }
+      // If user already authenticated locally via backend, backfill Firebase Auth record seamlessly
+      if (
+        params.seedProfile &&
+        (code === 'auth/user-not-found' || code === 'auth/invalid-credential')
+      ) {
+        try {
+          const created = await createUserWithEmailAndPassword(auth, fbEmail, params.password);
+          fbUser = created.user;
+        } catch {
+          return { ok: false };
+        }
+      } else {
+        return { ok: false };
+      }
+    }
+
+    if (!fbUser) return { ok: false };
+
+    const profile = await ensureFirestoreUserProfile(
+      fbUser,
+      params.seedProfile ? { ...params.seedProfile, authMethod: 'password' } : { authMethod: 'password' }
+    );
+    const [cvs, applications, academy, idToken] = await Promise.all([
+      listCvsFromFirestore(fbUser.uid).catch(() => []),
+      listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+      getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
+      fbUser.getIdToken(),
+    ]);
+
+    return {
+      ok: true,
+      idToken,
+      profile,
+      cvs,
+      applications,
+      academy,
+    };
+  } catch (err) {
+    console.warn('[EVOLYS Cloud Login Sync]', err);
+    return { ok: false };
+  } finally {
+    isSigningIn = false;
+  }
+}
+
+export async function syncFirebasePasswordUpdate(newPassword: string): Promise<void> {
+  try {
+    if (auth.currentUser && newPassword.trim().length >= 6) {
+      await updatePassword(auth.currentUser, newPassword.trim());
+    }
+  } catch {
+    // Ignore if recent-login is required on Firebase Auth client
   }
 }

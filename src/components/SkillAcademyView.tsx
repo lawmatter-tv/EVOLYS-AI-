@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Crown,
+  Download,
   Dumbbell,
   Flame,
   GraduationCap,
@@ -44,7 +45,15 @@ import {
   fetchAcademyStateRequest,
   generateAcademyCourseRequest,
   resetAcademyStateRequest,
+  syncAcademyStateRequest,
 } from '../utils/api';
+import { exportAcademyCertificateToPdf } from '../utils/pdfExport';
+import {
+  auth,
+  ensureFirestoreUserProfile,
+  getAcademyStateFromFirestore,
+  saveAcademyStateToFirestore,
+} from '../firebase';
 import {
   isAcademySoundMuted,
   playErrorTone,
@@ -67,6 +76,8 @@ interface SkillAcademyViewProps {
   bearerToken: string | null;
   analysis?: CvAnalysisResult | null;
   targetRole?: string;
+  learnerName?: string;
+  userId?: string;
 }
 
 type QuizCheckStatus = 'none' | 'correct' | 'wrong';
@@ -775,11 +786,39 @@ const CONFETTI_SPECS = [
   { x: '115px', y: '-35px', bg: '#fbbf24', delay: '150ms' },
 ];
 
+function mergeAcademyStates(primary: AcademyState, secondary: AcademyState | null): AcademyState {
+  if (!secondary) return primary;
+  const byKey = new Map<string, AcademyCourse>();
+  for (const c of [...(primary.courses || []), ...(secondary.courses || [])]) {
+    if (!c || !c.skillTopic) continue;
+    const key = c.id || c.skillTopic.trim().toLowerCase();
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, c);
+      continue;
+    }
+    const existingDone = existing.days.filter((d) => d.completed).length;
+    const candDone = c.days.filter((d) => d.completed).length;
+    if (candDone > existingDone) {
+      byKey.set(key, c);
+    }
+  }
+  const mergedCourses = Array.from(byKey.values()).slice(0, 15);
+  return {
+    xpTotal: Math.max(primary.xpTotal || 0, secondary.xpTotal || 0),
+    streakDays: Math.max(primary.streakDays || 0, secondary.streakDays || 0),
+    lastCompletedDate: primary.lastCompletedDate || secondary.lastCompletedDate,
+    courses: mergedCourses,
+  };
+}
+
 export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   language,
   bearerToken,
   analysis,
   targetRole,
+  learnerName,
+  userId,
 }) => {
   const isEn = language === 'en';
   const [state, setState] = useState<AcademyState>(() => readGuestAcademyState());
@@ -800,10 +839,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [genStage, setGenStage] = useState<0 | 1 | 2>(0);
   const [error, setError] = useState<string | null>(null);
 
-  // Sound & Confirmation state
+  // Sound, Certificate & Confirmation state
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isAcademySoundMuted());
   const [confirmReset, setConfirmReset] = useState(false);
   const [deletingCourseId, setDeletingCourseId] = useState<string | null>(null);
+  const [certCustomName, setCertCustomName] = useState<string>('');
 
   // Focused Lesson / Practice Arena state
   const [arenaDayNum, setArenaDayNum] = useState<number | null>(null);
@@ -823,6 +863,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [lastGainedXp, setLastGainedXp] = useState<number>(0);
   const [completionError, setCompletionError] = useState<string | null>(null);
 
+  const pushStateToFirestore = useCallback((nextState: AcademyState) => {
+    const fbUser = auth.currentUser;
+    if (!fbUser) return;
+    ensureFirestoreUserProfile(fbUser)
+      .then(() => saveAcademyStateToFirestore(fbUser.uid, nextState))
+      .catch(() => {});
+  }, []);
+
   const cvSuggestedSkills = useMemo(() => {
     const items: string[] = [];
     if (analysis?.contentIssues?.length) {
@@ -839,6 +887,8 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   useEffect(() => {
     let mounted = true;
     const localSnapshot = readGuestAcademyState();
+    const fbUser = auth.currentUser;
+
     if (!bearerToken) {
       setIsGuestMode(true);
       setState(localSnapshot);
@@ -848,35 +898,39 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       return;
     }
 
-    fetchAcademyStateRequest(bearerToken)
-      .then((res) => {
+    Promise.all([
+      fetchAcademyStateRequest(bearerToken).catch(() => null),
+      fbUser ? getAcademyStateFromFirestore(fbUser.uid).catch(() => null) : Promise.resolve(null),
+    ])
+      .then(([res, cloudState]) => {
         if (!mounted) return;
-        if (res.guest) {
+        if (!res || res.guest) {
+          const merged = mergeAcademyStates(localSnapshot, cloudState);
           setIsGuestMode(true);
-          setState(localSnapshot);
-          if (localSnapshot.courses.length > 0) {
-            setActiveCourseId((prev) => prev || localSnapshot.courses[0].id);
+          setState(merged);
+          if (merged.courses.length > 0) {
+            setActiveCourseId((prev) => prev || merged.courses[0].id);
             setShowCreator(false);
           } else {
             setShowCreator(true);
           }
-        } else {
-          setIsGuestMode(false);
-          setState(res.state);
-          if (res.state.courses.length > 0) {
-            setActiveCourseId((prev) => prev || res.state.courses[0].id);
-            setShowCreator(false);
-          } else {
-            setShowCreator(true);
-          }
+          return;
         }
-      })
-      .catch(() => {
-        if (!mounted) return;
-        setIsGuestMode(true);
-        setState(localSnapshot);
-        if (localSnapshot.courses.length > 0) {
-          setActiveCourseId((prev) => prev || localSnapshot.courses[0].id);
+
+        setIsGuestMode(false);
+        const merged = mergeAcademyStates(res.state, cloudState);
+        setState(merged);
+        if (
+          cloudState &&
+          (merged.courses.length > res.state.courses.length || merged.xpTotal > res.state.xpTotal)
+        ) {
+          syncAcademyStateRequest(bearerToken, merged).catch(() => {});
+        } else if (fbUser && res.state.courses.length > (cloudState?.courses.length || 0)) {
+          pushStateToFirestore(merged);
+        }
+
+        if (merged.courses.length > 0) {
+          setActiveCourseId((prev) => prev || merged.courses[0].id);
           setShowCreator(false);
         } else {
           setShowCreator(true);
@@ -888,7 +942,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     return () => {
       mounted = false;
     };
-  }, [bearerToken]);
+  }, [bearerToken, userId, pushStateToFirestore]);
 
   useEffect(() => {
     if (!generating) {
@@ -1058,6 +1112,33 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     if (!next) playTapSound();
   };
 
+  const handleDownloadCertificate = useCallback(
+    (course: AcademyCourse) => {
+      playTapSound();
+      const completedDays = course.days.filter((d) => d.completed);
+      const totalXpCourse = completedDays.reduce((sum, d) => sum + (d.xpReward || 25), 0);
+      const lastDate = completedDays
+        .map((d) => d.completedAt)
+        .filter(Boolean)
+        .sort()
+        .pop();
+      const fallbackName = isEn ? 'EVOLYS Learner' : 'Apprenant EVOLYS';
+      const resolvedName = certCustomName.trim() || learnerName?.trim() || fallbackName;
+      exportAcademyCertificateToPdf({
+        learnerName: resolvedName,
+        skillTopic: course.skillTopic,
+        level: course.level,
+        completedLessons: completedDays.length,
+        totalLessons: course.days.length,
+        xpEarned: Math.max(totalXpCourse, 150),
+        completedAt: lastDate,
+        certificateId: `EVOLYS-${course.id.slice(-5).toUpperCase()}-${completedDays.length}L`,
+        language,
+      });
+    },
+    [certCustomName, learnerName, isEn, language]
+  );
+
   const handleGenerateCourse = async (e?: React.FormEvent, topicOverride?: string) => {
     if (e) e.preventDefault();
     const cleanTopic = (topicOverride ?? skillTopic).trim();
@@ -1091,10 +1172,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             ].slice(0, 12),
           };
           writeGuestAcademyState(nextState);
+          pushStateToFirestore(nextState);
           return nextState;
         });
       } else {
         setState(res.state);
+        pushStateToFirestore(res.state);
       }
       setActiveCourseId(res.course.id);
       setSection('learn');
@@ -1125,6 +1208,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           const nextCourses = prev.courses.filter((c) => c.id !== courseId);
           const nextState = { ...prev, courses: nextCourses };
           writeGuestAcademyState(nextState);
+          pushStateToFirestore(nextState);
           if (activeCourseId === courseId) {
             setActiveCourseId(nextCourses[0]?.id || null);
             if (nextCourses.length === 0) setShowCreator(true);
@@ -1135,6 +1219,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         const res = await deleteAcademyCourseRequest(bearerToken, courseId);
         if (res.state) {
           setState(res.state);
+          pushStateToFirestore(res.state);
           if (activeCourseId === courseId) {
             setActiveCourseId(res.state.courses[0]?.id || null);
             if (res.state.courses.length === 0) setShowCreator(true);
@@ -1151,10 +1236,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     if (isGuestMode) {
       const emptyState: AcademyState = { xpTotal: 0, streakDays: 0, courses: [] };
       writeGuestAcademyState(emptyState);
+      pushStateToFirestore(emptyState);
       setState(emptyState);
     } else {
       const res = await resetAcademyStateRequest(bearerToken);
       setState(res.state);
+      pushStateToFirestore(res.state);
     }
     setActiveCourseId(null);
     setConfirmReset(false);
@@ -1260,6 +1347,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             courses: nextCourses,
           };
           writeGuestAcademyState(nextState);
+          pushStateToFirestore(nextState);
           return nextState;
         });
         setLastGainedXp(gainedXp);
@@ -1268,7 +1356,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           courseId: activeCourse.id,
           day: activeDayModule.day,
         });
-        if (res.state) setState(res.state);
+        if (res.state) {
+          setState(res.state);
+          pushStateToFirestore(res.state);
+        }
         setLastGainedXp(res.gainedXp);
       }
     } catch (err) {
@@ -1282,7 +1373,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     } finally {
       setCompleting(false);
     }
-  }, [practiceQuestions, activeCourse, activeDayModule, bearerToken, isGuestMode, isEn]);
+  }, [practiceQuestions, activeCourse, activeDayModule, bearerToken, isGuestMode, isEn, pushStateToFirestore]);
 
   const handleQuizPrimaryAction = useCallback(() => {
     if (!currentQuestion) return;
@@ -1933,6 +2024,55 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     </p>
                   </div>
                 )}
+
+                {activeCourse &&
+                  !practiceQuestions &&
+                  activeCourse.days.every((d) => d.completed) && (
+                    <div className="p-5 rounded-2xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)]/50 max-w-lg mx-auto space-y-3 text-left">
+                      <div className="flex items-start gap-3">
+                        <div className="w-10 h-10 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                          <Award className="w-5 h-5" />
+                        </div>
+                        <div className="space-y-0.5">
+                          <p className="text-sm font-extrabold text-[var(--accent-text)]">
+                            {isEn
+                              ? 'Course Mastered — Official EVOLYS Certificate Ready!'
+                              : 'Parcours validé à 100 % — Votre certificat EVOLYS est prêt !'}
+                          </p>
+                          <p className="text-xs text-[var(--text-secondary)]">
+                            {isEn
+                              ? 'Download your personalized PDF certificate to attach to your CV or share on LinkedIn.'
+                              : 'Téléchargez votre attestation nominative en PDF pour l’ajouter à votre CV ou LinkedIn.'}
+                          </p>
+                        </div>
+                      </div>
+                      {!learnerName?.trim() && (
+                        <input
+                          type="text"
+                          value={certCustomName}
+                          onChange={(e) => setCertCustomName(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? 'Your full name on the certificate'
+                              : 'Votre nom complet sur le certificat'
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCertificate(activeCourse)}
+                        className="w-full min-h-[44px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          {isEn
+                            ? 'Download EVOLYS Certificate (PDF)'
+                            : 'Télécharger mon certificat EVOLYS (PDF)'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
 
                 {completionError && (
                   <p className="text-xs font-semibold text-rose-600">{completionError}</p>
@@ -2775,6 +2915,32 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           : `Continuer : Leçon ${nextActiveDay.day}`}
                     </button>
                   )}
+
+                  {completedCount >= activeCourse.days.length && (
+                    <div className="pt-2 border-t border-[var(--border-hairline)] space-y-2">
+                      {!learnerName?.trim() && (
+                        <input
+                          type="text"
+                          value={certCustomName}
+                          onChange={(e) => setCertCustomName(e.target.value)}
+                          placeholder={
+                            isEn ? 'Full name on certificate' : 'Nom complet sur le certificat'
+                          }
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadCertificate(activeCourse)}
+                        className="w-full min-h-[44px] px-4 py-2 rounded-xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-white text-[var(--accent-text)] font-extrabold text-xs inline-flex items-center justify-center gap-2 active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all"
+                      >
+                        <Download className="w-4 h-4" />
+                        <span>
+                          {isEn ? 'Download PDF Certificate' : 'Attestation EVOLYS (PDF)'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
                   </div>
                 </div>
 
@@ -2929,7 +3095,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => {
@@ -2948,6 +3114,19 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   ? 'Select'
                                   : 'Choisir'}
                             </button>
+                            {done >= course.days.length && (
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadCertificate(course)}
+                                title={
+                                  isEn ? 'Download PDF Certificate' : 'Télécharger le certificat PDF'
+                                }
+                                className="min-h-[40px] px-3 py-2 rounded-xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-[var(--accent)] hover:text-white transition-all cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" />
+                                <span>PDF</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={deletingCourseId === course.id}

@@ -11,12 +11,8 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isOwner(userId) {
-      return isVerifiedUser() && request.auth.uid == userId;
+      return isSignedIn() && request.auth.uid == userId;
     }
 
     function isValidId(id) {
@@ -50,7 +46,7 @@ service cloud.firestore {
         && data.lastName is string && data.lastName.size() <= 100
         && data.email is string && data.email.size() <= 200
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
-        && data.authMethod in ['google', 'apple', 'email_otp']
+        && data.authMethod in ['password', 'google', 'apple', 'email_otp']
         && (!('locality' in data) || (data.locality is string && data.locality.size() <= 120))
         && data.plan in ['trial', 'standard', 'business', 'premium']
         && data.subscriptionStatus in ['trialing', 'active', 'expired', 'canceled']
@@ -116,6 +112,28 @@ service cloud.firestore {
         && data.notes is string && data.notes.size() <= 1000
         && (!('coverLetterSnapshot' in data) || (data.coverLetterSnapshot is string && data.coverLetterSnapshot.size() <= 15000))
         && (!('gmailMessageId' in data) || (data.gmailMessageId is string && data.gmailMessageId.size() <= 160))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAcademyProgress(data, userId, stateId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'xpTotal', 'streakDays', 'courses', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'xpTotal', 'streakDays', 'lastCompletedDate', 'courses',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == stateId
+        && isValidId(data.ownerUid)
+        && data.ownerUid == userId
+        && data.ownerUid == request.auth.uid
+        && data.xpTotal is int && data.xpTotal >= 0 && data.xpTotal <= 1000000
+        && data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 36500
+        && (!('lastCompletedDate' in data) || (data.lastCompletedDate is string && data.lastCompletedDate.size() <= 40))
+        && data.courses is list && data.courses.size() <= 15
+        && (data.courses.size() == 0 || data.courses[0] is map)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -212,6 +230,32 @@ service cloud.firestore {
           && exists(/databases/$(database)/documents/users/$(userId));
 
         allow delete: if isValidId(userId) && isValidId(appId) && isOwner(userId);
+      }
+
+      match /academy/{stateId} {
+        allow get: if isValidId(userId) && isValidId(stateId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerUid == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(stateId)
+          && isOwner(userId)
+          && isValidAcademyProgress(incoming(), userId, stateId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(stateId)
+          && isOwner(userId)
+          && isValidAcademyProgress(incoming(), userId, stateId)
+          && incoming().id == existing().id
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['xpTotal', 'streakDays', 'lastCompletedDate', 'courses', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isValidId(userId) && isValidId(stateId) && isOwner(userId);
       }
     }
   }

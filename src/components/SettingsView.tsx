@@ -5,8 +5,11 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Cloud,
   Copy,
   CreditCard,
+  ExternalLink,
+  Gift,
   Globe,
   HelpCircle,
   Mail,
@@ -14,14 +17,19 @@ import {
   Moon,
   Palette,
   ShieldCheck,
+  ShoppingBag,
   Sun,
   Target,
   Trash2,
   UserCheck,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import { AppLanguage, AppThemeMode, UserAccountProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { requestBrowserNotificationPermission } from '../utils/notifications';
+import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
+import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -37,6 +45,8 @@ interface SettingsViewProps {
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
   onOpenProfileModal?: () => void;
   onOpenBusiness?: () => void;
+  onOpenBoutique?: () => void;
+  onOpenMissions?: () => void;
   onOpenAdmin?: () => void;
   onOpenApplications: () => void;
   onOpenGuide?: () => void;
@@ -59,6 +69,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenAccountModal,
   onOpenProfileModal,
   onOpenBusiness,
+  onOpenBoutique,
+  onOpenMissions,
   onOpenAdmin,
   onOpenApplications,
   onOpenGuide,
@@ -70,6 +82,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmClear, setConfirmClear] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => isAcademySoundMuted());
+  const [cloudProviderDisabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('evolys_cloud_provider_disabled') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [pushPerm, setPushPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
@@ -172,6 +192,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
+        {currentUser && (
+          <div className="p-4 sm:px-6 min-h-[56px] flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <Cloud className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'Multi-Device Cloud Sync' : 'Synchronisation Cloud multi-appareils'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {cloudProviderDisabled
+                    ? isEn
+                      ? 'Enable Email/Password sign-in in Firebase Console to sync seamlessly across all devices.'
+                      : 'Activez « E-mail / Mot de passe » dans Firebase Console pour synchroniser vos comptes sur tous vos appareils.'
+                    : isEn
+                      ? `Synced for ${currentUser.email || currentUser.phone} (CVs, Applications, Academy & Plan)`
+                      : `Synchronisé sur ${currentUser.email || currentUser.phone} (CV, Candidatures, Formation & Forfait)`}
+                </p>
+              </div>
+            </div>
+            {cloudProviderDisabled ? (
+              <a
+                href={FIREBASE_CONSOLE_PROVIDERS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold hover:underline shrink-0"
+              >
+                <span>{isEn ? 'Firebase Providers' : 'Activer sur Firebase'}</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            ) : (
+              <span className="text-xs font-bold text-[var(--accent-text)]">
+                {isEn ? 'Active' : 'Actif'}
+              </span>
+            )}
+          </div>
+        )}
+
         {currentUser && onOpenBusiness && (
           <button
             type="button"
@@ -194,6 +253,56 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : isEn
                       ? 'Upgrade to create and manage CVs for multiple clients'
                       : 'Activez le compte Business pour créer des CV pour vos clients'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+          </button>
+        )}
+
+        {currentUser && onOpenBoutique && (
+          <button
+            type="button"
+            onClick={onOpenBoutique}
+            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <ShoppingBag className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'Templates, career packs & digital resources'
+                    : 'Modèles premium, packs carrière et ressources numériques'}
+                </p>
+              </div>
+            </div>
+            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+          </button>
+        )}
+
+        {currentUser && onOpenMissions && (
+          <button
+            type="button"
+            onClick={onOpenMissions}
+            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <Gift className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn
+                    ? 'Earn free subscription months by completing community actions'
+                    : 'Gagnez des mois d’abonnement offerts via nos missions rapides'}
                 </p>
               </div>
             </div>
@@ -465,6 +574,45 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })}
           </div>
+        </div>
+
+        {/* Interactive Sound Effects Toggle */}
+        <div className="p-4 sm:px-6 min-h-[60px] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+              {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[var(--text-primary)]">
+                {isEn ? 'Interactive Sound Effects' : 'Effets sonores (Formation & Défis)'}
+              </p>
+              <p className="text-xs text-[var(--text-secondary)]">
+                {soundMuted
+                  ? isEn
+                    ? 'Sounds are currently muted'
+                    : 'Les sons d’interaction sont coupés'
+                  : isEn
+                    ? 'Chimes and audio feedback enabled during lessons'
+                    : 'Signaux sonores activés pendant les leçons et quiz'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const nextMuted = !soundMuted;
+              setSoundMuted(nextMuted);
+              setAcademySoundMuted(nextMuted);
+              if (!nextMuted) playTapSound();
+            }}
+            className={`min-h-[36px] px-3.5 py-1.5 text-xs font-bold rounded-xl border-2 border-b-4 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer ${
+              soundMuted
+                ? 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
+            }`}
+          >
+            {soundMuted ? (isEn ? 'Muted' : 'Désactivé') : isEn ? 'Active' : 'Activé'}
+          </button>
         </div>
       </section>
 

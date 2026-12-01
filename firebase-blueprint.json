@@ -28,7 +28,7 @@
         },
         "authMethod": {
           "type": "string",
-          "enum": ["google", "apple", "email_otp"],
+          "enum": ["password", "google", "apple", "email_otp"],
           "maxLength": 20
         },
         "locality": {
@@ -223,6 +223,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AcademyProgress": {
+      "title": "AcademyProgress",
+      "description": "User Skill Academy progress, XP, streak, and active courses synced across devices.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "xpTotal": {
+          "type": "integer"
+        },
+        "streakDays": {
+          "type": "integer"
+        },
+        "lastCompletedDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "courses": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "xpTotal",
+        "streakDays",
+        "courses",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -243,6 +290,12 @@
         "$ref": "#/entities/JobApplication"
       },
       "description": "User's tracked job applications including Gmail sent message metadata."
+    },
+    "/users/{userId}/academy/{stateId}": {
+      "schema": {
+        "$ref": "#/entities/AcademyProgress"
+      },
+      "description": "User's Skill Academy XP, streak, and synced competency courses."
     }
   }
 }

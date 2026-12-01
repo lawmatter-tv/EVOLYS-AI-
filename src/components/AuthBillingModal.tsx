@@ -16,16 +16,24 @@ import {
 import { AppLanguage, SubscriptionPlan, UserAccountProfile } from '../types';
 import {
   BillingProviderStatus,
+  cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   createCheckoutSessionRequest,
+  forgotPasswordRequest,
   getBillingProviderStatusRequest,
   loginAccountRequest,
   readAccountVaultToken,
   readAllAccountVaultTokens,
   registerAccountRequest,
+  resetPasswordRequest,
   sanitizeHttpUrl,
   saveAccountVaultTokens,
 } from '../utils/api';
+import {
+  syncFirebaseCloudLogin,
+  syncFirebaseCloudRegister,
+  syncFirebasePasswordUpdate,
+} from '../firebase';
 import { EvolysEmblem } from './EvolysEmblem';
 
 interface AuthBillingModalProps {
@@ -115,12 +123,16 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const isEn = language === 'en';
   const [tab, setTab] = useState<'account' | 'billing'>(initialTab);
   const [selectedPlan, setSelectedPlan] = useState<'standard' | 'business'>(initialPlanChoice);
-  const [authMode, setAuthMode] = useState<'register' | 'login'>(() => readAuthHint().mode);
+  const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot'>(() => readAuthHint().mode);
+  const [forgotStep, setForgotStep] = useState<'email' | 'verify'>('email');
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [identifier, setIdentifier] = useState(() => readAuthHint().lastIdentifier);
   const [password, setPassword] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetCode, setResetCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
 
@@ -260,6 +272,21 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         password,
         `${firstName.trim()} ${lastName.trim()}`.trim()
       );
+      void syncFirebaseCloudRegister({
+        identifier: cleanId,
+        password,
+        user: res.user,
+      }).then((cloud) => {
+        try {
+          if (cloud.providerDisabled) {
+            localStorage.setItem('evolys_cloud_provider_disabled', '1');
+          } else if (cloud.ok) {
+            localStorage.removeItem('evolys_cloud_provider_disabled');
+          }
+        } catch {
+          // Ignore storage error
+        }
+      });
       await onOtpLoginSuccess(res.user, res.token, true);
       setNotice(
         isEn
@@ -288,8 +315,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setLoading(true);
     setError(null);
     setNotice(null);
+    const cleanId = identifier.trim();
     try {
-      const cleanId = identifier.trim();
       const res = await loginAccountRequest({
         identifier: cleanId,
         password,
@@ -303,20 +330,152 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         password,
         `${res.user.firstName} ${res.user.lastName}`.trim()
       );
+      void syncFirebaseCloudLogin({
+        identifier: cleanId,
+        password,
+        seedProfile: res.user,
+      }).then((cloud) => {
+        try {
+          if (cloud.providerDisabled) {
+            localStorage.setItem('evolys_cloud_provider_disabled', '1');
+          } else if (cloud.ok) {
+            localStorage.removeItem('evolys_cloud_provider_disabled');
+          }
+        } catch {
+          // Ignore storage error
+        }
+      });
       await onOtpLoginSuccess(res.user, res.token, false);
       setNotice(isEn ? 'Welcome back!' : 'Connexion réussie !');
     } catch (err: unknown) {
       const eObj = err as Error & { code?: string; status?: number };
       if (eObj.code === 'ACCOUNT_NOT_FOUND' || eObj.status === 404) {
+        // Attempt cross-device Firebase Cloud recovery before asking to register
+        const cloud = await syncFirebaseCloudLogin({
+          identifier: cleanId,
+          password,
+        }).catch(() => ({ ok: false as const }));
+
+        if (cloud.ok && cloud.idToken) {
+          try {
+            const restored = await cloudRestoreSessionRequest({
+              idToken: cloud.idToken,
+              identifier: cleanId,
+              password,
+              profile: cloud.profile,
+              cvs: cloud.cvs,
+              applications: cloud.applications,
+              academy: cloud.academy,
+            });
+            saveAuthHint('login', cleanId);
+            saveAccountVaultTokens(
+              [cleanId, restored.user.email, restored.user.phone],
+              restored.accountVaultToken
+            );
+            void storeBrowserPasswordCredential(
+              cleanId,
+              password,
+              `${restored.user.firstName} ${restored.user.lastName}`.trim()
+            );
+            await onOtpLoginSuccess(restored.user, restored.token, false);
+            setNotice(
+              isEn
+                ? 'Cloud account restored on this device!'
+                : 'Compte restauré depuis le Cloud sur cet appareil !'
+            );
+            return;
+          } catch (restoreErr) {
+            setError(
+              restoreErr instanceof Error
+                ? restoreErr.message
+                : isEn
+                  ? 'Could not restore cloud session.'
+                  : 'Impossible de restaurer votre session Cloud.'
+            );
+            return;
+          }
+        }
+
         setAuthMode('register');
         setNotice(
           isEn
-            ? 'No account was found on this device yet. Add your first and last name to finalize your access in one click.'
+            ? 'No account found with this identifier yet. Add your first and last name below to activate your access.'
             : 'Aucun compte encore enregistré avec cet identifiant. Complétez votre prénom et nom ci-dessous pour activer votre accès.'
         );
       } else {
         setError(eObj.message || (isEn ? 'Incorrect password.' : 'Mot de passe incorrect.'));
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleForgotSendCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const targetEmail = (resetEmail || identifier).trim();
+      const res = await forgotPasswordRequest({ email: targetEmail });
+      setResetEmail(targetEmail);
+      setForgotStep('verify');
+      setNotice(
+        isEn
+          ? `A 6-digit reset code was sent to ${res.maskedEmail || targetEmail} (valid ${res.expiresMinutes || 15} min).`
+          : `Un code de réinitialisation à 6 chiffres vient d’être envoyé à ${res.maskedEmail || targetEmail} (valable ${res.expiresMinutes || 15} min).`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not send reset code.'
+            : 'Impossible d’envoyer le code de réinitialisation.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const targetEmail = (resetEmail || identifier).trim();
+      const res = await resetPasswordRequest({
+        email: targetEmail,
+        code: resetCode.trim(),
+        newPassword,
+      });
+      saveAuthHint('login', targetEmail);
+      saveAccountVaultTokens([targetEmail, res.user.email, res.user.phone], res.accountVaultToken);
+      void syncFirebasePasswordUpdate(newPassword);
+      void storeBrowserPasswordCredential(
+        targetEmail,
+        newPassword,
+        `${res.user.firstName} ${res.user.lastName}`.trim()
+      );
+      await onOtpLoginSuccess(res.user, res.token, false);
+      setForgotStep('email');
+      setResetCode('');
+      setNewPassword('');
+      setAuthMode('login');
+      setNotice(
+        isEn
+          ? 'Password updated! You are now signed in.'
+          : 'Mot de passe mis à jour ! Vous êtes connecté.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Invalid or expired reset code.'
+            : 'Code invalide ou expiré.'
+      );
     } finally {
       setLoading(false);
     }
@@ -708,6 +867,21 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setNotice(null);
+                          setForgotStep('email');
+                          if (identifier.includes('@')) setResetEmail(identifier.trim());
+                          setAuthMode('forgot');
+                        }}
+                        className="text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {isEn ? 'Forgot password?' : 'Mot de passe oublié ?'}
+                      </button>
+                    </div>
                     <button
                       type="submit"
                       disabled={loading}
@@ -717,6 +891,106 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       {isEn ? 'Sign In' : 'Se connecter'}
                     </button>
                   </form>
+                )}
+
+                {authMode === 'forgot' && (
+                  <div className="space-y-3 p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)]">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                        {isEn ? 'Reset password by email' : 'Réinitialiser votre mot de passe par e-mail'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setNotice(null);
+                          setAuthMode('login');
+                        }}
+                        className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        {isEn ? 'Back to sign in' : 'Retour'}
+                      </button>
+                    </div>
+
+                    {forgotStep === 'email' ? (
+                      <form onSubmit={handleForgotSendCode} className="space-y-3">
+                        <p className="text-xs text-[var(--text-secondary)]">
+                          {isEn
+                            ? 'Enter the email address associated with your account to receive a 6-digit reset code.'
+                            : 'Saisissez l’adresse e-mail de votre compte pour recevoir un code de sécurité à 6 chiffres.'}
+                        </p>
+                        <input
+                          type="email"
+                          required
+                          value={resetEmail}
+                          onChange={(e) => setResetEmail(e.target.value)}
+                          placeholder={isEn ? 'Your account email' : 'Votre adresse e-mail'}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
+                        />
+                        <button
+                          type="submit"
+                          disabled={loading}
+                          className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 rounded-xl transition-all cursor-pointer disabled:opacity-60"
+                        >
+                          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
+                          {isEn ? 'Send reset code' : 'Envoyer le code par e-mail'}
+                        </button>
+                      </form>
+                    ) : (
+                      <form onSubmit={handleResetPasswordSubmit} className="space-y-3">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="\d{6}"
+                          maxLength={6}
+                          required
+                          value={resetCode}
+                          onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                          placeholder={isEn ? '6-digit code from email' : 'Code à 6 chiffres reçu par e-mail'}
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-tabular tracking-widest bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
+                        />
+                        <div className="relative">
+                          <input
+                            type={showPassword ? 'text' : 'password'}
+                            name="new-password"
+                            autoComplete="new-password"
+                            required
+                            minLength={6}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder={isEn ? 'New password (min. 6 chars)' : 'Nouveau mot de passe (6 caractères min.)'}
+                            className="w-full min-h-[44px] pl-3.5 pr-11 py-2 text-sm bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-xl"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((v) => !v)}
+                            aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={loading}
+                            className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 rounded-xl transition-all cursor-pointer disabled:opacity-60"
+                          >
+                            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                            {isEn ? 'Confirm & Sign In' : 'Valider et me connecter'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() => setForgotStep('email')}
+                            className="min-h-[44px] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] border-2 border-[var(--border-strong)] rounded-xl hover:bg-[var(--bg-surface)] cursor-pointer"
+                          >
+                            {isEn ? 'Resend' : 'Renvoyer'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
                 )}
               </div>
             )}

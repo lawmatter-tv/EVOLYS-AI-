@@ -711,3 +711,277 @@ export function exportAdminDossierToPdf(
   return doc;
 }
 
+export interface AcademyCertificatePdfParams {
+  learnerName: string;
+  skillTopic: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  completedLessons: number;
+  totalLessons: number;
+  xpEarned: number;
+  completedAt?: string;
+  certificateId?: string;
+  language?: AppLanguage;
+  returnDocOnly?: boolean;
+}
+
+export function exportAcademyCertificateToPdf(params: AcademyCertificatePdfParams): jsPDF {
+  const isEn = params.language === 'en';
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const pageW = 297;
+  const pageH = 210;
+  const emeraldDark: [number, number, number] = [10, 77, 48];
+  const emeraldMid: [number, number, number] = [22, 128, 80];
+  const goldAccent: [number, number, number] = [180, 118, 12];
+  const inkDark: [number, number, number] = [17, 24, 20];
+  const inkMuted: [number, number, number] = [79, 93, 85];
+  const softPaper: [number, number, number] = [250, 252, 251];
+  const mintTint: [number, number, number] = [234, 245, 239];
+
+  const cleanLearner = (params.learnerName || (isEn ? 'EVOLYS Learner' : 'Apprenant EVOLYS')).trim();
+  const cleanTopic = (params.skillTopic || (isEn ? 'Professional Mastery' : 'Compétence Professionnelle')).trim();
+  const certId =
+    params.certificateId ||
+    `EVOLYS-CERT-${new Date().getFullYear()}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+
+  const dateObj = params.completedAt ? new Date(params.completedAt) : new Date();
+  const formattedDate = Number.isNaN(dateObj.getTime())
+    ? new Date().toLocaleDateString(isEn ? 'en-US' : 'fr-FR', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      })
+    : dateObj.toLocaleDateString(isEn ? 'en-US' : 'fr-FR', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+
+  const levelLabel = isEn
+    ? params.level === 'advanced'
+      ? 'Advanced Level'
+      : params.level === 'intermediate'
+        ? 'Intermediate Level'
+        : 'Beginner Level'
+    : params.level === 'advanced'
+      ? 'Niveau Avancé'
+      : params.level === 'intermediate'
+        ? 'Niveau Intermédiaire'
+        : 'Niveau Débutant';
+
+  doc.setProperties({
+    title: `${cleanLearner} — ${isEn ? 'EVOLYS Certificate' : 'Attestation EVOLYS'}`,
+    subject: cleanTopic,
+    creator: 'EVOLYS Academy',
+  });
+
+  // Soft ivory background
+  doc.setFillColor(...softPaper);
+  doc.rect(0, 0, pageW, pageH, 'F');
+
+  // Top & Bottom emerald ribbons
+  doc.setFillColor(...emeraldDark);
+  doc.rect(0, 0, pageW, 5.5, 'F');
+  doc.rect(0, pageH - 5.5, pageW, 5.5, 'F');
+
+  // Double executive border frame
+  doc.setDrawColor(...emeraldDark);
+  doc.setLineWidth(1.2);
+  doc.rect(11, 11, pageW - 22, pageH - 22);
+
+  doc.setDrawColor(...goldAccent);
+  doc.setLineWidth(0.45);
+  doc.rect(14, 14, pageW - 28, pageH - 28);
+
+  // Corner emerald geometric accents
+  const cornerSize = 9;
+  doc.setFillColor(...emeraldDark);
+  doc.rect(11, 11, cornerSize, 2, 'F');
+  doc.rect(11, 11, 2, cornerSize, 'F');
+  doc.rect(pageW - 11 - cornerSize, 11, cornerSize, 2, 'F');
+  doc.rect(pageW - 13, 11, 2, cornerSize, 'F');
+  doc.rect(11, pageH - 13, cornerSize, 2, 'F');
+  doc.rect(11, pageH - 11 - cornerSize, 2, cornerSize, 'F');
+  doc.rect(pageW - 11 - cornerSize, pageH - 13, cornerSize, 2, 'F');
+  doc.rect(pageW - 13, pageH - 11 - cornerSize, 2, cornerSize, 'F');
+
+  // EVOLYS header pill / wordmark
+  doc.setFillColor(...mintTint);
+  doc.roundedRect(pageW / 2 - 44, 24, 88, 9.5, 4.5, 4.5, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...emeraldDark);
+  doc.text('EVOLYS · SKILL ACADEMY', pageW / 2, 30.3, { align: 'center' });
+
+  // Main certificate title
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(26);
+  doc.setTextColor(...emeraldDark);
+  doc.text(
+    isEn ? 'CERTIFICATE OF COMPLETION' : 'ATTESTATION DE RÉUSSITE',
+    pageW / 2,
+    47,
+    { align: 'center' }
+  );
+
+  // Thin gold divider
+  doc.setDrawColor(...goldAccent);
+  doc.setLineWidth(0.7);
+  doc.line(pageW / 2 - 34, 52, pageW / 2 + 34, 52);
+
+  // Lead-in subtitle
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(12);
+  doc.setTextColor(...inkMuted);
+  doc.text(
+    isEn ? 'This certificate is proudly awarded to' : 'La présente attestation est décernée à',
+    pageW / 2,
+    64,
+    { align: 'center' }
+  );
+
+  // Learner Full Name
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(28);
+  doc.setTextColor(...inkDark);
+  const nameLines = doc.splitTextToSize(cleanLearner, 225) as string[];
+  doc.text(nameLines.slice(0, 2), pageW / 2, 79, { align: 'center' });
+
+  const afterNameY = nameLines.length > 1 ? 94 : 86;
+  doc.setDrawColor(210, 220, 214);
+  doc.setLineWidth(0.4);
+  doc.line(pageW / 2 - 75, afterNameY, pageW / 2 + 75, afterNameY);
+
+  // Achievement statement
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(11.5);
+  doc.setTextColor(...inkMuted);
+  doc.text(
+    isEn
+      ? 'for successfully validating all practical lessons and interactive challenges in:'
+      : 'pour avoir validé avec succès l’ensemble des leçons pratiques et défis interactifs du parcours :',
+    pageW / 2,
+    afterNameY + 11,
+    { align: 'center' }
+  );
+
+  // Skill Topic Banner
+  const topicLines = doc.splitTextToSize(cleanTopic, 215) as string[];
+  const bannerY = afterNameY + 17;
+  const bannerH = topicLines.length > 1 ? 22 : 15;
+  doc.setFillColor(...mintTint);
+  doc.setDrawColor(...emeraldMid);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(pageW / 2 - 110, bannerY, 220, bannerH, 3.5, 3.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15.5);
+  doc.setTextColor(...emeraldDark);
+  doc.text(topicLines.slice(0, 2), pageW / 2, bannerY + 9.8, { align: 'center' });
+
+  // Metrics Pills Row (Level · Lessons · XP)
+  const metricsY = bannerY + bannerH + 10;
+  const pills = [
+    { label: isEn ? 'LEVEL' : 'NIVEAU', value: levelLabel },
+    {
+      label: isEn ? 'CURRICULUM' : 'PARCOURS',
+      value: `${params.completedLessons}/${params.totalLessons} ${isEn ? 'Lessons' : 'Leçons'}`,
+    },
+    {
+      label: isEn ? 'PRACTICE SCORE' : 'EXPÉRIENCE',
+      value: `+${Math.max(0, Math.round(params.xpEarned || 0))} XP`,
+    },
+  ];
+  const cardW = 62;
+  const gap = 8;
+  const startX = pageW / 2 - (cardW * 3 + gap * 2) / 2;
+
+  pills.forEach((pill, i) => {
+    const x = startX + i * (cardW + gap);
+    doc.setFillColor(255, 255, 255);
+    doc.setDrawColor(210, 222, 215);
+    doc.setLineWidth(0.4);
+    doc.roundedRect(x, metricsY, cardW, 17, 2.5, 2.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.5);
+    doc.setTextColor(...inkMuted);
+    doc.text(pill.label, x + cardW / 2, metricsY + 5.8, { align: 'center' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(...emeraldDark);
+    doc.text(pill.value, x + cardW / 2, metricsY + 12.6, { align: 'center' });
+  });
+
+  // Footer: Date + Official Seal + Verification ID
+  const footerY = 176;
+
+  // Left: Issued date & signatory
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...inkDark);
+  doc.text(formattedDate, 28, footerY - 3);
+  doc.setDrawColor(190, 200, 195);
+  doc.line(28, footerY, 92, footerY);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...inkMuted);
+  doc.text(isEn ? 'Date of Completion' : 'Date de validation', 28, footerY + 4.8);
+
+  // Center: Official EVOLYS Vector Seal
+  const sealCx = pageW / 2;
+  const sealCy = footerY - 1;
+  doc.setFillColor(...emeraldDark);
+  doc.circle(sealCx, sealCy, 11.5, 'F');
+  doc.setDrawColor(...goldAccent);
+  doc.setLineWidth(0.7);
+  doc.circle(sealCx, sealCy, 9.5, 'S');
+  doc.setDrawColor(255, 255, 255);
+  doc.setLineWidth(1.3);
+  doc.line(sealCx - 4, sealCy + 0.5, sealCx - 1, sealCy + 3.5);
+  doc.line(sealCx - 1, sealCy + 3.5, sealCx + 4.8, sealCy - 3.2);
+
+  // Right: Verification ID & Signatory
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9.5);
+  doc.setTextColor(...emeraldDark);
+  doc.text('EVOLYS Employability Suite', pageW - 28, footerY - 3, { align: 'right' });
+  doc.setDrawColor(190, 200, 195);
+  doc.line(pageW - 96, footerY, pageW - 28, footerY);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...inkMuted);
+  doc.text(
+    `${isEn ? 'Certificate ID' : 'Référence'} : ${certId}`,
+    pageW - 28,
+    footerY + 4.8,
+    { align: 'right' }
+  );
+
+  // Subtle disclaimer bottom note
+  doc.setFontSize(7.5);
+  doc.setTextColor(125, 138, 130);
+  doc.text(
+    isEn
+      ? 'EVOLYS Applied Competency Certificate — Attachable to your CV and LinkedIn Featured profile.'
+      : 'Attestation de compétence pratique EVOLYS — Joignable à votre CV et partageable sur votre profil LinkedIn.',
+    pageW / 2,
+    191,
+    { align: 'center' }
+  );
+
+  if (!params.returnDocOnly) {
+    const safeLearner = cleanLearner.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
+    const safeSkill = cleanTopic.replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 40);
+    triggerPdfFileDownload(doc, `Certificat_EVOLYS_${safeLearner}_${safeSkill}.pdf`);
+  }
+
+  return doc;
+}
+
+

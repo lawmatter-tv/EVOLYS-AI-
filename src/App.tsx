@@ -39,6 +39,17 @@ import {
   signOutSupabase,
   subscribeSupabaseAuth,
 } from './lib/supabaseAuth';
+import {
+  auth,
+  ensureFirestoreUserProfile,
+  firebaseSignOut,
+  listApplicationsFromFirestore,
+  listCvsFromFirestore,
+  saveApplicationToFirestore,
+  saveCvToFirestore,
+  updateFirestoreUserPlan,
+  updateFirestoreUserProfileDetails,
+} from './firebase';
 import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
 import { showBrowserPushNotification } from './utils/notifications';
 import { ImportLanding } from './components/ImportLanding';
@@ -67,6 +78,7 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
+  CreditCard,
   FileCheck2,
   FilePlus2,
   Gauge,
@@ -76,6 +88,7 @@ import {
   Lock,
   Menu,
   Moon,
+  MoreHorizontal,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -114,6 +127,39 @@ function readFileAsBase64(file: File): Promise<string> {
     reader.onerror = () => reject(new Error('Impossible de lire ce fichier.'));
     reader.readAsDataURL(file);
   });
+}
+
+function mergeCloudCvs(
+  primary: SavedCvHistoryItem[],
+  secondary: SavedCvHistoryItem[]
+): SavedCvHistoryItem[] {
+  const byId = new Map<string, SavedCvHistoryItem>();
+  for (const item of [...primary, ...secondary]) {
+    if (!item || !item.id) continue;
+    const prev = byId.get(item.id);
+    if (!prev || (item.recreated && !prev.recreated)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => String(b.analyzedAt || '').localeCompare(String(a.analyzedAt || '')))
+    .slice(0, 12);
+}
+
+function mergeCloudApplications(
+  primary: CandidateApplication[],
+  secondary: CandidateApplication[]
+): CandidateApplication[] {
+  const byId = new Map<string, CandidateApplication>();
+  for (const item of [...primary, ...secondary]) {
+    if (!item || !item.id) continue;
+    if (!byId.has(item.id)) {
+      byId.set(item.id, item);
+    }
+  }
+  return Array.from(byId.values()).sort((a, b) =>
+    String(b.appliedDate || '').localeCompare(String(a.appliedDate || ''))
+  );
 }
 
 export default function App() {
@@ -215,7 +261,7 @@ export default function App() {
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [adminRefreshTick, setAdminRefreshTick] = useState(0);
   const [cvMismatchNotice, setCvMismatchNotice] = useState<string | null>(null);
-  const [openNavDropdown, setOpenNavDropdown] = useState<'cv' | 'jobs' | 'learn' | 'space' | null>(null);
+  const [openNavDropdown, setOpenNavDropdown] = useState<'cv' | 'more' | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [pendingBoutiqueSessionId, setPendingBoutiqueSessionId] = useState<string | null>(null);
   const [pendingBoutiqueTxId, setPendingBoutiqueTxId] = useState<string | null>(null);
@@ -414,8 +460,28 @@ export default function App() {
           if (res.user.locality) setUserLocality(res.user.locality);
           if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
           const ws = await fetchWorkspaceDataRequest(effectiveToken).catch(() => null);
-          if (ws?.cvs?.length) setHistory(ws.cvs);
-          if (ws?.applications?.length) setApplications(ws.applications);
+          const fbUser = auth.currentUser;
+          const [cloudCvs, cloudApps] = fbUser
+            ? await Promise.all([
+                listCvsFromFirestore(fbUser.uid).catch(() => []),
+                listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+              ])
+            : [[], []];
+          const mergedCvs = mergeCloudCvs(ws?.cvs || [], cloudCvs);
+          const mergedApps = mergeCloudApplications(ws?.applications || [], cloudApps);
+          if (mergedCvs.length > 0) setHistory(mergedCvs);
+          if (mergedApps.length > 0) setApplications(mergedApps);
+          if (
+            fbUser &&
+            (cloudCvs.length > (ws?.cvs?.length || 0) ||
+              cloudApps.length > (ws?.applications?.length || 0))
+          ) {
+            syncWorkspaceDataRequest(effectiveToken, {
+              cvs: mergedCvs,
+              applications: mergedApps,
+              locality: res.user.locality || userLocality,
+            }).catch(() => {});
+          }
         }
       })
       .catch((err) => {
@@ -537,7 +603,7 @@ export default function App() {
     }
   }, [authChecking, currentUser?.uid]);
 
-  // Sync workspace to server whenever history/apps/locality change (debounced to keep UI snappy)
+  // Sync workspace to server + Firestore whenever history/apps/locality change (debounced to keep UI snappy)
   useEffect(() => {
     if (!currentUser || (currentUser.authMethod !== 'email_otp' && currentUser.authMethod !== 'password')) {
       return;
@@ -548,6 +614,20 @@ export default function App() {
         applications,
         locality: userLocality,
       }).catch(() => {});
+
+      const fbUser = auth.currentUser;
+      if (fbUser && (history.length > 0 || applications.length > 0)) {
+        ensureFirestoreUserProfile(fbUser, currentUser, userLocality)
+          .then(async () => {
+            for (const cvItem of history.slice(0, 6)) {
+              await saveCvToFirestore(fbUser.uid, cvItem).catch(() => {});
+            }
+            for (const appItem of applications.slice(0, 20)) {
+              await saveApplicationToFirestore(fbUser.uid, appItem).catch(() => {});
+            }
+          })
+          .catch(() => {});
+      }
     }, 850);
     return () => window.clearTimeout(timer);
   }, [history, applications, userLocality, otpBearerToken, currentUser]);
@@ -694,9 +774,18 @@ export default function App() {
       setOnboardingOpen(true);
     }
     fetchWorkspaceDataRequest(token)
-      .then((ws) => {
-        if (ws.cvs?.length > 0) setHistory(ws.cvs);
-        if (ws.applications?.length > 0) setApplications(ws.applications);
+      .then(async (ws) => {
+        const fbUser = auth.currentUser;
+        const [cloudCvs, cloudApps] = fbUser
+          ? await Promise.all([
+              listCvsFromFirestore(fbUser.uid).catch(() => []),
+              listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+            ])
+          : [[], []];
+        const mergedCvs = mergeCloudCvs(ws?.cvs || [], cloudCvs);
+        const mergedApps = mergeCloudApplications(ws?.applications || [], cloudApps);
+        if (mergedCvs.length > 0) setHistory(mergedCvs);
+        if (mergedApps.length > 0) setApplications(mergedApps);
       })
       .catch(() => {});
   };
@@ -718,6 +807,19 @@ export default function App() {
       } catch {
         // Ignore storage error
       }
+    }
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      ensureFirestoreUserProfile(fbUser, updatedUser, updatedUser.locality || userLocality)
+        .then(() =>
+          updateFirestoreUserProfileDetails(fbUser.uid, {
+            firstName: updatedUser.firstName,
+            lastName: updatedUser.lastName,
+            phone: updatedUser.phone,
+            locality: updatedUser.locality,
+          })
+        )
+        .catch(() => {});
     }
   };
 
@@ -743,10 +845,17 @@ export default function App() {
       return next;
     });
     setAnalyzeNeedsBusiness(false);
+    const fbUser = auth.currentUser;
+    if (fbUser) {
+      ensureFirestoreUserProfile(fbUser, currentUser, userLocality)
+        .then(() => updateFirestoreUserPlan(fbUser.uid, plan, 'active', stripeCustomerId))
+        .catch(() => {});
+    }
   };
 
   const handleLogout = async () => {
     await logoutAccountRequest().catch(() => {});
+    await firebaseSignOut().catch(() => {});
     await signOutSupabase().catch(() => {});
     try {
       localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
@@ -1169,32 +1278,37 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Clean Grouped Dropdown Menus (shown on tablet & desktop >=768px when signed in) */}
+          {/* Zone 2: Focused 3-Pillar Navigation + Discreet Secondary Menu (tablet & desktop >=768px) */}
           {currentUser && (
             <nav
               ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
               className="hidden md:flex items-center gap-1 lg:gap-1.5 text-xs lg:text-sm font-medium text-[var(--text-secondary)] min-w-0"
             >
-              {/* Menu 1: Espace CV */}
+              {/* Pillar 1: Optimiser mon CV / Candidater */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
                   aria-expanded={openNavDropdown === 'cv'}
-                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeView === 'import' || activeView === 'analysis' || activeView === 'recreate'
+                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'import' ||
+                    activeView === 'analysis' ||
+                    activeView === 'recreate' ||
+                    activeView === 'tools'
                       ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
                       : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
                   <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                  <span className="xl:hidden">{isEn ? 'CV' : 'CV'}</span>
-                  <span className="hidden xl:inline">{isEn ? 'CV Studio' : 'Espace CV'}</span>
+                  <span className="xl:hidden">{isEn ? 'CV & Apply' : 'CV & Offres'}</span>
+                  <span className="hidden xl:inline">
+                    {isEn ? 'Optimize CV & Apply' : 'Optimiser & Candidater'}
+                  </span>
                   <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
                 </button>
                 {openNavDropdown === 'cv' && (
-                  <div className="absolute left-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
@@ -1220,40 +1334,6 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('import');
-                        setOpenNavDropdown(null);
-                      }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
-                    >
-                      <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Import New CV' : 'Importer un nouveau CV'}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Menu 2: Offres & Candidatures */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setOpenNavDropdown((cur) => (cur === 'jobs' ? null : 'jobs'))}
-                  aria-expanded={openNavDropdown === 'jobs'}
-                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeView === 'tools' || activeView === 'applications'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                  <span className="xl:hidden">{isEn ? 'Jobs' : 'Offres'}</span>
-                  <span className="hidden xl:inline">{isEn ? 'Jobs & Tracker' : 'Offres & Suivi'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-                </button>
-                {openNavDropdown === 'jobs' && (
-                  <div className="absolute left-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
                         openCvDependentView('tools', { offerTab: 'job-feed' });
                         setOpenNavDropdown(null);
                       }}
@@ -1270,64 +1350,112 @@ export default function App() {
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Cover Letter & Interview Prep' : 'Lettre, Gmail & Entretien'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('applications');
+                        setActiveView('import');
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
+                      <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Import New CV' : 'Importer un nouveau CV'}
                     </button>
                   </div>
                 )}
               </div>
 
-              {/* Menu 3: Formation, Missions & Boutique */}
+              {/* Pillar 2: Suivre mes résultats */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  setActiveView('applications');
+                }}
+                className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'applications'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                    : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                }`}
+              >
+                <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span className="xl:hidden">{isEn ? 'Results' : 'Résultats'}</span>
+                <span className="hidden xl:inline">
+                  {isEn ? 'Track Results' : 'Suivi résultats'}
+                </span>
+                {applications.length > 0 && (
+                  <span className="font-mono-tabular text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                    {applications.length}
+                  </span>
+                )}
+              </button>
+
+              {/* Pillar 3: Me former en pratique */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  setActiveView('academy');
+                }}
+                className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'academy'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                    : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                }`}
+              >
+                <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span>{isEn ? 'Training' : 'Formation'}</span>
+              </button>
+
+              {/* Discreet Secondary Tools & Settings Dropdown */}
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setOpenNavDropdown((cur) => (cur === 'learn' ? null : 'learn'))}
-                  aria-expanded={openNavDropdown === 'learn'}
-                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeView === 'academy' || activeView === 'missions' || activeView === 'boutique'
+                  onClick={() => setOpenNavDropdown((cur) => (cur === 'more' ? null : 'more'))}
+                  aria-expanded={openNavDropdown === 'more'}
+                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'business' ||
+                    activeView === 'boutique' ||
+                    activeView === 'missions' ||
+                    activeView === 'settings' ||
+                    activeView === 'admin'
                       ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
                       : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                   }`}
                 >
-                  <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                  <span className="xl:hidden">{isEn ? 'Academy' : 'Formation'}</span>
-                  <span className="hidden xl:inline">{isEn ? 'Academy & Shop' : 'Formation & Boutique'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                  <MoreHorizontal className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                  <span className="hidden lg:inline">{isEn ? 'More' : 'Plus'}</span>
                 </button>
-                {openNavDropdown === 'learn' && (
-                  <div className="absolute right-0 lg:left-0 lg:right-auto mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
+                {openNavDropdown === 'more' && (
+                  <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('academy');
+                        openBillingForPlan(
+                          currentUser.plan === 'business' || currentUser.plan === 'premium'
+                            ? 'business'
+                            : 'standard'
+                        );
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'AI Skill Academy (6-Day Path)' : 'Formation IA (Parcours 6 jours)'}
+                      <CreditCard className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('missions');
+                        setActiveView('business');
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Gift className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)'}
+                      <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Business Workspace' : 'Espace Business (2,99 $)'}
                     </button>
                     <button
                       type="button"
@@ -1340,39 +1468,16 @@ export default function App() {
                       <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
                     </button>
-                  </div>
-                )}
-              </div>
-
-              {/* Menu 4: Mon Espace */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setOpenNavDropdown((cur) => (cur === 'space' ? null : 'space'))}
-                  aria-expanded={openNavDropdown === 'space'}
-                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeView === 'business' || activeView === 'settings' || activeView === 'admin'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-                  }`}
-                >
-                  <Settings className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                  <span className="xl:hidden">{isEn ? 'Space' : 'Espace'}</span>
-                  <span className="hidden xl:inline">{isEn ? 'Workspace' : 'Mon Espace'}</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
-                </button>
-                {openNavDropdown === 'space' && (
-                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('business');
+                        setActiveView('missions');
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
-                      <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Business Agency ($2.99)' : 'Espace Business (2,99 $)'}
+                      <Gift className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Promo Missions (+1 Free Mo.)' : 'Missions (+1 mois gratuit)'}
                     </button>
                     <button
                       type="button"
@@ -1383,7 +1488,7 @@ export default function App() {
                       className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
                     >
                       <Settings className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Settings & Preferences' : 'Réglages & Compte'}
+                      {isEn ? 'Settings, Sounds & Reset' : 'Réglages, Sons & Compte'}
                     </button>
                     {currentUser.isAdmin && (
                       <button
@@ -1839,6 +1944,12 @@ export default function App() {
                 bearerToken={otpBearerToken}
                 analysis={currentAnalysis}
                 targetRole={targetRole}
+                learnerName={
+                  `${currentUser.firstName} ${currentUser.lastName}`.trim() ||
+                  currentAnalysis?.structuredCv.fullName ||
+                  ''
+                }
+                userId={currentUser.uid}
               />
             )}
 
@@ -1907,6 +2018,8 @@ export default function App() {
                 onOpenAccountModal={(tab) => openAccountModal(tab)}
                 onOpenProfileModal={() => setProfileModalOpen(true)}
                 onOpenBusiness={() => setActiveView('business')}
+                onOpenBoutique={() => setActiveView('boutique')}
+                onOpenMissions={() => setActiveView('missions')}
                 onOpenAdmin={currentUser.isAdmin ? () => setActiveView('admin') : undefined}
                 onOpenApplications={() => setActiveView('applications')}
                 onOpenGuide={() => setOnboardingOpen(true)}
@@ -1941,9 +2054,13 @@ export default function App() {
             {[
               {
                 id: 'analysis',
-                label: isEn ? 'CV' : 'CV ATS',
+                label: isEn ? 'CV & Apply' : 'CV & Offres',
                 icon: Gauge,
-                active: activeView === 'analysis' || activeView === 'import' || activeView === 'recreate',
+                active:
+                  activeView === 'analysis' ||
+                  activeView === 'import' ||
+                  activeView === 'recreate' ||
+                  activeView === 'tools',
                 onClick: () => {
                   setMobileDrawerOpen(false);
                   if (currentAnalysis || history.length > 0) {
@@ -1954,18 +2071,18 @@ export default function App() {
                 },
               },
               {
-                id: 'tools',
-                label: isEn ? 'Jobs' : 'Offres',
+                id: 'applications',
+                label: isEn ? 'Results' : 'Résultats',
                 icon: Briefcase,
-                active: activeView === 'tools' || activeView === 'applications',
+                active: activeView === 'applications',
                 onClick: () => {
                   setMobileDrawerOpen(false);
-                  openCvDependentView('tools', { offerTab: 'job-feed' });
+                  setActiveView('applications');
                 },
               },
               {
                 id: 'academy',
-                label: isEn ? 'Academy' : 'Formation',
+                label: isEn ? 'Training' : 'Formation',
                 icon: GraduationCap,
                 active: activeView === 'academy',
                 onClick: () => {
@@ -1975,7 +2092,7 @@ export default function App() {
               },
               {
                 id: 'menu',
-                label: isEn ? 'Menu' : 'Menu ▾',
+                label: isEn ? 'More' : 'Plus ▾',
                 icon: Menu,
                 active:
                   mobileDrawerOpen ||
@@ -2015,7 +2132,7 @@ export default function App() {
               >
                 <div className="flex items-center justify-between pb-2 border-b-2 border-[var(--border-hairline)]">
                   <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                    {isEn ? 'All EVOLYS Sections' : 'Menu EVOLYS'}
+                    {isEn ? 'Tools & Settings' : 'Outils & Réglages EVOLYS'}
                   </p>
                   <button
                     type="button"
@@ -2034,10 +2151,10 @@ export default function App() {
                     run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
                   },
                   {
-                    id: 'applications' as const,
-                    label: isEn ? 'Applications Tracker' : 'Suivi des candidatures',
-                    icon: Briefcase,
-                    run: () => setActiveView('applications'),
+                    id: 'tools' as const,
+                    label: isEn ? 'Local Job Feed & Cover Letter' : 'Offres locales & Lettre de motivation',
+                    icon: SlidersHorizontal,
+                    run: () => openCvDependentView('tools', { offerTab: 'job-feed' }),
                   },
                   {
                     id: 'missions' as const,
@@ -2070,7 +2187,7 @@ export default function App() {
                   },
                   {
                     id: 'settings' as const,
-                    label: isEn ? 'Settings & Preferences' : 'Réglages & Préférences',
+                    label: isEn ? 'Settings, Sounds & Reset' : 'Réglages, Sons & Préférences',
                     icon: Settings,
                     run: () => setActiveView('settings'),
                   },
