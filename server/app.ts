@@ -12,6 +12,7 @@ import {
   companyCompatibilityLocally,
   compareOfferLocally,
   coverLetterLocally,
+  discoverEducationalWebMediaAi,
   extractExternalOfferWithUrlContext,
   extractLinkedInPublicProfile,
   extractTextFromUpload,
@@ -22,6 +23,7 @@ import {
   isPortalEmailAddress,
   isPrivateOrLocalIpOrHost,
   parseCvLocally,
+  recommendAcademyFromCvAi,
   recreateCvLocally,
   runResilientJsonAi,
   sanitizeEmployerCompanyName,
@@ -29,6 +31,7 @@ import {
   searchJobsWithGoogleGrounding,
   searchWebJobsFallback,
   StructuredCvData,
+  summarizeAcademyDocumentAi,
 } from './aiEngine.js';
 import {
   APPLICATION_SENDER_EMAIL,
@@ -364,6 +367,26 @@ interface PromoTaskSubmissionServer {
   reviewedAt?: string;
 }
 
+interface AcademyWebMediaItemServer {
+  id: string;
+  kind: 'video' | 'image' | 'draw' | 'schema' | 'article';
+  title: string;
+  url?: string;
+  embedUrl?: string;
+  thumbnailUrl?: string;
+  youtubeId?: string;
+  sourceName?: string;
+  caption?: string;
+}
+
+interface AcademyAnimatedDiagramServer {
+  title: string;
+  subtitle?: string;
+  nodes: { id: string; label: string; detail: string; metric?: string }[];
+  drawCaption?: string;
+  drawCallouts?: string[];
+}
+
 interface AcademyDayModuleServer {
   day: number;
   unitOrder?: number;
@@ -386,6 +409,8 @@ interface AcademyDayModuleServer {
     promptQuestion?: string;
     revealAnswer?: string;
   }[];
+  animatedDiagram?: AcademyAnimatedDiagramServer;
+  webMedia?: AcademyWebMediaItemServer[];
   quiz: {
     id?: string;
     type?:
@@ -416,6 +441,14 @@ interface AcademyCourseServer {
   estimatedDuration?: string;
   estimatedOutcome: string;
   masteryChecklist?: string[];
+  sourceType?: 'ai' | 'cv_profile' | 'user_document' | 'admin_document' | 'community';
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+  authorName?: string;
+  authorRole?: 'user' | 'admin' | 'ai';
+  webResources?: AcademyWebMediaItemServer[];
+  isPublished?: boolean;
+  communityCourseId?: string;
   days: AcademyDayModuleServer[];
   createdAt: string;
   updatedAt: string;
@@ -426,6 +459,45 @@ interface AcademyStateServer {
   streakDays: number;
   lastCompletedDate?: string;
   courses: AcademyCourseServer[];
+}
+
+interface AcademySourceDocumentServer {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorRole: 'user' | 'admin';
+  isOfficialAdmin: boolean;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  summary: string;
+  suggestedTopic: string;
+  suggestedLevel: 'beginner' | 'intermediate' | 'advanced';
+  keyConcepts: string[];
+  extractedText: string;
+  visibility: 'public' | 'private';
+  usageCount: number;
+  createdAt: string;
+}
+
+interface CommunityAcademyCourseServer {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorRole: 'user' | 'admin';
+  isOfficialAdmin: boolean;
+  sourceType: 'ai' | 'cv_profile' | 'user_document' | 'admin_document' | 'community';
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+  skillTopic: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  estimatedOutcome: string;
+  lessonsCount: number;
+  enrollCount: number;
+  webResources?: AcademyWebMediaItemServer[];
+  course: AcademyCourseServer;
+  createdAt: string;
+  publishedAt: string;
 }
 
 interface BoutiqueProductServer {
@@ -492,6 +564,8 @@ interface StoreShape {
   businessClients: Record<string, BusinessClientServer[]>;
   promoTasks: Record<string, PromoTaskSubmissionServer>;
   academy: Record<string, AcademyStateServer>;
+  academyDocuments: Record<string, AcademySourceDocumentServer>;
+  academyCommunityCourses: Record<string, CommunityAcademyCourseServer>;
   boutiqueProducts: BoutiqueProductServer[];
   boutiqueOrders: BoutiqueOrderServer[];
 }
@@ -547,6 +621,8 @@ function createEmptyStore(): StoreShape {
     businessClients: {},
     promoTasks: {},
     academy: {},
+    academyDocuments: {},
+    academyCommunityCourses: {},
     boutiqueProducts: [],
     boutiqueOrders: [],
   };
@@ -581,6 +657,8 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
         businessClients: parsed.businessClients || {},
         promoTasks: parsed.promoTasks || {},
         academy: parsed.academy || {},
+        academyDocuments: parsed.academyDocuments || {},
+        academyCommunityCourses: parsed.academyCommunityCourses || {},
         boutiqueProducts: savedProducts,
         boutiqueOrders: Array.isArray(parsed.boutiqueOrders) ? parsed.boutiqueOrders : [],
       },
@@ -626,6 +704,12 @@ function readStore(): StoreShape {
     }
     for (const [uid, ac] of Object.entries(extra.academy)) {
       if (!base.academy[uid]) base.academy[uid] = ac;
+    }
+    for (const [did, doc] of Object.entries(extra.academyDocuments || {})) {
+      if (!base.academyDocuments[did]) base.academyDocuments[did] = doc;
+    }
+    for (const [cid, cc] of Object.entries(extra.academyCommunityCourses || {})) {
+      if (!base.academyCommunityCourses[cid]) base.academyCommunityCourses[cid] = cc;
     }
   }
 
@@ -5788,6 +5872,34 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       const boutiqueOrders = (store.boutiqueOrders || []).sort((a, b) =>
         b.createdAt.localeCompare(a.createdAt)
       );
+      const academyDocuments = Object.values(store.academyDocuments || {})
+        .sort((a, b) => {
+          if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
+          return b.createdAt.localeCompare(a.createdAt);
+        })
+        .map((d) => ({
+          id: d.id,
+          ownerUid: d.ownerUid,
+          authorName: d.authorName,
+          authorRole: d.authorRole,
+          isOfficialAdmin: d.isOfficialAdmin,
+          title: d.title,
+          fileName: d.fileName,
+          mimeType: d.mimeType,
+          summary: d.summary,
+          suggestedTopic: d.suggestedTopic,
+          suggestedLevel: d.suggestedLevel,
+          keyConcepts: d.keyConcepts,
+          visibility: d.visibility,
+          usageCount: d.usageCount,
+          createdAt: d.createdAt,
+        }));
+      const academyCommunityCourses = Object.values(store.academyCommunityCourses || {}).sort(
+        (a, b) => {
+          if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
+          return b.publishedAt.localeCompare(a.publishedAt);
+        }
+      );
 
       res.json({
         stats: {
@@ -5809,6 +5921,8 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           bannedCount,
           pendingPromoTasksCount,
           boutiqueOrdersCount: boutiqueOrders.length,
+          academyDocumentsCount: academyDocuments.length,
+          academyCommunityCount: academyCommunityCourses.length,
         },
         users,
         relayApplications,
@@ -5818,6 +5932,8 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         promoTasks,
         boutiqueProducts,
         boutiqueOrders,
+        academyDocuments,
+        academyCommunityCourses,
       });
     } catch (err) {
       handleApiError(res, err);
@@ -6916,6 +7032,108 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   );
 
+  function stripDocumentForClient(doc: AcademySourceDocumentServer) {
+    return {
+      id: doc.id,
+      ownerUid: doc.ownerUid,
+      authorName: doc.authorName,
+      authorRole: doc.authorRole,
+      isOfficialAdmin: doc.isOfficialAdmin,
+      title: doc.title,
+      fileName: doc.fileName,
+      mimeType: doc.mimeType,
+      summary: doc.summary,
+      suggestedTopic: doc.suggestedTopic,
+      suggestedLevel: doc.suggestedLevel,
+      keyConcepts: doc.keyConcepts,
+      visibility: doc.visibility,
+      usageCount: doc.usageCount,
+      createdAt: doc.createdAt,
+    };
+  }
+
+  function cloneCourseTemplateForCommunity(course: AcademyCourseServer): AcademyCourseServer {
+    return {
+      ...course,
+      isPublished: true,
+      days: (course.days || []).map((d) => ({
+        ...d,
+        completed: false,
+        completedAt: undefined,
+      })),
+    };
+  }
+
+  function cloneCourseTemplateForEnrollment(
+    entry: CommunityAcademyCourseServer
+  ): AcademyCourseServer {
+    const nowIso = new Date().toISOString();
+    return {
+      ...entry.course,
+      id: `acad_${crypto.randomBytes(7).toString('hex')}`,
+      sourceType: entry.sourceType || 'community',
+      sourceDocumentId: entry.sourceDocumentId,
+      sourceDocumentTitle: entry.sourceDocumentTitle,
+      authorName: entry.authorName,
+      authorRole: entry.authorRole,
+      communityCourseId: entry.id,
+      isPublished: true,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      days: (entry.course.days || []).map((d) => ({
+        ...d,
+        completed: false,
+        completedAt: undefined,
+      })),
+    };
+  }
+
+  function publishCourseToCommunityStore(
+    store: StoreShape,
+    ownerUid: string,
+    user: ServerUserRecord | undefined,
+    course: AcademyCourseServer
+  ): CommunityAcademyCourseServer {
+    const isAdmin = Boolean(user && (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)));
+    const authorName = user
+      ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || (isAdmin ? 'Équipe EVOLYS' : 'Membre EVOLYS')
+      : course.authorName || 'Membre EVOLYS';
+    const existingEntry = Object.values(store.academyCommunityCourses || {}).find(
+      (c) => c.id === course.communityCourseId || (c.ownerUid === ownerUid && c.course.id === course.id)
+    );
+    const entryId = existingEntry?.id || `comm_${crypto.randomBytes(7).toString('hex')}`;
+    const publishedAt = new Date().toISOString();
+    const published: CommunityAcademyCourseServer = {
+      id: entryId,
+      ownerUid,
+      authorName,
+      authorRole: isAdmin ? 'admin' : 'user',
+      isOfficialAdmin: isAdmin,
+      sourceType: course.sourceType || (isAdmin ? 'admin_document' : 'community'),
+      sourceDocumentId: course.sourceDocumentId,
+      sourceDocumentTitle: course.sourceDocumentTitle,
+      skillTopic: course.skillTopic,
+      level: course.level,
+      estimatedOutcome: course.estimatedOutcome,
+      lessonsCount: Array.isArray(course.days) ? course.days.length : 6,
+      enrollCount: existingEntry?.enrollCount || 0,
+      webResources: course.webResources || [],
+      course: {
+        ...cloneCourseTemplateForCommunity(course),
+        communityCourseId: entryId,
+        authorName,
+        authorRole: isAdmin ? 'admin' : 'user',
+      },
+      createdAt: existingEntry?.createdAt || publishedAt,
+      publishedAt,
+    };
+    if (!store.academyCommunityCourses) store.academyCommunityCourses = {};
+    store.academyCommunityCourses[entryId] = published;
+    course.isPublished = true;
+    course.communityCourseId = entryId;
+    return published;
+  }
+
   // --- SKILL ACADEMY (DUOLINGO-STYLE PROGRESSIVE SKILL PATHS, ZERO-LOGIN COMPATIBLE) ---
   app.get('/api/academy/state', (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -6939,12 +7157,370 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
+  app.get('/api/academy/documents', (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      const store = readStore();
+      const docs = Object.values(store.academyDocuments || {})
+        .filter((d) => d.visibility === 'public' || d.isOfficialAdmin || (uid && d.ownerUid === uid))
+        .sort((a, b) => {
+          if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
+          return b.createdAt.localeCompare(a.createdAt);
+        })
+        .map(stripDocumentForClient);
+      res.json({ documents: docs });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/documents', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const isAdmin = Boolean(
+        isAdminEmail(user?.email || req.authProfile?.email) || isAdminEmail(user?.identifierKey)
+      );
+      const title = String(req.body?.title || '').trim().slice(0, 120);
+      const fileName = String(req.body?.fileName || (title ? `${title}.txt` : 'support-formation.txt'))
+        .trim()
+        .slice(0, 160);
+      const mimeType = String(req.body?.mimeType || 'text/plain').trim().slice(0, 100);
+      const fileBase64 = typeof req.body?.fileBase64 === 'string' ? req.body.fileBase64 : undefined;
+      const textContent = typeof req.body?.textContent === 'string' ? req.body.textContent : undefined;
+      const visibility: 'public' | 'private' =
+        req.body?.visibility === 'private' && !isAdmin ? 'private' : 'public';
+      const language: 'fr' | 'en' = req.body?.language === 'en' ? 'en' : 'fr';
+
+      if (fileBase64 && fileBase64.length > 24 * 1024 * 1024) {
+        res.status(400).json({ error: 'Le document dépasse la taille maximale autorisée (18 Mo).' });
+        return;
+      }
+
+      if (!fileBase64 && (!textContent || textContent.trim().length < 20)) {
+        res.status(400).json({
+          error: 'Veuillez importer un fichier (PDF, DOCX, TXT, Image) ou coller au moins quelques lignes de contenu.',
+        });
+        return;
+      }
+
+      const extracted = await extractTextFromUpload(fileName, mimeType, fileBase64, textContent);
+      const rawExtractedText = String(extracted.text || '');
+      if (!rawExtractedText.trim() && !extracted.inlinePart) {
+        res.status(400).json({
+          error: 'Impossible de lire le texte de ce fichier. Vérifiez qu’il contient du texte ou une image lisible.',
+        });
+        return;
+      }
+
+      const digested = await summarizeAcademyDocumentAi({
+        fileName,
+        mimeType,
+        extractedText: rawExtractedText,
+        inlinePart: extracted.inlinePart,
+        userTitle: title || undefined,
+        language,
+      });
+
+      const docId = `adoc_${crypto.randomBytes(7).toString('hex')}`;
+      const authorName = user
+        ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || (isAdmin ? 'Admin EVOLYS' : 'Membre EVOLYS')
+        : isAdmin
+          ? 'Admin EVOLYS'
+          : 'Membre EVOLYS';
+
+      const doc: AcademySourceDocumentServer = {
+        id: docId,
+        ownerUid: uid,
+        authorName,
+        authorRole: isAdmin ? 'admin' : 'user',
+        isOfficialAdmin: isAdmin,
+        title: title || digested.title,
+        fileName,
+        mimeType,
+        summary: digested.summary,
+        suggestedTopic: digested.suggestedTopic,
+        suggestedLevel: digested.suggestedLevel,
+        keyConcepts: digested.keyConcepts,
+        extractedText: digested.cleanStudyText || rawExtractedText.slice(0, 12000),
+        visibility,
+        usageCount: 0,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (!store.academyDocuments) store.academyDocuments = {};
+      store.academyDocuments[docId] = doc;
+      writeStore(store);
+
+      res.json({ ok: true, document: stripDocumentForClient(doc) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/academy/documents/:docId', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const docId = String(req.params.docId || '').trim();
+      const doc = store.academyDocuments?.[docId];
+      if (!doc) {
+        res.status(404).json({ error: 'Document introuvable.' });
+        return;
+      }
+      const user = store.users[uid];
+      const isAdmin = Boolean(
+        isAdminEmail(user?.email || req.authProfile?.email) || isAdminEmail(user?.identifierKey)
+      );
+      if (doc.ownerUid !== uid && !isAdmin) {
+        res.status(403).json({ error: 'Vous n’êtes pas autorisé à supprimer ce document.' });
+        return;
+      }
+      delete store.academyDocuments[docId];
+      writeStore(store);
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/recommendations', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      const store = readStore();
+      const user = uid ? store.users[uid] : undefined;
+      const latestSavedCv = (uid ? store.workspaces[uid]?.cvs?.[0] || null : null) as {
+        analysis?: {
+          structuredCv?: StructuredCvData;
+          missingKeywords?: string[];
+          contentIssues?: Array<{ title?: string; explanation?: string }>;
+        };
+      } | null;
+
+      const structuredCv =
+        (req.body?.structuredCv as Partial<StructuredCvData> | undefined) ||
+        latestSavedCv?.analysis?.structuredCv ||
+        null;
+      const missingKeywords = Array.isArray(req.body?.missingKeywords)
+        ? req.body.missingKeywords.map((k: unknown) => String(k || '').trim()).filter(Boolean)
+        : latestSavedCv?.analysis?.missingKeywords || [];
+      const contentIssues = Array.isArray(req.body?.contentIssues)
+        ? req.body.contentIssues
+        : latestSavedCv?.analysis?.contentIssues || [];
+      const targetRole = String(req.body?.targetRole || user?.targetRole || '').trim();
+      const language: 'fr' | 'en' = req.body?.language === 'en' ? 'en' : 'fr';
+
+      const recommendations = await recommendAcademyFromCvAi({
+        structuredCv,
+        missingKeywords,
+        contentIssues,
+        targetRole,
+        language,
+      });
+
+      res.json(recommendations);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/academy/recommendations', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      const store = readStore();
+      const user = uid ? store.users[uid] : undefined;
+      const latestSavedCv = (uid ? store.workspaces[uid]?.cvs?.[0] || null : null) as {
+        analysis?: {
+          structuredCv?: StructuredCvData;
+          missingKeywords?: string[];
+          contentIssues?: Array<{ title?: string; explanation?: string }>;
+        };
+      } | null;
+      const language: 'fr' | 'en' = req.query?.language === 'en' ? 'en' : 'fr';
+      const recommendations = await recommendAcademyFromCvAi({
+        structuredCv: latestSavedCv?.analysis?.structuredCv || null,
+        missingKeywords: latestSavedCv?.analysis?.missingKeywords || [],
+        contentIssues: latestSavedCv?.analysis?.contentIssues || [],
+        targetRole: user?.targetRole || '',
+        language,
+      });
+      res.json(recommendations);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/academy/community', (_req: Request, res: Response) => {
+    try {
+      const store = readStore();
+      const courses = Object.values(store.academyCommunityCourses || {}).sort((a, b) => {
+        if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
+        const enrollDiff = (b.enrollCount || 0) - (a.enrollCount || 0);
+        if (enrollDiff !== 0) return enrollDiff;
+        return b.publishedAt.localeCompare(a.publishedAt);
+      });
+      res.json({ courses });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/community/publish', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const courseId = String(req.body?.courseId || '').trim();
+      const state = store.academy[uid] || { xpTotal: 0, streakDays: 0, courses: [] };
+      let targetCourse = state.courses.find((c) => c.id === courseId);
+
+      if (!targetCourse && req.body?.course && typeof req.body.course === 'object') {
+        const rawCourse = req.body.course as AcademyCourseServer;
+        if (rawCourse.skillTopic && Array.isArray(rawCourse.days) && rawCourse.days.length > 0) {
+          targetCourse = {
+            ...rawCourse,
+            id: String(rawCourse.id || courseId || `acad_${crypto.randomBytes(7).toString('hex')}`),
+          };
+          state.courses = [targetCourse, ...state.courses].slice(0, 15);
+          store.academy[uid] = state;
+        }
+      }
+
+      if (!targetCourse) {
+        res.status(404).json({ error: 'Parcours introuvable pour publication.' });
+        return;
+      }
+
+      const communityCourse = publishCourseToCommunityStore(store, uid, user, targetCourse);
+      store.academy[uid] = state;
+      writeStore(store);
+
+      res.json({ ok: true, communityCourse, course: targetCourse, state });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/community/:communityId/enroll', (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const communityId = String(req.params.communityId || '').trim();
+      const entry = store.academyCommunityCourses?.[communityId];
+      if (!entry) {
+        res.status(404).json({ error: 'Formation communautaire introuvable.' });
+        return;
+      }
+
+      entry.enrollCount = (entry.enrollCount || 0) + 1;
+      const clonedCourse = cloneCourseTemplateForEnrollment(entry);
+      const uid = resolveOptionalAuthUid(req);
+
+      if (!uid) {
+        writeStore(store);
+        res.json({
+          ok: true,
+          guest: true,
+          course: clonedCourse,
+          enrollCount: entry.enrollCount,
+        });
+        return;
+      }
+
+      const prevState: AcademyStateServer = store.academy[uid] || {
+        xpTotal: 0,
+        streakDays: 0,
+        courses: [],
+      };
+      const nextState: AcademyStateServer = {
+        ...prevState,
+        courses: [
+          clonedCourse,
+          ...prevState.courses.filter((c) => c.communityCourseId !== entry.id),
+        ].slice(0, 15),
+      };
+      store.academy[uid] = nextState;
+      writeStore(store);
+
+      res.json({
+        ok: true,
+        course: clonedCourse,
+        state: nextState,
+        enrollCount: entry.enrollCount,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/academy/community/:communityId', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const communityId = String(req.params.communityId || '').trim();
+      const entry = store.academyCommunityCourses?.[communityId];
+      if (!entry) {
+        res.status(404).json({ error: 'Formation communautaire introuvable.' });
+        return;
+      }
+      const user = store.users[uid];
+      const isAdmin = Boolean(
+        isAdminEmail(user?.email || req.authProfile?.email) || isAdminEmail(user?.identifierKey)
+      );
+      if (entry.ownerUid !== uid && !isAdmin) {
+        res.status(403).json({ error: 'Vous n’êtes pas autorisé à retirer ce parcours.' });
+        return;
+      }
+      delete store.academyCommunityCourses[communityId];
+      writeStore(store);
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/media-refresh', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const topic = String(req.body?.topic || '').trim().slice(0, 140);
+      const courseId = String(req.body?.courseId || '').trim();
+      const language: 'fr' | 'en' = req.body?.language === 'en' ? 'en' : 'fr';
+      if (!topic) {
+        res.status(400).json({ error: 'Sujet requis pour rechercher des illustrations.' });
+        return;
+      }
+      const webMedia = await discoverEducationalWebMediaAi({ topic, language });
+
+      const uid = resolveOptionalAuthUid(req);
+      if (uid && courseId) {
+        const store = readStore();
+        const state = store.academy[uid];
+        const target = state?.courses.find((c) => c.id === courseId);
+        if (target && webMedia.length > 0) {
+          target.webResources = webMedia;
+          target.days = target.days.map((d, idx) => ({
+            ...d,
+            webMedia: [webMedia[idx % webMedia.length]],
+          }));
+          target.updatedAt = new Date().toISOString();
+          writeStore(store);
+        }
+      }
+
+      res.json({ webMedia });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   app.post('/api/academy/generate', async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const uid = resolveOptionalAuthUid(req);
       const user = uid ? store.users[uid] : undefined;
-      const skillTopic = String(req.body?.skillTopic || '').trim().slice(0, 140);
+      const isAdmin = Boolean(
+        user && (isAdminEmail(user.email) || isAdminEmail(user.identifierKey))
+      );
+      const skillTopicRaw = String(req.body?.skillTopic || '').trim().slice(0, 140);
       const level =
         req.body?.level === 'intermediate'
           ? 'intermediate'
@@ -6953,7 +7529,38 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             : 'beginner';
       const goal = String(req.body?.goal || '').trim().slice(0, 180);
       const lang: 'fr' | 'en' = req.body?.language === 'en' ? 'en' : 'fr';
+      const sourceDocumentId = String(req.body?.sourceDocumentId || '').trim();
+      const shareWithCommunity = Boolean(req.body?.shareWithCommunity);
+      const generationMode: 'ai_topic' | 'learn_from_cv' | 'teach_from_cv' | 'from_document' =
+        req.body?.generationMode === 'learn_from_cv' ||
+        req.body?.generationMode === 'teach_from_cv' ||
+        req.body?.generationMode === 'from_document'
+          ? req.body.generationMode
+          : sourceDocumentId
+            ? 'from_document'
+            : 'ai_topic';
 
+      let sourceDoc: AcademySourceDocumentServer | undefined;
+      if (sourceDocumentId) {
+        const candidateDoc = store.academyDocuments?.[sourceDocumentId];
+        if (!candidateDoc) {
+          res.status(404).json({ error: 'Document pédagogique introuvable.' });
+          return;
+        }
+        const canAccess =
+          candidateDoc.visibility === 'public' ||
+          candidateDoc.isOfficialAdmin ||
+          (uid && candidateDoc.ownerUid === uid) ||
+          isAdmin;
+        if (!canAccess) {
+          res.status(403).json({ error: 'Accès non autorisé à ce document.' });
+          return;
+        }
+        sourceDoc = candidateDoc;
+        candidateDoc.usageCount = (candidateDoc.usageCount || 0) + 1;
+      }
+
+      const skillTopic = skillTopicRaw || sourceDoc?.suggestedTopic || sourceDoc?.title || '';
       if (!skillTopic) {
         res.status(400).json({ error: 'Veuillez indiquer la compétence à apprendre.' });
         return;
@@ -6970,8 +7577,29 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         targetRole: user?.targetRole || '',
         locality: user?.locality || '',
         structuredCv: latestSavedCv?.analysis?.structuredCv || null,
+        sourceDocument: sourceDoc
+          ? {
+              title: sourceDoc.title,
+              summary: sourceDoc.summary,
+              extractedText: sourceDoc.extractedText,
+              keyConcepts: sourceDoc.keyConcepts,
+            }
+          : null,
+        mode: generationMode,
         language: lang,
       });
+
+      const resolvedSourceType: AcademyCourseServer['sourceType'] = sourceDoc
+        ? sourceDoc.isOfficialAdmin
+          ? 'admin_document'
+          : 'user_document'
+        : generationMode === 'teach_from_cv' || generationMode === 'learn_from_cv'
+          ? 'cv_profile'
+          : 'ai';
+
+      const authorName = user
+        ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || (isAdmin ? 'Équipe EVOLYS' : 'Membre EVOLYS')
+        : 'EVOLYS IA';
 
       const nowIso = new Date().toISOString();
       const course: AcademyCourseServer = {
@@ -6982,6 +7610,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         estimatedDuration: generated.estimatedDuration,
         estimatedOutcome: generated.summary,
         masteryChecklist: generated.masteryChecklist || [],
+        sourceType: resolvedSourceType,
+        ...(sourceDoc
+          ? {
+              sourceDocumentId: sourceDoc.id,
+              sourceDocumentTitle: sourceDoc.title,
+            }
+          : {}),
+        authorName,
+        authorRole: user ? (isAdmin ? 'admin' : 'user') : 'ai',
+        webResources: generated.webResources || [],
         days: generated.days.map((d) => ({
           day: d.day,
           unitOrder: d.unitOrder,
@@ -7004,6 +7642,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             promptQuestion: st.promptQuestion,
             revealAnswer: st.revealAnswer,
           })),
+          ...(d.animatedDiagram ? { animatedDiagram: d.animatedDiagram } : {}),
+          ...(Array.isArray(d.webMedia) && d.webMedia.length > 0 ? { webMedia: d.webMedia } : {}),
           quiz: (d.questions || []).map((q) => ({
             id: q.id,
             type: q.type,
@@ -7024,12 +7664,17 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
 
       if (!uid) {
+        if (sourceDoc) writeStore(store);
         res.json({
           guest: true,
           course,
           state: { xpTotal: 0, streakDays: 0, courses: [course] },
         });
         return;
+      }
+
+      if (shareWithCommunity) {
+        publishCourseToCommunityStore(store, uid, user, course);
       }
 
       const prevState: AcademyStateServer = store.academy[uid] || {

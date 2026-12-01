@@ -3887,12 +3887,38 @@ export interface GeneratedAcademyQuizQuestion {
   explanation: string;
 }
 
+export interface GeneratedAcademyWebMediaItem {
+  id: string;
+  kind: 'video' | 'image' | 'draw' | 'schema' | 'article';
+  title: string;
+  url?: string;
+  embedUrl?: string;
+  thumbnailUrl?: string;
+  youtubeId?: string;
+  caption?: string;
+  sourceName?: string;
+}
+
+export interface GeneratedAcademyAnimatedDiagram {
+  title: string;
+  subtitle?: string;
+  nodes: Array<{
+    id: string;
+    label: string;
+    detail: string;
+    metric?: string;
+  }>;
+  drawCaption?: string;
+  drawCallouts?: string[];
+}
+
 export interface GeneratedAcademyCoursePayload {
   skillTopic: string;
   levelLabel: string;
   estimatedDuration: string;
   summary: string;
   masteryChecklist: string[];
+  webResources?: GeneratedAcademyWebMediaItem[];
   days: Array<{
     day: number;
     unitOrder: number;
@@ -3908,8 +3934,636 @@ export interface GeneratedAcademyCoursePayload {
     practicalDrill: string;
     recap: string;
     interactiveSteps: GeneratedAcademyInteractiveStep[];
+    animatedDiagram?: GeneratedAcademyAnimatedDiagram;
+    webMedia?: GeneratedAcademyWebMediaItem[];
     questions: GeneratedAcademyQuizQuestion[];
   }>;
+}
+
+const educationalMediaCache = new Map<
+  string,
+  { expiresAt: number; items: GeneratedAcademyWebMediaItem[] }
+>();
+
+function sanitizeSafeHttpsUrl(raw?: string | null): string | undefined {
+  const val = String(raw || '').trim();
+  if (!val) return undefined;
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractYouTubeVideoId(rawUrl?: string | null): string | undefined {
+  const safe = sanitizeSafeHttpsUrl(rawUrl);
+  if (!safe) return undefined;
+  try {
+    const u = new URL(safe);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    let id = '';
+    if (host === 'youtu.be') {
+      id = u.pathname.replace(/^\//, '').split('/')[0] || '';
+    } else if (host === 'youtube.com' || host === 'm.youtube.com') {
+      if (u.pathname === '/watch') {
+        id = u.searchParams.get('v') || '';
+      } else if (u.pathname.startsWith('/embed/') || u.pathname.startsWith('/shorts/')) {
+        id = u.pathname.split('/')[2] || '';
+      }
+    }
+    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function fetchWikimediaEducationalImages(
+  topic: string,
+  language: 'fr' | 'en'
+): Promise<GeneratedAcademyWebMediaItem[]> {
+  const results: GeneratedAcademyWebMediaItem[] = [];
+  const cleanQ = topic.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim();
+  if (!cleanQ) return results;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2800);
+  try {
+    const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=4&gsrsearch=${encodeURIComponent(
+      `${cleanQ} diagram OR chart OR scheme`
+    )}&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=800&format=json&origin=*`;
+
+    const resp = await fetch(searchUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'EVOLYS-Academy/1.0' },
+    });
+    if (resp.ok) {
+      const json = (await resp.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              title?: string;
+              imageinfo?: Array<{
+                url?: string;
+                thumburl?: string;
+                descriptionurl?: string;
+                mime?: string;
+              }>;
+            }
+          >;
+        };
+      };
+      const pages = Object.values(json.query?.pages || {});
+      for (const p of pages) {
+        const info = p.imageinfo?.[0];
+        const mime = String(info?.mime || '').toLowerCase();
+        if (!info || !/^image\/(png|jpeg|webp|svg\+xml)$/.test(mime)) continue;
+        const imgUrl = sanitizeSafeHttpsUrl(info.thumburl || info.url);
+        if (!imgUrl) continue;
+        const pageUrl = sanitizeSafeHttpsUrl(info.descriptionurl) || imgUrl;
+        const rawTitle = String(p.title || '')
+          .replace(/^File:/i, '')
+          .replace(/\.[a-z0-9]+$/i, '')
+          .replace(/[_-]+/g, ' ')
+          .trim()
+          .slice(0, 90);
+        results.push({
+          id: `wm_${results.length + 1}`,
+          kind: mime.includes('svg') || /diagram|schema|chart|flow/i.test(rawTitle) ? 'draw' : 'image',
+          title: rawTitle || cleanQ,
+          url: pageUrl,
+          thumbnailUrl: imgUrl,
+          caption:
+            language === 'en'
+              ? 'Educational visual & diagram from Wikimedia Commons'
+              : 'Illustration & schéma éducatif (Wikimedia Commons)',
+          sourceName: 'Wikimedia Commons',
+        });
+        if (results.length >= 2) break;
+      }
+    }
+  } catch {
+    // Graceful fallback when sandbox blocks external requests
+  } finally {
+    clearTimeout(timer);
+  }
+
+  // Fallback Wikipedia REST summary check for crisp encyclopedic image + article
+  if (results.length === 0) {
+    const wpController = new AbortController();
+    const wpTimer = setTimeout(() => wpController.abort(), 2400);
+    try {
+      const wikiHost = language === 'en' ? 'en.wikipedia.org' : 'fr.wikipedia.org';
+      const opensearchUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(
+        cleanQ
+      )}&limit=2&namespace=0&format=json&origin=*`;
+      const osResp = await fetch(opensearchUrl, {
+        signal: wpController.signal,
+        headers: { 'User-Agent': 'EVOLYS-Academy/1.0' },
+      });
+      if (osResp.ok) {
+        const tuple = (await osResp.json()) as [string, string[], string[], string[]];
+        const bestTitle = tuple?.[1]?.[0];
+        if (bestTitle) {
+          const sumResp = await fetch(
+            `https://${wikiHost}/api/rest_v1/page/summary/${encodeURIComponent(bestTitle)}`,
+            { signal: wpController.signal, headers: { 'User-Agent': 'EVOLYS-Academy/1.0' } }
+          );
+          if (sumResp.ok) {
+            const sumData = (await sumResp.json()) as {
+              title?: string;
+              extract?: string;
+              thumbnail?: { source?: string };
+              content_urls?: { desktop?: { page?: string } };
+            };
+            const thumb = sanitizeSafeHttpsUrl(sumData.thumbnail?.source);
+            const page = sanitizeSafeHttpsUrl(sumData.content_urls?.desktop?.page);
+            if (thumb || page) {
+              results.push({
+                id: 'wp_1',
+                kind: thumb ? 'image' : 'article',
+                title: String(sumData.title || bestTitle).slice(0, 90),
+                url: page || thumb,
+                thumbnailUrl: thumb,
+                caption: String(sumData.extract || '').slice(0, 140),
+                sourceName: language === 'en' ? 'Wikipedia' : 'Wikipédia',
+              });
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal offline fallback
+    } finally {
+      clearTimeout(wpTimer);
+    }
+  }
+
+  return results;
+}
+
+export async function discoverEducationalWebMediaAi(params: {
+  topic: string;
+  language: 'fr' | 'en';
+}): Promise<GeneratedAcademyWebMediaItem[]> {
+  const cleanTopic = String(params.topic || '').trim().slice(0, 100);
+  if (!cleanTopic) return [];
+  const cacheKey = `${params.language}:${cleanTopic.toLowerCase()}`;
+  const cached = educationalMediaCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.items;
+  }
+
+  const collected: GeneratedAcademyWebMediaItem[] = [];
+  const seenUrls = new Set<string>();
+  const addItem = (item: GeneratedAcademyWebMediaItem) => {
+    const key = (item.youtubeId || item.url || item.title).toLowerCase();
+    if (!key || seenUrls.has(key)) return;
+    seenUrls.add(key);
+    collected.push(item);
+  };
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  const geminiPromise = (async () => {
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return;
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const prompt =
+        params.language === 'en'
+          ? `Find 3 real, practical educational tutorials, visual guides, or YouTube lessons for learning "${cleanTopic}". Prefer clear step-by-step video lessons or illustrated visual cheat-sheets.`
+          : `Trouve 3 vraies ressources éducatives en ligne (tutoriels vidéo YouTube pédagogiques, schémas explicatifs ou guides illustrés fiables) pour apprendre concrètement « ${cleanTopic} ».`;
+      const response = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: {
+            tools: [{ googleSearch: {} }],
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        }),
+        3500,
+        'Gemini Academy Search Grounding'
+      );
+      const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      let idx = 1;
+      for (const ch of chunks) {
+        const webUri = sanitizeSafeHttpsUrl((ch as { web?: { uri?: string; title?: string } })?.web?.uri);
+        const webTitle = String((ch as { web?: { title?: string } })?.web?.title || '').trim();
+        if (!webUri) continue;
+        const ytId = extractYouTubeVideoId(webUri);
+        if (ytId) {
+          addItem({
+            id: `yt_${idx++}`,
+            kind: 'video',
+            title: webTitle || `${cleanTopic} · Vidéo`,
+            url: `https://www.youtube.com/watch?v=${ytId}`,
+            youtubeId: ytId,
+            embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?rel=0`,
+            thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
+            caption:
+              params.language === 'en'
+                ? 'Educational video tutorial discovered via web search'
+                : 'Tutoriel vidéo éducatif vérifié en ligne',
+            sourceName: 'YouTube',
+          });
+        } else {
+          let domain = 'Web';
+          try {
+            domain = new URL(webUri).hostname.replace(/^www\./, '');
+          } catch {
+            domain = 'Web';
+          }
+          addItem({
+            id: `web_${idx++}`,
+            kind: 'article',
+            title: webTitle || `${cleanTopic} (${domain})`,
+            url: webUri,
+            caption:
+              params.language === 'en'
+                ? 'Verified online learning resource'
+                : 'Ressource pédagogique vérifiée sur internet',
+            sourceName: domain,
+          });
+        }
+        if (collected.length >= 4) break;
+      }
+    } catch {
+      // Non-fatal if Gemini Search Grounding times out or fails
+    }
+  })();
+
+  const wikimediaPromise = fetchWikimediaEducationalImages(cleanTopic, params.language).then((items) => {
+    for (const item of items) addItem(item);
+  });
+
+  await Promise.all([geminiPromise, wikimediaPromise]);
+
+  const finalItems = collected.slice(0, 6);
+  if (finalItems.length > 0) {
+    educationalMediaCache.set(cacheKey, {
+      expiresAt: Date.now() + 15 * 60 * 1000,
+      items: finalItems,
+    });
+  }
+  return finalItems;
+}
+
+function buildLessonAnimatedDiagram(params: {
+  title: string;
+  objective: string;
+  conceptSummary: string;
+  keyTakeaways: string[];
+  practicalDrill: string;
+  language: 'fr' | 'en';
+}): GeneratedAcademyAnimatedDiagram {
+  const isEn = params.language === 'en';
+  const k1 = params.keyTakeaways[0] || params.objective;
+  const k2 = params.keyTakeaways[1] || params.conceptSummary.slice(0, 95);
+  const k3 = params.practicalDrill.slice(0, 95);
+  return {
+    title: params.title,
+    subtitle: isEn ? 'Animated Concept Flow & Whiteboard Sketch' : 'Schéma animé & Croquis explicatif',
+    nodes: [
+      {
+        id: 'n1',
+        label: isEn ? '1. Setup' : '1. Base',
+        detail: k1.slice(0, 120),
+        metric: isEn ? 'Input' : 'Départ',
+      },
+      {
+        id: 'n2',
+        label: isEn ? '2. Method' : '2. Méthode',
+        detail: k2.slice(0, 120),
+        metric: isEn ? 'Core Rule' : 'Règle clé',
+      },
+      {
+        id: 'n3',
+        label: isEn ? '3. Action' : '3. Pratique',
+        detail: k3.slice(0, 120),
+        metric: isEn ? 'Result' : 'Livrable',
+      },
+    ],
+    drawCaption: isEn ? `Sketch summary: ${params.title}` : `Tableau blanc : ${params.title}`,
+    drawCallouts: [
+      k1.slice(0, 62),
+      k2.slice(0, 62),
+      k3.slice(0, 62),
+    ].filter(Boolean),
+  };
+}
+
+export async function summarizeAcademyDocumentAi(params: {
+  fileName: string;
+  mimeType: string;
+  extractedText: string;
+  inlinePart?: { inlineData: { mimeType: string; data: string } };
+  userTitle?: string;
+  language: 'fr' | 'en';
+}): Promise<{
+  title: string;
+  suggestedTopic: string;
+  suggestedLevel: 'beginner' | 'intermediate' | 'advanced';
+  summary: string;
+  keyConcepts: string[];
+  cleanStudyText: string;
+}> {
+  const isEn = params.language === 'en';
+  const cleanTitleHint = String(params.userTitle || '').trim().slice(0, 120);
+  const baseName = params.fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  const rawClipped = String(params.extractedText || '').trim().slice(0, 12000);
+
+  const fallbackResult = {
+    title: cleanTitleHint || baseName || (isEn ? 'Uploaded Training Document' : 'Document de formation'),
+    suggestedTopic: cleanTitleHint || baseName || (isEn ? 'Applied Skills' : 'Compétence métier'),
+    suggestedLevel: 'intermediate' as const,
+    summary:
+      rawClipped.slice(0, 260) ||
+      (isEn
+        ? 'Reference material uploaded to train and guide learners with practical examples.'
+        : 'Support pédagogique importé pour générer des leçons pratiques et exercices ciblés.'),
+    keyConcepts: rawClipped
+      .split(/\n|[.!?]/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 16 && s.length <= 90)
+      .slice(0, 4),
+    cleanStudyText: rawClipped,
+  };
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return fallbackResult;
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const prompt = `${
+      isEn
+        ? 'Analyze this uploaded training document/image and extract structured educational takeaways in JSON.'
+        : 'Analyse ce document ou cette image pédagogique importée et extrais une fiche structurée en JSON pour en faire une formation complète.'
+    }
+Return ONLY valid JSON:
+{
+  "title": string (short clear course/doc title),
+  "suggestedTopic": string (concise skill topic name, max 60 chars),
+  "suggestedLevel": "beginner" | "intermediate" | "advanced",
+  "summary": string (2-3 clear sentences explaining what learners will master from this document),
+  "keyConcepts": string[] (3 to 6 core concepts/techniques found inside),
+  "cleanStudyText": string (clean structured digest of the document facts, formulas, steps, max 6000 chars)
+}
+${cleanTitleHint ? `User title hint: ${cleanTitleHint}\n` : ''}
+${rawClipped ? `Document text:\n"""\n${rawClipped.slice(0, 9000)}\n"""` : ''}`;
+
+    const contents = params.inlinePart
+      ? { parts: [params.inlinePart, { text: prompt }] }
+      : prompt;
+
+    const response = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      }),
+      8000,
+      'Gemini Academy Document Summary'
+    );
+    const parsed = extractJsonObject(response.text ?? '{}');
+    const lvlRaw = String(parsed.suggestedLevel || '').toLowerCase();
+    const suggestedLevel: 'beginner' | 'intermediate' | 'advanced' =
+      lvlRaw === 'advanced' ? 'advanced' : lvlRaw === 'beginner' ? 'beginner' : 'intermediate';
+    const keyConcepts = Array.isArray(parsed.keyConcepts)
+      ? parsed.keyConcepts.map((c) => String(c || '').trim()).filter(Boolean).slice(0, 6)
+      : fallbackResult.keyConcepts;
+    const cleanStudyText =
+      String(parsed.cleanStudyText || '').trim().slice(0, 12000) || rawClipped || String(parsed.summary || '');
+
+    return {
+      title: String(parsed.title || fallbackResult.title).trim().slice(0, 120),
+      suggestedTopic: String(parsed.suggestedTopic || fallbackResult.suggestedTopic).trim().slice(0, 100),
+      suggestedLevel,
+      summary: String(parsed.summary || fallbackResult.summary).trim().slice(0, 500),
+      keyConcepts: keyConcepts.length > 0 ? keyConcepts : fallbackResult.keyConcepts,
+      cleanStudyText,
+    };
+  } catch {
+    return fallbackResult;
+  }
+}
+
+export async function recommendAcademyFromCvAi(params: {
+  structuredCv?: Partial<StructuredCvData> | null;
+  missingKeywords?: string[];
+  contentIssues?: Array<{ title?: string; explanation?: string }>;
+  targetRole?: string;
+  language: 'fr' | 'en';
+}): Promise<{
+  forYou: Array<{
+    id: string;
+    topic: string;
+    level: 'beginner' | 'intermediate' | 'advanced';
+    reason: string;
+    goal: string;
+    priority: 'high' | 'medium';
+  }>;
+  shareFromYourCv: Array<{
+    id: string;
+    topic: string;
+    level: 'intermediate' | 'advanced';
+    experienceProof: string;
+    reasonToShare: string;
+  }>;
+}> {
+  const isEn = params.language === 'en';
+  const cv = params.structuredCv || {};
+  const skills = Array.isArray(cv.skills) ? cv.skills.filter(Boolean).slice(0, 12) : [];
+  const exps = Array.isArray(cv.experiences) ? cv.experiences.slice(0, 4) : [];
+  const gaps = Array.isArray(params.missingKeywords) ? params.missingKeywords.filter(Boolean).slice(0, 6) : [];
+  const role = String(params.targetRole || cv.headline || '').trim();
+
+  const fallbackForYou: Array<{
+    id: string;
+    topic: string;
+    level: 'beginner' | 'intermediate' | 'advanced';
+    reason: string;
+    goal: string;
+    priority: 'high' | 'medium';
+  }> = [];
+
+  if (gaps.length > 0) {
+    fallbackForYou.push({
+      id: 'rec_gap_1',
+      topic: gaps[0],
+      level: 'intermediate',
+      reason: isEn
+        ? `Key skill requested for ${role || 'your target role'} missing from your CV.`
+        : `Mot-clé recherché pour ${role || 'votre poste cible'} manquant sur votre CV.`,
+      goal: isEn ? `Apply ${gaps[0]} in real deliverables` : `Maîtriser ${gaps[0]} en cas pratiques`,
+      priority: 'high',
+    });
+  }
+  if (role) {
+    fallbackForYou.push({
+      id: 'rec_role_1',
+      topic: isEn ? `${role} · Core Workflow & KPIs` : `${role} · Méthodes & KPI clés`,
+      level: 'intermediate',
+      reason: isEn
+        ? `Directly strengthens your positioning for ${role}.`
+        : `Renforce votre crédibilité et vos résultats concrets en ${role}.`,
+      goal: isEn ? `Build job-ready mastery for ${role}` : `Gagner en impact sur le poste ${role}`,
+      priority: 'high',
+    });
+  }
+  if (fallbackForYou.length < 2) {
+    fallbackForYou.push({
+      id: 'rec_excel_def',
+      topic: isEn ? 'Excel & Data Analysis' : 'Excel & Analyse de données',
+      level: 'beginner',
+      reason: isEn
+        ? 'High-demand analytical skill across most professional roles.'
+        : 'Compétence analytique très demandée pour piloter vos chiffres et tableaux.',
+      goal: isEn ? 'Automate reports and KPIs' : 'Automatiser vos rapports et tableaux de bord',
+      priority: 'medium',
+    });
+  }
+
+  const fallbackShare: Array<{
+    id: string;
+    topic: string;
+    level: 'intermediate' | 'advanced';
+    experienceProof: string;
+    reasonToShare: string;
+  }> = [];
+
+  for (let i = 0; i < Math.min(2, exps.length); i++) {
+    const exp = exps[i];
+    const expRole = String(exp?.role || '').trim();
+    const expBullet = String(exp?.bullets?.[0] || '').trim();
+    const skillMatch = skills[i] || expRole;
+    if (skillMatch) {
+      fallbackShare.push({
+        id: `share_cv_${i + 1}`,
+        topic: skillMatch.slice(0, 70),
+        level: 'intermediate',
+        experienceProof:
+          expBullet ||
+          (expRole
+            ? `${expRole}${exp?.company ? ` · ${exp.company}` : ''}`
+            : isEn
+              ? 'Listed as core CV skill'
+              : 'Compétence confirmée dans votre CV'),
+        reasonToShare: isEn
+          ? 'Turn your real field experience into a 6-lesson course to help other EVOLYS learners.'
+          : 'Transformez votre expérience réelle en parcours de 6 leçons pour aider la communauté.',
+      });
+    }
+  }
+  if (fallbackShare.length === 0 && skills.length > 0) {
+    fallbackShare.push({
+      id: 'share_skill_1',
+      topic: skills[0],
+      level: 'intermediate',
+      experienceProof: isEn ? 'Detected in your CV skills' : 'Compétence détectée sur votre CV',
+      reasonToShare: isEn
+        ? 'Share practical field tips with learners starting out in this skill.'
+        : 'Partagez vos réflexes pratiques avec les utilisateurs qui débutent sur ce sujet.',
+    });
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY' || (skills.length === 0 && exps.length === 0 && !role)) {
+    return { forYou: fallbackForYou, shareFromYourCv: fallbackShare };
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+    const expSummary = exps
+      .map((e) => `${e.role || ''} (${e.company || ''}): ${(e.bullets || []).slice(0, 2).join(' ; ')}`)
+      .join('\n');
+    const prompt = `${
+      isEn
+        ? 'Based on this candidate CV profile, recommend: (1) 3 high-impact courses to learn next, and (2) 2 courses they can publish for other learners from their real CV strengths.'
+        : 'À partir du profil CV ci-dessous, propose : (1) 3 formations à suivre pour progresser, et (2) 2 formations que cet utilisateur peut générer et partager pour aider d’autres personnes grâce à ses propres compétences/expériences.'
+    }
+Target role: ${role || 'General'}
+CV Skills: ${skills.join(', ') || 'None'}
+CV Missing Keywords / Gaps: ${gaps.join(', ') || 'None'}
+CV Issues: ${(params.contentIssues || []).map((i) => i.title).filter(Boolean).join(', ') || 'None'}
+CV Experiences:\n${expSummary || 'None'}
+
+Return ONLY valid JSON:
+{
+  "forYou": [
+    { "id": string, "topic": string, "level": "beginner"|"intermediate"|"advanced", "reason": string, "goal": string, "priority": "high"|"medium" }
+  ],
+  "shareFromYourCv": [
+    { "id": string, "topic": string, "level": "intermediate"|"advanced", "experienceProof": string, "reasonToShare": string }
+  ]
+}`;
+    const resp = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      }),
+      5000,
+      'Gemini CV Academy Recommendations'
+    );
+    const parsed = extractJsonObject(resp.text ?? '{}');
+    const rawForYou = Array.isArray(parsed.forYou) ? parsed.forYou : [];
+    const rawShare = Array.isArray(parsed.shareFromYourCv) ? parsed.shareFromYourCv : [];
+    const forYou = rawForYou
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+      .slice(0, 3)
+      .map((r, idx) => ({
+        id: String(r.id || `ai_rec_${idx + 1}`),
+        topic: String(r.topic || '').trim().slice(0, 90),
+        level: (r.level === 'advanced' ? 'advanced' : r.level === 'beginner' ? 'beginner' : 'intermediate') as
+          | 'beginner'
+          | 'intermediate'
+          | 'advanced',
+        reason: String(r.reason || '').trim().slice(0, 200),
+        goal: String(r.goal || '').trim().slice(0, 140),
+        priority: (r.priority === 'high' ? 'high' : 'medium') as 'high' | 'medium',
+      }))
+      .filter((r) => Boolean(r.topic));
+
+    const shareFromYourCv = rawShare
+      .filter((r): r is Record<string, unknown> => Boolean(r && typeof r === 'object'))
+      .slice(0, 3)
+      .map((r, idx) => ({
+        id: String(r.id || `ai_share_${idx + 1}`),
+        topic: String(r.topic || '').trim().slice(0, 90),
+        level: (r.level === 'advanced' ? 'advanced' : 'intermediate') as 'intermediate' | 'advanced',
+        experienceProof: String(r.experienceProof || '').trim().slice(0, 180),
+        reasonToShare: String(r.reasonToShare || '').trim().slice(0, 200),
+      }))
+      .filter((r) => Boolean(r.topic));
+
+    return {
+      forYou: forYou.length > 0 ? forYou : fallbackForYou,
+      shareFromYourCv: shareFromYourCv.length > 0 ? shareFromYourCv : fallbackShare,
+    };
+  } catch {
+    return { forYou: fallbackForYou, shareFromYourCv: fallbackShare };
+  }
 }
 
 export async function generateAcademyCourseAi(params: {
@@ -3919,6 +4573,13 @@ export async function generateAcademyCourseAi(params: {
   targetRole?: string;
   locality?: string;
   structuredCv?: Partial<StructuredCvData> | null;
+  sourceDocument?: {
+    title: string;
+    summary: string;
+    extractedText: string;
+    keyConcepts?: string[];
+  } | null;
+  mode?: 'ai_topic' | 'learn_from_cv' | 'teach_from_cv' | 'from_document';
   language: 'fr' | 'en';
 }): Promise<GeneratedAcademyCoursePayload> {
   const isEn = params.language === 'en';
@@ -4980,16 +5641,53 @@ Retourne UNIQUEMENT un objet JSON valide :
 }
 Inclue si possible 1 question "fill_blank" (avec "snippet" contenant ___) ou "order_steps" (avec "orderedItems") par leçon pour rendre les exercices plus interactifs.`;
 
+  const sourceDoc = params.sourceDocument;
+  const docContextBlock = sourceDoc
+    ? `\n\nDOCUMENT DE RÉFÉRENCE FOURNI (« ${sourceDoc.title} ») — TU DOIS ENSEIGNER À PARTIR DE CE CONTENU RÉEL :\nRésumé : ${sourceDoc.summary}\nConcepts clés : ${(sourceDoc.keyConcepts || []).join(', ')}\nContenu source :\n"""\n${String(sourceDoc.extractedText || '').slice(0, 7500)}\n"""`
+    : '';
+  const cvTeachBlock =
+    params.mode === 'teach_from_cv' && params.structuredCv
+      ? `\n\nCONTEXTE PARTAGE DE SAVOIR (CV FORMATEUR) : L'auteur maîtrise déjà ${existingSkills || cleanTopic}. Construis ce cours comme un guide terrain très concret, structuré et actionnable pour former d'autres apprenants sur ce sujet.`
+      : '';
+
   const academyUserPrompt = `Sujet du cours complet à enseigner : ${cleanTopic}
 Niveau de l’apprenant : ${levelDisplay}
-${cleanGoal ? `Objectif précis de l’apprenant : ${cleanGoal}\n` : ''}Profil contextuel : ${roleLabel}${existingSkills ? ` (connaissances existantes : ${existingSkills})` : ''}
+${cleanGoal ? `Objectif précis de l’apprenant : ${cleanGoal}\n` : ''}Profil contextuel : ${roleLabel}${existingSkills ? ` (connaissances existantes : ${existingSkills})` : ''}${docContextBlock}${cvTeachBlock}
 Rappel : rédige des cours complets, concrets, clairs et immédiatement compréhensibles avec de vrais exemples pratiques chiffrés ou « Avant → Après » du domaine « ${cleanTopic} ».`;
+
+  // Start non-blocking internet educational media discovery in parallel
+  const webMediaPromise = discoverEducationalWebMediaAi({
+    topic: cleanTopic,
+    language: params.language,
+  }).catch(() => [] as GeneratedAcademyWebMediaItem[]);
 
   let rawCourseData: Record<string, unknown> | null = null;
 
-  // Instant zero-latency path for all 6 EVOLYS flagship curated French tracks when no custom goal overrides them
-  if (!isEn && !cleanGoal && (isExcel || isDesign || isCode || isSpeaking || isVideo || isMarketing)) {
-    return fallbackCourse;
+  // Instant zero-latency path for all 6 EVOLYS flagship curated French tracks when no custom document/goal overrides them
+  if (
+    !isEn &&
+    !cleanGoal &&
+    !sourceDoc &&
+    params.mode !== 'teach_from_cv' &&
+    (isExcel || isDesign || isCode || isSpeaking || isVideo || isMarketing)
+  ) {
+    const webMedia = await webMediaPromise;
+    return {
+      ...fallbackCourse,
+      webResources: webMedia,
+      days: fallbackCourse.days.map((d, idx) => ({
+        ...d,
+        animatedDiagram: buildLessonAnimatedDiagram({
+          title: d.title,
+          objective: d.objective,
+          conceptSummary: d.conceptSummary,
+          keyTakeaways: d.keyTakeaways,
+          practicalDrill: d.practicalDrill,
+          language: params.language,
+        }),
+        webMedia: webMedia.length > 0 ? [webMedia[idx % webMedia.length]] : [],
+      })),
+    };
   }
 
   // 1. Prefer direct Gemini 4 Hydrogen with low thinking latency & compact output
@@ -5009,7 +5707,7 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         }),
-        9000,
+        9500,
         'Gemini Academy Full Course'
       );
       rawCourseData = extractJsonObject(response.text ?? '{}');
@@ -5048,6 +5746,8 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
       rawCourseData = null;
     }
   }
+
+  const webMedia = await webMediaPromise;
 
   if (rawCourseData && Array.isArray(rawCourseData.days) && rawCourseData.days.length >= 4) {
     const normalizedDays = rawCourseData.days
@@ -5170,6 +5870,15 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
                   practicalDrill: cleanDrill,
                   recap: cleanRecap,
                 }),
+          animatedDiagram: buildLessonAnimatedDiagram({
+            title: cleanTitle,
+            objective: cleanObjective,
+            conceptSummary: cleanConcept,
+            keyTakeaways: cleanTakeaways,
+            practicalDrill: cleanDrill,
+            language: params.language,
+          }),
+          webMedia: webMedia.length > 0 ? [webMedia[idx % webMedia.length]] : [],
           questions: mergedQuestions.length > 0 ? mergedQuestions : fb.questions,
         };
       });
@@ -5190,11 +5899,27 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
       ).trim(),
       summary: String(rawCourseData.summary || fallbackCourse.summary).trim(),
       masteryChecklist: cleanMastery,
+      webResources: webMedia,
       days: normalizedDays,
     };
   }
 
-  return fallbackCourse;
+  return {
+    ...fallbackCourse,
+    webResources: webMedia,
+    days: fallbackCourse.days.map((d, idx) => ({
+      ...d,
+      animatedDiagram: buildLessonAnimatedDiagram({
+        title: d.title,
+        objective: d.objective,
+        conceptSummary: d.conceptSummary,
+        keyTakeaways: d.keyTakeaways,
+        practicalDrill: d.practicalDrill,
+        language: params.language,
+      }),
+      webMedia: webMedia.length > 0 ? [webMedia[idx % webMedia.length]] : [],
+    })),
+  };
 }
 
 

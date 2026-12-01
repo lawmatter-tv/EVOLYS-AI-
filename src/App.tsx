@@ -2031,6 +2031,7 @@ export default function App() {
                   ''
                 }
                 userId={currentUser.uid}
+                isAdmin={Boolean(currentUser.isAdmin)}
               />
             )}
 

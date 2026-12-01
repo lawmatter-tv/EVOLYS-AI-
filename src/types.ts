@@ -495,6 +495,31 @@ export interface AcademyInteractiveStep {
   revealAnswer?: string;
 }
 
+export interface AcademyWebMediaItem {
+  id: string;
+  kind: 'video' | 'image' | 'draw' | 'schema' | 'article';
+  title: string;
+  url?: string;
+  embedUrl?: string;
+  thumbnailUrl?: string;
+  youtubeId?: string;
+  caption?: string;
+  sourceName?: string;
+}
+
+export interface AcademyAnimatedDiagram {
+  title: string;
+  subtitle?: string;
+  nodes: Array<{
+    id: string;
+    label: string;
+    detail: string;
+    metric?: string;
+  }>;
+  drawCaption?: string;
+  drawCallouts?: string[];
+}
+
 export interface AcademyQuizQuestion {
   id?: string;
   type?:
@@ -529,10 +554,19 @@ export interface AcademyDayModule {
   practicalExercise: string;
   recap?: string;
   interactiveSteps?: AcademyInteractiveStep[];
+  animatedDiagram?: AcademyAnimatedDiagram;
+  webMedia?: AcademyWebMediaItem[];
   quiz: AcademyQuizQuestion[];
   completed: boolean;
   completedAt?: string;
 }
+
+export type AcademyCourseSourceType =
+  | 'ai'
+  | 'cv_profile'
+  | 'user_document'
+  | 'admin_document'
+  | 'community';
 
 export interface AcademyCourse {
   id: string;
@@ -542,6 +576,14 @@ export interface AcademyCourse {
   estimatedDuration?: string;
   estimatedOutcome: string;
   masteryChecklist?: string[];
+  sourceType?: AcademyCourseSourceType;
+  sourceDocumentId?: string;
+  sourceDocumentTitle?: string;
+  authorName?: string;
+  authorRole?: 'admin' | 'user' | 'ai';
+  webResources?: AcademyWebMediaItem[];
+  isPublished?: boolean;
+  communityCourseId?: string;
   days: AcademyDayModule[];
   createdAt: string;
   updatedAt: string;
@@ -552,6 +594,60 @@ export interface AcademyState {
   streakDays: number;
   lastCompletedDate?: string;
   courses: AcademyCourse[];
+}
+
+export interface AcademySourceDocument {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorRole: 'admin' | 'user';
+  isOfficialAdmin?: boolean;
+  title: string;
+  fileName: string;
+  mimeType: string;
+  visibility: 'public' | 'private';
+  summary: string;
+  keyConcepts: string[];
+  suggestedTopic: string;
+  suggestedLevel: 'beginner' | 'intermediate' | 'advanced';
+  usageCount: number;
+  createdAt: string;
+}
+
+export interface CommunityAcademyCourse {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorRole: 'admin' | 'user';
+  isOfficialAdmin?: boolean;
+  sourceType: AcademyCourseSourceType;
+  sourceDocumentTitle?: string;
+  skillTopic: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  estimatedOutcome: string;
+  lessonsCount: number;
+  enrollCount: number;
+  webResources?: AcademyWebMediaItem[];
+  course: AcademyCourse;
+  createdAt: string;
+}
+
+export interface AcademyCvRecommendationPayload {
+  forYou: Array<{
+    id: string;
+    topic: string;
+    level: 'beginner' | 'intermediate' | 'advanced';
+    reason: string;
+    goal: string;
+    priority: 'high' | 'medium';
+  }>;
+  shareFromYourCv: Array<{
+    id: string;
+    topic: string;
+    level: 'intermediate' | 'advanced';
+    experienceProof: string;
+    reasonToShare: string;
+  }>;
 }
 
 export type BoutiqueProductCategory = 'cv_pack' | 'coaching' | 'linkedin' | 'bundle';
@@ -616,6 +712,8 @@ export interface AdminOverviewPayload {
     bannedCount: number;
     pendingPromoTasksCount?: number;
     boutiqueOrdersCount?: number;
+    academyDocumentsCount?: number;
+    academyCommunityCount?: number;
     estimatedMrrUsd: string;
   };
   users: AdminUserOverview[];
@@ -626,6 +724,8 @@ export interface AdminOverviewPayload {
   promoTasks?: PromoTaskSubmission[];
   boutiqueProducts?: BoutiqueProduct[];
   boutiqueOrders?: BoutiqueOrder[];
+  academyDocuments?: AcademySourceDocument[];
+  academyCommunityCourses?: CommunityAcademyCourse[];
 }
 
 

@@ -1,6 +1,9 @@
 import {
   AcademyCourse,
+  AcademyCvRecommendationPayload,
+  AcademySourceDocument,
   AcademyState,
+  AcademyWebMediaItem,
   AccountModerationStatus,
   AdminOverviewPayload,
   AppLanguage,
@@ -8,6 +11,7 @@ import {
   BoutiqueProduct,
   BusinessClientRecord,
   CandidateApplication,
+  CommunityAcademyCourse,
   CompanyCompatibilityResult,
   CompanyContact,
   CoverLetterResult,
@@ -1272,7 +1276,7 @@ export function adminReviewPromoTaskRequest(
   });
 }
 
-// --- Skill Academy (Duolingo-style Training Paths) ---
+// --- Skill Academy (Duolingo-style Training Paths + Multi-Source + Educational Web Media) ---
 export function fetchAcademyStateRequest(
   bearerToken?: string | null
 ): Promise<{ state: AcademyState; guest?: boolean }> {
@@ -1286,12 +1290,124 @@ export function generateAcademyCourseRequest(
     level: 'beginner' | 'intermediate' | 'advanced';
     goal?: string;
     language?: AppLanguage;
+    sourceDocumentId?: string;
+    generationMode?: 'ai_topic' | 'learn_from_cv' | 'teach_from_cv' | 'from_document';
+    shareWithCommunity?: boolean;
   }
 ): Promise<{ course: AcademyCourse; state: AcademyState; guest?: boolean }> {
   return requestJson('/api/academy/generate', {
     body: payload,
     bearerToken,
     timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function fetchAcademyDocumentsRequest(
+  bearerToken?: string | null
+): Promise<{ documents: AcademySourceDocument[] }> {
+  return requestJson('/api/academy/documents', { method: 'GET', bearerToken });
+}
+
+export function uploadAcademyDocumentRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    title?: string;
+    fileName?: string;
+    mimeType?: string;
+    fileBase64?: string;
+    textContent?: string;
+    visibility?: 'public' | 'private';
+    language?: AppLanguage;
+  }
+): Promise<{ ok: boolean; document: AcademySourceDocument }> {
+  return requestJson('/api/academy/documents', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function deleteAcademyDocumentRequest(
+  bearerToken: string | null | undefined,
+  docId: string
+): Promise<{ ok: boolean }> {
+  return requestJson(`/api/academy/documents/${encodeURIComponent(docId)}`, {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
+export function fetchAcademyRecommendationsRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    structuredCv?: Partial<StructuredCvData> | null;
+    missingKeywords?: string[];
+    contentIssues?: Array<{ title?: string; explanation?: string }>;
+    targetRole?: string;
+    language?: AppLanguage;
+  }
+): Promise<AcademyCvRecommendationPayload> {
+  return requestJson('/api/academy/recommendations', {
+    body: payload,
+    bearerToken,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function fetchCommunityCoursesRequest(): Promise<{ courses: CommunityAcademyCourse[] }> {
+  return requestJson('/api/academy/community', { method: 'GET' });
+}
+
+export function publishAcademyCourseRequest(
+  bearerToken: string | null | undefined,
+  payload: { courseId: string; course?: AcademyCourse }
+): Promise<{
+  ok: boolean;
+  communityCourse: CommunityAcademyCourse;
+  course?: AcademyCourse;
+  state?: AcademyState;
+}> {
+  return requestJson('/api/academy/community/publish', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function enrollCommunityCourseRequest(
+  bearerToken: string | null | undefined,
+  communityId: string
+): Promise<{
+  ok: boolean;
+  guest?: boolean;
+  course: AcademyCourse;
+  state?: AcademyState;
+  enrollCount?: number;
+}> {
+  return requestJson(`/api/academy/community/${encodeURIComponent(communityId)}/enroll`, {
+    method: 'POST',
+    body: {},
+    bearerToken,
+  });
+}
+
+export function deleteCommunityCourseRequest(
+  bearerToken: string | null | undefined,
+  communityId: string
+): Promise<{ ok: boolean }> {
+  return requestJson(`/api/academy/community/${encodeURIComponent(communityId)}`, {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
+export function refreshAcademyMediaRequest(
+  bearerToken: string | null | undefined,
+  payload: { topic: string; courseId?: string; language?: AppLanguage }
+): Promise<{ webMedia: AcademyWebMediaItem[] }> {
+  return requestJson('/api/academy/media-refresh', {
+    body: payload,
+    bearerToken,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
   });
 }
 

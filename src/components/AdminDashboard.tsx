@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Ban,
   Bell,
+  BookOpen,
   Building2,
   Calendar,
   Check,
@@ -14,6 +15,7 @@ import {
   FileBarChart2,
   FileText,
   Gift,
+  GraduationCap,
   Loader2,
   Mail,
   PauseCircle,
@@ -26,6 +28,7 @@ import {
   ShieldCheck,
   ShoppingBag,
   Trash2,
+  Upload,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -53,8 +56,12 @@ import {
   adminToggleAutoDispatchRequest,
   adminUpdateUserPlanRequest,
   adminWarnUserRequest,
+  deleteAcademyDocumentRequest,
+  deleteCommunityCourseRequest,
   fetchAdminOverviewRequest,
+  generateAcademyCourseRequest,
   sanitizeHttpUrl,
+  uploadAcademyDocumentRequest,
 } from '../utils/api';
 import {
   exportAdminDossierToPdf,
@@ -79,7 +86,8 @@ type AdminSectionTab =
   | 'moderation'
   | 'newsletter'
   | 'missions'
-  | 'boutique';
+  | 'boutique'
+  | 'academy';
 
 function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   const diff = new Date(scheduledSendAt).getTime() - nowMs;
@@ -154,6 +162,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [prodImageKey, setProdImageKey] = useState<BoutiqueProductImageKey>('cv_pack');
   const [addingProduct, setAddingProduct] = useState(false);
   const [deletingProdId, setDeletingProdId] = useState<string | null>(null);
+
+  // Formation / Academy official documents & community catalog state
+  const [academyDocTitle, setAcademyDocTitle] = useState('');
+  const [academyDocNotes, setAcademyDocNotes] = useState('');
+  const [academyDocFileName, setAcademyDocFileName] = useState('');
+  const [academyDocMime, setAcademyDocMime] = useState('');
+  const [academyDocBase64, setAcademyDocBase64] = useState('');
+  const [academyUploading, setAcademyUploading] = useState(false);
+  const [busyAcademyId, setBusyAcademyId] = useState<string | null>(null);
 
   const loadOverview = async (silent = false) => {
     if (!silent) setLoading(true);
@@ -686,6 +703,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   label: isEn ? 'Boutique' : 'Boutique',
                   icon: ShoppingBag,
                   count: overview?.stats.boutiqueOrdersCount ?? overview?.boutiqueOrders?.length ?? 0,
+                  alert: false,
+                },
+                {
+                  id: 'academy' as const,
+                  label: isEn ? 'Academy & Docs' : 'Formation & Docs',
+                  icon: GraduationCap,
+                  count:
+                    (overview?.stats.academyDocumentsCount ?? overview?.academyDocuments?.length ?? 0) +
+                    (overview?.stats.academyCommunityCount ?? overview?.academyCommunityCourses?.length ?? 0),
                   alert: false,
                 },
               ] as const
@@ -2324,6 +2350,290 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* --- SECTION 7: FORMATION & DOCUMENTS OFFICIELS IA --- */}
+      {!loading && overview && section === 'academy' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!academyDocBase64 && !academyDocNotes.trim()) {
+                setError(
+                  isEn
+                    ? 'Select a PDF/DOCX/TXT/Image file or paste training notes.'
+                    : 'Sélectionnez un fichier PDF/DOCX/TXT/Image ou collez le contenu pédagogique.'
+                );
+                return;
+              }
+              setAcademyUploading(true);
+              setError(null);
+              setNotice(null);
+              try {
+                const res = await uploadAcademyDocumentRequest(bearerToken, {
+                  title: academyDocTitle.trim() || academyDocFileName || 'Document officiel EVOLYS',
+                  fileName: academyDocFileName || 'support-officiel.txt',
+                  mimeType: academyDocMime || 'text/plain',
+                  fileBase64: academyDocBase64 || undefined,
+                  textContent: academyDocNotes.trim() || undefined,
+                  visibility: 'public',
+                  language,
+                });
+                setNotice(
+                  isEn
+                    ? `Official training document indexed: "${res.document.title}".`
+                    : `Document officiel indexé par l’IA : « ${res.document.title} ».`
+                );
+                setAcademyDocTitle('');
+                setAcademyDocNotes('');
+                setAcademyDocFileName('');
+                setAcademyDocMime('');
+                setAcademyDocBase64('');
+                await loadOverview(true);
+              } catch (err) {
+                setError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Impossible d’indexer ce document pour la formation.'
+                );
+              } finally {
+                setAcademyUploading(false);
+              }
+            }}
+            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3.5 h-fit"
+          >
+            <div className="flex items-center gap-2">
+              <Upload className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                {isEn ? 'Upload Official EVOLYS Training Source' : 'Ajouter un support officiel EVOLYS'}
+              </h3>
+            </div>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {isEn
+                ? 'Upload a PDF, DOCX, TXT, or reference image. AI extracts key concepts so learners can generate structured lessons from it.'
+                : 'Téléversez un PDF, DOCX, TXT ou image de cours. L’IA en extrait les concepts clés pour alimenter les parcours des utilisateurs.'}
+            </p>
+            <input
+              type="text"
+              value={academyDocTitle}
+              onChange={(e) => setAcademyDocTitle(e.target.value)}
+              placeholder={isEn ? 'Module / document title' : 'Titre du support ou module'}
+              className="w-full px-3.5 py-2.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+            />
+            <label className="block border border-dashed border-[var(--border-hairline)] rounded-2xl p-3.5 text-xs cursor-pointer hover:border-[var(--accent-primary)] transition-colors bg-[var(--bg-elevated)]/60">
+              <span className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-text)' }} />
+                {academyDocFileName
+                  ? academyDocFileName
+                  : isEn
+                    ? 'Choose PDF, DOCX, TXT, MD or Image'
+                    : 'Choisir un fichier PDF, DOCX, TXT, MD ou Image'}
+              </span>
+              <input
+                type="file"
+                accept=".pdf,.docx,.txt,.md,.csv,image/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  if (file.size > 7 * 1024 * 1024) {
+                    setError('Fichier trop volumineux (max 7 Mo).');
+                    return;
+                  }
+                  setError(null);
+                  setAcademyDocFileName(file.name);
+                  setAcademyDocMime(file.type || 'application/octet-stream');
+                  if (!academyDocTitle.trim()) {
+                    setAcademyDocTitle(file.name.replace(/\.[^.]+$/, ''));
+                  }
+                  const reader = new FileReader();
+                  reader.onload = () => {
+                    const res = typeof reader.result === 'string' ? reader.result : '';
+                    const base64 = res.includes(',') ? res.split(',')[1] : res;
+                    setAcademyDocBase64(base64);
+                  };
+                  reader.readAsDataURL(file);
+                }}
+              />
+            </label>
+            <textarea
+              rows={4}
+              value={academyDocNotes}
+              onChange={(e) => setAcademyDocNotes(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'Optional: paste complementary guide, framework, or key points...'
+                  : 'Optionnel : collez un guide, une méthodologie ou des points clés complémentaires...'
+              }
+              className="w-full px-3.5 py-2.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+            />
+            <button
+              type="submit"
+              disabled={academyUploading}
+              className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent-primary)' }}
+            >
+              {academyUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              {isEn ? 'Index & Share with Learners' : 'Indexer & partager aux apprenants'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <BookOpen className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
+                  {isEn ? 'Indexed Training Sources' : 'Documents sources indexés'} ({(overview.academyDocuments || []).length})
+                </h3>
+              </div>
+
+              {(overview.academyDocuments || []).length === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn ? 'No training documents indexed yet.' : 'Aucun document de formation indexé pour le moment.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  {(overview.academyDocuments || []).map((doc) => {
+                    const isBusy = busyAcademyId === `doc:${doc.id}`;
+                    return (
+                      <div key={doc.id} className="py-3 space-y-2 text-xs">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <p className="font-bold text-[var(--text-primary)] truncate">{doc.title}</p>
+                            <p className="text-[11px] text-[var(--text-secondary)]">
+                              {doc.isOfficialAdmin ? 'Officiel EVOLYS' : doc.authorName} · {doc.visibility === 'public' ? 'Public' : 'Privé'} · {doc.suggestedLevel} · {doc.usageCount} utilisation{doc.usageCount > 1 ? 's' : ''}
+                            </p>
+                            <p className="text-[var(--text-secondary)] leading-relaxed">{doc.summary}</p>
+                            {doc.keyConcepts?.length > 0 && (
+                              <p className="text-[11px] text-[var(--accent-text)] font-medium">
+                                Concepts : {doc.keyConcepts.slice(0, 5).join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusyAcademyId(`doc:${doc.id}`);
+                                setError(null);
+                                setNotice(null);
+                                try {
+                                  const res = await generateAcademyCourseRequest(bearerToken, {
+                                    skillTopic: doc.suggestedTopic || doc.title,
+                                    level: doc.suggestedLevel || 'intermediate',
+                                    sourceDocumentId: doc.id,
+                                    generationMode: 'from_document',
+                                    shareWithCommunity: true,
+                                    language,
+                                  });
+                                  setNotice(
+                                    isEn
+                                      ? `Course generated and published to Community Library: "${res.course.skillTopic}".`
+                                      : `Parcours généré et publié dans la bibliothèque partagée : « ${res.course.skillTopic} ».`
+                                  );
+                                  await loadOverview(true);
+                                } catch (err) {
+                                  setError(
+                                    err instanceof Error ? err.message : 'Erreur lors de la génération.'
+                                  );
+                                } finally {
+                                  setBusyAcademyId(null);
+                                }
+                              }}
+                              className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+                              style={{ backgroundColor: 'var(--accent-primary)' }}
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <GraduationCap className="w-3.5 h-3.5" />
+                              )}
+                              {isEn ? 'Generate & Publish' : 'Générer & Publier'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setBusyAcademyId(`doc:${doc.id}`);
+                                setError(null);
+                                try {
+                                  await deleteAcademyDocumentRequest(bearerToken, doc.id);
+                                  await loadOverview(true);
+                                } catch (err) {
+                                  setError(
+                                    err instanceof Error ? err.message : 'Erreur lors de la suppression.'
+                                  );
+                                } finally {
+                                  setBusyAcademyId(null);
+                                }
+                              }}
+                              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-red-500 cursor-pointer shrink-0"
+                              title={isEn ? 'Delete document' : 'Supprimer le document'}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+              <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                <GraduationCap className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
+                {isEn ? 'Community & Official Courses' : 'Parcours partagés & officiels'} ({(overview.academyCommunityCourses || []).length})
+              </h3>
+              {(overview.academyCommunityCourses || []).length === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {isEn ? 'No shared courses published yet.' : 'Aucun parcours partagé publié pour le moment.'}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  {(overview.academyCommunityCourses || []).map((course) => {
+                    const isBusy = busyAcademyId === `course:${course.id}`;
+                    return (
+                      <div key={course.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                        <div className="min-w-0">
+                          <p className="font-bold text-[var(--text-primary)] truncate">{course.skillTopic}</p>
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {course.isOfficialAdmin ? 'Officiel EVOLYS' : course.authorName} · {course.lessonsCount} leçons · {course.enrollCount} inscrit{course.enrollCount > 1 ? 's' : ''}
+                            {course.sourceDocumentTitle ? ` · Source : ${course.sourceDocumentTitle}` : ''}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={async () => {
+                            setBusyAcademyId(`course:${course.id}`);
+                            setError(null);
+                            try {
+                              await deleteCommunityCourseRequest(bearerToken, course.id);
+                              await loadOverview(true);
+                            } catch (err) {
+                              setError(
+                                err instanceof Error ? err.message : 'Erreur lors de la suppression.'
+                              );
+                            } finally {
+                              setBusyAcademyId(null);
+                            }
+                          }}
+                          className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-red-500 cursor-pointer shrink-0"
+                          title={isEn ? 'Remove from community library' : 'Retirer du catalogue'}
+                        >
+                          {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

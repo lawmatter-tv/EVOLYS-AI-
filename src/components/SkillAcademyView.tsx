@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,20 +10,32 @@ import {
   Crown,
   Download,
   Dumbbell,
+  ExternalLink,
+  FileText,
   Flame,
+  Globe,
   GraduationCap,
   Heart,
   HelpCircle,
+  Image as ImageIcon,
   Loader2,
   Lock,
   Menu,
+  Pause,
+  PenTool,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
+  Share2,
+  Sparkles,
   Star,
   Target,
   Trash2,
   Trophy,
+  Upload,
+  Users,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -31,21 +43,37 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  AcademyAnimatedDiagram,
   AcademyCourse,
+  AcademyCvRecommendationPayload,
   AcademyDayModule,
   AcademyInteractiveStep,
   AcademyQuizQuestion,
+  AcademySourceDocument,
   AcademyState,
+  AcademyWebMediaItem,
   AppLanguage,
+  CommunityAcademyCourse,
   CvAnalysisResult,
 } from '../types';
 import {
   completeAcademyDayRequest,
   deleteAcademyCourseRequest,
+  deleteAcademyDocumentRequest,
+  deleteCommunityCourseRequest,
+  enrollCommunityCourseRequest,
+  fetchAcademyDocumentsRequest,
+  fetchAcademyRecommendationsRequest,
   fetchAcademyStateRequest,
+  fetchCommunityCoursesRequest,
   generateAcademyCourseRequest,
+  openExternalUrl,
+  publishAcademyCourseRequest,
+  refreshAcademyMediaRequest,
   resetAcademyStateRequest,
+  sanitizeHttpUrl,
   syncAcademyStateRequest,
+  uploadAcademyDocumentRequest,
 } from '../utils/api';
 import { exportAcademyCertificateToPdf } from '../utils/pdfExport';
 import {
@@ -78,11 +106,12 @@ interface SkillAcademyViewProps {
   targetRole?: string;
   learnerName?: string;
   userId?: string;
+  isAdmin?: boolean;
 }
 
 type QuizCheckStatus = 'none' | 'correct' | 'wrong';
 type ArenaPhase = 'teaching' | 'quiz' | 'completed';
-type AcademySection = 'learn' | 'courses' | 'practice' | 'progress';
+type AcademySection = 'learn' | 'courses' | 'community' | 'practice' | 'progress';
 
 const MAX_HEARTS = 5;
 const GUEST_STORAGE_KEY = 'evolys_academy_guest_v1';
@@ -760,6 +789,712 @@ const ConcreteLessonVisual: React.FC<{
   );
 };
 
+function extractSafeYouTubeId(rawUrl?: string, explicitId?: string): string {
+  if (explicitId && /^[A-Za-z0-9_-]{11}$/.test(explicitId)) return explicitId;
+  if (!rawUrl) return '';
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase();
+    if (host.includes('youtu.be')) {
+      const id = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
+      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : '';
+    }
+    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
+      const vParam = parsed.searchParams.get('v') || '';
+      if (/^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts');
+      if (embedIdx >= 0 && parts[embedIdx + 1] && /^[A-Za-z0-9_-]{11}$/.test(parts[embedIdx + 1])) {
+        return parts[embedIdx + 1];
+      }
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function synthesizeDiagramForDay(
+  dayMod: AcademyDayModule,
+  topic: string,
+  isEn: boolean
+): AcademyAnimatedDiagram {
+  if (dayMod.animatedDiagram && Array.isArray(dayMod.animatedDiagram.nodes) && dayMod.animatedDiagram.nodes.length >= 2) {
+    return dayMod.animatedDiagram;
+  }
+  const k1 = dayMod.keyTakeaways?.[0] || dayMod.objective || topic;
+  const k2 = dayMod.keyTakeaways?.[1] || dayMod.conceptSummary?.slice(0, 110) || dayMod.title;
+  const k3 = dayMod.practicalExercise?.slice(0, 110) || dayMod.recap || dayMod.title;
+  return {
+    title: dayMod.title,
+    subtitle: isEn ? 'Animated Concept Flow' : 'Schéma animé du processus',
+    nodes: [
+      { id: 'n1', label: isEn ? '1. Foundation' : '1. Préparation', detail: k1, metric: isEn ? 'Input' : 'Base' },
+      { id: 'n2', label: isEn ? '2. Execution' : '2. Méthode', detail: k2, metric: isEn ? 'Core' : 'Action' },
+      { id: 'n3', label: isEn ? '3. Verification' : '3. Résultat', detail: k3, metric: isEn ? 'Output' : 'Livrable' },
+    ],
+    drawCaption: isEn ? `Whiteboard Sketch · ${dayMod.title}` : `Tableau explicatif · ${dayMod.title}`,
+    drawCallouts: [k1.slice(0, 62), k2.slice(0, 62), k3.slice(0, 62)].filter(Boolean),
+  };
+}
+
+const AnimatedSchemaCanvas: React.FC<{
+  diagram: AcademyAnimatedDiagram;
+  isEn: boolean;
+}> = ({ diagram, isEn }) => {
+  const nodes = diagram.nodes.slice(0, 4);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [playing, setPlaying] = useState(true);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [diagram.title]);
+
+  useEffect(() => {
+    if (!playing || nodes.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setActiveIdx((prev) => (prev + 1) % nodes.length);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [playing, nodes.length]);
+
+  const activeNode = nodes[activeIdx] || nodes[0];
+
+  return (
+    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+            {diagram.subtitle || (isEn ? 'Animated Mechanism Schema' : 'Schéma animé interactif')}
+          </p>
+          <p className="text-xs font-bold text-[var(--text-primary)] truncate">{diagram.title}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            playTapSound();
+            setPlaying((p) => !p);
+          }}
+          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+          <span>{playing ? (isEn ? 'Pause' : 'Pause') : isEn ? 'Animate' : 'Animer'}</span>
+        </button>
+      </div>
+
+      {/* Interactive Node Chain */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
+        {nodes.map((node, idx) => {
+          const isActive = idx === activeIdx;
+          return (
+            <button
+              key={node.id || idx}
+              type="button"
+              onClick={() => {
+                playTapSound();
+                setPlaying(false);
+                setActiveIdx(idx);
+              }}
+              className={`relative rounded-xl border-2 p-3 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between gap-1.5 ${
+                isActive
+                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-sm scale-[1.01]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span
+                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                    isActive ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {node.metric || `${isEn ? 'Step' : 'Étape'} ${idx + 1}`}
+                </span>
+                <span
+                  className={`w-5 h-5 rounded-md text-[11px] font-extrabold flex items-center justify-center font-mono-tabular ${
+                    isActive ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {idx + 1}
+                </span>
+              </div>
+              <p className="text-xs font-extrabold text-[var(--text-primary)] leading-snug">{node.label}</p>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Animated SVG Flow Indicator */}
+      <svg viewBox="0 0 360 28" className="w-full h-7 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]" aria-hidden="true">
+        <line x1="24" y1="14" x2="336" y2="14" stroke="var(--border-strong)" strokeWidth="2.5" strokeDasharray="6 6">
+          <animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.4s" repeatCount="indefinite" />
+        </line>
+        {nodes.map((_, idx) => {
+          const cx = nodes.length === 1 ? 180 : 48 + idx * ((312 - 48) / Math.max(1, nodes.length - 1));
+          const isActive = idx === activeIdx;
+          return (
+            <g key={idx}>
+              <circle
+                cx={cx}
+                cy="14"
+                r={isActive ? 9 : 6}
+                fill={isActive ? 'var(--accent)' : 'var(--bg-elevated)'}
+                stroke={isActive ? 'var(--accent-text)' : 'var(--border-strong)'}
+                strokeWidth="2"
+              />
+              {isActive && (
+                <circle cx={cx} cy="14" r="12" fill="none" stroke="var(--accent)" strokeWidth="1.5" opacity="0.55">
+                  <animate attributeName="r" values="9;14;9" dur="1.6s" repeatCount="indefinite" />
+                  <animate attributeName="opacity" values="0.7;0.1;0.7" dur="1.6s" repeatCount="indefinite" />
+                </circle>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+
+      {activeNode && (
+        <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--accent)]/40 text-xs leading-relaxed">
+          <p className="font-extrabold text-[var(--accent-text)] mb-0.5">{activeNode.label}</p>
+          <p className="text-[var(--text-primary)]">{activeNode.detail}</p>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const DrawSketchBoard: React.FC<{
+  diagram: AcademyAnimatedDiagram;
+  topic: string;
+  isEn: boolean;
+}> = ({ diagram, topic, isEn }) => {
+  const [replaySeed, setReplaySeed] = useState(0);
+  const callouts = (diagram.drawCallouts || []).slice(0, 3);
+  const c1 = callouts[0] || diagram.nodes[0]?.detail || topic;
+  const c2 = callouts[1] || diagram.nodes[1]?.detail || diagram.title;
+  const c3 = callouts[2] || diagram.nodes[2]?.detail || '';
+
+  return (
+    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+            {isEn ? 'Illustrated Whiteboard Sketch (Draw)' : 'Dessin explicatif au tableau (Draw)'}
+          </p>
+          <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+            {diagram.drawCaption || diagram.title}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            playTapSound();
+            setReplaySeed((s) => s + 1);
+          }}
+          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          <span>{isEn ? 'Replay sketch' : 'Rejouer le tracé'}</span>
+        </button>
+      </div>
+
+      {/* Chalkboard / Sketchpad SVG with live animated stroke drawing */}
+      <div
+        key={replaySeed}
+        className="rounded-xl border-2 border-slate-700/80 bg-slate-900 text-slate-100 p-3 shadow-inner overflow-hidden"
+      >
+        <svg viewBox="0 0 420 185" className="w-full h-44 sm:h-48" aria-label={diagram.drawCaption || diagram.title}>
+          <defs>
+            <pattern id={`sketchGrid-${replaySeed}`} width="20" height="20" patternUnits="userSpaceOnUse">
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="0.7" />
+            </pattern>
+          </defs>
+          <rect x="0" y="0" width="420" height="185" rx="8" fill={`url(#sketchGrid-${replaySeed})`} />
+
+          {/* Hand-drawn sketch box 1 */}
+          <path
+            d="M 16 26 Q 72 22 128 27 Q 131 66 127 104 Q 70 107 15 103 Q 13 65 16 26 Z"
+            fill="rgba(16, 185, 129, 0.12)"
+            stroke="#34d399"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeDasharray="420"
+            strokeDashoffset="420"
+          >
+            <animate attributeName="stroke-dashoffset" from="420" to="0" dur="0.7s" fill="freeze" />
+          </path>
+          <text x="26" y="45" fontSize="10.5" fontWeight="800" fill="#6ee7b7">
+            1. {diagram.nodes[0]?.metric || (isEn ? 'Input' : 'Départ')}
+          </text>
+          <text x="26" y="64" fontSize="9.5" fill="#e2e8f0">
+            {c1.slice(0, 20)}
+          </text>
+          <text x="26" y="78" fontSize="9.5" fill="#cbd5e1">
+            {c1.slice(20, 40)}
+          </text>
+
+          {/* Curved hand-drawn chalk arrow 1 -> 2 */}
+          <path
+            d="M 134 62 Q 152 46 168 62 M 161 55 L 169 62 L 160 68"
+            fill="none"
+            stroke="#fbbf24"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray="80"
+            strokeDashoffset="80"
+          >
+            <animate attributeName="stroke-dashoffset" from="80" to="0" begin="0.45s" dur="0.45s" fill="freeze" />
+          </path>
+
+          {/* Highlighted circled key rule (Box 2) */}
+          <ellipse
+            cx="230"
+            cy="66"
+            rx="56"
+            ry="42"
+            fill="rgba(251, 191, 36, 0.1)"
+            stroke="#fbbf24"
+            strokeWidth="2.4"
+            strokeDasharray="340"
+            strokeDashoffset="340"
+          >
+            <animate attributeName="stroke-dashoffset" from="340" to="0" begin="0.7s" dur="0.7s" fill="freeze" />
+          </ellipse>
+          <text x="230" y="54" textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#fcd34d">
+            2. {diagram.nodes[1]?.metric || (isEn ? 'Core Rule' : 'Méthode')}
+          </text>
+          <text x="230" y="71" textAnchor="middle" fontSize="9" fill="#f8fafc">
+            {c2.slice(0, 20)}
+          </text>
+          <text x="230" y="84" textAnchor="middle" fontSize="9" fill="#e2e8f0">
+            {c2.slice(20, 40)}
+          </text>
+
+          {/* Curved hand-drawn arrow 2 -> 3 */}
+          <path
+            d="M 290 62 Q 306 78 320 62 M 313 55 L 321 62 L 312 68"
+            fill="none"
+            stroke="#34d399"
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            strokeDasharray="80"
+            strokeDashoffset="80"
+          >
+            <animate attributeName="stroke-dashoffset" from="80" to="0" begin="1.15s" dur="0.45s" fill="freeze" />
+          </path>
+
+          {/* Box 3 Final Output */}
+          <path
+            d="M 326 28 Q 368 24 406 29 Q 409 68 405 103 Q 366 106 325 101 Z"
+            fill="rgba(16, 185, 129, 0.22)"
+            stroke="#10b981"
+            strokeWidth="2.4"
+            strokeDasharray="360"
+            strokeDashoffset="360"
+          >
+            <animate attributeName="stroke-dashoffset" from="360" to="0" begin="1.35s" dur="0.6s" fill="freeze" />
+          </path>
+          <text x="335" y="48" fontSize="10.5" fontWeight="800" fill="#6ee7b7">
+            3. {diagram.nodes[2]?.metric || (isEn ? 'Result' : 'Résultat')}
+          </text>
+          <text x="335" y="66" fontSize="9" fill="#ffffff">
+            {(c3 || diagram.title).slice(0, 15)}
+          </text>
+          <text x="335" y="80" fontSize="9" fill="#cbd5e1">
+            {(c3 || diagram.title).slice(15, 30)}
+          </text>
+
+          {/* Hand-drawn underline summary bar */}
+          <path
+            d="M 22 142 Q 210 137 398 143"
+            fill="none"
+            stroke="#60a5fa"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeDasharray="400"
+            strokeDashoffset="400"
+          >
+            <animate attributeName="stroke-dashoffset" from="400" to="0" begin="1.65s" dur="0.55s" fill="freeze" />
+          </path>
+          <text x="24" y="164" fontSize="10" fontWeight="700" fill="#93c5fd">
+            ✓ {c3 ? c3.slice(0, 58) : diagram.nodes[0]?.detail.slice(0, 58)}
+          </text>
+        </svg>
+      </div>
+    </div>
+  );
+};
+
+const WebEducationalMediaDeck: React.FC<{
+  mediaItems: AcademyWebMediaItem[];
+  topic: string;
+  courseId?: string;
+  bearerToken: string | null;
+  language: AppLanguage;
+  onMediaRefreshed?: (items: AcademyWebMediaItem[]) => void;
+}> = ({ mediaItems, topic, courseId, bearerToken, language, onMediaRefreshed }) => {
+  const isEn = language === 'en';
+  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [loadingFresh, setLoadingFresh] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  const handleRefreshMedia = async () => {
+    playTapSound();
+    setLoadingFresh(true);
+    setRefreshError(null);
+    try {
+      const res = await refreshAcademyMediaRequest(bearerToken, {
+        topic,
+        courseId,
+        language,
+      });
+      if (Array.isArray(res.webMedia)) {
+        onMediaRefreshed?.(res.webMedia);
+      }
+    } catch (err) {
+      setRefreshError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Unable to fetch internet resources right now.'
+            : 'Recherche web momentanément indisponible.'
+      );
+    } finally {
+      setLoadingFresh(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+            {isEn ? 'Internet Educational Resources' : 'Vidéos, Images & Ressources Web éducatives'}
+          </p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            {isEn
+              ? 'Verified YouTube tutorials, Wikimedia diagrams, and guides grounded for this topic.'
+              : 'Tutoriels vidéo, images/schémas encyclopédiques et guides web sélectionnés pour ce cours.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={loadingFresh}
+          onClick={() => void handleRefreshMedia()}
+          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+        >
+          {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          <span>{isEn ? 'Find Web Media' : 'Charger médias web'}</span>
+        </button>
+      </div>
+
+      {refreshError && (
+        <p className="text-xs font-semibold text-[var(--status-err)]">{refreshError}</p>
+      )}
+
+      {mediaItems.length === 0 ? (
+        <div className="p-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-center space-y-2.5">
+          <Globe className="w-6 h-6 mx-auto text-[var(--accent-text)]" />
+          <p className="text-xs text-[var(--text-secondary)]">
+            {isEn
+              ? 'No web videos or diagrams attached to this lesson yet. Click below to fetch verified educational media.'
+              : 'Aucune vidéo ou image web encore chargée sur cette leçon. Cliquez pour trouver des supports éducatifs vérifiés.'}
+          </p>
+          <button
+            type="button"
+            disabled={loadingFresh}
+            onClick={() => void handleRefreshMedia()}
+            className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+            <span>{isEn ? 'Discover Educational Media' : 'Trouver vidéos & schémas sur internet'}</span>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {mediaItems.map((item, idx) => {
+            const safeUrl = sanitizeHttpUrl(item.url);
+            const ytId = extractSafeYouTubeId(safeUrl || item.embedUrl, item.youtubeId);
+            const isVideo = item.kind === 'video' && Boolean(ytId);
+            const isExpanded = activeVideoId === (item.id || `${idx}`);
+            const imgSrc = sanitizeHttpUrl(item.thumbnailUrl) || (item.kind === 'image' ? safeUrl : '');
+            const isImgBroken = Boolean(brokenImages[item.id || `${idx}`]);
+
+            if (isVideo && ytId) {
+              return (
+                <div
+                  key={item.id || idx}
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden flex flex-col justify-between"
+                >
+                  {isExpanded ? (
+                    <div className="aspect-video w-full bg-black">
+                      <iframe
+                        src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0`}
+                        title={item.title}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                        className="w-full h-full border-0"
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTapSound();
+                        setActiveVideoId(item.id || `${idx}`);
+                      }}
+                      className="relative aspect-video w-full bg-slate-900 overflow-hidden group cursor-pointer"
+                    >
+                      <img
+                        src={
+                          !isImgBroken && imgSrc
+                            ? imgSrc
+                            : `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
+                        }
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        onError={() => setBrokenImages((p) => ({ ...p, [item.id || `${idx}`]: true }))}
+                        className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-200"
+                      />
+                      <span className="absolute inset-0 flex items-center justify-center bg-black/25">
+                        <span className="w-11 h-11 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg">
+                          <Play className="w-5 h-5 fill-white ml-0.5" />
+                        </span>
+                      </span>
+                    </button>
+                  )}
+                  <div className="p-3 space-y-1.5">
+                    <p className="text-[11px] font-bold text-[var(--accent-text)]">
+                      Vidéo · {item.sourceName || 'YouTube'}
+                    </p>
+                    <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
+                      {item.title}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setActiveVideoId(isExpanded ? null : item.id || `${idx}`)}
+                        className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {isExpanded
+                          ? isEn
+                            ? 'Hide player'
+                            : 'Réduire la vidéo'
+                          : isEn
+                            ? 'Watch here'
+                            : 'Lire dans la leçon'}
+                      </button>
+                      {safeUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void openExternalUrl(safeUrl)}
+                          className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          <span>{isEn ? 'Open' : 'Ouvrir'}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            }
+
+            if (item.kind === 'image' && imgSrc) {
+              return (
+                <div
+                  key={item.id || idx}
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden flex flex-col justify-between"
+                >
+                  <div className="aspect-video w-full bg-[var(--bg-grouped)] overflow-hidden flex items-center justify-center">
+                    <img
+                      src={isImgBroken ? getDomainIllustration(topic) : imgSrc}
+                      alt={item.title}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      onError={() => setBrokenImages((p) => ({ ...p, [item.id || `${idx}`]: true }))}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="p-3 space-y-1">
+                    <p className="text-[11px] font-bold text-[var(--accent-text)]">
+                      {isEn ? 'Diagram / Image' : 'Illustration'} · {item.sourceName || 'Wikimedia'}
+                    </p>
+                    <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
+                      {item.title}
+                    </p>
+                    {item.caption && (
+                      <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
+                        {item.caption}
+                      </p>
+                    )}
+                    {safeUrl && (
+                      <button
+                        type="button"
+                        onClick={() => void openExternalUrl(safeUrl)}
+                        className="pt-1 text-[11px] font-semibold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>{isEn ? 'View source' : 'Voir la source'}</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div
+                key={item.id || idx}
+                className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 flex flex-col justify-between gap-2"
+              >
+                <div className="space-y-1">
+                  <p className="text-[11px] font-bold text-[var(--accent-text)]">
+                    {isEn ? 'Web Guide' : 'Fiche Web'} · {item.sourceName || 'Web'}
+                  </p>
+                  <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
+                    {item.title}
+                  </p>
+                  {item.caption && (
+                    <p className="text-[11px] text-[var(--text-secondary)] line-clamp-3">
+                      {item.caption}
+                    </p>
+                  )}
+                </div>
+                {safeUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void openExternalUrl(safeUrl)}
+                    className="self-start min-h-[30px] px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-bold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    <span>{isEn ? 'Open article' : 'Consulter le guide'}</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const LessonIllustrationDeck: React.FC<{
+  visualType: AcademyInteractiveStep['visualType'];
+  topic: string;
+  dayModule: AcademyDayModule;
+  courseResources?: AcademyWebMediaItem[];
+  courseId?: string;
+  bearerToken: string | null;
+  language: AppLanguage;
+  onMediaRefreshed?: (items: AcademyWebMediaItem[]) => void;
+}> = ({
+  visualType,
+  topic,
+  dayModule,
+  courseResources = [],
+  courseId,
+  bearerToken,
+  language,
+  onMediaRefreshed,
+}) => {
+  const isEn = language === 'en';
+  const [activeTab, setActiveTab] = useState<'lab' | 'schema' | 'draw' | 'web'>('lab');
+
+  const diagram = useMemo(
+    () => synthesizeDiagramForDay(dayModule, topic, isEn),
+    [dayModule, topic, isEn]
+  );
+
+  const combinedMedia = useMemo(() => {
+    const raw = [...(dayModule.webMedia || []), ...(courseResources || [])];
+    const seen = new Set<string>();
+    return raw.filter((item) => {
+      const key = item.url || item.id || item.title;
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0, 6);
+  }, [dayModule.webMedia, courseResources]);
+
+  const tabs: Array<{
+    id: 'lab' | 'schema' | 'draw' | 'web';
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { id: 'lab', label: isEn ? 'Practice Lab' : 'Atelier', icon: Sparkles },
+    { id: 'schema', label: isEn ? 'Animated Schema' : 'Schéma animé', icon: Zap },
+    { id: 'draw', label: isEn ? 'Sketch (Draw)' : 'Dessin (Draw)', icon: PenTool },
+    {
+      id: 'web',
+      label: isEn
+        ? `Web & Video (${combinedMedia.length})`
+        : `Vidéo & Web (${combinedMedia.length})`,
+      icon: ImageIcon,
+    },
+  ];
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={isEn ? 'Educational Illustrations' : 'Illustrations pédagogiques'}>
+        {tabs.map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => {
+                playTapSound();
+                setActiveTab(tab.id);
+              }}
+              className={`min-h-[34px] px-3 py-1.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                active
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                  : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === 'lab' && (
+        <ConcreteLessonVisual
+          visualType={visualType}
+          topic={topic}
+          exampleText={
+            visualType === 'example' || visualType === 'comparison'
+              ? dayModule.example
+              : undefined
+          }
+          takeaways={dayModule.keyTakeaways}
+          isEn={isEn}
+        />
+      )}
+      {activeTab === 'schema' && <AnimatedSchemaCanvas diagram={diagram} isEn={isEn} />}
+      {activeTab === 'draw' && <DrawSketchBoard diagram={diagram} topic={topic} isEn={isEn} />}
+      {activeTab === 'web' && (
+        <WebEducationalMediaDeck
+          mediaItems={combinedMedia}
+          topic={topic}
+          courseId={courseId}
+          bearerToken={bearerToken}
+          language={language}
+          onMediaRefreshed={onMediaRefreshed}
+        />
+      )}
+    </div>
+  );
+};
+
 function getPathOffsetPx(index: number): number {
   const cycleIndex = index % 8;
   let indentationLevel = 0;
@@ -819,6 +1554,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   targetRole,
   learnerName,
   userId,
+  isAdmin = false,
 }) => {
   const isEn = language === 'en';
   const [state, setState] = useState<AcademyState>(() => readGuestAcademyState());
@@ -835,9 +1571,34 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [skillTopic, setSkillTopic] = useState('');
   const [learningGoal, setLearningGoal] = useState('');
   const [level, setLevel] = useState<'beginner' | 'intermediate' | 'advanced'>('beginner');
+  const [selectedSourceDoc, setSelectedSourceDoc] = useState<AcademySourceDocument | null>(null);
+  const [shareNewCourse, setShareNewCourse] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [genStage, setGenStage] = useState<0 | 1 | 2>(0);
   const [error, setError] = useState<string | null>(null);
+
+  // Multi-source documents, CV recommendations & Community catalog state
+  const [documents, setDocuments] = useState<AcademySourceDocument[]>([]);
+  const [communityCourses, setCommunityCourses] = useState<CommunityAcademyCourse[]>([]);
+  const [cvRecommendations, setCvRecommendations] = useState<AcademyCvRecommendationPayload | null>(null);
+  const [loadingCommunity, setLoadingCommunity] = useState(false);
+  const [communityFilter, setCommunityFilter] = useState<'all' | 'official' | 'docs' | 'cv'>('all');
+  const [communityNotice, setCommunityNotice] = useState<string | null>(null);
+  const [busyPublishId, setBusyPublishId] = useState<string | null>(null);
+  const [busyEnrollId, setBusyEnrollId] = useState<string | null>(null);
+
+  // Document upload form state
+  const docFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [docTitle, setDocTitle] = useState('');
+  const [docTextPaste, setDocTextPaste] = useState('');
+  const [docVisibility, setDocVisibility] = useState<'public' | 'private'>('public');
+  const [docSelectedFile, setDocSelectedFile] = useState<{
+    fileName: string;
+    mimeType: string;
+    fileBase64: string;
+  } | null>(null);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+  const [docUploadError, setDocUploadError] = useState<string | null>(null);
 
   // Sound, Certificate & Confirmation state
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isAcademySoundMuted());
@@ -1139,10 +1900,48 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     [certCustomName, learnerName, isEn, language]
   );
 
-  const handleGenerateCourse = async (e?: React.FormEvent, topicOverride?: string) => {
+  const loadSourcesAndCommunity = useCallback(async () => {
+    setLoadingCommunity(true);
+    try {
+      const [docsRes, commRes, recRes] = await Promise.all([
+        fetchAcademyDocumentsRequest(bearerToken).catch(() => ({ documents: [] })),
+        fetchCommunityCoursesRequest().catch(() => ({ courses: [] })),
+        fetchAcademyRecommendationsRequest(bearerToken, {
+          structuredCv: analysis?.structuredCv || null,
+          missingKeywords:
+            analysis?.quickWins?.map((q) => q.title).filter((t): t is string => Boolean(t)) || [],
+          contentIssues: analysis?.contentIssues || [],
+          targetRole: targetRole || '',
+          language,
+        }).catch(() => null),
+      ]);
+      setDocuments(docsRes.documents || []);
+      setCommunityCourses(commRes.courses || []);
+      if (recRes) setCvRecommendations(recRes);
+    } finally {
+      setLoadingCommunity(false);
+    }
+  }, [bearerToken, analysis, targetRole, language]);
+
+  useEffect(() => {
+    void loadSourcesAndCommunity();
+  }, [loadSourcesAndCommunity]);
+
+  const handleGenerateCourse = async (
+    e?: React.FormEvent,
+    topicOverride?: string,
+    opts?: {
+      levelOverride?: 'beginner' | 'intermediate' | 'advanced';
+      goalOverride?: string;
+      sourceDocumentId?: string;
+      generationMode?: 'ai_topic' | 'learn_from_cv' | 'teach_from_cv' | 'from_document';
+      shareWithCommunity?: boolean;
+    }
+  ) => {
     if (e) e.preventDefault();
-    const cleanTopic = (topicOverride ?? skillTopic).trim();
-    if (!cleanTopic) {
+    const docId = opts?.sourceDocumentId ?? selectedSourceDoc?.id;
+    const cleanTopic = (topicOverride ?? skillTopic ?? selectedSourceDoc?.suggestedTopic ?? '').trim();
+    if (!cleanTopic && !docId) {
       setError(
         isEn
           ? 'Please enter the skill you want to master or pick one of the suggestions.'
@@ -1153,12 +1952,17 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     playTapSound();
     setGenerating(true);
     setError(null);
+    setCommunityNotice(null);
     try {
+      const shareFlag = opts?.shareWithCommunity ?? shareNewCourse;
       const res = await generateAcademyCourseRequest(bearerToken, {
         skillTopic: cleanTopic,
-        level,
-        goal: learningGoal.trim() || undefined,
+        level: opts?.levelOverride ?? level,
+        goal: opts?.goalOverride ?? (learningGoal.trim() || undefined),
         language,
+        sourceDocumentId: docId || undefined,
+        generationMode: opts?.generationMode || (docId ? 'from_document' : 'ai_topic'),
+        shareWithCommunity: shareFlag,
       });
 
       if (res.guest || isGuestMode) {
@@ -1184,6 +1988,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       setShowCreator(false);
       setSkillTopic('');
       setLearningGoal('');
+      setSelectedSourceDoc(null);
+      setShareNewCourse(false);
+      if (shareFlag) {
+        void loadSourcesAndCommunity();
+      }
       playSuccessChime();
     } catch (err) {
       playErrorTone();
@@ -1198,6 +2007,173 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       setGenerating(false);
     }
   };
+
+  const handleUploadSourceDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bearerToken) {
+      setDocUploadError(
+        isEn
+          ? 'Please sign in to your EVOLYS account to upload and index documents.'
+          : 'Connectez-vous à votre compte EVOLYS pour importer un document pédagogique.'
+      );
+      return;
+    }
+    if (!docSelectedFile && docTextPaste.trim().length < 20) {
+      setDocUploadError(
+        isEn
+          ? 'Select a file (PDF, DOCX, TXT, Image) or paste at least 20 characters of study content.'
+          : 'Sélectionnez un fichier (PDF, DOCX, TXT, Image) ou collez au moins quelques lignes de contenu.'
+      );
+      return;
+    }
+    playTapSound();
+    setUploadingDoc(true);
+    setDocUploadError(null);
+    setCommunityNotice(null);
+    try {
+      const res = await uploadAcademyDocumentRequest(bearerToken, {
+        title: docTitle.trim() || docSelectedFile?.fileName || undefined,
+        fileName: docSelectedFile?.fileName,
+        mimeType: docSelectedFile?.mimeType,
+        fileBase64: docSelectedFile?.fileBase64,
+        textContent: docTextPaste.trim() || undefined,
+        visibility: isAdmin ? 'public' : docVisibility,
+        language,
+      });
+      setDocuments((prev) => [res.document, ...prev]);
+      setDocTitle('');
+      setDocTextPaste('');
+      setDocSelectedFile(null);
+      if (docFileInputRef.current) docFileInputRef.current.value = '';
+      setCommunityNotice(
+        isEn
+          ? `Document "${res.document.title}" analyzed by AI and ready to generate courses!`
+          : `Document « ${res.document.title} » analysé par l’IA et prêt pour générer des formations !`
+      );
+      playSuccessChime();
+    } catch (err) {
+      playErrorTone();
+      setDocUploadError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not upload document.'
+            : 'Erreur lors de l’analyse du document.'
+      );
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
+  const handlePublishCourse = async (course: AcademyCourse) => {
+    if (!bearerToken) {
+      setCommunityNotice(
+        isEn
+          ? 'Sign in to publish and share this course with other EVOLYS learners.'
+          : 'Connectez-vous pour partager ce parcours dans la bibliothèque EVOLYS.'
+      );
+      return;
+    }
+    playTapSound();
+    setBusyPublishId(course.id);
+    try {
+      const res = await publishAcademyCourseRequest(bearerToken, {
+        courseId: course.id,
+        course,
+      });
+      if (res.state) {
+        setState(res.state);
+        pushStateToFirestore(res.state);
+      } else {
+        setState((prev) => ({
+          ...prev,
+          courses: prev.courses.map((c) =>
+            c.id === course.id
+              ? { ...c, isPublished: true, communityCourseId: res.communityCourse.id }
+              : c
+          ),
+        }));
+      }
+      setCommunityCourses((prev) => [
+        res.communityCourse,
+        ...prev.filter((c) => c.id !== res.communityCourse.id),
+      ]);
+      setCommunityNotice(
+        isEn
+          ? `"${course.skillTopic}" is now shared in the EVOLYS Community Library!`
+          : `« ${course.skillTopic} » est maintenant partagé avec les autres utilisateurs !`
+      );
+      playSuccessChime();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur publication.');
+    } finally {
+      setBusyPublishId(null);
+    }
+  };
+
+  const handleEnrollCommunityCourse = async (entry: CommunityAcademyCourse) => {
+    playTapSound();
+    setBusyEnrollId(entry.id);
+    setCommunityNotice(null);
+    try {
+      const res = await enrollCommunityCourseRequest(bearerToken, entry.id);
+      if (res.state) {
+        setState(res.state);
+        pushStateToFirestore(res.state);
+      } else {
+        setState((prev) => {
+          const nextState: AcademyState = {
+            ...prev,
+            courses: [
+              res.course,
+              ...prev.courses.filter((c) => c.communityCourseId !== entry.id),
+            ].slice(0, 15),
+          };
+          if (isGuestMode) writeGuestAcademyState(nextState);
+          pushStateToFirestore(nextState);
+          return nextState;
+        });
+      }
+      setCommunityCourses((prev) =>
+        prev.map((c) =>
+          c.id === entry.id ? { ...c, enrollCount: res.enrollCount ?? c.enrollCount + 1 } : c
+        )
+      );
+      setActiveCourseId(res.course.id);
+      setSection('learn');
+      setShowCreator(false);
+      playSuccessChime();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur inscription au parcours.');
+    } finally {
+      setBusyEnrollId(null);
+    }
+  };
+
+  const handleAttachRefreshedMedia = useCallback(
+    (courseId: string, items: AcademyWebMediaItem[]) => {
+      setState((prev) => {
+        const next: AcademyState = {
+          ...prev,
+          courses: prev.courses.map((c) => {
+            if (c.id !== courseId) return c;
+            return {
+              ...c,
+              webResources: items,
+              days: c.days.map((d, idx) => ({
+                ...d,
+                webMedia: items.length > 0 ? [items[idx % items.length]] : [],
+              })),
+            };
+          }),
+        };
+        if (isGuestMode) writeGuestAcademyState(next);
+        pushStateToFirestore(next);
+        return next;
+      });
+    },
+    [isGuestMode, pushStateToFirestore]
+  );
 
   const handleDeleteCourse = async (courseId: string) => {
     playTapSound();
@@ -1650,16 +2626,19 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 </div>
 
-                <ConcreteLessonVisual
+                <LessonIllustrationDeck
                   visualType={currentTeachCard.visualType}
                   topic={activeCourse?.skillTopic || ''}
-                  exampleText={
-                    currentTeachCard.visualType === 'example' || currentTeachCard.visualType === 'comparison'
-                      ? activeDayModule.example
-                      : undefined
-                  }
-                  takeaways={activeDayModule.keyTakeaways}
-                  isEn={isEn}
+                  dayModule={activeDayModule}
+                  courseResources={activeCourse?.webResources}
+                  courseId={activeCourse?.id}
+                  bearerToken={bearerToken}
+                  language={language}
+                  onMediaRefreshed={(items) => {
+                    if (activeCourse?.id) {
+                      handleAttachRefreshedMedia(activeCourse.id, items);
+                    }
+                  }}
                 />
 
                 {currentTeachCard.revealAnswer && (
@@ -2059,18 +3038,35 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
                         />
                       )}
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadCertificate(activeCourse)}
-                        className="w-full min-h-[44px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer"
-                      >
-                        <Download className="w-4 h-4" />
-                        <span>
-                          {isEn
-                            ? 'Download EVOLYS Certificate (PDF)'
-                            : 'Télécharger mon certificat EVOLYS (PDF)'}
-                        </span>
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadCertificate(activeCourse)}
+                          className="flex-1 min-h-[44px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer"
+                        >
+                          <Download className="w-4 h-4" />
+                          <span>
+                            {isEn
+                              ? 'Download EVOLYS Certificate (PDF)'
+                              : 'Télécharger mon certificat EVOLYS (PDF)'}
+                          </span>
+                        </button>
+                        {bearerToken && !activeCourse.isPublished && (
+                          <button
+                            type="button"
+                            disabled={busyPublishId === activeCourse.id}
+                            onClick={() => void handlePublishCourse(activeCourse)}
+                            className="min-h-[44px] px-4 py-2 rounded-xl border-2 border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--accent-soft)] whitespace-nowrap"
+                          >
+                            {busyPublishId === activeCourse.id ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Share2 className="w-4 h-4" />
+                            )}
+                            <span>{isEn ? 'Share Course' : 'Partager à tous'}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
 
@@ -2270,6 +3266,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   }> = [
     { id: 'learn', label: isEn ? 'Learn Path' : 'Apprendre', icon: BookOpen },
     { id: 'courses', label: isEn ? 'My Skills' : 'Mes compétences', icon: GraduationCap },
+    { id: 'community', label: isEn ? 'Docs & Community' : 'Docs & Communauté', icon: Users },
     { id: 'practice', label: isEn ? 'Quick Practice' : 'Révision rapide', icon: Dumbbell },
     { id: 'progress', label: isEn ? 'Progress' : 'Progrès', icon: BarChart3 },
   ];
@@ -2531,6 +3528,26 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 ) : (
                   <form onSubmit={(e) => void handleGenerateCourse(e)} className="space-y-5">
+                    {selectedSourceDoc && (
+                      <div className="p-3.5 rounded-2xl border-2 border-[var(--accent)] bg-[var(--accent-soft)] flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+                            {isEn ? 'Source Document Active' : 'Basé sur le document importé'}
+                          </p>
+                          <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                            {selectedSourceDoc.title} · {selectedSourceDoc.authorName}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSourceDoc(null)}
+                          className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+                        >
+                          {isEn ? 'Remove' : 'Retirer'}
+                        </button>
+                      </div>
+                    )}
+
                     <div className="space-y-2">
                       <label htmlFor="acad-skill-input" className="text-xs font-bold text-[var(--text-secondary)]">
                         {isEn ? 'Competency to learn' : 'Compétence souhaitée'}
@@ -2603,6 +3620,42 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       </div>
                     </div>
 
+                    <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                      {bearerToken ? (
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={shareNewCourse}
+                            onChange={(e) => setShareNewCourse(e.target.checked)}
+                            className="w-4 h-4 rounded accent-[var(--accent)]"
+                          />
+                          <span>
+                            {isEn
+                              ? 'Share generated course with EVOLYS community'
+                              : 'Partager aussi ce parcours pour aider d’autres utilisateurs'}
+                          </span>
+                        </label>
+                      ) : (
+                        <span />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTapSound();
+                          setSection('community');
+                          setShowCreator(false);
+                        }}
+                        className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <Upload className="w-3.5 h-3.5" />
+                        <span>
+                          {isEn
+                            ? 'Or create from PDF / Doc / CV / Community'
+                            : 'Ou créer depuis un PDF, Doc, CV ou la Communauté'}
+                        </span>
+                      </button>
+                    </div>
+
                     {error && (
                       <div
                         role="alert"
@@ -2627,23 +3680,45 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               <div className="space-y-3">
                 <p className="text-xs font-bold text-[var(--text-secondary)]">
                   {isEn
-                    ? 'Or choose a popular competency to start immediately:'
-                    : 'Ou clique sur une compétence populaire pour démarrer :'}
+                    ? 'Or choose a popular competency or CV-based recommendation:'
+                    : 'Ou clique sur une compétence populaire ou une suggestion de ton CV :'}
                 </p>
 
-                {cvSuggestedSkills.length > 0 && (
+                {(cvSuggestedSkills.length > 0 || (cvRecommendations?.forYou?.length ?? 0) > 0) && (
                   <div className="flex flex-wrap gap-2 pb-1">
-                    {cvSuggestedSkills.map((sk) => (
+                    {(cvRecommendations?.forYou || []).slice(0, 3).map((rec) => (
                       <button
-                        key={sk}
+                        key={rec.id}
                         type="button"
                         disabled={generating}
-                        onClick={() => void handleGenerateCourse(undefined, sk)}
+                        onClick={() =>
+                          void handleGenerateCourse(undefined, rec.topic, {
+                            levelOverride: rec.level,
+                            goalOverride: rec.goal,
+                            generationMode: 'learn_from_cv',
+                          })
+                        }
                         className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[var(--accent)]/50 bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer transition-all duration-150"
                       >
-                        {isEn ? 'Recommended from CV:' : 'Conseillé pour ton CV :'} {sk}
+                        {isEn ? 'AI for your CV:' : 'IA depuis ton CV :'} {rec.topic}
                       </button>
                     ))}
+                    {(!cvRecommendations?.forYou || cvRecommendations.forYou.length === 0) &&
+                      cvSuggestedSkills.map((sk) => (
+                        <button
+                          key={sk}
+                          type="button"
+                          disabled={generating}
+                          onClick={() =>
+                            void handleGenerateCourse(undefined, sk, {
+                              generationMode: 'learn_from_cv',
+                            })
+                          }
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[var(--accent)]/50 bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer transition-all duration-150"
+                        >
+                          {isEn ? 'Recommended from CV:' : 'Conseillé pour ton CV :'} {sk}
+                        </button>
+                      ))}
                   </div>
                 )}
 
@@ -3066,6 +4141,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           <div className="flex items-start justify-between gap-2">
                             <span className="text-xs font-bold text-[var(--text-secondary)]">
                               {levelBadgeLabel(course.level)}
+                              {course.sourceType === 'admin_document'
+                                ? ' · Officiel EVOLYS'
+                                : course.sourceType === 'user_document'
+                                  ? ' · Document'
+                                  : course.sourceType === 'cv_profile'
+                                    ? ' · CV IA'
+                                    : course.sourceType === 'community'
+                                      ? ' · Communauté'
+                                      : ''}
                             </span>
                             {isSelected && (
                               <span className="w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
@@ -3114,6 +4198,34 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   ? 'Select'
                                   : 'Choisir'}
                             </button>
+                            {bearerToken && (
+                              <button
+                                type="button"
+                                disabled={busyPublishId === course.id || course.isPublished}
+                                onClick={() => void handlePublishCourse(course)}
+                                title={
+                                  course.isPublished
+                                    ? isEn
+                                      ? 'Shared in Community'
+                                      : 'Déjà partagé'
+                                    : isEn
+                                      ? 'Share with Community'
+                                      : 'Partager aux autres utilisateurs'
+                                }
+                                className={`min-h-[40px] px-3 py-2 rounded-xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                                  course.isPublished
+                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)] cursor-default'
+                                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer'
+                                }`}
+                              >
+                                {busyPublishId === course.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Share2 className="w-3.5 h-3.5" />
+                                )}
+                                <span>{course.isPublished ? (isEn ? 'Shared' : 'Partagé') : isEn ? 'Share' : 'Partager'}</span>
+                              </button>
+                            )}
                             {done >= course.days.length && (
                               <button
                                 type="button"
@@ -3148,6 +4260,477 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW C2: SOURCES (DOCUMENTS, CV SHARING & COMMUNITY CATALOG)       */}
+          {/* ------------------------------------------------------------------ */}
+          {section === 'community' && (
+            <div className="space-y-6 animate-evolys-enter">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-xl font-extrabold text-[var(--text-primary)]">
+                    {isEn ? 'AI Sources, Documents & Community' : 'Sources IA, Documents & Entraide'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                    {isEn
+                      ? 'Upload documents for AI training generation, share courses from your CV skills, or follow courses created by EVOLYS and other learners.'
+                      : 'Importez vos documents pour nourrir l’IA, créez des formations depuis votre CV pour aider d’autres personnes, ou suivez les parcours partagés.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={loadingCommunity}
+                  onClick={() => void loadSourcesAndCommunity()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  {loadingCommunity ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+                  <span>{isEn ? 'Refresh' : 'Actualiser'}</span>
+                </button>
+              </div>
+
+              {communityNotice && (
+                <div className="p-3.5 rounded-2xl border-2 border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)] text-xs font-bold flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0" />
+                  <span>{communityNotice}</span>
+                </div>
+              )}
+
+              {/* 1. CV-BASED RECOMMENDATIONS (TO LEARN + TO TEACH OTHERS) */}
+              {cvRecommendations && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[var(--accent-text)]" />
+                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                        {isEn ? 'AI Picks For Your CV' : 'Recommandé par l’IA selon votre CV'}
+                      </h3>
+                    </div>
+                    <div className="space-y-2.5">
+                      {cvRecommendations.forYou.map((rec) => (
+                        <div
+                          key={rec.id}
+                          className="p-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        >
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                              {rec.topic} · {levelBadgeLabel(rec.level)}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)]">{rec.reason}</p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={generating}
+                            onClick={() =>
+                              void handleGenerateCourse(undefined, rec.topic, {
+                                levelOverride: rec.level,
+                                goalOverride: rec.goal,
+                                generationMode: 'learn_from_cv',
+                              })
+                            }
+                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold shrink-0 whitespace-nowrap cursor-pointer"
+                          >
+                            {generating ? '...' : isEn ? 'Start' : 'Suivre'}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Share2 className="w-4 h-4 text-[var(--accent-text)]" />
+                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                        {isEn
+                          ? 'Teach Others From Your CV Experience'
+                          : 'Proposer une formation grâce à votre CV'}
+                      </h3>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {isEn
+                        ? 'AI identified strengths in your CV that can help other EVOLYS learners.'
+                        : 'L’IA propose des sujets issus de vos expériences réelles pour former et aider d’autres membres.'}
+                    </p>
+                    {cvRecommendations.shareFromYourCv.length === 0 ? (
+                      <p className="text-xs text-[var(--text-secondary)] italic">
+                        {isEn
+                          ? 'Analyze your CV first so AI can extract your strong skills to share.'
+                          : 'Analysez d’abord un CV pour que l’IA propose des formations à partager depuis vos atouts.'}
+                      </p>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {cvRecommendations.shareFromYourCv.map((item) => (
+                          <div
+                            key={item.id}
+                            className="p-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                                {item.topic} · {item.experienceProof}
+                              </p>
+                              <p className="text-[11px] text-[var(--text-secondary)]">{item.reasonToShare}</p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={generating}
+                              onClick={() =>
+                                void handleGenerateCourse(undefined, item.topic, {
+                                  levelOverride: item.level,
+                                  goalOverride: item.experienceProof,
+                                  generationMode: 'teach_from_cv',
+                                  shareWithCommunity: Boolean(bearerToken),
+                                })
+                              }
+                              className="min-h-[36px] px-3 py-1.5 rounded-xl border-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-extrabold shrink-0 whitespace-nowrap cursor-pointer transition-colors"
+                            >
+                              {generating ? '...' : isEn ? 'Build & Share' : 'Créer & Partager'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 2. DOCUMENT UPLOAD (USER & ADMIN) + INDEXED DOCUMENTS LIST */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <form
+                  onSubmit={(e) => void handleUploadSourceDocument(e)}
+                  className="lg:col-span-5 bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3.5"
+                >
+                  <div className="flex items-center gap-2">
+                    <Upload className="w-4 h-4 text-[var(--accent-text)]" />
+                    <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                      {isAdmin
+                        ? isEn
+                          ? 'Upload Official EVOLYS Document'
+                          : 'Importer un support officiel (Admin)'
+                        : isEn
+                          ? 'Feed AI With Your Document'
+                          : 'Nourrir l’IA avec un document'}
+                    </h3>
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                    {isEn
+                      ? 'Upload PDF, DOCX, TXT, or note images. AI digests it to build accurate courses for you or the community.'
+                      : 'Importez un PDF, DOCX, TXT, ou photo de cours : l’IA extrait les concepts pour générer des formations fiables pour vous ou les autres.'}
+                  </p>
+
+                  <input
+                    type="text"
+                    value={docTitle}
+                    onChange={(e) => setDocTitle(e.target.value)}
+                    placeholder={isEn ? 'Document / Course title...' : 'Titre du support ou sujet...'}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-medium"
+                  />
+
+                  <div className="space-y-1.5">
+                    <input
+                      ref={docFileInputRef}
+                      type="file"
+                      accept=".pdf,.docx,.txt,.md,.csv,image/png,image/jpeg,image/webp"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) {
+                          setDocSelectedFile(null);
+                          return;
+                        }
+                        if (file.size > 16 * 1024 * 1024) {
+                          setDocUploadError(
+                            isEn ? 'Max file size is 16 MB.' : 'Taille maximale : 16 Mo.'
+                          );
+                          return;
+                        }
+                        setDocUploadError(null);
+                        const reader = new FileReader();
+                        reader.onload = () => {
+                          const dataUrl = String(reader.result || '');
+                          const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
+                          setDocSelectedFile({
+                            fileName: file.name,
+                            mimeType: file.type || 'application/octet-stream',
+                            fileBase64: base64,
+                          });
+                          if (!docTitle.trim()) {
+                            setDocTitle(file.name.replace(/\.[^.]+$/, ''));
+                          }
+                        };
+                        reader.readAsDataURL(file);
+                      }}
+                      className="block w-full text-xs text-[var(--text-secondary)] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[var(--accent-soft)] file:text-[var(--accent-text)] cursor-pointer"
+                    />
+                    {docSelectedFile && (
+                      <p className="text-[11px] font-semibold text-[var(--accent-text)] truncate">
+                        ✓ {docSelectedFile.fileName}
+                      </p>
+                    )}
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={docTextPaste}
+                    onChange={(e) => setDocTextPaste(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'Or paste course notes / summary / checklist here...'
+                        : 'Ou collez directement vos notes, procédures ou extraits de cours ici...'
+                    }
+                    className="w-full p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs leading-relaxed"
+                  />
+
+                  {!isAdmin && (
+                    <div className="flex items-center gap-3 text-xs font-semibold">
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="docVis"
+                          checked={docVisibility === 'public'}
+                          onChange={() => setDocVisibility('public')}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>{isEn ? 'Share with all learners' : 'Partager à tous'}</span>
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="docVis"
+                          checked={docVisibility === 'private'}
+                          onChange={() => setDocVisibility('private')}
+                          className="accent-[var(--accent)]"
+                        />
+                        <span>{isEn ? 'Private' : 'Privé (moi seul)'}</span>
+                      </label>
+                    </div>
+                  )}
+
+                  {docUploadError && (
+                    <p className="text-xs font-semibold text-[var(--status-err)]">{docUploadError}</p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={uploadingDoc}
+                    className="w-full min-h-[42px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {uploadingDoc ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                    <span>
+                      {uploadingDoc
+                        ? isEn
+                          ? 'AI Analyzing Document...'
+                          : 'Analyse IA en cours...'
+                        : isEn
+                          ? 'Index Document for AI'
+                          : 'Analyser & Enregistrer le document'}
+                    </span>
+                  </button>
+                </form>
+
+                <div className="lg:col-span-7 bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <FileText className="w-4 h-4 text-[var(--accent-text)]" />
+                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                        {isEn ? 'Available AI Source Documents' : 'Documents sources disponibles'} ({documents.length})
+                      </h3>
+                    </div>
+                  </div>
+
+                  {documents.length === 0 ? (
+                    <p className="text-xs text-[var(--text-secondary)] py-6 text-center">
+                      {isEn
+                        ? 'No uploaded training documents yet. Upload the first PDF, DOCX, or note to build courses from real materials.'
+                        : 'Aucun document pédagogique importé pour le moment. Importez un premier PDF, DOCX ou support de cours !'}
+                    </p>
+                  ) : (
+                    <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+                      {documents.map((doc) => {
+                        const canDelete = Boolean(bearerToken && (isAdmin || doc.ownerUid === userId));
+                        return (
+                          <div
+                            key={doc.id}
+                            className="p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-grouped)] space-y-2"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                                  {doc.title}
+                                </p>
+                                <p className="text-[11px] text-[var(--text-secondary)]">
+                                  {doc.isOfficialAdmin ? 'Source Officielle EVOLYS Admin' : doc.authorName} ·{' '}
+                                  {doc.visibility === 'private' ? (isEn ? 'Private' : 'Privé') : isEn ? 'Public' : 'Partagé'} ·{' '}
+                                  {doc.usageCount} {isEn ? 'courses built' : 'cours généré(s)'}
+                                </p>
+                              </div>
+                              {canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    await deleteAcademyDocumentRequest(bearerToken, doc.id);
+                                    setDocuments((prev) => prev.filter((d) => d.id !== doc.id));
+                                  }}
+                                  className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer shrink-0"
+                                  title={isEn ? 'Delete document' : 'Supprimer ce document'}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                            <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed line-clamp-2">
+                              {doc.summary}
+                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                              <span className="text-[11px] font-semibold text-[var(--accent-text)] truncate">
+                                {doc.keyConcepts.slice(0, 3).join(' · ')}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={generating}
+                                onClick={() =>
+                                  void handleGenerateCourse(undefined, doc.suggestedTopic || doc.title, {
+                                    levelOverride: doc.suggestedLevel,
+                                    sourceDocumentId: doc.id,
+                                    generationMode: 'from_document',
+                                  })
+                                }
+                                className="min-h-[34px] px-3 py-1 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                              >
+                                <Play className="w-3 h-3 fill-white" />
+                                <span>{isEn ? 'Build Course' : 'Générer formation'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* 3. COMMUNITY & OFFICIAL SHARED COURSE CATALOG */}
+              <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                      {isEn ? 'Community & Official Shared Paths' : 'Bibliothèque partagée & Parcours officiels'}
+                    </h3>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {isEn
+                        ? 'Enroll in ready-made 6-lesson paths created by EVOLYS admins, documents, or fellow learners.'
+                        : 'Suivez en 1 clic des parcours complets créés par l’équipe EVOLYS, des documents partagés ou d’autres membres.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: isEn ? 'All' : 'Tout' },
+                        { id: 'official', label: isEn ? 'Official Admin' : 'Officiel EVOLYS' },
+                        { id: 'docs', label: isEn ? 'From Docs' : 'Depuis Docs' },
+                        { id: 'cv', label: isEn ? 'From CVs' : 'Depuis CV' },
+                      ] as const
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setCommunityFilter(f.id)}
+                        className={`min-h-[32px] px-3 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                          communityFilter === f.id
+                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                            : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(() => {
+                  const filteredComm = communityCourses.filter((entry) => {
+                    if (communityFilter === 'official') return entry.isOfficialAdmin;
+                    if (communityFilter === 'docs') {
+                      return entry.sourceType === 'admin_document' || entry.sourceType === 'user_document';
+                    }
+                    if (communityFilter === 'cv') return entry.sourceType === 'cv_profile';
+                    return true;
+                  });
+                  if (filteredComm.length === 0) {
+                    return (
+                      <div className="py-8 text-center text-xs text-[var(--text-secondary)]">
+                        {isEn
+                          ? 'No shared paths match this filter yet. Share one of your courses or upload a document to be first!'
+                          : 'Aucun parcours partagé dans cette catégorie pour le moment. Partagez un parcours ou créez-en un depuis votre CV !'}
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {filteredComm.map((entry) => {
+                        const canDel = Boolean(bearerToken && (isAdmin || entry.ownerUid === userId));
+                        return (
+                          <div
+                            key={entry.id}
+                            className="rounded-2xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-grouped)] overflow-hidden flex flex-col justify-between"
+                          >
+                            <div className="h-24 w-full overflow-hidden bg-[var(--bg-surface)] border-b border-[var(--border-hairline)]">
+                              <img
+                                src={getDomainIllustration(entry.skillTopic)}
+                                alt={entry.skillTopic}
+                                loading="lazy"
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                              <div className="space-y-1.5">
+                                <p className="text-[11px] font-bold text-[var(--accent-text)]">
+                                  {entry.isOfficialAdmin ? 'Officiel EVOLYS' : entry.authorName} ·{' '}
+                                  {levelBadgeLabel(entry.level)} · {entry.enrollCount}{' '}
+                                  {isEn ? 'learners' : 'inscrits'}
+                                </p>
+                                <h4 className="text-sm font-extrabold text-[var(--text-primary)] leading-snug">
+                                  {entry.skillTopic}
+                                </h4>
+                                <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
+                                  {entry.estimatedOutcome}
+                                </p>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busyEnrollId === entry.id}
+                                  onClick={() => void handleEnrollCommunityCourse(entry)}
+                                  className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  {busyEnrollId === entry.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <Play className="w-3.5 h-3.5 fill-white" />
+                                  )}
+                                  <span>{isEn ? 'Follow Path' : 'Suivre ce parcours'}</span>
+                                </button>
+                                {canDel && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      await deleteCommunityCourseRequest(bearerToken, entry.id);
+                                      setCommunityCourses((prev) => prev.filter((c) => c.id !== entry.id));
+                                    }}
+                                    className="min-h-[38px] w-9 rounded-xl border border-[var(--border-strong)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer"
+                                    title={isEn ? 'Remove from library' : 'Retirer de la bibliothèque'}
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
             </div>
           )}
 
