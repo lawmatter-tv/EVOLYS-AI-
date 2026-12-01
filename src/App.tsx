@@ -27,12 +27,15 @@ import {
   logoutAccountRequest,
   markNotificationsReadRequest,
   redeemLinkedInTokenRequest,
+  resolveApiUrl,
   saveAccountVaultTokens,
   setActiveApiBearerToken,
   SharedAtsReport,
   syncWorkspaceDataRequest,
   updateProfileRequest,
 } from './utils/api';
+import { Capacitor } from '@capacitor/core';
+import { App as CapacitorApp } from '@capacitor/app';
 import {
   getActiveSupabaseSession,
   isSupabaseConfigured,
@@ -265,7 +268,27 @@ export default function App() {
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [pendingBoutiqueSessionId, setPendingBoutiqueSessionId] = useState<string | null>(null);
   const [pendingBoutiqueTxId, setPendingBoutiqueTxId] = useState<string | null>(null);
+  const [nativeDeepLinkTick, setNativeDeepLinkTick] = useState(0);
   const navRef = useRef<HTMLElement | null>(null);
+  const nativeUiStateRef = useRef({
+    mobileDrawerOpen: false,
+    authModalOpen: false,
+    profileModalOpen: false,
+    onboardingOpen: false,
+    openNavDropdown: null as 'cv' | 'more' | null,
+    activeView: 'import' as MainView,
+    hasAnalysis: false,
+  });
+
+  nativeUiStateRef.current = {
+    mobileDrawerOpen,
+    authModalOpen,
+    profileModalOpen,
+    onboardingOpen,
+    openNavDropdown,
+    activeView,
+    hasAnalysis: Boolean(currentAnalysis),
+  };
 
   const [sharedReport, setSharedReport] = useState<{
     report: SharedAtsReport;
@@ -331,6 +354,64 @@ export default function App() {
     return () => {
       document.removeEventListener('pointerdown', handleOutsideClick);
       document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const backListenerPromise = CapacitorApp.addListener('backButton', ({ canGoBack }) => {
+      const state = nativeUiStateRef.current;
+      if (state.mobileDrawerOpen) {
+        setMobileDrawerOpen(false);
+        return;
+      }
+      if (state.openNavDropdown) {
+        setOpenNavDropdown(null);
+        return;
+      }
+      if (state.authModalOpen) {
+        setAuthModalOpen(false);
+        return;
+      }
+      if (state.profileModalOpen) {
+        setProfileModalOpen(false);
+        return;
+      }
+      if (state.onboardingOpen) {
+        setOnboardingOpen(false);
+        return;
+      }
+      if (state.activeView !== 'import' && state.activeView !== 'analysis') {
+        setActiveView(state.hasAnalysis ? 'analysis' : 'import');
+        return;
+      }
+      if (state.activeView === 'analysis') {
+        setActiveView('import');
+        return;
+      }
+      if (canGoBack) {
+        window.history.back();
+        return;
+      }
+      void CapacitorApp.exitApp();
+    });
+
+    const urlListenerPromise = CapacitorApp.addListener('appUrlOpen', ({ url }) => {
+      try {
+        const parsed = new URL(url);
+        if (parsed.search) {
+          window.history.replaceState({}, document.title, `${window.location.pathname}${parsed.search}`);
+          setNativeDeepLinkTick((t) => t + 1);
+        }
+      } catch {
+        // Ignore malformed deep-link URLs
+      }
+    });
+
+    return () => {
+      void backListenerPromise.then((handle) => handle.remove());
+      void urlListenerPromise.then((handle) => handle.remove());
     };
   }, []);
 
@@ -601,7 +682,7 @@ export default function App() {
         window.history.replaceState({}, document.title, window.location.pathname);
       }
     }
-  }, [authChecking, currentUser?.uid]);
+  }, [authChecking, currentUser?.uid, nativeDeepLinkTick]);
 
   // Sync workspace to server + Firestore whenever history/apps/locality change (debounced to keep UI snappy)
   useEffect(() => {
@@ -673,7 +754,7 @@ export default function App() {
     let es: EventSource | null = null;
     if (typeof EventSource !== 'undefined') {
       try {
-        es = new EventSource('/api/events/stream', { withCredentials: true });
+        es = new EventSource(resolveApiUrl('/api/events/stream'), { withCredentials: true });
         es.addEventListener('notification', (ev) => {
           try {
             const payload = JSON.parse((ev as MessageEvent).data) as SmartNotification;

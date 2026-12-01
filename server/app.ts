@@ -2497,11 +2497,45 @@ Retourne UNIQUEMENT un JSON : { "isAbuse": boolean, "confidence": integer (0-100
   };
 }
 
+function isAllowedCorsOrigin(origin: string, reqHost?: string): boolean {
+  const clean = origin.trim();
+  if (!clean) return false;
+  if (clean === 'capacitor://localhost' || clean === 'ionic://localhost') {
+    return true;
+  }
+  return isAllowedClientOrigin(clean, reqHost);
+}
+
 let lastKnownAppOrigin = (process.env.APP_URL || '').trim();
 
 export function createApiApp() {
   const app = express();
   app.set('trust proxy', 1);
+
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim();
+
+    if (reqOrigin && isAllowedCorsOrigin(reqOrigin, reqHost)) {
+      res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Requested-With'
+      );
+    }
+
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.use(
     express.json({
       limit: '25mb',

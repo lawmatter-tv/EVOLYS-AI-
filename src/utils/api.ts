@@ -40,6 +40,9 @@ import {
   normalizeStructuredCv,
 } from './cvFormat';
 
+import { Capacitor } from '@capacitor/core';
+import { Browser } from '@capacitor/browser';
+
 const DEFAULT_TIMEOUT_MS = 30000;
 const AI_HEAVY_TIMEOUT_MS = 45000;
 
@@ -47,6 +50,46 @@ let activeApiBearerToken: string | null = null;
 
 export function setActiveApiBearerToken(token: string | null): void {
   activeApiBearerToken = token;
+}
+
+export function getApiBaseUrl(): string {
+  const raw =
+    typeof import.meta !== 'undefined' && import.meta.env
+      ? String(import.meta.env.VITE_API_BASE_URL || '').trim()
+      : '';
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.origin;
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export function resolveApiUrl(url: string): string {
+  const clean = String(url || '').trim();
+  if (!clean) return clean;
+  if (/^https?:\/\//i.test(clean)) return clean;
+  const base = getApiBaseUrl();
+  if (!base) return clean;
+  return `${base}${clean.startsWith('/') ? '' : '/'}${clean}`;
+}
+
+export async function openExternalUrl(url: string): Promise<void> {
+  const safeUrl = sanitizeHttpUrl(url);
+  if (!safeUrl) return;
+  if (Capacitor.isNativePlatform()) {
+    try {
+      await Browser.open({ url: safeUrl });
+      return;
+    } catch {
+      // Fall back to standard navigation if Capacitor Browser fails
+    }
+  }
+  window.location.assign(safeUrl);
 }
 
 export function sanitizeHttpUrl(raw?: string | null): string | undefined {
@@ -98,7 +141,7 @@ async function requestJson<T>(
 
     let res: Response;
     try {
-      res = await fetch(url, {
+      res = await fetch(resolveApiUrl(url), {
         method: options.method || 'POST',
         credentials: 'include',
         headers,
@@ -1061,7 +1104,9 @@ export async function downloadAdminRelayFileBlob(
     headers.Authorization = `Bearer ${bearerToken}`;
   }
   const resp = await fetch(
-    `/api/admin/applications/${encodeURIComponent(relayId)}/files/${encodeURIComponent(piece)}`,
+    resolveApiUrl(
+      `/api/admin/applications/${encodeURIComponent(relayId)}/files/${encodeURIComponent(piece)}`
+    ),
     {
       method: 'GET',
       credentials: 'include',

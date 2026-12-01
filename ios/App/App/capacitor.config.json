@@ -1,0 +1,28 @@
+{
+	"appId": "app.evolys.cvstudio",
+	"appName": "EVOLYS",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"iosScheme": "capacitor",
+		"allowNavigation": [
+			"paystack.shop",
+			"*.paystack.shop",
+			"paystack.com",
+			"*.paystack.com",
+			"checkout.paystack.com"
+		]
+	},
+	"android": {
+		"backgroundColor": "#0a4d30",
+		"allowMixedContent": false
+	},
+	"ios": {
+		"backgroundColor": "#0a4d30",
+		"contentInset": "automatic"
+	},
+	"packageClassList": [
+		"AppPlugin",
+		"CAPBrowserPlugin"
+	]
+}
