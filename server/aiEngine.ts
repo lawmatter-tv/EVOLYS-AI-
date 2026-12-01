@@ -1,6 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import net from 'net';
-import { buildFlagshipDomainDaysFr } from './academyCurricula';
+import { buildFlagshipDomainDaysFr } from './academyCurricula.js';
 
 export class HttpError extends Error {
   status: number;
