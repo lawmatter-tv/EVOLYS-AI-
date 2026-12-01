@@ -19,6 +19,7 @@ import {
   cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   createCheckoutSessionRequest,
+  fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
   getBillingProviderStatusRequest,
   loginAccountRequest,
@@ -137,6 +138,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
 
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
+  const [passwordResetEnabled, setPasswordResetEnabled] = useState<boolean>(false);
   const [preparedCheckout, setPreparedCheckout] = useState<{
     plan: 'standard' | 'business';
     url: string;
@@ -171,6 +173,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       if (hint.mode === 'login') {
         setAuthMode('login');
       }
+      fetchAuthProvidersStatusRequest()
+        .then((res) => setPasswordResetEnabled(Boolean(res.passwordResetEmailConfigured)))
+        .catch(() => setPasswordResetEnabled(false));
     }
   }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
 
@@ -867,21 +872,23 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setError(null);
-                          setNotice(null);
-                          setForgotStep('email');
-                          if (identifier.includes('@')) setResetEmail(identifier.trim());
-                          setAuthMode('forgot');
-                        }}
-                        className="text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
-                      >
-                        {isEn ? 'Forgot password?' : 'Mot de passe oublié ?'}
-                      </button>
-                    </div>
+                    {passwordResetEnabled && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError(null);
+                            setNotice(null);
+                            setForgotStep('email');
+                            if (identifier.includes('@')) setResetEmail(identifier.trim());
+                            setAuthMode('forgot');
+                          }}
+                          className="text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                        >
+                          {isEn ? 'Forgot password?' : 'Mot de passe oublié ?'}
+                        </button>
+                      </div>
+                    )}
                     <button
                       type="submit"
                       disabled={loading}
