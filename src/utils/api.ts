@@ -1084,11 +1084,14 @@ export function deleteBusinessClientRequest(
 export function adminDispatchApplicationRequest(
   bearerToken: string | null | undefined,
   relayId: string,
-  payload: { companyEmail?: string }
+  payload: { companyEmail?: string; alreadySentViaGmail?: boolean }
 ): Promise<{
   ok: boolean;
   relay: RelayApplicationRecord;
   deliveredViaResend: boolean;
+  deliveryMode?: string;
+  emailError?: string;
+  attachmentsCount?: number;
   feedbackUrl: string;
   supportSender: string;
   clientSupportEmail?: string;

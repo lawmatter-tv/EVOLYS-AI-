@@ -1,8 +1,10 @@
 function encodeUtf8Base64(input: string): string {
   const bytes = new TextEncoder().encode(input);
+  const chunkSize = 0x8000;
   let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
   }
   return btoa(binary);
 }

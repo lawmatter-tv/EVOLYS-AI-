@@ -1,11 +1,12 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "functions": {
     "api/index.ts": {
       "maxDuration": 60,
-      "includeFiles": "{server/**,node_modules/unpdf/**,node_modules/mammoth/**}"
+      "includeFiles": "{server/**,firebase-applet-config.json,node_modules/unpdf/**,node_modules/mammoth/**}"
     }
   },
   "headers": [

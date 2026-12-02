@@ -2371,7 +2371,13 @@ async function dispatchRelayApplication(
   store: StoreShape,
   relay: RelayApplicationRecordServer,
   appOrigin: string
-): Promise<{ deliveredViaResend: boolean; deliveryMode: string; feedbackUrl: string }> {
+): Promise<{
+  deliveredViaResend: boolean;
+  deliveryMode: string;
+  emailError?: string;
+  attachmentsCount: number;
+  feedbackUrl: string;
+}> {
   const feedbackUrl = `${appOrigin}/?recruiter_feedback=${encodeURIComponent(relay.recruiterToken)}`;
   const d = relay.adminDossier;
   const slug = buildSafeRelayFileSlug(relay.candidateName);
@@ -2384,7 +2390,6 @@ async function dispatchRelayApplication(
     relay.jobTitle
   );
   const dossierPdfBuf = buildDossierPdfBuffer(relay, 'fr');
-  const dossierHtmlStr = buildAnimatedRadarDossierHtml(relay, feedbackUrl);
 
   const attachments = [
     {
@@ -2402,11 +2407,6 @@ async function dispatchRelayApplication(
       content: dossierPdfBuf.toString('base64'),
       content_type: 'application/pdf',
     },
-    {
-      filename: `3b_Radar_Interactif_EVOLYS_${slug}.html`,
-      content: Buffer.from(dossierHtmlStr, 'utf8').toString('base64'),
-      content_type: 'text/html',
-    },
   ];
 
   const html = `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:680px;margin:auto;color:#111814;line-height:1.55;">
@@ -2416,11 +2416,11 @@ async function dispatchRelayApplication(
     </div>
     <div style="border:1px solid #d7e0db;border-top:0;padding:24px;border-radius:0 0 16px 16px;background:#ffffff;">
       <p>Bonjour l'équipe recrutement de <strong>${escapeHtml(relay.company)}</strong>,</p>
-      <p>EVOLYS vous transmet en pièces jointes le <strong>dossier complet</strong> pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong> :</p>
+      <p>EVOLYS vous transmet en pièces jointes les <strong>3 fichiers PDF</strong> du dossier pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong> :</p>
       <ul style="background:#f4f7f5;padding:14px 18px 14px 32px;border-radius:12px;margin:14px 0;font-size:13.5px;">
-        <li><strong>CV structuré :</strong> Parcours optimisé de ${escapeHtml(relay.candidateName)}</li>
-        <li><strong>Lettre de motivation :</strong> Lettre adaptée pour ${escapeHtml(relay.company)}</li>
-        <li><strong>Synthèse d’adéquation :</strong> Compatibilité (${d.matchScore}%) &amp; score profil (${d.atsScore}/100)</li>
+        <li><strong>1. CV ATS (PDF) :</strong> Parcours optimisé de ${escapeHtml(relay.candidateName)}</li>
+        <li><strong>2. Lettre de motivation (PDF) :</strong> Lettre adaptée pour ${escapeHtml(relay.company)}</li>
+        <li><strong>3. Fiche Analyse &amp; Stats IA (PDF) :</strong> Compatibilité (${d.matchScore}%) &amp; score profil (${d.atsScore}/100)</li>
       </ul>
       <div style="background:#ecfdf5;border:1px solid #a7f3d0;padding:16px;border-radius:12px;margin:16px 0;">
         <p style="margin:0 0 6px;font-weight:700;color:#065f46;">Synthèse EVOLYS — Compatibilité ${d.matchScore}% · Score ATS ${d.atsScore}/100</p>
@@ -2447,20 +2447,29 @@ async function dispatchRelayApplication(
         replyTo: relay.candidateEmail || CLIENT_SUPPORT_EMAIL,
         attachments,
       })
-    : { ok: false, mode: 'none' as const };
+    : { ok: false, mode: 'none' as const, error: "Adresse e-mail de l'entreprise manquante." };
+
+  if (!emailResult.ok || emailResult.mode === 'none') {
+    return {
+      deliveredViaResend: false,
+      deliveryMode: 'none',
+      emailError: emailResult.error || 'Aucun expéditeur SMTP/iCloud/Gmail actif sur le serveur.',
+      attachmentsCount: attachments.length,
+      feedbackUrl,
+    };
+  }
 
   const nowIso = new Date().toISOString();
   relay.status = 'sent_to_company';
   relay.sentToCompanyAt = nowIso;
   relay.updatedAt = nowIso;
-  relay.emailDeliveryMode =
-    emailResult.ok && emailResult.mode !== 'none' ? emailResult.mode : 'gmail_ready';
+  relay.emailDeliveryMode = emailResult.mode;
   store.relayApplications[relay.id] = relay;
   syncWorkspaceRelayApp(store, relay);
 
   pushNotificationInStore(store, relay.ownerUid, {
     title: `Candidature soumise chez ${relay.company}`,
-    body: `EVOLYS a transmis votre dossier officiel (CV PDF + Lettre PDF + Fiche Radar IA PDF/HTML) pour « ${relay.jobTitle} ».`,
+    body: `EVOLYS a transmis votre dossier officiel (CV PDF + Lettre PDF + Fiche Analyse IA PDF) pour « ${relay.jobTitle} ».`,
     category: 'application',
     actionView: 'applications',
     meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
@@ -2470,8 +2479,9 @@ async function dispatchRelayApplication(
   realtimeBus.emit('event', { targetRole: 'admin', type: 'application_update', data: relay });
 
   return {
-    deliveredViaResend: emailResult.ok,
+    deliveredViaResend: true,
     deliveryMode: relay.emailDeliveryMode,
+    attachmentsCount: attachments.length,
     feedbackUrl,
   };
 }
@@ -7329,7 +7339,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
         const appId = String(req.params.id || '').trim();
-        const { companyEmail } = req.body || {};
+        const { companyEmail, alreadySentViaGmail } = req.body || {};
         const store = readStore();
         const relay = store.relayApplications[appId];
         if (!relay) {
@@ -7345,23 +7355,65 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           relay.companyEmail = cleanEmail;
           const key = cleanEmail.toLowerCase();
           store.companyContacts[key] = {
+            ...(store.companyContacts[key] || {}),
             id: store.companyContacts[key]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
             email: cleanEmail,
-            companyName: relay.company,
+            companyName: store.companyContacts[key]?.companyName || relay.company,
             lastJobTitle: relay.jobTitle,
-            source: 'application',
+            source: store.companyContacts[key]?.source || 'application',
             addedAt: store.companyContacts[key]?.addedAt || new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
           };
         }
 
         const appOrigin = resolveAppOrigin(req);
-        const { deliveredViaResend, feedbackUrl } = await dispatchRelayApplication(store, relay, appOrigin);
+        const feedbackUrl = `${appOrigin}/?recruiter_feedback=${encodeURIComponent(relay.recruiterToken)}`;
+
+        if (alreadySentViaGmail === true) {
+          const nowIso = new Date().toISOString();
+          relay.status = 'sent_to_company';
+          relay.sentToCompanyAt = nowIso;
+          relay.updatedAt = nowIso;
+          relay.emailDeliveryMode = 'admin_gmail';
+          store.relayApplications[relay.id] = relay;
+          syncWorkspaceRelayApp(store, relay);
+
+          pushNotificationInStore(store, relay.ownerUid, {
+            title: `Candidature soumise chez ${relay.company}`,
+            body: `EVOLYS a transmis votre dossier complet (3 fichiers PDF joints) pour « ${relay.jobTitle} ».`,
+            category: 'application',
+            actionView: 'applications',
+            meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+          });
+
+          realtimeBus.emit('event', { targetUid: relay.ownerUid, type: 'application_update', data: relay });
+          realtimeBus.emit('event', { targetRole: 'admin', type: 'application_update', data: relay });
+          writeStore(store);
+
+          res.json({
+            ok: true,
+            relay,
+            deliveredViaResend: true,
+            deliveryMode: 'admin_gmail',
+            attachmentsCount: 3,
+            feedbackUrl,
+            supportSender: APPLICATION_SENDER_EMAIL,
+            clientSupportEmail: CLIENT_SUPPORT_EMAIL,
+          });
+          return;
+        }
+
+        const { deliveredViaResend, deliveryMode, emailError, attachmentsCount } =
+          await dispatchRelayApplication(store, relay, appOrigin);
         writeStore(store);
 
         res.json({
           ok: true,
           relay,
           deliveredViaResend,
+          deliveryMode,
+          emailError,
+          attachmentsCount,
           feedbackUrl,
           supportSender: APPLICATION_SENDER_EMAIL,
           clientSupportEmail: CLIENT_SUPPORT_EMAIL,

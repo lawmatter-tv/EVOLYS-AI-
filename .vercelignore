@@ -1,0 +1,10 @@
+node_modules
+android
+ios
+dist
+dev-dist
+.data
+.aistudio
+workspace
+*.log
+.DS_Store

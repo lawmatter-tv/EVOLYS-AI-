@@ -984,4 +984,59 @@ export function exportAcademyCertificateToPdf(params: AcademyCertificatePdfParam
   return doc;
 }
 
+export function exportJsPdfToBase64(doc: jsPDF): string {
+  const ab = doc.output('arraybuffer');
+  const bytes = new Uint8Array(ab);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function buildSafeRelaySlug(name: string): string {
+  return (
+    String(name || 'Candidat')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, 48) || 'Candidat'
+  );
+}
+
+export function buildThreeRelayPdfAttachments(
+  relay: RelayApplicationRecord,
+  language: AppLanguage = 'fr'
+): Array<{ filename: string; mimeType: string; contentBase64: string }> {
+  const slug = buildSafeRelaySlug(relay.candidateName);
+  const cvDoc = exportCvToPdf(relay.cvData, 'evolys-modern', language, { returnDocOnly: true });
+  const letterDoc = exportCoverLetterToPdf(
+    relay.coverLetterText,
+    relay.candidateName,
+    relay.company,
+    { returnDocOnly: true }
+  );
+  const dossierDoc = exportAdminDossierToPdf(relay, language, { returnDocOnly: true });
+
+  return [
+    {
+      filename: `1_CV_${slug}_EVOLYS.pdf`,
+      mimeType: 'application/pdf',
+      contentBase64: exportJsPdfToBase64(cvDoc),
+    },
+    {
+      filename: `2_Lettre_Motivation_${slug}_EVOLYS.pdf`,
+      mimeType: 'application/pdf',
+      contentBase64: exportJsPdfToBase64(letterDoc),
+    },
+    {
+      filename: `3_Fiche_Analyse_Radar_IA_${slug}_EVOLYS.pdf`,
+      mimeType: 'application/pdf',
+      contentBase64: exportJsPdfToBase64(dossierDoc),
+    },
+  ];
+}
 

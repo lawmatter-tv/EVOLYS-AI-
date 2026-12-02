@@ -83,6 +83,7 @@ import {
   syncAdminCloudBackupToFirestore,
 } from '../firebase';
 import {
+  buildThreeRelayPdfAttachments,
   exportAdminDossierToPdf,
   exportCoverLetterToPdf,
   exportCvToPdf,
@@ -462,7 +463,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const body = [
       `Bonjour l’équipe recrutement de ${relay.company},`,
       '',
-      `EVOLYS (evolys.support@icloud.com) vous transmet le dossier vérifié de ${relay.candidateName} pour le poste « ${relay.jobTitle} ».`,
+      `EVOLYS (evolys.support@icloud.com) vous transmet en pièces jointes le dossier complet en 3 fichiers PDF de ${relay.candidateName} pour le poste « ${relay.jobTitle} » :`,
+      '  1. CV ATS structuré (PDF)',
+      '  2. Lettre de motivation personnalisée (PDF)',
+      '  3. Fiche d’analyse & statistiques IA (PDF)',
       '',
       `• Score ATS du CV : ${relay.atsScore}/100 | Compatibilité offre : ${relay.matchScore}%`,
       `• Contact candidat : ${relay.candidateEmail || 'Non renseigné'} · ${relay.candidatePhone || 'Non renseigné'}`,
@@ -485,19 +489,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   };
 
   const handleDispatchNow = async (relay: RelayApplicationRecord) => {
+    const targetEmail = (companyEmails[relay.id] || relay.companyEmail || '').trim();
+    if (!targetEmail) {
+      setError('Renseignez d’abord l’adresse e-mail de l’entreprise destinataire.');
+      return;
+    }
+
+    // If server SMTP/iCloud isn't configured yet but Gmail OAuth is connected, send via Gmail with all 3 PDFs attached
+    if (!overview?.adminMailConfig?.configured && gmailAccessToken) {
+      await handleDispatchViaGmailAdmin(relay);
+      return;
+    }
+
     setBusyRelayId(relay.id);
     setError(null);
     setNotice(null);
     try {
-      const targetEmail = (companyEmails[relay.id] || relay.companyEmail || '').trim();
       const res = await adminDispatchApplicationRequest(bearerToken, relay.id, {
-        companyEmail: targetEmail || undefined,
+        companyEmail: targetEmail,
       });
-      setNotice(
-        res.deliveredViaResend
-          ? `Candidature de ${relay.candidateName} envoyée à ${targetEmail} via EVOLYS et candidat notifié.`
-          : `Candidature marquée envoyée à l’entreprise et candidat notifié (lien recruteur prêt).`
-      );
+      if (res.deliveredViaResend) {
+        const viaLabel =
+          res.deliveryMode === 'admin_icloud'
+            ? 'iCloud'
+            : res.deliveryMode === 'admin_gmail'
+              ? 'Gmail SMTP'
+              : res.deliveryMode === 'admin_smtp'
+                ? 'SMTP Admin'
+                : 'EVOLYS';
+        setNotice(
+          `Candidature de ${relay.candidateName} envoyée à ${targetEmail} via ${viaLabel} avec les 3 fichiers PDF joints, et candidat notifié.`
+        );
+      } else {
+        setError(
+          res.emailError ||
+            'Aucun expéditeur actif : connectez votre boîte iCloud/Gmail dans « E-mail Admin » ou cliquez sur « Via Gmail » pour envoyer avec les 3 PDF joints.'
+        );
+      }
       await loadOverview(true);
       onRefreshNotifications?.();
     } catch (err) {
@@ -522,16 +550,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNotice(null);
     try {
       const { subject, body } = buildRelayEmailContent(relay);
+      const pdfAttachments = buildThreeRelayPdfAttachments(relay, language);
       await sendApplicationViaGmail({
         accessToken: gmailAccessToken,
         to: targetEmail,
         subject,
         body,
+        replyTo: relay.candidateEmail || undefined,
+        attachments: pdfAttachments,
       });
       await adminDispatchApplicationRequest(bearerToken, relay.id, {
         companyEmail: targetEmail,
+        alreadySentViaGmail: true,
       });
-      setNotice(`Dossier 3 pièces + lien recruteur envoyés via Gmail à ${targetEmail}.`);
+      setNotice(
+        `Candidature envoyée via Gmail à ${targetEmail} avec les ${pdfAttachments.length} fichiers PDF joints (${pdfAttachments.map((a) => a.filename).join(', ')}).`
+      );
       await loadOverview(true);
       onRefreshNotifications?.();
     } catch (err) {
