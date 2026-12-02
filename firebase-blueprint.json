@@ -317,6 +317,110 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "LiveContact": {
+      "title": "LiveContact",
+      "description": "Recruiter contact discovered via AI job search or candidate application for real-time Admin oversight.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 60 },
+        "contactInfo": { "type": "string", "maxLength": 240 },
+        "companyName": { "type": "string", "maxLength": 160 },
+        "lastJobTitle": { "type": "string", "maxLength": 160 },
+        "jobUrl": { "type": "string", "maxLength": 500 },
+        "locality": { "type": "string", "maxLength": 120 },
+        "portalSource": { "type": "string", "maxLength": 100 },
+        "source": {
+          "type": "string",
+          "enum": ["ai_job_search", "url_parse", "application", "manual"],
+          "maxLength": 30
+        },
+        "discoveredByName": { "type": "string", "maxLength": 160 },
+        "discoveredByEmail": { "type": "string", "maxLength": 200 },
+        "viewedByUsers": { "type": "array" },
+        "appliedByUsers": { "type": "array" },
+        "addedAt": { "type": "string", "maxLength": 50 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "reporterUid",
+        "email",
+        "companyName",
+        "source",
+        "addedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LiveRelay": {
+      "title": "LiveRelay",
+      "description": "EVOLYS Easy Apply relay dossier synchronized in real time between Candidate and Admin.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "candidateName": { "type": "string", "maxLength": 160 },
+        "candidateEmail": { "type": "string", "maxLength": 200 },
+        "candidatePhone": { "type": "string", "maxLength": 40 },
+        "company": { "type": "string", "maxLength": 160 },
+        "companyEmail": { "type": "string", "maxLength": 200 },
+        "jobTitle": { "type": "string", "maxLength": 200 },
+        "jobLocation": { "type": "string", "maxLength": 140 },
+        "jobUrl": { "type": "string", "maxLength": 500 },
+        "jobDescription": { "type": "string", "maxLength": 15000 },
+        "atsScore": { "type": "integer" },
+        "matchScore": { "type": "integer" },
+        "cvData": { "type": "object" },
+        "coverLetterText": { "type": "string", "maxLength": 15000 },
+        "adminDossier": { "type": "object" },
+        "status": {
+          "type": "string",
+          "enum": ["queued_10m", "sent_to_company", "interview_invited", "declined"],
+          "maxLength": 30
+        },
+        "autoSendEnabled": { "type": "boolean" },
+        "queuedAt": { "type": "string", "maxLength": 50 },
+        "scheduledSendAt": { "type": "string", "maxLength": 50 },
+        "sentToCompanyAt": { "type": "string", "maxLength": 50 },
+        "emailDeliveryMode": {
+          "type": "string",
+          "enum": ["resend", "gmail_ready", "admin_icloud", "admin_gmail", "admin_smtp"],
+          "maxLength": 30
+        },
+        "recruiterToken": { "type": "string", "maxLength": 160 },
+        "recruiterFeedback": { "type": "object" },
+        "aiCandidateMessage": { "type": "string", "maxLength": 2000 },
+        "candidateNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "candidateName",
+        "candidateEmail",
+        "candidatePhone",
+        "company",
+        "jobTitle",
+        "jobDescription",
+        "atsScore",
+        "matchScore",
+        "cvData",
+        "coverLetterText",
+        "adminDossier",
+        "status",
+        "autoSendEnabled",
+        "queuedAt",
+        "scheduledSendAt",
+        "recruiterToken",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -349,6 +453,18 @@
         "$ref": "#/entities/AdminBackup"
       },
       "description": "Verified Admin-only encrypted platform state snapshots preserving accounts, contacts, and mail configuration across updates."
+    },
+    "/live_contacts/{contactId}": {
+      "schema": {
+        "$ref": "#/entities/LiveContact"
+      },
+      "description": "Real-time discovered recruiter contacts readable exclusively by verified Admins."
+    },
+    "/live_relays/{relayId}": {
+      "schema": {
+        "$ref": "#/entities/LiveRelay"
+      },
+      "description": "Real-time EVOLYS Easy Apply relays readable by the candidate owner and verified Admins."
     }
   }
 }

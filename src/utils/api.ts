@@ -51,6 +51,7 @@ import { Browser } from '@capacitor/browser';
 
 const DEFAULT_TIMEOUT_MS = 30000;
 const AI_HEAVY_TIMEOUT_MS = 45000;
+const JOB_SEARCH_TIMEOUT_MS = 65000;
 
 let activeApiBearerToken: string | null = null;
 
@@ -415,11 +416,12 @@ export function searchLocalizedJobsRequest(payload: {
   targetRole?: string;
   cvHeadline?: string;
   skills?: string[];
+  structuredCv?: StructuredCvData;
   language: AppLanguage;
 }): Promise<JobSearchResult> {
   return requestJson<JobSearchResult>('/api/jobs/search', {
     body: payload,
-    timeoutMs: DEFAULT_TIMEOUT_MS,
+    timeoutMs: JOB_SEARCH_TIMEOUT_MS,
   });
 }
 
@@ -1261,7 +1263,12 @@ export function adminCloudExportStoreRequest(
 
 export function adminCloudRestoreStoreRequest(
   bearerToken: string | null | undefined,
-  payload: { payloadJson?: string; firestoreUsers?: UserAccountProfile[] }
+  payload: {
+    payloadJson?: string;
+    firestoreUsers?: UserAccountProfile[];
+    liveContacts?: import('../types').CompanyContact[];
+    liveRelays?: import('../types').RelayApplicationRecord[];
+  }
 ): Promise<{
   ok: boolean;
   restoredUsersCount: number;

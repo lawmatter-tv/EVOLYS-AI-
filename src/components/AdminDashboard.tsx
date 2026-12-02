@@ -42,9 +42,12 @@ import {
 import {
   AdminMailProvider,
   AdminOverviewPayload,
+  AdminUserOverview,
   AppLanguage,
   BoutiqueProductCategory,
   BoutiqueProductImageKey,
+  CompanyContact,
+  ContactUserInteraction,
   RelayApplicationRecord,
   RelayApplicationStatus,
   UserAccountProfile,
@@ -78,9 +81,17 @@ import {
 } from '../utils/api';
 import {
   auth,
+  canRunAdminFirestoreRealtime,
+  deleteFirestoreUserByAdmin,
   listAllFirestoreUsersForAdmin,
   loadAdminCloudBackupFromFirestore,
+  saveLiveContactToFirestore,
+  subscribeAdminCloudBackup,
+  subscribeFirestoreUsersForAdmin,
+  subscribeLiveContactsForAdmin,
+  subscribeLiveRelaysForAdmin,
   syncAdminCloudBackupToFirestore,
+  updateLiveRelayInFirestore,
 } from '../firebase';
 import {
   buildThreeRelayPdfAttachments,
@@ -119,6 +130,360 @@ function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   return `${mins} min ${String(secs).padStart(2, '0')} s`;
 }
 
+const ADMIN_OVERVIEW_CACHE_KEY = 'evolys_admin_overview_cache_v1';
+
+function readCachedAdminOverview(): AdminOverviewPayload | null {
+  try {
+    const raw = localStorage.getItem(ADMIN_OVERVIEW_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as AdminOverviewPayload;
+    if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.relayApplications)) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAdminOverview(ov: AdminOverviewPayload): void {
+  try {
+    localStorage.setItem(ADMIN_OVERVIEW_CACHE_KEY, JSON.stringify(ov));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+const PLAN_PRIORITY: Record<string, number> = {
+  trial: 0,
+  standard: 1,
+  business: 2,
+  premium: 3,
+};
+
+const SUB_PRIORITY: Record<string, number> = {
+  expired: 0,
+  trialing: 1,
+  canceled: 1,
+  active: 2,
+};
+
+const RELAY_STATUS_PRIORITY: Record<RelayApplicationStatus, number> = {
+  queued_10m: 0,
+  sent_to_company: 1,
+  declined: 2,
+  interview_invited: 3,
+};
+
+function mergeInteractionsList(
+  a?: ContactUserInteraction[],
+  b?: ContactUserInteraction[]
+): ContactUserInteraction[] {
+  const map = new Map<string, ContactUserInteraction>();
+  for (const list of [a || [], b || []]) {
+    for (const item of list) {
+      if (!item || !item.uid) continue;
+      const key = `${item.uid}::${item.jobTitle || ''}`;
+      const prev = map.get(key);
+      if (!prev || String(item.at || '').localeCompare(String(prev.at || '')) >= 0) {
+        map.set(key, item);
+      }
+    }
+  }
+  return Array.from(map.values())
+    .sort((x, y) => String(y.at || '').localeCompare(String(x.at || '')))
+    .slice(0, 60);
+}
+
+function getContactMatchKey(c: CompanyContact): string {
+  const cleanEmail = (c.email || '').trim().toLowerCase();
+  if (cleanEmail && cleanEmail.includes('@')) return `email:${cleanEmail}`;
+  if (c.jobUrl && c.jobUrl.trim()) return `url:${c.jobUrl.trim().toLowerCase()}`;
+  const compSlug = (c.companyName || 'entreprise').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+  const titleSlug = (c.lastJobTitle || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 36);
+  return titleSlug ? `comp:${compSlug}:${titleSlug}` : `id:${c.id}`;
+}
+
+function mergeTwoContacts(existing: CompanyContact, incoming: CompanyContact): CompanyContact {
+  return {
+    ...existing,
+    email: incoming.email && incoming.email.includes('@') ? incoming.email : existing.email,
+    phone: incoming.phone || existing.phone,
+    contactInfo: incoming.contactInfo || existing.contactInfo,
+    companyName:
+      existing.companyName && existing.companyName !== 'Entreprise'
+        ? existing.companyName
+        : incoming.companyName,
+    lastJobTitle: incoming.lastJobTitle || existing.lastJobTitle,
+    jobUrl: incoming.jobUrl || existing.jobUrl,
+    locality: incoming.locality || existing.locality,
+    portalSource: incoming.portalSource || existing.portalSource,
+    source:
+      existing.source === 'application' || incoming.source === 'application'
+        ? 'application'
+        : existing.source || incoming.source,
+    discoveredByName: existing.discoveredByName || incoming.discoveredByName,
+    discoveredByEmail: existing.discoveredByEmail || incoming.discoveredByEmail,
+    viewedByUsers: mergeInteractionsList(existing.viewedByUsers, incoming.viewedByUsers),
+    appliedByUsers: mergeInteractionsList(existing.appliedByUsers, incoming.appliedByUsers),
+    addedAt: existing.addedAt || incoming.addedAt,
+    updatedAt:
+      String(incoming.updatedAt || '').localeCompare(String(existing.updatedAt || '')) >= 0
+        ? incoming.updatedAt || existing.updatedAt
+        : existing.updatedAt,
+  };
+}
+
+function recomputeAdminStats(
+  baseStats: AdminOverviewPayload['stats'],
+  data: Pick<
+    AdminOverviewPayload,
+    | 'users'
+    | 'relayApplications'
+    | 'companyContacts'
+    | 'abuseIncidents'
+    | 'promoTasks'
+    | 'boutiqueOrders'
+    | 'academyDocuments'
+    | 'academyCommunityCourses'
+  >
+): AdminOverviewPayload['stats'] {
+  const totalUsers = data.users.length;
+  const standardUsers = data.users.filter(
+    (u) => u.plan === 'standard' && u.subscriptionStatus === 'active'
+  ).length;
+  const businessUsers = data.users.filter(
+    (u) => (u.plan === 'business' || u.plan === 'premium') && u.subscriptionStatus === 'active'
+  ).length;
+  const subscribedUsers = standardUsers + businessUsers;
+  const trialUsers = data.users.filter((u) => u.plan === 'trial').length;
+  const nonSubscribedUsers = Math.max(0, totalUsers - subscribedUsers);
+  const totalApplications = data.relayApplications.length;
+  const pending10mCount = data.relayApplications.filter((r) => r.status === 'queued_10m').length;
+  const sentCount = data.relayApplications.filter((r) => r.status === 'sent_to_company').length;
+  const interviewCount = data.relayApplications.filter((r) => r.status === 'interview_invited').length;
+  const declinedCount = data.relayApplications.filter((r) => r.status === 'declined').length;
+  const companyContactsCount = data.companyContacts.length;
+  const contactsWithEmailCount = data.companyContacts.filter((c) => Boolean(c.email && c.email.includes('@'))).length;
+  const contactsViewedCount = data.companyContacts.filter((c) => (c.viewedByUsers?.length || 0) > 0).length;
+  const contactsAppliedCount = data.companyContacts.filter((c) => (c.appliedByUsers?.length || 0) > 0).length;
+  const abuseIncidentCount = (data.abuseIncidents || []).filter((i) => !i.resolved).length;
+  const warnedUsersCount = data.users.filter(
+    (u) => u.accountStatus === 'warned' || (u.warningCount || 0) > 0
+  ).length;
+
+  return {
+    ...baseStats,
+    totalUsers,
+    subscribedUsers,
+    standardUsers,
+    businessUsers,
+    trialUsers,
+    nonSubscribedUsers,
+    totalApplications,
+    pending10mCount,
+    sentCount,
+    interviewCount,
+    declinedCount,
+    companyContactsCount,
+    contactsWithEmailCount,
+    contactsViewedCount,
+    contactsAppliedCount,
+    abuseIncidentCount,
+    warnedUsersCount,
+    pendingPromoTasksCount: (data.promoTasks || []).filter((p) => p.status === 'pending').length,
+    boutiqueOrdersCount: (data.boutiqueOrders || []).length,
+    academyDocumentsCount: (data.academyDocuments || []).length,
+    academyCommunityCount: (data.academyCommunityCourses || []).length,
+    estimatedMrrUsd: (standardUsers * 0.99 + businessUsers * 2.99).toFixed(2),
+  };
+}
+
+function mergeById<T extends { id: string }>(baseList: T[] | undefined, incList: T[] | undefined): T[] {
+  const map = new Map<string, T>();
+  for (const item of baseList || []) {
+    if (item?.id) map.set(item.id, item);
+  }
+  for (const item of incList || []) {
+    if (item?.id) map.set(item.id, item);
+  }
+  return Array.from(map.values());
+}
+
+function mergeAdminOverviews(
+  base: AdminOverviewPayload | null,
+  incoming: AdminOverviewPayload,
+  guards: {
+    deletedUserIds: Set<string>;
+    deletedRelayIds: Set<string>;
+    deletedContactKeys: Set<string>;
+  }
+): AdminOverviewPayload {
+  if (!base) {
+    const cleanUsers = incoming.users.filter((u) => !guards.deletedUserIds.has(u.uid));
+    const cleanRelays = incoming.relayApplications.filter((r) => !guards.deletedRelayIds.has(r.id));
+    const cleanContacts = incoming.companyContacts.filter(
+      (c) => !guards.deletedContactKeys.has(getContactMatchKey(c))
+    );
+    return {
+      ...incoming,
+      users: cleanUsers,
+      relayApplications: cleanRelays,
+      companyContacts: cleanContacts,
+      stats: recomputeAdminStats(incoming.stats, {
+        users: cleanUsers,
+        relayApplications: cleanRelays,
+        companyContacts: cleanContacts,
+        abuseIncidents: incoming.abuseIncidents,
+        promoTasks: incoming.promoTasks,
+        boutiqueOrders: incoming.boutiqueOrders,
+        academyDocuments: incoming.academyDocuments,
+        academyCommunityCourses: incoming.academyCommunityCourses,
+      }),
+    };
+  }
+
+  // Merge Users monotonically
+  const userMap = new Map<string, AdminUserOverview>();
+  for (const u of base.users) {
+    if (!guards.deletedUserIds.has(u.uid)) userMap.set(u.uid, u);
+  }
+  for (const u of incoming.users) {
+    if (guards.deletedUserIds.has(u.uid)) continue;
+    const prev = userMap.get(u.uid);
+    if (!prev) {
+      userMap.set(u.uid, u);
+    } else {
+      const nextPlan =
+        (PLAN_PRIORITY[u.plan] ?? 0) >= (PLAN_PRIORITY[prev.plan] ?? 0) ? u.plan : prev.plan;
+      const nextSub =
+        (SUB_PRIORITY[u.subscriptionStatus] ?? 0) >= (SUB_PRIORITY[prev.subscriptionStatus] ?? 0)
+          ? u.subscriptionStatus
+          : prev.subscriptionStatus;
+      userMap.set(u.uid, {
+        ...prev,
+        ...u,
+        firstName: u.firstName || prev.firstName,
+        lastName: u.lastName || prev.lastName,
+        email: u.email || prev.email,
+        phone: u.phone || prev.phone,
+        photoDataUrl: u.photoDataUrl || prev.photoDataUrl,
+        locality: u.locality || prev.locality,
+        targetRole: u.targetRole || prev.targetRole,
+        headline: u.headline || prev.headline,
+        plan: nextPlan,
+        subscriptionStatus: nextSub,
+        cvCount: Math.max(prev.cvCount || 0, u.cvCount || 0),
+        applicationsCount: Math.max(prev.applicationsCount || 0, u.applicationsCount || 0),
+        warningCount: Math.max(prev.warningCount || 0, u.warningCount || 0),
+        abuseRiskScore: Math.max(prev.abuseRiskScore || 0, u.abuseRiskScore || 0),
+        distinctCvProfilesCount: Math.max(
+          prev.distinctCvProfilesCount || 0,
+          u.distinctCvProfilesCount || 0
+        ),
+        lastWarningMessage: u.lastWarningMessage || prev.lastWarningMessage,
+      });
+    }
+  }
+  const mergedUsers = Array.from(userMap.values()).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+
+  // Merge Relays monotonically
+  const relayMap = new Map<string, RelayApplicationRecord>();
+  for (const r of base.relayApplications) {
+    if (!guards.deletedRelayIds.has(r.id)) relayMap.set(r.id, r);
+  }
+  for (const r of incoming.relayApplications) {
+    if (guards.deletedRelayIds.has(r.id)) continue;
+    const prev = relayMap.get(r.id);
+    if (!prev) {
+      relayMap.set(r.id, r);
+    } else {
+      const incP = RELAY_STATUS_PRIORITY[r.status] ?? 0;
+      const prevP = RELAY_STATUS_PRIORITY[prev.status] ?? 0;
+      const nextStatus = incP >= prevP ? r.status : prev.status;
+      const incUpd = String(r.updatedAt || r.sentToCompanyAt || r.queuedAt || '');
+      const prevUpd = String(prev.updatedAt || prev.sentToCompanyAt || prev.queuedAt || '');
+      relayMap.set(r.id, {
+        ...prev,
+        ...r,
+        companyEmail: r.companyEmail || prev.companyEmail,
+        status: nextStatus,
+        autoSendEnabled: incUpd.localeCompare(prevUpd) >= 0 ? r.autoSendEnabled : prev.autoSendEnabled,
+        sentToCompanyAt: r.sentToCompanyAt || prev.sentToCompanyAt,
+        emailDeliveryMode: r.emailDeliveryMode || prev.emailDeliveryMode,
+        recruiterFeedback: r.recruiterFeedback || prev.recruiterFeedback,
+        aiCandidateMessage: r.aiCandidateMessage || prev.aiCandidateMessage,
+        updatedAt: incUpd.localeCompare(prevUpd) >= 0 ? incUpd : prevUpd,
+      });
+    }
+  }
+  const mergedRelays = Array.from(relayMap.values()).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+
+  // Merge Company Contacts monotonically
+  const contactMap = new Map<string, CompanyContact>();
+  for (const c of [...base.companyContacts, ...incoming.companyContacts]) {
+    const key = getContactMatchKey(c);
+    if (guards.deletedContactKeys.has(key)) continue;
+    const prev = contactMap.get(key);
+    contactMap.set(key, prev ? mergeTwoContacts(prev, c) : c);
+  }
+  const mergedContacts = Array.from(contactMap.values()).sort((a, b) =>
+    String(b.addedAt || '').localeCompare(String(a.addedAt || ''))
+  );
+
+  const mergedNewsletters = mergeById(base.newsletters, incoming.newsletters).sort((a, b) =>
+    String(b.sentAt || '').localeCompare(String(a.sentAt || ''))
+  );
+  const mergedIncidents = mergeById(base.abuseIncidents, incoming.abuseIncidents).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+  const mergedPromo = mergeById(base.promoTasks, incoming.promoTasks).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+  const mergedOrders = mergeById(base.boutiqueOrders, incoming.boutiqueOrders).sort((a, b) =>
+    String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
+  const mergedDocs = mergeById(base.academyDocuments, incoming.academyDocuments);
+  const mergedCommunity = mergeById(base.academyCommunityCourses, incoming.academyCommunityCourses);
+
+  return {
+    ...base,
+    ...incoming,
+    users: mergedUsers,
+    relayApplications: mergedRelays,
+    companyContacts: mergedContacts,
+    newsletters: mergedNewsletters,
+    abuseIncidents: mergedIncidents,
+    promoTasks: mergedPromo,
+    boutiqueProducts:
+      incoming.boutiqueProducts && incoming.boutiqueProducts.length > 0
+        ? incoming.boutiqueProducts
+        : base.boutiqueProducts,
+    boutiqueOrders: mergedOrders,
+    academyDocuments: mergedDocs,
+    academyCommunityCourses: mergedCommunity,
+    adminMailConfig:
+      incoming.adminMailConfig?.configured ? incoming.adminMailConfig : base.adminMailConfig || incoming.adminMailConfig,
+    stats: recomputeAdminStats(
+      { ...base.stats, ...incoming.stats },
+      {
+        users: mergedUsers,
+        relayApplications: mergedRelays,
+        companyContacts: mergedContacts,
+        abuseIncidents: mergedIncidents,
+        promoTasks: mergedPromo,
+        boutiqueOrders: mergedOrders,
+        academyDocuments: mergedDocs,
+        academyCommunityCourses: mergedCommunity,
+      }
+    ),
+  };
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   language,
   bearerToken,
@@ -130,8 +495,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const isEn = language === 'en';
   const [section, setSection] = useState<AdminSectionTab>('applications');
-  const [overview, setOverview] = useState<AdminOverviewPayload | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [overview, setOverview] = useState<AdminOverviewPayload | null>(() => readCachedAdminOverview());
+  const overviewRef = React.useRef<AdminOverviewPayload | null>(overview);
+  const [loading, setLoading] = useState(() => !readCachedAdminOverview());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -190,6 +556,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
   const cloudRestoreDoneRef = React.useRef(false);
   const prevRefreshTickRef = React.useRef(refreshTick);
+  const deletedUserIdsRef = React.useRef<Set<string>>(new Set());
+  const deletedRelayIdsRef = React.useRef<Set<string>>(new Set());
+  const deletedContactKeysRef = React.useRef<Set<string>>(new Set());
+  const lastHydrateAttemptRef = React.useRef<number>(0);
+  const latestCloudBackupRef = React.useRef<{
+    payloadJson?: string;
+    usersCount: number;
+    contactsCount: number;
+    applicationsCount: number;
+  } | null>(null);
+  const firestoreUsersSnapshotRef = React.useRef<UserAccountProfile[]>([]);
 
   // Promo Missions review state
   const [missionFeedbacks, setMissionFeedbacks] = useState<Record<string, string>>({});
@@ -225,37 +602,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (cfg.smtpPort) setMailSmtpPort(String(cfg.smtpPort));
   };
 
+  const commitMergedOverview = (next: AdminOverviewPayload) => {
+    overviewRef.current = next;
+    setOverview(next);
+    writeCachedAdminOverview(next);
+  };
+
+  const syncAuxiliaryStatesFromOverview = (data: AdminOverviewPayload) => {
+    setCompanyEmails((prev) => {
+      const next = { ...prev };
+      for (const r of data.relayApplications) {
+        if (next[r.id] === undefined || (!next[r.id] && r.companyEmail)) {
+          next[r.id] = r.companyEmail || '';
+        }
+      }
+      return next;
+    });
+    setCandidateMsgs((prev) => {
+      const next = { ...prev };
+      for (const r of data.relayApplications) {
+        if (next[r.id] === undefined && r.aiCandidateMessage) {
+          next[r.id] = r.aiCandidateMessage;
+        }
+      }
+      return next;
+    });
+    setSelectedCompanyEmails((prev) => {
+      if (prev.length > 0) return prev;
+      return data.companyContacts.map((c) => c.email).filter(Boolean);
+    });
+  };
+
+  const hydrateStaleServerLambda = async (merged: AdminOverviewPayload) => {
+    const now = Date.now();
+    if (now - lastHydrateAttemptRef.current < 6000) return;
+    lastHydrateAttemptRef.current = now;
+    try {
+      await adminCloudRestoreStoreRequest(bearerToken, {
+        payloadJson: latestCloudBackupRef.current?.payloadJson,
+        firestoreUsers:
+          firestoreUsersSnapshotRef.current.length > 0
+            ? firestoreUsersSnapshotRef.current
+            : undefined,
+        liveContacts: merged.companyContacts.slice(0, 200),
+        liveRelays: merged.relayApplications.slice(0, 120),
+      });
+    } catch {
+      // Non-blocking lambda hydration
+    }
+  };
+
   const loadOverview = async (silent = false) => {
-    if (!silent) setLoading(true);
+    if (!silent && !overviewRef.current) setLoading(true);
     if (!silent) setError(null);
     try {
       const data = await fetchAdminOverviewRequest(bearerToken);
-      setOverview(data);
+      const merged = mergeAdminOverviews(overviewRef.current, data, {
+        deletedUserIds: deletedUserIdsRef.current,
+        deletedRelayIds: deletedRelayIdsRef.current,
+        deletedContactKeys: deletedContactKeysRef.current,
+      });
+      commitMergedOverview(merged);
       if (!silent || !mailSenderEmail) {
-        syncMailFormFromConfig(data.adminMailConfig);
+        syncMailFormFromConfig(merged.adminMailConfig);
       }
-      setCompanyEmails((prev) => {
-        const next = { ...prev };
-        for (const r of data.relayApplications) {
-          if (next[r.id] === undefined) {
-            next[r.id] = r.companyEmail || '';
-          }
-        }
-        return next;
-      });
-      setCandidateMsgs((prev) => {
-        const next = { ...prev };
-        for (const r of data.relayApplications) {
-          if (next[r.id] === undefined && r.aiCandidateMessage) {
-            next[r.id] = r.aiCandidateMessage;
-          }
-        }
-        return next;
-      });
-      setSelectedCompanyEmails((prev) => {
-        if (prev.length > 0) return prev;
-        return data.companyContacts.map((c) => c.email).filter(Boolean);
-      });
+      syncAuxiliaryStatesFromOverview(merged);
+
+      // If this serverless instance returned fewer items than our monotonic merged view, re-hydrate it silently
+      const serverBehind =
+        data.users.length < merged.users.length ||
+        data.companyContacts.length < merged.companyContacts.length ||
+        data.relayApplications.length < merged.relayApplications.length;
+      if (serverBehind) {
+        void hydrateStaleServerLambda(merged);
+      }
 
       // One-time cloud vault recovery after app updates/redeploys
       if (!cloudRestoreDoneRef.current) {
@@ -265,21 +685,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
               await (auth as { authStateReady: () => Promise<void> }).authStateReady();
             }
-            if (!auth.currentUser) return;
+            if (!canRunAdminFirestoreRealtime()) return;
             const [cloudBackup, firestoreUsers] = await Promise.all([
               loadAdminCloudBackupFromFirestore().catch(() => null),
               listAllFirestoreUsersForAdmin().catch(() => []),
             ]);
+            if (cloudBackup) {
+              latestCloudBackupRef.current = {
+                payloadJson: cloudBackup.payloadJson,
+                usersCount: cloudBackup.usersCount,
+                contactsCount: cloudBackup.contactsCount,
+                applicationsCount: cloudBackup.applicationsCount,
+              };
+            }
+            if (firestoreUsers.length > 0) {
+              firestoreUsersSnapshotRef.current = firestoreUsers;
+            }
+            const cur = overviewRef.current || merged;
             const shouldRestore =
               (cloudBackup &&
                 (cloudBackup.usersCount > data.users.length ||
                   cloudBackup.contactsCount > data.companyContacts.length ||
                   cloudBackup.applicationsCount > data.relayApplications.length)) ||
-              firestoreUsers.length > data.users.length;
+              firestoreUsers.length > data.users.length ||
+              cur.users.length > data.users.length;
             if (shouldRestore) {
               const restored = await adminCloudRestoreStoreRequest(bearerToken, {
                 payloadJson: cloudBackup?.payloadJson,
                 firestoreUsers,
+                liveContacts: cur.companyContacts.slice(0, 200),
+                liveRelays: cur.relayApplications.slice(0, 120),
               });
               if (
                 restored.restoredUsersCount > 0 ||
@@ -287,10 +722,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 restored.applicationsCount > data.relayApplications.length
               ) {
                 const refreshed = await fetchAdminOverviewRequest(bearerToken);
-                setOverview(refreshed);
-                syncMailFormFromConfig(refreshed.adminMailConfig);
+                const nextMerged = mergeAdminOverviews(overviewRef.current, refreshed, {
+                  deletedUserIds: deletedUserIdsRef.current,
+                  deletedRelayIds: deletedRelayIdsRef.current,
+                  deletedContactKeys: deletedContactKeysRef.current,
+                });
+                commitMergedOverview(nextMerged);
+                syncMailFormFromConfig(nextMerged.adminMailConfig);
+                syncAuxiliaryStatesFromOverview(nextMerged);
                 setNotice(
-                  `Sauvegarde cloud restaurée : ${restored.usersCount} compte(s) et ${restored.contactsCount} contact(s) préservés.`
+                  `Sauvegarde cloud restaurée : ${nextMerged.users.length} compte(s) et ${nextMerged.companyContacts.length} contact(s) synchronisés.`
                 );
               }
             }
@@ -314,7 +755,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     void loadOverview(isRealtimeTickOnly);
   }, [bearerToken, refreshTick]);
 
-  // Real-time visibility-aware polling (12s) + 10s countdown tick
+  // Real-time visibility/focus-aware polling (5s) + 10s countdown tick
   useEffect(() => {
     const countdownId = setInterval(() => {
       setNowMs(Date.now());
@@ -323,31 +764,201 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         void loadOverview(true);
       }
-    }, 12000);
+    }, 5000);
+    const handleVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void loadOverview(true);
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       clearInterval(countdownId);
       clearInterval(livePollId);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
   }, [bearerToken]);
 
-  // Debounced auto-backup of full store into Firestore Admin Cloud Vault
+  // Firestore real-time onSnapshot listeners (users, live_contacts, live_relays, admin_backups)
   useEffect(() => {
-    if (!overview || !auth.currentUser) return;
+    let active = true;
+    const unsubs: Array<() => void> = [];
+
+    const setupRealtimeListeners = async () => {
+      try {
+        if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+          await (auth as { authStateReady: () => Promise<void> }).authStateReady();
+        }
+      } catch {
+        // Ignore auth wait error
+      }
+      if (!active || !canRunAdminFirestoreRealtime()) return;
+
+      unsubs.push(
+        subscribeFirestoreUsersForAdmin((fbUsers) => {
+          firestoreUsersSnapshotRef.current = fbUsers;
+          const cur = overviewRef.current;
+          if (!cur || fbUsers.length === 0) return;
+          const existingMap = new Map(cur.users.map((u) => [u.uid, u]));
+          const mappedUsers: AdminUserOverview[] = fbUsers
+            .filter((u) => !deletedUserIdsRef.current.has(u.uid))
+            .map((u) => {
+              const prev = existingMap.get(u.uid);
+              return {
+                uid: u.uid,
+                firstName: u.firstName || prev?.firstName || 'Membre',
+                lastName: u.lastName || prev?.lastName || 'EVOLYS',
+                email: u.email || prev?.email || '',
+                phone: u.phone || prev?.phone || '',
+                photoDataUrl: prev?.photoDataUrl,
+                locality: u.locality || prev?.locality || "Côte d'Ivoire",
+                targetRole: u.targetRole || prev?.targetRole,
+                headline: u.headline || prev?.headline,
+                plan: u.plan,
+                subscriptionStatus: u.subscriptionStatus,
+                accountStatus: prev?.accountStatus || 'active',
+                warningCount: prev?.warningCount || 0,
+                abuseRiskScore: prev?.abuseRiskScore || 0,
+                distinctCvProfilesCount: prev?.distinctCvProfilesCount || 0,
+                lastWarningMessage: prev?.lastWarningMessage,
+                trialStartedAt: u.trialStartedAt || prev?.trialStartedAt || new Date().toISOString(),
+                trialEndsAt: u.trialEndsAt || prev?.trialEndsAt || new Date().toISOString(),
+                createdAt: prev?.createdAt || u.trialStartedAt || new Date().toISOString(),
+                cvCount: prev?.cvCount || 0,
+                applicationsCount: prev?.applicationsCount || 0,
+                isAdmin: prev?.isAdmin || false,
+              };
+            });
+          const merged = mergeAdminOverviews(
+            cur,
+            { ...cur, users: mappedUsers },
+            {
+              deletedUserIds: deletedUserIdsRef.current,
+              deletedRelayIds: deletedRelayIdsRef.current,
+              deletedContactKeys: deletedContactKeysRef.current,
+            }
+          );
+          commitMergedOverview(merged);
+          if (merged.users.length > cur.users.length) {
+            void hydrateStaleServerLambda(merged);
+          }
+        })
+      );
+
+      unsubs.push(
+        subscribeLiveContactsForAdmin((contacts) => {
+          const cur = overviewRef.current;
+          if (!cur || contacts.length === 0) return;
+          const merged = mergeAdminOverviews(
+            cur,
+            { ...cur, companyContacts: contacts },
+            {
+              deletedUserIds: deletedUserIdsRef.current,
+              deletedRelayIds: deletedRelayIdsRef.current,
+              deletedContactKeys: deletedContactKeysRef.current,
+            }
+          );
+          commitMergedOverview(merged);
+          syncAuxiliaryStatesFromOverview(merged);
+          if (merged.companyContacts.length > cur.companyContacts.length) {
+            void hydrateStaleServerLambda(merged);
+          }
+        })
+      );
+
+      unsubs.push(
+        subscribeLiveRelaysForAdmin((relays) => {
+          const cur = overviewRef.current;
+          if (!cur || relays.length === 0) return;
+          const merged = mergeAdminOverviews(
+            cur,
+            { ...cur, relayApplications: relays },
+            {
+              deletedUserIds: deletedUserIdsRef.current,
+              deletedRelayIds: deletedRelayIdsRef.current,
+              deletedContactKeys: deletedContactKeysRef.current,
+            }
+          );
+          commitMergedOverview(merged);
+          syncAuxiliaryStatesFromOverview(merged);
+          if (merged.relayApplications.length > cur.relayApplications.length) {
+            void hydrateStaleServerLambda(merged);
+          }
+        })
+      );
+
+      unsubs.push(
+        subscribeAdminCloudBackup((snap) => {
+          latestCloudBackupRef.current = {
+            payloadJson: snap.payloadJson,
+            usersCount: snap.usersCount,
+            contactsCount: snap.contactsCount,
+            applicationsCount: snap.applicationsCount,
+          };
+          const cur = overviewRef.current;
+          if (
+            cur &&
+            (snap.usersCount > cur.users.length ||
+              snap.contactsCount > cur.companyContacts.length ||
+              snap.applicationsCount > cur.relayApplications.length)
+          ) {
+            void adminCloudRestoreStoreRequest(bearerToken, {
+              payloadJson: snap.payloadJson,
+              firestoreUsers:
+                firestoreUsersSnapshotRef.current.length > 0
+                  ? firestoreUsersSnapshotRef.current
+                  : undefined,
+            })
+              .then(() => loadOverview(true))
+              .catch(() => {});
+          }
+        })
+      );
+    };
+
+    void setupRealtimeListeners();
+    return () => {
+      active = false;
+      for (const unsub of unsubs) {
+        try {
+          unsub();
+        } catch {
+          // Ignore unsubscribe cleanup
+        }
+      }
+    };
+  }, [bearerToken, currentUser.uid]);
+
+  // Debounced auto-backup of full store into Firestore Admin Cloud Vault (never shrinks unless explicitly triggered after delete)
+  useEffect(() => {
+    if (!overview || !canRunAdminFirestoreRealtime()) return;
     const timer = window.setTimeout(() => {
       void adminCloudExportStoreRequest(bearerToken)
-        .then((exp) =>
-          syncAdminCloudBackupToFirestore({
+        .then((exp) => {
+          const cur = overviewRef.current;
+          if (
+            cur &&
+            (exp.usersCount < cur.users.length ||
+              exp.contactsCount < cur.companyContacts.length ||
+              exp.applicationsCount < cur.relayApplications.length)
+          ) {
+            // Do not overwrite vault from a stale cold Vercel container; hydrate it instead
+            void hydrateStaleServerLambda(cur);
+            return false;
+          }
+          return syncAdminCloudBackupToFirestore({
             payloadJson: exp.payloadJson,
             usersCount: exp.usersCount,
             contactsCount: exp.contactsCount,
             applicationsCount: exp.applicationsCount,
-          })
-        )
+          });
+        })
         .then((ok) => {
           if (ok) setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
         })
         .catch(() => {});
-    }, 2500);
+    }, 3000);
     return () => window.clearTimeout(timer);
   }, [
     overview?.stats.totalUsers,
@@ -520,6 +1131,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setNotice(
           `Candidature de ${relay.candidateName} envoyée à ${targetEmail} via ${viaLabel} avec les 3 fichiers PDF joints, et candidat notifié.`
         );
+        if (canRunAdminFirestoreRealtime()) {
+          void updateLiveRelayInFirestore(relay.id, {
+            status: 'sent_to_company',
+            companyEmail: targetEmail,
+            sentToCompanyAt: new Date().toISOString(),
+          }).catch(() => {});
+        }
       } else {
         setError(
           res.emailError ||
@@ -563,6 +1181,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         companyEmail: targetEmail,
         alreadySentViaGmail: true,
       });
+      if (canRunAdminFirestoreRealtime()) {
+        void updateLiveRelayInFirestore(relay.id, {
+          status: 'sent_to_company',
+          companyEmail: targetEmail,
+          sentToCompanyAt: new Date().toISOString(),
+          emailDeliveryMode: 'gmail_ready',
+        }).catch(() => {});
+      }
       setNotice(
         `Candidature envoyée via Gmail à ${targetEmail} avec les ${pdfAttachments.length} fichiers PDF joints (${pdfAttachments.map((a) => a.filename).join(', ')}).`
       );
@@ -580,6 +1206,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setError(null);
     try {
       await adminToggleAutoDispatchRequest(bearerToken, relay.id, !relay.autoSendEnabled);
+      if (canRunAdminFirestoreRealtime()) {
+        void updateLiveRelayInFirestore(relay.id, {
+          autoSendEnabled: !relay.autoSendEnabled,
+        }).catch(() => {});
+      }
       await loadOverview(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible de modifier l’auto-envoi.');
@@ -602,6 +1233,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         title: `Mise à jour candidature — ${relay.company}`,
         message,
       });
+      if (canRunAdminFirestoreRealtime()) {
+        void updateLiveRelayInFirestore(relay.id, {
+          aiCandidateMessage: message,
+        }).catch(() => {});
+      }
       setNotice(`Notification envoyée en temps réel à ${relay.candidateName}.`);
       await loadOverview(true);
     } catch (err) {
@@ -662,6 +1298,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNotice(null);
     try {
       await adminDeleteUserPermanentlyRequest(bearerToken, uid);
+      deletedUserIdsRef.current.add(uid);
+      if (overviewRef.current) {
+        const nextUsers = overviewRef.current.users.filter((u) => u.uid !== uid);
+        const pruned: AdminOverviewPayload = {
+          ...overviewRef.current,
+          users: nextUsers,
+          stats: recomputeAdminStats(overviewRef.current.stats, {
+            ...overviewRef.current,
+            users: nextUsers,
+          }),
+        };
+        commitMergedOverview(pruned);
+      }
+      if (canRunAdminFirestoreRealtime()) {
+        await deleteFirestoreUserByAdmin(uid).catch(() => {});
+        void adminCloudExportStoreRequest(bearerToken)
+          .then((exp) =>
+            syncAdminCloudBackupToFirestore({
+              payloadJson: exp.payloadJson,
+              usersCount: exp.usersCount,
+              contactsCount: exp.contactsCount,
+              applicationsCount: exp.applicationsCount,
+              allowShrink: true,
+            })
+          )
+          .catch(() => {});
+      }
       setConfirmDeleteUid(null);
       setNotice(`Compte de ${label} supprimé définitivement et identifiants bannis.`);
       await loadOverview(true);
@@ -824,6 +1487,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         phone: newCompanyPhone.trim() || undefined,
         lastJobTitle: newCompanyJobTitle.trim() || undefined,
       });
+      if (canRunAdminFirestoreRealtime()) {
+        void saveLiveContactToFirestore({
+          companyName: res.contact.companyName,
+          email: res.contact.email,
+          phone: res.contact.phone,
+          lastJobTitle: res.contact.lastJobTitle,
+          source: 'manual',
+          discoveredByName: `${currentUser.firstName} ${currentUser.lastName}`.trim() || 'Admin EVOLYS',
+          discoveredByEmail: currentUser.email,
+        }).catch(() => {});
+      }
       setSelectedCompanyEmails((prev) =>
         prev.includes(res.contact.email) ? prev : [...prev, res.contact.email]
       );

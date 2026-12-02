@@ -167,6 +167,84 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidLiveContact(data, contactId) {
+      return data.keys().hasAll([
+          'id', 'reporterUid', 'email', 'companyName', 'source', 'addedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'reporterUid', 'email', 'phone', 'contactInfo', 'companyName',
+          'lastJobTitle', 'jobUrl', 'locality', 'portalSource', 'source',
+          'discoveredByName', 'discoveredByEmail', 'viewedByUsers', 'appliedByUsers',
+          'addedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == contactId
+        && isValidId(data.reporterUid)
+        && data.email is string && data.email.size() <= 200
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 60))
+        && (!('contactInfo' in data) || (data.contactInfo is string && data.contactInfo.size() <= 240))
+        && data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 160
+        && (!('lastJobTitle' in data) || (data.lastJobTitle is string && data.lastJobTitle.size() <= 160))
+        && (!('jobUrl' in data) || (data.jobUrl is string && data.jobUrl.size() <= 500))
+        && (!('locality' in data) || (data.locality is string && data.locality.size() <= 120))
+        && (!('portalSource' in data) || (data.portalSource is string && data.portalSource.size() <= 100))
+        && data.source in ['ai_job_search', 'url_parse', 'application', 'manual']
+        && (!('discoveredByName' in data) || (data.discoveredByName is string && data.discoveredByName.size() <= 160))
+        && (!('discoveredByEmail' in data) || (data.discoveredByEmail is string && data.discoveredByEmail.size() <= 200))
+        && (!('viewedByUsers' in data) || (data.viewedByUsers is list && data.viewedByUsers.size() <= 50 && (data.viewedByUsers.size() == 0 || data.viewedByUsers[0] is map)))
+        && (!('appliedByUsers' in data) || (data.appliedByUsers is list && data.appliedByUsers.size() <= 50 && (data.appliedByUsers.size() == 0 || data.appliedByUsers[0] is map)))
+        && data.addedAt is string && data.addedAt.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLiveRelay(data, relayId) {
+      return data.keys().hasAll([
+          'id', 'ownerUid', 'candidateName', 'candidateEmail', 'candidatePhone',
+          'company', 'jobTitle', 'jobDescription', 'atsScore', 'matchScore',
+          'cvData', 'coverLetterText', 'adminDossier', 'status', 'autoSendEnabled',
+          'queuedAt', 'scheduledSendAt', 'recruiterToken', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerUid', 'candidateName', 'candidateEmail', 'candidatePhone',
+          'company', 'companyEmail', 'jobTitle', 'jobLocation', 'jobUrl',
+          'jobDescription', 'atsScore', 'matchScore', 'cvData', 'coverLetterText',
+          'adminDossier', 'status', 'autoSendEnabled', 'queuedAt', 'scheduledSendAt',
+          'sentToCompanyAt', 'emailDeliveryMode', 'recruiterToken', 'recruiterFeedback',
+          'aiCandidateMessage', 'candidateNote', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == relayId
+        && isValidId(data.ownerUid)
+        && data.candidateName is string && data.candidateName.size() <= 160
+        && data.candidateEmail is string && data.candidateEmail.size() <= 200
+        && data.candidatePhone is string && data.candidatePhone.size() <= 40
+        && data.company is string && data.company.size() >= 1 && data.company.size() <= 160
+        && (!('companyEmail' in data) || (data.companyEmail is string && data.companyEmail.size() <= 200))
+        && data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 200
+        && (!('jobLocation' in data) || (data.jobLocation is string && data.jobLocation.size() <= 140))
+        && (!('jobUrl' in data) || (data.jobUrl is string && data.jobUrl.size() <= 500))
+        && data.jobDescription is string && data.jobDescription.size() <= 15000
+        && data.atsScore is int && data.atsScore >= 0 && data.atsScore <= 100
+        && data.matchScore is int && data.matchScore >= 0 && data.matchScore <= 100
+        && data.cvData is map
+        && data.coverLetterText is string && data.coverLetterText.size() <= 15000
+        && data.adminDossier is map
+        && data.status in ['queued_10m', 'sent_to_company', 'interview_invited', 'declined']
+        && data.autoSendEnabled is bool
+        && data.queuedAt is string && data.queuedAt.size() <= 50
+        && data.scheduledSendAt is string && data.scheduledSendAt.size() <= 50
+        && (!('sentToCompanyAt' in data) || (data.sentToCompanyAt is string && data.sentToCompanyAt.size() <= 50))
+        && (!('emailDeliveryMode' in data) || data.emailDeliveryMode in ['resend', 'gmail_ready', 'admin_icloud', 'admin_gmail', 'admin_smtp'])
+        && data.recruiterToken is string && data.recruiterToken.size() <= 160
+        && (!('recruiterFeedback' in data) || data.recruiterFeedback is map)
+        && (!('aiCandidateMessage' in data) || (data.aiCandidateMessage is string && data.aiCandidateMessage.size() <= 2000))
+        && (!('candidateNote' in data) || (data.candidateNote is string && data.candidateNote.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -195,7 +273,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'subscriptionStatus', 'stripeCustomerId', 'updatedAt'])
         );
 
-      allow delete: if false;
+      allow delete: if isValidId(userId) && isAdmin();
 
       match /cvs/{cvId} {
         allow get: if isValidId(userId) && isValidId(cvId) && (isOwner(userId) || isAdmin());
@@ -305,6 +383,63 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    match /live_contacts/{contactId} {
+      allow get: if isValidId(contactId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(contactId)
+        && isSignedIn()
+        && isValidLiveContact(incoming(), contactId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(contactId)
+        && isSignedIn()
+        && isValidLiveContact(incoming(), contactId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'phone', 'contactInfo', 'lastJobTitle', 'jobUrl', 'locality',
+            'portalSource', 'viewedByUsers', 'appliedByUsers', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(contactId) && isAdmin();
+    }
+
+    match /live_relays/{relayId} {
+      allow get: if isValidId(relayId)
+        && (isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && existing().ownerUid == request.auth.uid);
+
+      allow create: if isValidId(relayId)
+        && isSignedIn()
+        && isValidLiveRelay(incoming(), relayId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'queued_10m'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(relayId)
+        && isAdmin()
+        && isValidLiveRelay(incoming(), relayId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'companyEmail', 'status', 'autoSendEnabled', 'sentToCompanyAt',
+          'emailDeliveryMode', 'recruiterFeedback', 'aiCandidateMessage', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(relayId) && isAdmin();
     }
   }
 }

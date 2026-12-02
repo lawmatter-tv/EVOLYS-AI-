@@ -183,6 +183,12 @@ export interface JobListingItem {
   description: string;
   url: string;
   scope?: 'local' | 'international';
+  matchScore?: number;
+  matchReasons?: string[];
+  deadline?: string;
+  deadlineLabel?: string;
+  deadlineStatus?: 'urgent' | 'open' | 'expired' | 'unspecified';
+  daysRemaining?: number;
   contactEmail?: string;
   contactPhone?: string;
   contactInfo?: string;
@@ -194,6 +200,12 @@ export interface JobSearchResult {
   jobs: JobListingItem[];
   sourcesUsed: string[];
   groundingLinks: { title: string; url: string }[];
+  detectedProfileSummary?: string;
+  detectedRoles?: string[];
+  discoveredLocalPortals?: Array<{ name: string; domain: string; url?: string }>;
+  localCount?: number;
+  internationalCount?: number;
+  expiredFilteredCount?: number;
 }
 
 export interface ParsedExternalOfferResult {

@@ -7,6 +7,7 @@ import {
   CandidateApplication,
   CvAnalysisResult,
   RecreatedCvResult,
+  RelayApplicationRecord,
   SavedCvHistoryItem,
   SmartNotification,
   SubscriptionPlan,
@@ -53,6 +54,7 @@ import {
   listCvsFromFirestore,
   saveApplicationToFirestore,
   saveCvToFirestore,
+  subscribeUserRelaysLive,
   updateFirestoreUserPlan,
   updateFirestoreUserProfileDetails,
 } from './firebase';
@@ -264,6 +266,8 @@ export default function App() {
   const [notifications, setNotifications] = useState<SmartNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const deletedNotifIdsRef = useRef<Set<string>>(new Set());
+  const deletedAppIdsRef = useRef<Set<string>>(new Set());
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [adminRefreshTick, setAdminRefreshTick] = useState(0);
   const [cvMismatchNotice, setCvMismatchNotice] = useState<string | null>(null);
@@ -797,15 +801,123 @@ export default function App() {
     if (token) setGmailAccessToken(token);
   };
 
+  const appStatusRank = (s?: ApplicationStatus): number =>
+    s === 'entretien' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
+
+  const relayStatusRank = (s?: string): number =>
+    s === 'interview_invited' ? 3 : s === 'declined' ? 2 : s === 'sent_to_company' ? 1 : 0;
+
+  const mapRelayRecordToCandidateApp = (relay: RelayApplicationRecord): CandidateApplication => {
+    const mappedStatus: ApplicationStatus =
+      relay.status === 'interview_invited'
+        ? 'entretien'
+        : relay.status === 'declined'
+          ? 'refus'
+          : relay.status === 'sent_to_company'
+            ? 'envoye'
+            : 'a_envoyer';
+    const statusNote =
+      relay.status === 'queued_10m'
+        ? 'Candidature enregistrée · Préparation du dossier en cours'
+        : relay.status === 'sent_to_company'
+          ? `Transmise à ${relay.company} par EVOLYS`
+          : relay.status === 'interview_invited'
+            ? `Entretien confirmé chez ${relay.company}`
+            : `Réponse recruteur reçue (${relay.company})`;
+    return {
+      id: `app_${relay.id}`,
+      relayId: relay.id,
+      candidateName: relay.candidateName,
+      company: relay.company,
+      jobTitle: relay.jobTitle,
+      recipientEmail: relay.companyEmail || '',
+      status: mappedStatus,
+      relayStatus: relay.status,
+      scheduledSendAt: relay.scheduledSendAt,
+      sentToCompanyAt: relay.sentToCompanyAt,
+      aiCandidateMessage: relay.aiCandidateMessage,
+      recruiterFeedback: relay.recruiterFeedback,
+      jobUrl: relay.jobUrl || '',
+      appliedDate: (relay.createdAt || relay.queuedAt || new Date().toISOString()).slice(0, 10),
+      atsScoreSnapshot: relay.atsScore || 75,
+      notes: statusNote,
+      coverLetterSnapshot: relay.coverLetterText,
+    };
+  };
+
+  const mergeApplicationsMonotonic = (
+    prev: CandidateApplication[],
+    incoming: CandidateApplication[]
+  ): CandidateApplication[] => {
+    const map = new Map<string, CandidateApplication>();
+    const keyOf = (a: CandidateApplication) => (a.relayId ? `relay:${a.relayId}` : `id:${a.id}`);
+    for (const a of prev) {
+      if (deletedAppIdsRef.current.has(a.id) || (a.relayId && deletedAppIdsRef.current.has(a.relayId))) {
+        continue;
+      }
+      map.set(keyOf(a), a);
+    }
+    for (const inc of incoming) {
+      if (
+        deletedAppIdsRef.current.has(inc.id) ||
+        (inc.relayId && deletedAppIdsRef.current.has(inc.relayId))
+      ) {
+        continue;
+      }
+      const k = keyOf(inc);
+      const cur = map.get(k);
+      if (!cur) {
+        map.set(k, inc);
+      } else {
+        const nextStatus =
+          appStatusRank(inc.status) >= appStatusRank(cur.status) ? inc.status : cur.status;
+        const nextRelayStatus =
+          relayStatusRank(inc.relayStatus) >= relayStatusRank(cur.relayStatus)
+            ? inc.relayStatus
+            : cur.relayStatus;
+        map.set(k, {
+          ...cur,
+          ...inc,
+          status: nextStatus,
+          relayStatus: nextRelayStatus || cur.relayStatus || inc.relayStatus,
+          recipientEmail: inc.recipientEmail || cur.recipientEmail,
+          sentToCompanyAt: inc.sentToCompanyAt || cur.sentToCompanyAt,
+          aiCandidateMessage: inc.aiCandidateMessage || cur.aiCandidateMessage,
+          recruiterFeedback: inc.recruiterFeedback || cur.recruiterFeedback,
+          coverLetterSnapshot: inc.coverLetterSnapshot || cur.coverLetterSnapshot,
+          notes:
+            relayStatusRank(inc.relayStatus) >= relayStatusRank(cur.relayStatus)
+              ? inc.notes || cur.notes
+              : cur.notes,
+        });
+      }
+    }
+    return Array.from(map.values()).slice(0, 100);
+  };
+
   const refreshNotifications = async (firePushForNew = false) => {
     if (!currentUser) return;
     try {
       const res = await fetchNotificationsRequest(otpBearerToken);
-      setNotifications(res.notifications);
-      setUnreadCount(res.unreadCount);
+      setNotifications((prev) => {
+        const map = new Map<string, SmartNotification>();
+        for (const n of prev) {
+          if (n?.id && !deletedNotifIdsRef.current.has(n.id)) map.set(n.id, n);
+        }
+        for (const n of res.notifications) {
+          if (!n?.id || deletedNotifIdsRef.current.has(n.id)) continue;
+          const existing = map.get(n.id);
+          map.set(n.id, existing ? { ...n, read: existing.read || n.read } : n);
+        }
+        const merged = Array.from(map.values()).sort((a, b) =>
+          String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+        );
+        setUnreadCount(merged.filter((n) => !n.read).length);
+        return merged;
+      });
       if (firePushForNew) {
         for (const n of res.notifications) {
-          if (!n.read && !seenNotifIdsRef.current.has(n.id)) {
+          if (!n.read && !seenNotifIdsRef.current.has(n.id) && !deletedNotifIdsRef.current.has(n.id)) {
             void showBrowserPushNotification(n.title, n.body);
           }
         }
@@ -818,7 +930,7 @@ export default function App() {
     }
   };
 
-  // Real-time SSE stream + polling fallback for Notifications, Tracker & Admin Console
+  // Real-time SSE stream + Firestore live relays + visibility/focus polling for Notifications, Tracker & Admin Console
   useEffect(() => {
     if (!currentUser) {
       setNotifications([]);
@@ -832,6 +944,26 @@ export default function App() {
     let cancelled = false;
     let es: EventSource | null = null;
     let reconnectTimer: number | null = null;
+    let unsubRelays: (() => void) | null = null;
+
+    const startUserRelayListener = async () => {
+      try {
+        if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+          await (auth as { authStateReady: () => Promise<void> }).authStateReady();
+        }
+      } catch {
+        // Ignore
+      }
+      if (cancelled) return;
+      if (auth.currentUser && auth.currentUser.uid === currentUser.uid) {
+        unsubRelays = subscribeUserRelaysLive(currentUser.uid, (relays) => {
+          if (relays.length === 0) return;
+          const mapped = relays.map(mapRelayRecordToCandidateApp);
+          setApplications((prev) => mergeApplicationsMonotonic(prev, mapped));
+        });
+      }
+    };
+    void startUserRelayListener();
 
     const connectSse = async () => {
       if (cancelled || typeof EventSource === 'undefined') return;
@@ -854,6 +986,7 @@ export default function App() {
         es.addEventListener('notification', (ev) => {
           try {
             const payload = JSON.parse((ev as MessageEvent).data) as SmartNotification;
+            deletedNotifIdsRef.current.delete(payload.id);
             setNotifications((prev) => [payload, ...prev.filter((n) => n.id !== payload.id)]);
             setUnreadCount((c) => c + 1);
             if (!seenNotifIdsRef.current.has(payload.id)) {
@@ -867,7 +1000,9 @@ export default function App() {
         es.addEventListener('application_update', () => {
           void fetchWorkspaceDataRequest(otpBearerToken)
             .then((ws) => {
-              if (ws?.applications) setApplications(ws.applications);
+              if (ws?.applications?.length) {
+                setApplications((prev) => mergeApplicationsMonotonic(prev, ws.applications));
+              }
             })
             .catch(() => {});
           setAdminRefreshTick((t) => t + 1);
@@ -876,7 +1011,9 @@ export default function App() {
           void refreshNotifications(true);
           void fetchWorkspaceDataRequest(otpBearerToken)
             .then((ws) => {
-              if (ws?.applications) setApplications(ws.applications);
+              if (ws?.applications?.length) {
+                setApplications((prev) => mergeApplicationsMonotonic(prev, ws.applications));
+              }
             })
             .catch(() => {});
           setAdminRefreshTick((t) => t + 1);
@@ -947,21 +1084,36 @@ export default function App() {
 
     void connectSse();
 
-    const pollTimer = setInterval(() => {
+    const syncLiveNow = () => {
       if (typeof document !== 'undefined' && document.hidden) return;
       void refreshNotifications(true);
       void fetchWorkspaceDataRequest(otpBearerToken)
         .then((ws) => {
-          if (ws?.applications?.length) setApplications(ws.applications);
+          if (ws?.applications?.length) {
+            setApplications((prev) => mergeApplicationsMonotonic(prev, ws.applications));
+          }
         })
         .catch(() => {});
-    }, 30000);
+    };
+
+    const pollTimer = setInterval(syncLiveNow, 10000);
+    window.addEventListener('focus', syncLiveNow);
+    document.addEventListener('visibilitychange', syncLiveNow);
 
     return () => {
       cancelled = true;
       clearInterval(pollTimer);
+      window.removeEventListener('focus', syncLiveNow);
+      document.removeEventListener('visibilitychange', syncLiveNow);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (es) es.close();
+      if (unsubRelays) {
+        try {
+          unsubRelays();
+        } catch {
+          // Ignore unsubscribe error
+        }
+      }
     };
   }, [currentUser?.uid, otpBearerToken]);
 
@@ -1430,6 +1582,9 @@ export default function App() {
   };
 
   const handleDeleteApplication = (id: string) => {
+    deletedAppIdsRef.current.add(id);
+    const match = applications.find((item) => item.id === id);
+    if (match?.relayId) deletedAppIdsRef.current.add(match.relayId);
     setApplications((prev) => prev.filter((item) => item.id !== id));
   };
 
@@ -1783,11 +1938,13 @@ export default function App() {
                     );
                   }}
                   onDeleteNotification={async (id) => {
+                    deletedNotifIdsRef.current.add(id);
                     const res = await deleteNotificationRequest(otpBearerToken, id);
                     setNotifications(res.notifications);
                     setUnreadCount(res.unreadCount);
                   }}
                   onClearAllNotifications={async () => {
+                    for (const n of notifications) deletedNotifIdsRef.current.add(n.id);
                     const res = await clearNotificationsRequest(otpBearerToken);
                     setNotifications(res.notifications);
                     setUnreadCount(res.unreadCount);

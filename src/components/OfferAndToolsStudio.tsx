@@ -56,6 +56,11 @@ import { exportCoverLetterToPdf } from '../utils/pdfExport';
 import { createDraftViaGmail, sendApplicationViaGmail } from '../utils/gmail';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { CollapsibleSection } from './CollapsibleSection';
+import {
+  auth,
+  saveLiveContactToFirestore,
+  saveLiveRelayToFirestore,
+} from '../firebase';
 
 export type OfferToolTab =
   | 'job-feed'
@@ -125,6 +130,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     targetRole || resolvedStructuredCv.headline || 'Développeur / Gestionnaire / Commercial'
   );
   const [feedResult, setFeedResult] = useState<JobSearchResult | null>(null);
+  const [feedFilter, setFeedFilter] = useState<'all' | 'local' | 'urgent' | 'high_match'>('all');
   const [loadingFeed, setLoadingFeed] = useState(false);
   const [tailoringJobId, setTailoringJobId] = useState<string | null>(null);
 
@@ -254,6 +260,34 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       locality: job.location || userLocality || undefined,
       portalSource: job.source || undefined,
     }).catch(() => {});
+
+    if (auth.currentUser) {
+      const fbUser = auth.currentUser;
+      const cleanJobTitle = (job.title || jobTitle || targetRole || '').trim() || undefined;
+      const actorName = resolvedStructuredCv.fullName || fbUser.displayName || fbUser.email || 'Candidat';
+      const actorEmail = connectedEmail || fbUser.email || resolvedStructuredCv.email || '';
+      void saveLiveContactToFirestore({
+        companyName: (job.company || companyName || 'Entreprise').trim(),
+        email: job.email || undefined,
+        phone: job.phone || undefined,
+        contactInfo: job.contactInfo || undefined,
+        lastJobTitle: cleanJobTitle,
+        jobUrl: job.url || undefined,
+        locality: job.location || userLocality || undefined,
+        portalSource: job.source || undefined,
+        source: action === 'applied' ? 'application' : 'ai_job_search',
+        discoveredByName: actorName,
+        discoveredByEmail: actorEmail || undefined,
+        interaction: {
+          uid: fbUser.uid,
+          userName: actorName,
+          userEmail: actorEmail,
+          jobTitle: cleanJobTitle,
+          action,
+          at: new Date().toISOString(),
+        },
+      }).catch(() => {});
+    }
   };
 
   const handleImportExternalUrl = async (): Promise<boolean> => {
@@ -304,6 +338,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     const targetLocality = (localityOverride ?? userLocality).trim() || "Côte d'Ivoire";
     setLoadingFeed(true);
     setError(null);
+    setFeedFilter('all');
     try {
       const res = await searchLocalizedJobsRequest({
         query:
@@ -312,9 +347,33 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         targetRole: (targetRole || jobTitle || '').trim(),
         cvHeadline: resolvedStructuredCv.headline || '',
         skills: resolvedStructuredCv.skills || [],
+        structuredCv: resolvedStructuredCv,
         language,
       });
       setFeedResult(res);
+      if (auth.currentUser && Array.isArray(res.jobs)) {
+        const fbUser = auth.currentUser;
+        const actorName = resolvedStructuredCv.fullName || fbUser.displayName || fbUser.email || undefined;
+        const actorEmail = connectedEmail || fbUser.email || resolvedStructuredCv.email || undefined;
+        const contactsToMirror = res.jobs
+          .filter((j) => Boolean(j.contactEmail || j.contactPhone || j.contactInfo))
+          .slice(0, 8);
+        for (const j of contactsToMirror) {
+          void saveLiveContactToFirestore({
+            companyName: j.company,
+            email: j.contactEmail,
+            phone: j.contactPhone,
+            contactInfo: j.contactInfo,
+            lastJobTitle: j.title,
+            jobUrl: j.url,
+            locality: j.location || targetLocality,
+            portalSource: j.source,
+            source: 'ai_job_search',
+            discoveredByName: actorName,
+            discoveredByEmail: actorEmail,
+          }).catch(() => {});
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur lors de la recherche d’offres.');
     } finally {
@@ -721,6 +780,34 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         language,
       });
 
+      if (auth.currentUser) {
+        const fbUser = auth.currentUser;
+        if (res.relay) {
+          void saveLiveRelayToFirestore(res.relay).catch(() => {});
+        }
+        const actorName = resolvedStructuredCv.fullName || fbUser.displayName || fbUser.email || 'Candidat';
+        const actorEmail = connectedEmail || fbUser.email || resolvedStructuredCv.email || '';
+        void saveLiveContactToFirestore({
+          companyName: easyApplyJob.company,
+          email: easyApplyCompanyEmail.trim() || easyApplyJob.contactEmail || undefined,
+          contactInfo: easyApplyJob.contactInfo || undefined,
+          lastJobTitle: easyApplyJob.jobTitle,
+          jobUrl: easyApplyJob.jobUrl || undefined,
+          locality: easyApplyJob.jobLocation || userLocality || undefined,
+          source: 'application',
+          discoveredByName: actorName,
+          discoveredByEmail: actorEmail || undefined,
+          interaction: {
+            uid: fbUser.uid,
+            userName: actorName,
+            userEmail: actorEmail,
+            jobTitle: easyApplyJob.jobTitle,
+            action: 'applied',
+            at: new Date().toISOString(),
+          },
+        }).catch(() => {});
+      }
+
       if (res.application) {
         onEasyApplySuccess?.(res.application);
       }
@@ -882,13 +969,13 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               <div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
                   {isEn
-                    ? 'Profile-Matched Job Feed (Local Portals First)'
-                    : 'Offres ciblées selon votre profil (Sites locaux prioritaires)'}
+                    ? 'AI Profile-Matched Job Feed (Local Sites Discovered First · 50+ Offers)'
+                    : 'Offres ciblées par l’IA selon votre CV (Sites locaux prioritaires · 50+ offres)'}
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                   {isEn
-                    ? 'Prioritizes local job boards in your country (Mali, Côte d’Ivoire, Sénégal...) matched to your CV skills, followed by international roles.'
-                    : 'Priorise d’abord les sites d’emploi de votre pays (Mali, Côte d’Ivoire, Sénégal...) adaptés à votre métier et vos compétences, puis les offres internationales.'}
+                    ? 'AI detects your CV profile, queries Google Search to discover active job sites in your locality first, ranks 50+ offers with closing deadlines & CV match %.'
+                    : 'L’IA analyse d’abord votre profil et CV, interroge Google Search pour trouver les sites d’emploi de votre localité en priorité, puis classe 50+ offres avec date limite et % de correspondance.'}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -951,11 +1038,11 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   )}
                   {loadingFeed
                     ? isEn
-                      ? 'Searching...'
-                      : 'Recherche en cours...'
+                      ? 'Scanning local & global...'
+                      : 'Analyse CV & sites locaux...'
                     : isEn
-                      ? 'Search Live Jobs'
-                      : 'Rechercher les offres'}
+                      ? 'Search 50+ Live Jobs'
+                      : 'Trouver 50+ offres ciblées'}
                 </button>
               </div>
             </form>
@@ -1088,38 +1175,150 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           </div>
 
           {/* Live Job Cards */}
-          {feedResult && (
+          {feedResult && (() => {
+            const localCount =
+              feedResult.localCount ?? feedResult.jobs.filter((j) => j.scope === 'local').length;
+            const internationalCount =
+              feedResult.internationalCount ?? Math.max(0, feedResult.jobs.length - localCount);
+            const urgentCount = feedResult.jobs.filter((j) => j.deadlineStatus === 'urgent').length;
+            const highMatchCount = feedResult.jobs.filter((j) => (j.matchScore || 0) >= 60).length;
+            const visibleJobs = feedResult.jobs.filter((job) => {
+              if (feedFilter === 'local') return job.scope === 'local';
+              if (feedFilter === 'urgent') return job.deadlineStatus === 'urgent';
+              if (feedFilter === 'high_match') return (job.matchScore || 0) >= 60;
+              return true;
+            });
+
+            return (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <p className="text-xs font-semibold text-[var(--text-secondary)]">
-                  {feedResult.jobs.length}{' '}
-                  {isEn
-                    ? `direct job postings found for "${feedResult.locality}"`
-                    : `offres directes trouvées via Google pour « ${feedResult.locality} »`}
-                </p>
-                <p className="text-[11px] text-[var(--text-secondary)]">
-                  {feedResult.sourcesUsed.join(' · ')}
-                </p>
+              {/* Step 1 & Step 2 AI Context Summary: Detected Profile + Discovered Local Portals */}
+              {(feedResult.detectedProfileSummary ||
+                (feedResult.discoveredLocalPortals && feedResult.discoveredLocalPortals.length > 0)) && (
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-2.5">
+                  {feedResult.detectedProfileSummary && (
+                    <div className="flex items-start gap-2 text-xs text-[var(--text-primary)]">
+                      <Target className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                      <p className="font-medium leading-relaxed">{feedResult.detectedProfileSummary}</p>
+                    </div>
+                  )}
+                  {feedResult.discoveredLocalPortals && feedResult.discoveredLocalPortals.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-[var(--text-secondary)] mr-1">
+                        {isEn
+                          ? `Google-discovered local portals (${feedResult.locality}):`
+                          : `Sites locaux détectés via Google (${feedResult.locality}) :`}
+                      </span>
+                      {feedResult.discoveredLocalPortals.map((portal, i) => (
+                        <span
+                          key={`${portal.domain}_${i}`}
+                          className="inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)]"
+                        >
+                          {portal.name} ({portal.domain})
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+                <div className="space-y-0.5">
+                  <p className="text-xs font-bold text-[var(--text-primary)]">
+                    {feedResult.jobs.length}{' '}
+                    {isEn
+                      ? `active job offers ranked for "${feedResult.locality}" (${localCount} local priority · ${internationalCount} international)`
+                      : `offres actives classées pour « ${feedResult.locality} » (${localCount} locales prioritaires · ${internationalCount} internationales)`}
+                  </p>
+                  {(feedResult.expiredFilteredCount || 0) > 0 && (
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {isEn
+                        ? `${feedResult.expiredFilteredCount} expired posting(s) filtered out automatically.`
+                        : `${feedResult.expiredFilteredCount} offre(s) expirée(s) écartée(s) automatiquement.`}
+                    </p>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setFeedFilter('all')}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                      feedFilter === 'all'
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    {isEn ? `All (${feedResult.jobs.length})` : `Toutes (${feedResult.jobs.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeedFilter('local')}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                      feedFilter === 'local'
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    {isEn ? `Local First (${localCount})` : `Locales (${localCount})`}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeedFilter('high_match')}
+                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                      feedFilter === 'high_match'
+                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                    }`}
+                  >
+                    {isEn ? `Match ≥60% (${highMatchCount})` : `Corresp. ≥60% (${highMatchCount})`}
+                  </button>
+                  {urgentCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFeedFilter('urgent')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border cursor-pointer ${
+                        feedFilter === 'urgent'
+                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
+                          : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                      }`}
+                    >
+                      {isEn ? `Urgent (${urgentCount})` : `Clôture proche (${urgentCount})`}
+                    </button>
+                  )}
+                </div>
               </div>
 
-              {feedResult.jobs.length === 0 ? (
+              {visibleJobs.length === 0 ? (
                 <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-6 text-center space-y-2">
                   <p className="text-sm font-semibold text-[var(--text-primary)]">
                     {isEn
-                      ? 'No direct individual job postings matched this exact query.'
-                      : 'Aucune annonce individuelle directe trouvée pour cette recherche exacte.'}
+                      ? 'No individual job postings matched this filter.'
+                      : 'Aucune annonce individuelle ne correspond à ce filtre.'}
                   </p>
                   <p className="text-xs text-[var(--text-secondary)]">
                     {isEn
-                      ? 'Try a broader job title (e.g., "Comptable", "Développeur", "Commercial") or switch locality.'
-                      : 'Essayez un intitulé plus courant (ex : « Comptable », « Développeur », « Commercial ») ou élargissez la localité.'}
+                      ? 'Reset the filter above or broaden your search keywords / locality.'
+                      : 'Réinitialisez le filtre ci-dessus ou élargissez votre mot-clé / localité.'}
                   </p>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {feedResult.jobs.map((job, idx) => {
+                  {visibleJobs.map((job, idx) => {
                     const rowId = job.id || `job_${idx}`;
                     const isTailoringThis = tailoringJobId === rowId;
+                    const score = Math.round(job.matchScore ?? 55);
+                    const scoreBadgeClass =
+                      score >= 75
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/30'
+                        : score >= 50
+                          ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/30'
+                          : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
+                    const deadlineBadgeClass =
+                      job.deadlineStatus === 'urgent'
+                        ? 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30'
+                        : job.deadlineStatus === 'open'
+                          ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                          : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
+
                     return (
                       <article
                         key={rowId}
@@ -1144,11 +1343,16 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                       ? 'International / Remote'
                                       : 'International / Remote'}
                                 </span>
+                                <span
+                                  className={`text-[10px] font-bold px-2 py-0.5 rounded border ${scoreBadgeClass}`}
+                                >
+                                  {isEn ? `${score}% CV match` : `${score}% compatible CV`}
+                                </span>
                                 <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                                   {job.source} {job.contractType ? `· ${job.contractType}` : ''}
                                 </span>
                               </div>
-                              <h3 className="text-base font-bold text-[var(--text-primary)] mt-1 leading-snug">
+                              <h3 className="text-base font-bold text-[var(--text-primary)] mt-1.5 leading-snug">
                                 {sanitizeHttpUrl(job.url) ? (
                                   <a
                                     href={sanitizeHttpUrl(job.url)}
@@ -1178,6 +1382,24 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 {job.company} · {job.location}
                                 {job.publishedAt ? ` · ${job.publishedAt}` : ''}
                               </p>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-md border ${deadlineBadgeClass}`}
+                                >
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  {job.deadlineLabel ||
+                                    (isEn ? 'Deadline not specified' : 'Date limite non précisée')}
+                                </span>
+                                {job.matchReasons &&
+                                  job.matchReasons.slice(0, 2).map((reason, rIdx) => (
+                                    <span
+                                      key={rIdx}
+                                      className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-[var(--bg-grouped)] text-[var(--text-secondary)]"
+                                    >
+                                      {reason}
+                                    </span>
+                                  ))}
+                              </div>
                             </div>
                             {sanitizeHttpUrl(job.url) && (
                               <a
@@ -1306,7 +1528,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   <div className="flex flex-wrap gap-2">
                     {feedResult.groundingLinks
                       .filter((src) => Boolean(sanitizeHttpUrl(src.url)))
-                      .slice(0, 6)
+                      .slice(0, 8)
                       .map((src, i) => (
                         <a
                           key={i}
@@ -1323,7 +1545,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                 </div>
               )}
             </div>
-          )}
+            );
+          })()}
         </div>
       )}
 

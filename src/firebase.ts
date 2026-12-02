@@ -22,6 +22,7 @@ import {
   getDocFromServer,
   getDocs,
   initializeFirestore,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -34,8 +35,11 @@ import {
   AcademyState,
   ApplicationStatus,
   CandidateApplication,
+  CompanyContact,
+  ContactUserInteraction,
   CvAnalysisResult,
   RecreatedCvResult,
+  RelayApplicationRecord,
   SavedCvHistoryItem,
   SubscriptionPlan,
   SubscriptionStatus,
@@ -849,14 +853,27 @@ export interface AdminCloudBackupSnapshot {
 
 const ADMIN_BACKUP_DOC_ID = 'evolys_store_v1';
 
+export const ADMIN_CLOUD_EMAILS = ['artifexoption@gmail.com', 'evolys.support@icloud.com'];
+
+export function isAdminEmailClient(email?: string | null): boolean {
+  const clean = String(email || '').trim().toLowerCase();
+  return Boolean(clean && ADMIN_CLOUD_EMAILS.includes(clean));
+}
+
+export function canRunAdminFirestoreRealtime(): boolean {
+  const u = auth.currentUser;
+  return Boolean(u && u.emailVerified && isAdminEmailClient(u.email));
+}
+
 export async function syncAdminCloudBackupToFirestore(params: {
   payloadJson: string;
   usersCount: number;
   contactsCount: number;
   applicationsCount: number;
+  allowShrink?: boolean;
 }): Promise<boolean> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.email) return false;
+  if (!currentUser || !currentUser.email || !canRunAdminFirestoreRealtime()) return false;
   if (!params.payloadJson || params.payloadJson.length > 895000) return false;
 
   try {
@@ -865,6 +882,21 @@ export async function syncAdminCloudBackupToFirestore(params: {
     const ownerEmail = clampStr(currentUser.email, 200);
 
     if (existingSnap && existingSnap.exists()) {
+      const existingData = existingSnap.data();
+      const prevUsers = Number(existingData.usersCount || 0);
+      const prevContacts = Number(existingData.contactsCount || 0);
+      const prevApps = Number(existingData.applicationsCount || 0);
+
+      // Protect cloud vault against being overwritten by a cold/stale Vercel lambda
+      if (
+        !params.allowShrink &&
+        (prevUsers > params.usersCount ||
+          prevContacts > params.contactsCount ||
+          prevApps > params.applicationsCount)
+      ) {
+        return false;
+      }
+
       await updateDoc(ref, {
         ownerEmail,
         payloadJson: params.payloadJson,
@@ -892,7 +924,7 @@ export async function syncAdminCloudBackupToFirestore(params: {
 }
 
 export async function loadAdminCloudBackupFromFirestore(): Promise<AdminCloudBackupSnapshot | null> {
-  if (!auth.currentUser) return null;
+  if (!canRunAdminFirestoreRealtime()) return null;
   try {
     const ref = doc(db, 'admin_backups', ADMIN_BACKUP_DOC_ID);
     const snap = await getDoc(ref);
@@ -912,7 +944,7 @@ export async function loadAdminCloudBackupFromFirestore(): Promise<AdminCloudBac
 }
 
 export async function listAllFirestoreUsersForAdmin(): Promise<UserAccountProfile[]> {
-  if (!auth.currentUser) return [];
+  if (!canRunAdminFirestoreRealtime()) return [];
   try {
     const snap = await getDocs(collection(db, 'users'));
     return snap.docs.map((d) => {
@@ -935,4 +967,445 @@ export async function listAllFirestoreUsersForAdmin(): Promise<UserAccountProfil
   } catch {
     return [];
   }
+}
+
+export async function deleteFirestoreUserByAdmin(uid: string): Promise<void> {
+  if (!canRunAdminFirestoreRealtime()) return;
+  const cleanUid = sanitizeDocId(uid);
+  const path = `users/${cleanUid}`;
+  try {
+    await deleteDoc(doc(db, 'users', cleanUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+function buildLiveContactDocId(email?: string, companyName?: string, jobUrl?: string): string {
+  const seed = (email || `${companyName || 'org'}_${jobUrl || ''}`)
+    .toLowerCase()
+    .trim();
+  return sanitizeDocId(`c_${seed}`);
+}
+
+export async function saveLiveContactToFirestore(params: {
+  id?: string;
+  email?: string;
+  phone?: string;
+  contactInfo?: string;
+  companyName: string;
+  lastJobTitle?: string;
+  jobUrl?: string;
+  locality?: string;
+  portalSource?: string;
+  source: CompanyContact['source'];
+  discoveredByName?: string;
+  discoveredByEmail?: string;
+  interaction?: ContactUserInteraction;
+}): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser) return;
+  const docId = params.id
+    ? sanitizeDocId(params.id)
+    : buildLiveContactDocId(params.email, params.companyName, params.jobUrl);
+  const path = `live_contacts/${docId}`;
+  try {
+    const ref = doc(db, 'live_contacts', docId);
+    const snap = await getDoc(ref).catch(() => null);
+    const cleanEmail = clampStr((params.email || '').toLowerCase(), 200);
+    const cleanCompany = clampStr(params.companyName || 'Entreprise', 160) || 'Entreprise';
+
+    if (snap && snap.exists()) {
+      const existing = snap.data();
+      const prevViewed = Array.isArray(existing.viewedByUsers)
+        ? (existing.viewedByUsers as ContactUserInteraction[])
+        : [];
+      const prevApplied = Array.isArray(existing.appliedByUsers)
+        ? (existing.appliedByUsers as ContactUserInteraction[])
+        : [];
+
+      let nextViewed = prevViewed;
+      let nextApplied = prevApplied;
+      if (params.interaction) {
+        const cleanInt = sanitizeForFirestore({
+          uid: clampStr(params.interaction.uid || fbUser.uid, 120),
+          userName: clampStr(params.interaction.userName || 'Candidat', 140),
+          userEmail: clampStr(params.interaction.userEmail || '', 180),
+          jobTitle: params.interaction.jobTitle ? clampStr(params.interaction.jobTitle, 140) : undefined,
+          action: params.interaction.action,
+          at: clampStr(params.interaction.at || new Date().toISOString(), 40),
+        });
+        if (params.interaction.action === 'applied') {
+          const filtered = prevApplied.filter(
+            (i) => !(i.uid === cleanInt.uid && i.jobTitle === cleanInt.jobTitle)
+          );
+          nextApplied = [cleanInt, ...filtered].slice(0, 50);
+        } else {
+          const filtered = prevViewed.filter(
+            (i) => !(i.uid === cleanInt.uid && i.jobTitle === cleanInt.jobTitle)
+          );
+          nextViewed = [cleanInt, ...filtered].slice(0, 50);
+        }
+      }
+
+      const updatePayload: Record<string, unknown> = {
+        email: cleanEmail || String(existing.email || ''),
+        viewedByUsers: nextViewed,
+        appliedByUsers: nextApplied,
+        updatedAt: serverTimestamp(),
+      };
+      if (params.phone) updatePayload.phone = clampStr(params.phone, 60);
+      if (params.contactInfo) updatePayload.contactInfo = clampStr(params.contactInfo, 240);
+      if (params.lastJobTitle) updatePayload.lastJobTitle = clampStr(params.lastJobTitle, 160);
+      if (params.jobUrl) updatePayload.jobUrl = clampStr(params.jobUrl, 500);
+      if (params.locality) updatePayload.locality = clampStr(params.locality, 120);
+      if (params.portalSource) updatePayload.portalSource = clampStr(params.portalSource, 100);
+      await updateDoc(ref, updatePayload);
+    } else {
+      const cleanInt = params.interaction
+        ? sanitizeForFirestore({
+            uid: clampStr(params.interaction.uid || fbUser.uid, 120),
+            userName: clampStr(params.interaction.userName || 'Candidat', 140),
+            userEmail: clampStr(params.interaction.userEmail || '', 180),
+            jobTitle: params.interaction.jobTitle ? clampStr(params.interaction.jobTitle, 140) : undefined,
+            action: params.interaction.action,
+            at: clampStr(params.interaction.at || new Date().toISOString(), 40),
+          })
+        : null;
+
+      const createPayload: Record<string, unknown> = {
+        id: docId,
+        reporterUid: fbUser.uid,
+        email: cleanEmail,
+        companyName: cleanCompany,
+        source: params.source,
+        addedAt: new Date().toISOString(),
+        viewedByUsers: cleanInt && cleanInt.action === 'viewed' ? [cleanInt] : [],
+        appliedByUsers: cleanInt && cleanInt.action === 'applied' ? [cleanInt] : [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
+      if (params.phone) createPayload.phone = clampStr(params.phone, 60);
+      if (params.contactInfo) createPayload.contactInfo = clampStr(params.contactInfo, 240);
+      if (params.lastJobTitle) createPayload.lastJobTitle = clampStr(params.lastJobTitle, 160);
+      if (params.jobUrl) createPayload.jobUrl = clampStr(params.jobUrl, 500);
+      if (params.locality) createPayload.locality = clampStr(params.locality, 120);
+      if (params.portalSource) createPayload.portalSource = clampStr(params.portalSource, 100);
+      if (params.discoveredByName) {
+        createPayload.discoveredByName = clampStr(params.discoveredByName, 160);
+      }
+      if (params.discoveredByEmail) {
+        createPayload.discoveredByEmail = clampStr(params.discoveredByEmail, 200);
+      }
+      await setDoc(ref, createPayload);
+    }
+  } catch {
+    // Non-blocking cloud mirror when user token is backend-only
+  }
+}
+
+export async function deleteLiveContactFromFirestore(contactId: string): Promise<void> {
+  if (!canRunAdminFirestoreRealtime()) return;
+  const cleanId = sanitizeDocId(contactId);
+  const path = `live_contacts/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'live_contacts', cleanId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function saveLiveRelayToFirestore(relay: RelayApplicationRecord): Promise<void> {
+  const fbUser = auth.currentUser;
+  if (!fbUser || fbUser.uid !== relay.ownerUid) return;
+  const relayId = sanitizeDocId(relay.id);
+  const path = `live_relays/${relayId}`;
+  try {
+    await ensureFirestoreUserProfile(fbUser);
+    const ref = doc(db, 'live_relays', relayId);
+    const payload: Record<string, unknown> = {
+      id: relayId,
+      ownerUid: fbUser.uid,
+      candidateName: clampStr(relay.candidateName || 'Candidat', 160),
+      candidateEmail: clampStr(relay.candidateEmail || fbUser.email || '', 200),
+      candidatePhone: clampStr(relay.candidatePhone || '', 40),
+      company: clampStr(relay.company || 'Entreprise', 160),
+      jobTitle: clampStr(relay.jobTitle || 'Poste', 200),
+      jobDescription: clampStr(relay.jobDescription || '', 15000),
+      atsScore: Math.max(0, Math.min(100, Math.round(relay.atsScore || 0))),
+      matchScore: Math.max(0, Math.min(100, Math.round(relay.matchScore || 0))),
+      cvData: sanitizeForFirestore(relay.cvData),
+      coverLetterText: clampStr(relay.coverLetterText || '', 15000),
+      adminDossier: sanitizeForFirestore(relay.adminDossier),
+      status: 'queued_10m',
+      autoSendEnabled: Boolean(relay.autoSendEnabled),
+      queuedAt: clampStr(relay.queuedAt || new Date().toISOString(), 50),
+      scheduledSendAt: clampStr(relay.scheduledSendAt || new Date().toISOString(), 50),
+      recruiterToken: clampStr(relay.recruiterToken || relayId, 160),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+    if (relay.companyEmail) payload.companyEmail = clampStr(relay.companyEmail, 200);
+    if (relay.jobLocation) payload.jobLocation = clampStr(relay.jobLocation, 140);
+    if (relay.jobUrl) payload.jobUrl = clampStr(relay.jobUrl, 500);
+    if (relay.candidateNote) payload.candidateNote = clampStr(relay.candidateNote, 1000);
+    if (relay.aiCandidateMessage) {
+      payload.aiCandidateMessage = clampStr(relay.aiCandidateMessage, 2000);
+    }
+    await setDoc(ref, payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function updateLiveRelayInFirestore(
+  relayId: string,
+  patch: Partial<RelayApplicationRecord>
+): Promise<void> {
+  if (!canRunAdminFirestoreRealtime()) return;
+  const cleanId = sanitizeDocId(relayId);
+  const path = `live_relays/${cleanId}`;
+  try {
+    const updatePayload: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (patch.companyEmail !== undefined) {
+      updatePayload.companyEmail = clampStr(patch.companyEmail, 200);
+    }
+    if (patch.status !== undefined) updatePayload.status = patch.status;
+    if (patch.autoSendEnabled !== undefined) {
+      updatePayload.autoSendEnabled = Boolean(patch.autoSendEnabled);
+    }
+    if (patch.sentToCompanyAt !== undefined) {
+      updatePayload.sentToCompanyAt = clampStr(patch.sentToCompanyAt, 50);
+    }
+    if (patch.emailDeliveryMode !== undefined) {
+      updatePayload.emailDeliveryMode = patch.emailDeliveryMode;
+    }
+    if (patch.recruiterFeedback !== undefined) {
+      updatePayload.recruiterFeedback = sanitizeForFirestore(patch.recruiterFeedback);
+    }
+    if (patch.aiCandidateMessage !== undefined) {
+      updatePayload.aiCandidateMessage = clampStr(patch.aiCandidateMessage, 2000);
+    }
+    await updateDoc(doc(db, 'live_relays', cleanId), updatePayload);
+  } catch {
+    // Doc may have been created on backend-only session
+  }
+}
+
+export async function deleteLiveRelayFromFirestore(relayId: string): Promise<void> {
+  if (!canRunAdminFirestoreRealtime()) return;
+  const cleanId = sanitizeDocId(relayId);
+  try {
+    await deleteDoc(doc(db, 'live_relays', cleanId));
+  } catch {
+    // Ignore if relay wasn't in Firestore
+  }
+}
+
+export function subscribeAdminCloudBackup(
+  onSnapshotData: (snapshot: AdminCloudBackupSnapshot) => void
+): () => void {
+  if (!canRunAdminFirestoreRealtime()) return () => {};
+  const path = `admin_backups/${ADMIN_BACKUP_DOC_ID}`;
+  const ref = doc(db, 'admin_backups', ADMIN_BACKUP_DOC_ID);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) return;
+      const data = snap.data();
+      onSnapshotData({
+        id: String(data.id || ADMIN_BACKUP_DOC_ID),
+        ownerEmail: String(data.ownerEmail || ''),
+        payloadJson: String(data.payloadJson || ''),
+        usersCount: Number(data.usersCount || 0),
+        contactsCount: Number(data.contactsCount || 0),
+        applicationsCount: Number(data.applicationsCount || 0),
+      });
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, path);
+    }
+  );
+}
+
+export function subscribeFirestoreUsersForAdmin(
+  onUsers: (users: UserAccountProfile[]) => void
+): () => void {
+  if (!canRunAdminFirestoreRealtime()) return () => {};
+  const path = 'users';
+  return onSnapshot(
+    collection(db, path),
+    (snap) => {
+      const users: UserAccountProfile[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          uid: String(data.uid || d.id),
+          firstName: String(data.firstName || 'Membre'),
+          lastName: String(data.lastName || 'EVOLYS'),
+          email: String(data.email || ''),
+          phone: String(data.phone || ''),
+          authMethod: (data.authMethod as UserAccountProfile['authMethod']) || 'password',
+          locality: String(data.locality || "Côte d'Ivoire"),
+          plan: (data.plan as SubscriptionPlan) || 'trial',
+          subscriptionStatus: (data.subscriptionStatus as SubscriptionStatus) || 'trialing',
+          trialStartedAt: String(data.trialStartedAt || new Date().toISOString()),
+          trialEndsAt: String(data.trialEndsAt || new Date(Date.now() + 3 * 86400000).toISOString()),
+          stripeCustomerId: data.stripeCustomerId ? String(data.stripeCustomerId) : undefined,
+        };
+      });
+      onUsers(users);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeLiveContactsForAdmin(
+  onContacts: (contacts: CompanyContact[]) => void
+): () => void {
+  if (!canRunAdminFirestoreRealtime()) return () => {};
+  const path = 'live_contacts';
+  return onSnapshot(
+    collection(db, path),
+    (snap) => {
+      const contacts: CompanyContact[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          email: String(data.email || ''),
+          phone: data.phone ? String(data.phone) : undefined,
+          contactInfo: data.contactInfo ? String(data.contactInfo) : undefined,
+          companyName: String(data.companyName || 'Entreprise'),
+          lastJobTitle: data.lastJobTitle ? String(data.lastJobTitle) : undefined,
+          jobUrl: data.jobUrl ? String(data.jobUrl) : undefined,
+          locality: data.locality ? String(data.locality) : undefined,
+          portalSource: data.portalSource ? String(data.portalSource) : undefined,
+          source: (data.source as CompanyContact['source']) || 'ai_job_search',
+          discoveredByName: data.discoveredByName ? String(data.discoveredByName) : undefined,
+          discoveredByEmail: data.discoveredByEmail ? String(data.discoveredByEmail) : undefined,
+          viewedByUsers: Array.isArray(data.viewedByUsers)
+            ? (data.viewedByUsers as ContactUserInteraction[])
+            : [],
+          appliedByUsers: Array.isArray(data.appliedByUsers)
+            ? (data.appliedByUsers as ContactUserInteraction[])
+            : [],
+          addedAt: String(data.addedAt || new Date().toISOString()),
+        };
+      });
+      onContacts(contacts);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeLiveRelaysForAdmin(
+  onRelays: (relays: RelayApplicationRecord[]) => void
+): () => void {
+  if (!canRunAdminFirestoreRealtime()) return () => {};
+  const path = 'live_relays';
+  return onSnapshot(
+    collection(db, path),
+    (snap) => {
+      const relays: RelayApplicationRecord[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          ownerUid: String(data.ownerUid || ''),
+          candidateName: String(data.candidateName || ''),
+          candidateEmail: String(data.candidateEmail || ''),
+          candidatePhone: String(data.candidatePhone || ''),
+          company: String(data.company || ''),
+          companyEmail: data.companyEmail ? String(data.companyEmail) : undefined,
+          jobTitle: String(data.jobTitle || ''),
+          jobLocation: data.jobLocation ? String(data.jobLocation) : undefined,
+          jobUrl: data.jobUrl ? String(data.jobUrl) : undefined,
+          jobDescription: String(data.jobDescription || ''),
+          atsScore: Number(data.atsScore || 0),
+          matchScore: Number(data.matchScore || 0),
+          cvData: data.cvData as RelayApplicationRecord['cvData'],
+          coverLetterText: String(data.coverLetterText || ''),
+          adminDossier: data.adminDossier as RelayApplicationRecord['adminDossier'],
+          status: (data.status as RelayApplicationRecord['status']) || 'queued_10m',
+          autoSendEnabled: Boolean(data.autoSendEnabled),
+          queuedAt: String(data.queuedAt || ''),
+          scheduledSendAt: String(data.scheduledSendAt || ''),
+          sentToCompanyAt: data.sentToCompanyAt ? String(data.sentToCompanyAt) : undefined,
+          emailDeliveryMode: data.emailDeliveryMode
+            ? (String(data.emailDeliveryMode) as RelayApplicationRecord['emailDeliveryMode'])
+            : undefined,
+          recruiterToken: String(data.recruiterToken || ''),
+          recruiterFeedback: data.recruiterFeedback
+            ? (data.recruiterFeedback as RelayApplicationRecord['recruiterFeedback'])
+            : undefined,
+          aiCandidateMessage: data.aiCandidateMessage ? String(data.aiCandidateMessage) : undefined,
+          candidateNote: data.candidateNote ? String(data.candidateNote) : undefined,
+          createdAt: String(data.queuedAt || new Date().toISOString()),
+          updatedAt: String(data.sentToCompanyAt || data.queuedAt || new Date().toISOString()),
+        };
+      });
+      onRelays(relays);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
+}
+
+export function subscribeUserRelaysLive(
+  uid: string,
+  onRelays: (relays: RelayApplicationRecord[]) => void
+): () => void {
+  if (!auth.currentUser || auth.currentUser.uid !== uid) return () => {};
+  const path = 'live_relays';
+  const q = query(collection(db, path), where('ownerUid', '==', uid));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const relays: RelayApplicationRecord[] = snap.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: String(data.id || d.id),
+          ownerUid: String(data.ownerUid || uid),
+          candidateName: String(data.candidateName || ''),
+          candidateEmail: String(data.candidateEmail || ''),
+          candidatePhone: String(data.candidatePhone || ''),
+          company: String(data.company || ''),
+          companyEmail: data.companyEmail ? String(data.companyEmail) : undefined,
+          jobTitle: String(data.jobTitle || ''),
+          jobLocation: data.jobLocation ? String(data.jobLocation) : undefined,
+          jobUrl: data.jobUrl ? String(data.jobUrl) : undefined,
+          jobDescription: String(data.jobDescription || ''),
+          atsScore: Number(data.atsScore || 0),
+          matchScore: Number(data.matchScore || 0),
+          cvData: data.cvData as RelayApplicationRecord['cvData'],
+          coverLetterText: String(data.coverLetterText || ''),
+          adminDossier: data.adminDossier as RelayApplicationRecord['adminDossier'],
+          status: (data.status as RelayApplicationRecord['status']) || 'queued_10m',
+          autoSendEnabled: Boolean(data.autoSendEnabled),
+          queuedAt: String(data.queuedAt || ''),
+          scheduledSendAt: String(data.scheduledSendAt || ''),
+          sentToCompanyAt: data.sentToCompanyAt ? String(data.sentToCompanyAt) : undefined,
+          emailDeliveryMode: data.emailDeliveryMode
+            ? (String(data.emailDeliveryMode) as RelayApplicationRecord['emailDeliveryMode'])
+            : undefined,
+          recruiterToken: String(data.recruiterToken || ''),
+          recruiterFeedback: data.recruiterFeedback
+            ? (data.recruiterFeedback as RelayApplicationRecord['recruiterFeedback'])
+            : undefined,
+          aiCandidateMessage: data.aiCandidateMessage ? String(data.aiCandidateMessage) : undefined,
+          candidateNote: data.candidateNote ? String(data.candidateNote) : undefined,
+          createdAt: String(data.queuedAt || new Date().toISOString()),
+          updatedAt: String(data.sentToCompanyAt || data.queuedAt || new Date().toISOString()),
+        };
+      });
+      onRelays(relays);
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  );
 }

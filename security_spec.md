@@ -7,6 +7,8 @@
 4. **Temporal Integrity**: `createdAt` on create and `updatedAt` on create/update must equal `request.time`.
 5. **Volumetric Bounds**: Every string field and array (`courses.size() <= 15`) enforces strict `.size()` bounds matching `firebase-blueprint.json` to prevent resource exhaustion ("Denial of Wallet").
 6. **Admin Cloud Backup Vault (`/admin_backups/{backupId}`)**: Accessible strictly to verified Admin accounts; enforces encrypted payload size <= 900,000 bytes, valid IDs, immutable `createdAt`, and non-negative integer counters.
+7. **Live Recruiter Contacts (`/live_contacts/{contactId}`)**: Any signed-in user may report or append viewed/applied interactions to a discovered recruiter contact with bounded arrays (`<= 50`) and timestamps (`request.time`); ONLY verified Admins may `get`, `list`, or `delete` recruiter contacts.
+8. **Live Easy Apply Relays (`/live_relays/{relayId}`)**: Created solely by the authenticated owner (`ownerUid == request.auth.uid` with parent `/users/{ownerUid}` `exists()` check) starting in `status == 'queued_10m'`. Owners may read/list only their own relays (`existing().ownerUid == request.auth.uid`); ONLY verified Admins may list all relays, dispatch/update relay status, or delete relays.
 
 ## 2. Adversarial "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 1. **Unauthenticated read**: `get(/users/alice)` with `auth = null`.
@@ -22,3 +24,5 @@
 11. **Value poisoning / oversized payload**: `update(/users/alice/applications/app1)` injecting a 100KB `notes` string.
 12. **Status enum tampering**: `update(/users/alice/applications/app1)` setting `status: "hacked_status"`.
 13. **Admin backup tampering**: `create(/admin_backups/evolys_store_v1)` or `get(/admin_backups/evolys_store_v1)` by non-admin or unverified email user.
+14. **Contact directory scraping by candidate**: `list(/live_contacts)` signed in as non-admin `alice`.
+15. **Relay status spoofing by candidate**: `create(/live_relays/r1)` with `status: 'sent_to_company'` or `update(/live_relays/r1)` by non-admin `alice`.

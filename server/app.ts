@@ -29,8 +29,7 @@ import {
   runResilientJsonAi,
   sanitizeEmployerCompanyName,
   scrapeExternalOfferHtml,
-  searchJobsWithGoogleGrounding,
-  searchWebJobsFallback,
+  searchLocalizedJobsPipeline,
   StructuredCvData,
   summarizeAcademyDocumentAi,
 } from './aiEngine.js';
@@ -5427,7 +5426,7 @@ Retourne UNIQUEMENT un objet JSON :
     }
   });
 
-  // --- 7. Localized Live Job Feed Prioritizing User Profile & Local Portals ---
+  // --- 7. Localized Live Job Feed Prioritizing CV Profile & Discovered Local Portals (>= 50 offers) ---
   app.post('/api/jobs/search', async (req: Request, res: Response) => {
     try {
       const {
@@ -5436,58 +5435,76 @@ Retourne UNIQUEMENT un objet JSON :
         targetRole = '',
         cvHeadline = '',
         skills = [],
+        structuredCv = null,
         language = 'fr',
       } = req.body || {};
 
+      const cvObj =
+        structuredCv && typeof structuredCv === 'object'
+          ? (structuredCv as Partial<StructuredCvData>)
+          : null;
+
       const cleanTargetRole = String(targetRole || '').trim();
-      const cleanHeadline = String(cvHeadline || '').trim();
-      const cleanSkills = Array.isArray(skills)
-        ? skills.map((s) => String(s || '').trim()).filter(Boolean).slice(0, 12)
-        : [];
+      const cleanHeadline = String(cvHeadline || cvObj?.headline || '').trim();
+      const mergedSkills = Array.isArray(skills) && skills.length > 0
+        ? skills
+        : Array.isArray(cvObj?.skills)
+          ? cvObj.skills
+          : [];
+      const cleanSkills = mergedSkills
+        .map((s) => String(s || '').trim())
+        .filter(Boolean)
+        .slice(0, 20);
       const cleanQuery =
         String(query || '').trim() || cleanTargetRole || cleanHeadline || 'emploi';
-      const cleanLocality = String(locality || '').trim() || "Côte d'Ivoire";
+      const cleanLocality = String(locality || cvObj?.location || '').trim() || "Côte d'Ivoire";
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
 
       const profileContext = {
         targetRole: cleanTargetRole,
         cvHeadline: cleanHeadline,
         skills: cleanSkills,
+        summary: cvObj?.summary ? String(cvObj.summary).slice(0, 800) : '',
+        experiences: Array.isArray(cvObj?.experiences)
+          ? cvObj.experiences.slice(0, 5).map((e) => ({
+              role: String(e?.role || '').trim(),
+              company: String(e?.company || '').trim(),
+              period: String(e?.period || '').trim(),
+              location: String(e?.location || '').trim(),
+              bullets: Array.isArray(e?.bullets)
+                ? e.bullets.slice(0, 3).map((b) => String(b || '').trim())
+                : [],
+            }))
+          : [],
+        education: Array.isArray(cvObj?.education)
+          ? cvObj.education.slice(0, 3).map((e) => ({
+              degree: String(e?.degree || '').trim(),
+              school: String(e?.school || '').trim(),
+            }))
+          : [],
+        certifications: Array.isArray(cvObj?.certifications)
+          ? cvObj.certifications.slice(0, 8).map((c) => String(c || '').trim())
+          : [],
+        languages: Array.isArray(cvObj?.languages)
+          ? cvObj.languages.slice(0, 6).map((l) => String(l || '').trim())
+          : [],
+        cvLocality: cvObj?.location ? String(cvObj.location).trim() : '',
       };
 
-      const groundedFeed = await searchJobsWithGoogleGrounding(
-        cleanQuery,
-        cleanLocality,
+      const pipelineRes = await searchLocalizedJobsPipeline({
+        query: cleanQuery,
+        locality: cleanLocality,
         lang,
-        profileContext
-      );
-      const fallbackFeed =
-        !groundedFeed || groundedFeed.jobs.length < 5
-          ? await searchWebJobsFallback(cleanQuery, cleanLocality, lang, profileContext)
-          : { sourcesUsed: [], jobs: [], groundingLinks: [] };
+        profileContext,
+      });
 
-      const combinedRaw = groundedFeed
-        ? [
-            ...groundedFeed.jobs,
-            ...fallbackFeed.jobs.filter(
-              (fb) => !groundedFeed.jobs.some((g) => g.url === fb.url)
-            ),
-          ]
-        : fallbackFeed.jobs;
-
-      // Always keep local-country jobs prioritized BEFORE international/remote jobs
-      const mergedJobs = [
-        ...combinedRaw.filter((j) => j.scope === 'local'),
-        ...combinedRaw.filter((j) => j.scope !== 'local'),
-      ].slice(0, 10);
-
-      // Save every contact/offer discovered by AI directly to Admin contact list in real time
+      // Save discovered contacts/offers directly to Admin contact list
       try {
         const searcherUid = resolveOptionalAuthUid(req as AuthenticatedRequest);
         const store = readStore();
         const searcherUser = searcherUid ? store.users[searcherUid] : undefined;
         let savedAny = false;
-        for (const job of mergedJobs) {
+        for (const job of pipelineRes.jobs) {
           const saved = upsertDiscoveredJobContact(store, {
             companyName: job.company,
             email: job.contactEmail,
@@ -5504,32 +5521,13 @@ Retourne UNIQUEMENT un objet JSON :
         }
         if (savedAny) {
           writeStore(store);
-          emitAdminEvent('admin_contacts_update', { count: mergedJobs.length });
+          emitAdminEvent('admin_contacts_update', { count: pipelineRes.jobs.length });
         }
       } catch {
         // Non-blocking harvesting
       }
 
-      const mergedSources = Array.from(
-        new Set([...(groundedFeed?.sourcesUsed || []), ...fallbackFeed.sourcesUsed])
-      );
-
-      const mergedLinks = Array.from(
-        new Map(
-          [...(groundedFeed?.groundingLinks || []), ...fallbackFeed.groundingLinks].map((item) => [
-            item.url,
-            item,
-          ])
-        ).values()
-      ).slice(0, 8);
-
-      res.json({
-        locality: cleanLocality,
-        query: cleanQuery,
-        jobs: mergedJobs,
-        sourcesUsed: mergedSources,
-        groundingLinks: mergedLinks,
-      });
+      res.json(pipelineRes);
     } catch (err) {
       handleApiError(res, err);
     }
@@ -6744,16 +6742,182 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   app.post('/api/admin/cloud-restore-store', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
-      const { payloadJson = '', firestoreUsers = [] } = req.body || {};
+      const {
+        payloadJson = '',
+        firestoreUsers = [],
+        liveContacts = [],
+        liveRelays = [],
+      } = req.body || {};
       let restoredUsersCount = 0;
+      let hydratedContactsCount = 0;
+      let hydratedRelaysCount = 0;
+
+      const planRank = (p?: string): number =>
+        p === 'premium' ? 3 : p === 'business' ? 2 : p === 'standard' ? 1 : 0;
+      const subRank = (s?: string): number =>
+        s === 'active' ? 2 : s === 'trialing' || s === 'canceled' ? 1 : 0;
+      const relayRank = (s?: string): number =>
+        s === 'interview_invited' ? 3 : s === 'declined' ? 2 : s === 'sent_to_company' ? 1 : 0;
+
+      const mergeInteractions = (
+        existingList: ContactUserInteractionServer[] | undefined,
+        incomingList: ContactUserInteractionServer[] | undefined
+      ): ContactUserInteractionServer[] => {
+        const map = new Map<string, ContactUserInteractionServer>();
+        for (const list of [existingList || [], incomingList || []]) {
+          for (const item of list) {
+            if (!item || !item.uid) continue;
+            const k = `${item.uid}::${item.jobTitle || ''}`;
+            const prev = map.get(k);
+            if (!prev || String(item.at || '').localeCompare(String(prev.at || '')) >= 0) {
+              map.set(k, item);
+            }
+          }
+        }
+        return Array.from(map.values()).slice(0, 60);
+      };
+
+      const mergeCompanyContactRecord = (raw: Partial<CompanyContactServer> | null | undefined) => {
+        if (!raw) return;
+        const companyName = sanitizeEmployerCompanyName({
+          rawCompany: String(raw.companyName || ''),
+          title: raw.lastJobTitle ? String(raw.lastJobTitle) : undefined,
+          jobUrl: raw.jobUrl ? String(raw.jobUrl) : undefined,
+        });
+        const cleanEmail = sanitizeEmailHeader(String(raw.email || '')).toLowerCase().slice(0, 200);
+        const validEmail =
+          cleanEmail && isValidEmailAddress(cleanEmail) && !isPortalEmailAddress(cleanEmail, raw.jobUrl)
+            ? cleanEmail
+            : '';
+        const cleanPhone = raw.phone ? String(raw.phone).trim().slice(0, 60) : '';
+        if (!companyName && !validEmail && !cleanPhone) return;
+
+        const cleanJobUrl = raw.jobUrl ? String(raw.jobUrl).trim().slice(0, 400) : '';
+        const cleanJobTitle = raw.lastJobTitle ? String(raw.lastJobTitle).trim().slice(0, 160) : '';
+
+        const primaryKey = buildContactLookupKey({
+          email: validEmail,
+          companyName: companyName || 'Entreprise',
+          jobUrl: cleanJobUrl,
+          jobTitle: cleanJobTitle,
+        });
+
+        let matchedKey: string | null = store.companyContacts[primaryKey] ? primaryKey : null;
+        if (!matchedKey && validEmail) {
+          const emailMatch = Object.entries(store.companyContacts).find(
+            ([, c]) => c.email && c.email.toLowerCase() === validEmail
+          );
+          if (emailMatch) matchedKey = emailMatch[0];
+        }
+        if (!matchedKey && cleanJobUrl) {
+          const urlMatch = Object.entries(store.companyContacts).find(
+            ([, c]) => c.jobUrl && c.jobUrl === cleanJobUrl
+          );
+          if (urlMatch) matchedKey = urlMatch[0];
+        }
+
+        const existing = matchedKey ? store.companyContacts[matchedKey] : undefined;
+        const targetKey = existing && existing.email && !validEmail ? matchedKey! : primaryKey;
+        if (matchedKey && matchedKey !== targetKey) {
+          delete store.companyContacts[matchedKey];
+        }
+
+        if (!existing) hydratedContactsCount += 1;
+
+        store.companyContacts[targetKey] = {
+          id: existing?.id || String(raw.id || `cmp_${crypto.randomBytes(6).toString('hex')}`),
+          email: validEmail || existing?.email || '',
+          phone: cleanPhone || existing?.phone || undefined,
+          contactInfo:
+            (raw.contactInfo ? String(raw.contactInfo).trim().slice(0, 240) : '') ||
+            existing?.contactInfo ||
+            undefined,
+          companyName: companyName || existing?.companyName || 'Entreprise',
+          lastJobTitle: cleanJobTitle || existing?.lastJobTitle || undefined,
+          jobUrl: cleanJobUrl || existing?.jobUrl || undefined,
+          locality:
+            (raw.locality ? String(raw.locality).trim().slice(0, 120) : '') ||
+            existing?.locality ||
+            undefined,
+          portalSource:
+            (raw.portalSource ? String(raw.portalSource).trim().slice(0, 100) : '') ||
+            existing?.portalSource ||
+            undefined,
+          source:
+            existing?.source === 'application' || raw.source === 'application'
+              ? 'application'
+              : (raw.source as CompanyContactServer['source']) || existing?.source || 'ai_job_search',
+          discoveredByName:
+            existing?.discoveredByName ||
+            (raw.discoveredByName ? String(raw.discoveredByName).slice(0, 160) : undefined),
+          discoveredByEmail:
+            existing?.discoveredByEmail ||
+            (raw.discoveredByEmail ? String(raw.discoveredByEmail).slice(0, 200) : undefined),
+          viewedByUsers: mergeInteractions(existing?.viewedByUsers, raw.viewedByUsers),
+          appliedByUsers: mergeInteractions(existing?.appliedByUsers, raw.appliedByUsers),
+          addedAt: existing?.addedAt || String(raw.addedAt || new Date().toISOString()),
+          updatedAt: new Date().toISOString(),
+        };
+      };
+
+      const mergeRelayRecord = (incoming: Partial<RelayApplicationRecordServer> | null | undefined) => {
+        if (!incoming || !incoming.id || !incoming.ownerUid) return;
+        const rid = String(incoming.id);
+        if (incoming.recruiterToken && store.deletedRelayTokens[incoming.recruiterToken]) return;
+        const existing = store.relayApplications[rid];
+        if (!existing) {
+          const created = incoming as RelayApplicationRecordServer;
+          store.relayApplications[rid] = created;
+          syncWorkspaceRelayApp(store, created);
+          hydratedRelaysCount += 1;
+          return;
+        }
+        const incRank = relayRank(incoming.status);
+        const curRank = relayRank(existing.status);
+        const nextStatus = incRank > curRank ? incoming.status! : existing.status;
+        const incUpdated = String(incoming.updatedAt || incoming.sentToCompanyAt || incoming.queuedAt || '');
+        const curUpdated = String(existing.updatedAt || existing.sentToCompanyAt || existing.queuedAt || '');
+        const merged: RelayApplicationRecordServer = {
+          ...existing,
+          companyEmail: existing.companyEmail || incoming.companyEmail || undefined,
+          status: nextStatus,
+          autoSendEnabled:
+            incUpdated.localeCompare(curUpdated) > 0 && typeof incoming.autoSendEnabled === 'boolean'
+              ? incoming.autoSendEnabled
+              : existing.autoSendEnabled,
+          sentToCompanyAt: existing.sentToCompanyAt || incoming.sentToCompanyAt || undefined,
+          emailDeliveryMode: existing.emailDeliveryMode || incoming.emailDeliveryMode || undefined,
+          recruiterFeedback: existing.recruiterFeedback || incoming.recruiterFeedback || undefined,
+          aiCandidateMessage: existing.aiCandidateMessage || incoming.aiCandidateMessage || undefined,
+          updatedAt: incUpdated.localeCompare(curUpdated) > 0 ? incUpdated : curUpdated,
+        };
+        store.relayApplications[rid] = merged;
+        syncWorkspaceRelayApp(store, merged);
+      };
 
       if (typeof payloadJson === 'string' && payloadJson.trim()) {
         const snapshot = decryptCloudStoreSnapshot(payloadJson);
         if (snapshot) {
           for (const [uid, rec] of Object.entries(snapshot.users || {})) {
-            if (!store.users[uid]) {
-              store.users[uid] = rec;
-              restoredUsersCount += 1;
+            const cur = store.users[uid];
+            if (!cur) {
+              if (!isIdentifierBanned(store, rec.email, rec.phone, uid)) {
+                store.users[uid] = rec;
+                restoredUsersCount += 1;
+              }
+            } else {
+              store.users[uid] = {
+                ...cur,
+                plan: planRank(rec.plan) > planRank(cur.plan) ? rec.plan : cur.plan,
+                subscriptionStatus:
+                  subRank(rec.subscriptionStatus) > subRank(cur.subscriptionStatus)
+                    ? rec.subscriptionStatus
+                    : cur.subscriptionStatus,
+                locality: cur.locality || rec.locality,
+                targetRole: cur.targetRole || rec.targetRole,
+                headline: cur.headline || rec.headline,
+                stripeCustomerId: cur.stripeCustomerId || rec.stripeCustomerId,
+              };
             }
           }
           for (const [uid, ws] of Object.entries(snapshot.workspaces || {})) {
@@ -6762,22 +6926,26 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
               store.workspaces[uid] = ws;
             }
           }
-          for (const [rid, relay] of Object.entries(snapshot.relayApplications || {})) {
-            if (!store.relayApplications[rid]) store.relayApplications[rid] = relay;
+          for (const [, relay] of Object.entries(snapshot.relayApplications || {})) {
+            mergeRelayRecord(relay);
           }
           for (const [tok, del] of Object.entries(snapshot.deletedRelayTokens || {})) {
             if (!store.deletedRelayTokens[tok]) store.deletedRelayTokens[tok] = del;
           }
-          for (const [ckey, contact] of Object.entries(snapshot.companyContacts || {})) {
-            if (!store.companyContacts[ckey]) {
-              store.companyContacts[ckey] = contact;
+          for (const [, contact] of Object.entries(snapshot.companyContacts || {})) {
+            mergeCompanyContactRecord(contact);
+          }
+          if (Array.isArray(snapshot.newsletters)) {
+            const existingNlIds = new Set((store.newsletters || []).map((n) => n.id));
+            for (const nl of snapshot.newsletters) {
+              if (nl?.id && !existingNlIds.has(nl.id)) store.newsletters.push(nl);
             }
           }
-          if ((store.newsletters || []).length === 0 && Array.isArray(snapshot.newsletters)) {
-            store.newsletters = snapshot.newsletters;
-          }
-          if ((store.abuseIncidents || []).length === 0 && Array.isArray(snapshot.abuseIncidents)) {
-            store.abuseIncidents = snapshot.abuseIncidents;
+          if (Array.isArray(snapshot.abuseIncidents)) {
+            const existingIncIds = new Set((store.abuseIncidents || []).map((i) => i.id));
+            for (const inc of snapshot.abuseIncidents) {
+              if (inc?.id && !existingIncIds.has(inc.id)) store.abuseIncidents.push(inc);
+            }
           }
           for (const [bk, bv] of Object.entries(snapshot.bannedIdentifiers || {})) {
             if (!store.bannedIdentifiers[bk]) store.bannedIdentifiers[bk] = bv;
@@ -6800,8 +6968,11 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           if ((store.boutiqueProducts || []).length === 0 && Array.isArray(snapshot.boutiqueProducts)) {
             store.boutiqueProducts = snapshot.boutiqueProducts;
           }
-          if ((store.boutiqueOrders || []).length === 0 && Array.isArray(snapshot.boutiqueOrders)) {
-            store.boutiqueOrders = snapshot.boutiqueOrders;
+          if (Array.isArray(snapshot.boutiqueOrders)) {
+            const existingOrdIds = new Set((store.boutiqueOrders || []).map((o) => o.id));
+            for (const ord of snapshot.boutiqueOrders) {
+              if (ord?.id && !existingOrdIds.has(ord.id)) store.boutiqueOrders.push(ord);
+            }
           }
           if (!store.adminMailConfig && snapshot.adminMailConfig) {
             store.adminMailConfig = snapshot.adminMailConfig;
@@ -6812,14 +6983,38 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       if (Array.isArray(firestoreUsers)) {
         for (const rawUser of firestoreUsers) {
           const uid = String(rawUser?.uid || '').trim();
-          if (!uid || store.users[uid]) continue;
+          if (!uid) continue;
           const email = String(rawUser?.email || '').trim().slice(0, 200);
           const phone = String(rawUser?.phone || '').trim().slice(0, 40);
           if (isIdentifierBanned(store, email, phone, uid)) continue;
+
+          const existingDirect = store.users[uid];
           const byId =
+            existingDirect ||
             (email ? findUserByIdentifier(store, email) : undefined) ||
             (phone ? findUserByIdentifier(store, phone) : undefined);
-          if (byId) continue;
+
+          if (byId) {
+            const incPlan =
+              rawUser?.plan === 'standard' || rawUser?.plan === 'business' || rawUser?.plan === 'premium'
+                ? rawUser.plan
+                : 'trial';
+            const incSub =
+              rawUser?.subscriptionStatus === 'active' ||
+              rawUser?.subscriptionStatus === 'expired' ||
+              rawUser?.subscriptionStatus === 'canceled'
+                ? rawUser.subscriptionStatus
+                : 'trialing';
+            if (planRank(incPlan) > planRank(byId.plan)) byId.plan = incPlan;
+            if (subRank(incSub) > subRank(byId.subscriptionStatus)) byId.subscriptionStatus = incSub;
+            if (!byId.locality && rawUser?.locality) byId.locality = String(rawUser.locality).slice(0, 120);
+            if (!byId.phone && phone) byId.phone = phone;
+            if (!byId.email && email) byId.email = email;
+            if (!byId.stripeCustomerId && rawUser?.stripeCustomerId) {
+              byId.stripeCustomerId = String(rawUser.stripeCustomerId);
+            }
+            continue;
+          }
 
           const nowIso = new Date().toISOString();
           store.users[uid] = {
@@ -6857,9 +7052,27 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         }
       }
 
+      if (Array.isArray(liveContacts)) {
+        for (const c of liveContacts) {
+          mergeCompanyContactRecord(c as Partial<CompanyContactServer>);
+        }
+      }
+
+      if (Array.isArray(liveRelays)) {
+        for (const r of liveRelays) {
+          mergeRelayRecord(r as Partial<RelayApplicationRecordServer>);
+        }
+      }
+
       writeStore(store);
       if (restoredUsersCount > 0) {
         emitAdminEvent('admin_users_update', { restoredUsersCount });
+      }
+      if (hydratedContactsCount > 0) {
+        emitAdminEvent('admin_contacts_update', { hydratedContactsCount });
+      }
+      if (hydratedRelaysCount > 0) {
+        emitAdminEvent('admin_relay_update', { hydratedRelaysCount });
       }
       res.json({
         ok: true,
