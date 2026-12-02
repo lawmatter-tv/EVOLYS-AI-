@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { EventEmitter } from 'events';
 import fs from 'fs';
 import net from 'net';
+import nodemailer from 'nodemailer';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -46,9 +47,12 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const DEFAULT_DATA_DIR = process.env.VERCEL
-  ? path.join(os.tmpdir(), 'evolys-data')
-  : path.resolve(__dirname, '..', '.data');
+const CUSTOM_STORE_DIR = (process.env.EVOLYS_STORE_DIR || '').trim();
+const DEFAULT_DATA_DIR =
+  CUSTOM_STORE_DIR ||
+  (process.env.VERCEL
+    ? path.join(os.tmpdir(), 'evolys-data')
+    : path.resolve(__dirname, '..', '.data'));
 const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
 let activeDataDir = DEFAULT_DATA_DIR;
@@ -91,7 +95,9 @@ function resolveSessionSecrets(): { primary: string; accepted: string[] } {
   accepted.add(deterministicSecret);
 
   let pinnedActiveDir = false;
-  const tryDirs = [DEFAULT_DATA_DIR, FALLBACK_TMP_DIR];
+  const tryDirs = [CUSTOM_STORE_DIR, DEFAULT_DATA_DIR, FALLBACK_TMP_DIR].filter(
+    (d, i, arr) => Boolean(d) && arr.indexOf(d) === i
+  );
   for (const dir of tryDirs) {
     try {
       if (!fs.existsSync(dir)) {
@@ -130,6 +136,10 @@ const AUTO_DISPATCH_DELAY_MS = 10 * 60 * 1000;
 
 const realtimeBus = new EventEmitter();
 realtimeBus.setMaxListeners(200);
+
+function emitAdminEvent(type: string, data: unknown = { at: new Date().toISOString() }): void {
+  realtimeBus.emit('event', { targetRole: 'admin', type, data });
+}
 
 interface AdminStatsDossierServer {
   atsScore: number;
@@ -181,7 +191,7 @@ interface RelayApplicationRecordServer {
   queuedAt: string;
   scheduledSendAt: string;
   sentToCompanyAt?: string;
-  emailDeliveryMode?: 'resend' | 'gmail_ready';
+  emailDeliveryMode?: 'resend' | 'gmail_ready' | 'admin_icloud' | 'admin_gmail' | 'admin_smtp';
   recruiterToken: string;
   recruiterFeedback?: RecruiterFeedbackServer;
   aiCandidateMessage?: string;
@@ -221,19 +231,51 @@ interface SmartNotificationServer {
   meta?: Record<string, string>;
 }
 
+interface ContactUserInteractionServer {
+  uid: string;
+  userName: string;
+  userEmail: string;
+  jobTitle?: string;
+  action: 'viewed' | 'applied';
+  at: string;
+}
+
 interface CompanyContactServer {
   id: string;
   email: string;
+  phone?: string;
+  contactInfo?: string;
   companyName: string;
   lastJobTitle?: string;
-  source: 'application' | 'manual';
+  jobUrl?: string;
+  locality?: string;
+  portalSource?: string;
+  source: 'ai_job_search' | 'url_parse' | 'application' | 'manual';
+  discoveredByName?: string;
+  discoveredByEmail?: string;
+  viewedByUsers?: ContactUserInteractionServer[];
+  appliedByUsers?: ContactUserInteractionServer[];
   addedAt: string;
+  updatedAt?: string;
+}
+
+interface AdminMailConfigServer {
+  provider: 'icloud' | 'gmail' | 'custom';
+  senderEmail: string;
+  senderName: string;
+  smtpHost: string;
+  smtpPort: number;
+  secure: boolean;
+  encryptedPassword: string;
+  updatedAt: string;
+  lastVerifiedAt?: string;
+  lastError?: string;
 }
 
 interface NewsletterCampaignServer {
   id: string;
   audience: 'users' | 'companies';
-  channel: 'in_app_and_email' | 'gmail';
+  channel: 'in_app_and_email' | 'gmail' | 'admin_mailer';
   subject: string;
   body: string;
   recipientCount: number;
@@ -568,6 +610,7 @@ interface StoreShape {
   academyCommunityCourses: Record<string, CommunityAcademyCourseServer>;
   boutiqueProducts: BoutiqueProductServer[];
   boutiqueOrders: BoutiqueOrderServer[];
+  adminMailConfig?: AdminMailConfigServer;
 }
 
 const LEGACY_DEMO_BOUTIQUE_IDS = new Set([
@@ -625,6 +668,7 @@ function createEmptyStore(): StoreShape {
     academyCommunityCourses: {},
     boutiqueProducts: [],
     boutiqueOrders: [],
+    adminMailConfig: undefined,
   };
 }
 
@@ -661,6 +705,7 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
         academyCommunityCourses: parsed.academyCommunityCourses || {},
         boutiqueProducts: savedProducts,
         boutiqueOrders: Array.isArray(parsed.boutiqueOrders) ? parsed.boutiqueOrders : [],
+        adminMailConfig: parsed.adminMailConfig || undefined,
       },
     };
   } catch {
@@ -674,10 +719,11 @@ function readStore(): StoreShape {
   }
 
   const candidates = [
+    CUSTOM_STORE_DIR ? path.join(CUSTOM_STORE_DIR, 'evolys-store.json') : '',
     path.join(activeDataDir, 'evolys-store.json'),
     path.join(DEFAULT_DATA_DIR, 'evolys-store.json'),
     path.join(FALLBACK_TMP_DIR, 'evolys-store.json'),
-  ].filter((p, idx, arr) => arr.indexOf(p) === idx);
+  ].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
 
   const loaded = candidates
     .map((p) => parseStoreFromFile(p))
@@ -692,7 +738,7 @@ function readStore(): StoreShape {
     return cachedStore;
   }
 
-  // Merge missing users/workspaces/academy across primary & backup files so nothing is ever lost
+  // Merge missing users/workspaces/contacts/mailConfig across primary & backup files so nothing is ever lost
   const base = loaded[0].store;
   for (let i = 1; i < loaded.length; i += 1) {
     const extra = loaded[i].store;
@@ -701,6 +747,12 @@ function readStore(): StoreShape {
     }
     for (const [uid, ws] of Object.entries(extra.workspaces)) {
       if (!base.workspaces[uid]) base.workspaces[uid] = ws;
+    }
+    for (const [rid, relay] of Object.entries(extra.relayApplications || {})) {
+      if (!base.relayApplications[rid]) base.relayApplications[rid] = relay;
+    }
+    for (const [ckey, contact] of Object.entries(extra.companyContacts || {})) {
+      if (!base.companyContacts[ckey]) base.companyContacts[ckey] = contact;
     }
     for (const [uid, ac] of Object.entries(extra.academy)) {
       if (!base.academy[uid]) base.academy[uid] = ac;
@@ -711,13 +763,27 @@ function readStore(): StoreShape {
     for (const [cid, cc] of Object.entries(extra.academyCommunityCourses || {})) {
       if (!base.academyCommunityCourses[cid]) base.academyCommunityCourses[cid] = cc;
     }
+    if (!base.adminMailConfig && extra.adminMailConfig) {
+      base.adminMailConfig = extra.adminMailConfig;
+    }
   }
 
   cachedStore = base;
   return cachedStore;
 }
 
-function writeStore(store: StoreShape): void {
+function writeStore(store: StoreShape, allowShrink = false): void {
+  if (!allowShrink && Object.keys(store.users).length === 0) {
+    const existingOnDisk = parseStoreFromFile(getStorePath());
+    if (existingOnDisk && Object.keys(existingOnDisk.store.users).length > 0) {
+      for (const [uid, rec] of Object.entries(existingOnDisk.store.users)) {
+        if (!store.users[uid]) store.users[uid] = rec;
+      }
+      for (const [uid, ws] of Object.entries(existingOnDisk.store.workspaces)) {
+        if (!store.workspaces[uid]) store.workspaces[uid] = ws;
+      }
+    }
+  }
   cachedStore = store;
   const serialized = JSON.stringify(store);
 
@@ -964,6 +1030,155 @@ function decryptAccountVault(token: string): EncryptedAccountVaultPayload | null
       }
     }
     return null;
+  } catch {
+    return null;
+  }
+}
+
+function encryptSecretText(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getAccountVaultAesKey(SESSION_SECRET), iv);
+  const encrypted = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function decryptSecretText(token: string): string | null {
+  try {
+    const parts = String(token || '').trim().split('.');
+    if (parts.length !== 3) return null;
+    const iv = Buffer.from(parts[0], 'base64url');
+    const tag = Buffer.from(parts[1], 'base64url');
+    const encrypted = Buffer.from(parts[2], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
+    for (const secret of ACCEPTED_SESSION_SECRETS) {
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(secret), iv);
+        decipher.setAuthTag(tag);
+        return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+      } catch {
+        // Try next secret
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function encryptCloudStoreSnapshot(store: StoreShape): string {
+  const cleanUsers: Record<string, ServerUserRecord> = {};
+  for (const [uid, u] of Object.entries(store.users || {})) {
+    cleanUsers[uid] = {
+      ...u,
+      // Keep light avatars, trim oversized base64 images from cloud backup to keep snapshot compact
+      photoDataUrl: u.photoDataUrl && u.photoDataUrl.length <= 24000 ? u.photoDataUrl : '',
+    };
+  }
+  const compact: Partial<StoreShape> = {
+    users: cleanUsers,
+    workspaces: store.workspaces || {},
+    relayApplications: store.relayApplications || {},
+    deletedRelayTokens: store.deletedRelayTokens || {},
+    companyContacts: store.companyContacts || {},
+    newsletters: (store.newsletters || []).slice(0, 40),
+    abuseIncidents: (store.abuseIncidents || []).slice(0, 80),
+    bannedIdentifiers: store.bannedIdentifiers || {},
+    businessClients: store.businessClients || {},
+    promoTasks: store.promoTasks || {},
+    academy: store.academy || {},
+    academyDocuments: store.academyDocuments || {},
+    academyCommunityCourses: store.academyCommunityCourses || {},
+    boutiqueProducts: store.boutiqueProducts || [],
+    boutiqueOrders: store.boutiqueOrders || [],
+    adminMailConfig: store.adminMailConfig,
+  };
+  let compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'));
+  // If workspace extracted texts exceed Firestore 900KB doc limit, trim heavy extractedText fields
+  if (compressed.length > 620000) {
+    const slimWorkspaces: StoreShape['workspaces'] = {};
+    for (const [uid, ws] of Object.entries(compact.workspaces || {})) {
+      slimWorkspaces[uid] = {
+        cvs: Array.isArray(ws?.cvs)
+          ? (ws.cvs as Record<string, unknown>[]).slice(0, 8).map((c) => ({
+              ...c,
+              analysis:
+                c?.analysis && typeof c.analysis === 'object'
+                  ? { ...(c.analysis as Record<string, unknown>), extractedText: '' }
+                  : c?.analysis,
+            }))
+          : [],
+        applications: Array.isArray(ws?.applications) ? ws.applications.slice(0, 50) : [],
+      };
+    }
+    compact.workspaces = slimWorkspaces;
+    compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'));
+  }
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getAccountVaultAesKey(SESSION_SECRET), iv);
+  const encrypted = Buffer.concat([cipher.update(compressed), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function decryptCloudStoreSnapshot(token: string): Partial<StoreShape> | null {
+  try {
+    const parts = String(token || '').trim().split('.');
+    if (parts.length !== 4 || parts[0] !== 'v1') return null;
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const encrypted = Buffer.from(parts[3], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
+    for (const secret of ACCEPTED_SESSION_SECRETS) {
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(secret), iv);
+        decipher.setAuthTag(tag);
+        const compressed = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+        const jsonStr = zlib.inflateRawSync(compressed).toString('utf8');
+        const parsed = JSON.parse(jsonStr) as Partial<StoreShape>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch {
+        // Try next secret
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function signSseTicket(uid: string, isAdmin: boolean): string {
+  const exp = Date.now() + 90 * 1000;
+  const payload = Buffer.from(JSON.stringify({ uid, isAdmin, exp })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`sse-ticket:${payload}`)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySseTicket(ticket: string): { uid: string; isAdmin: boolean } | null {
+  const parts = String(ticket || '').trim().split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const sigBuf = Buffer.from(sig);
+  const valid = ACCEPTED_SESSION_SECRETS.some((secret) => {
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`sse-ticket:${payload}`)
+      .digest('base64url');
+    const expBuf = Buffer.from(expected);
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+  });
+  if (!valid) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      uid?: string;
+      isAdmin?: boolean;
+      exp?: number;
+    };
+    if (!parsed.uid || !parsed.exp || Date.now() > parsed.exp) return null;
+    return { uid: String(parsed.uid), isAdmin: Boolean(parsed.isAdmin) };
   } catch {
     return null;
   }
@@ -1697,6 +1912,142 @@ Retourne UNIQUEMENT un objet JSON : { "message": string }`,
   return fallbackMsg;
 }
 
+function resolveActiveAdminMailConfig(store: StoreShape): {
+  configured: boolean;
+  provider: 'icloud' | 'gmail' | 'custom' | 'none';
+  senderEmail: string;
+  senderName: string;
+  smtpHost: string;
+  smtpPort: number;
+  secure: boolean;
+  password: string;
+  updatedAt?: string;
+  lastVerifiedAt?: string;
+  lastError?: string;
+} {
+  const stored = store.adminMailConfig;
+  if (stored?.senderEmail && stored?.encryptedPassword) {
+    const decryptedPass = decryptSecretText(stored.encryptedPassword);
+    if (decryptedPass) {
+      return {
+        configured: true,
+        provider: stored.provider || 'icloud',
+        senderEmail: stored.senderEmail,
+        senderName: stored.senderName || 'EVOLYS Candidatures',
+        smtpHost: stored.smtpHost,
+        smtpPort: stored.smtpPort,
+        secure: stored.secure,
+        password: decryptedPass,
+        updatedAt: stored.updatedAt,
+        lastVerifiedAt: stored.lastVerifiedAt,
+        lastError: stored.lastError,
+      };
+    }
+  }
+
+  const icloudUser = (process.env.ICLOUD_SMTP_USER || '').trim();
+  const icloudPass = (process.env.ICLOUD_SMTP_PASS || '').trim();
+  if (icloudUser && icloudPass) {
+    return {
+      configured: true,
+      provider: 'icloud',
+      senderEmail: icloudUser,
+      senderName: 'EVOLYS Candidatures',
+      smtpHost: 'smtp.mail.me.com',
+      smtpPort: 587,
+      secure: false,
+      password: icloudPass,
+    };
+  }
+
+  const gmailUser = (process.env.GMAIL_SMTP_USER || '').trim();
+  const gmailPass = (process.env.GMAIL_SMTP_PASS || '').trim();
+  if (gmailUser && gmailPass) {
+    return {
+      configured: true,
+      provider: 'gmail',
+      senderEmail: gmailUser,
+      senderName: 'EVOLYS Candidatures',
+      smtpHost: 'smtp.gmail.com',
+      smtpPort: 465,
+      secure: true,
+      password: gmailPass,
+    };
+  }
+
+  const adminUser = (process.env.ADMIN_MAIL_USER || '').trim();
+  const adminPass = (process.env.ADMIN_MAIL_PASS || '').trim();
+  if (adminUser && adminPass) {
+    const envProv = (process.env.ADMIN_MAIL_PROVIDER || '').trim().toLowerCase();
+    const isGmail = envProv === 'gmail' || adminUser.toLowerCase().endsWith('@gmail.com');
+    const isIcloud =
+      envProv === 'icloud' ||
+      adminUser.toLowerCase().endsWith('@icloud.com') ||
+      adminUser.toLowerCase().endsWith('@me.com');
+    return {
+      configured: true,
+      provider: isGmail ? 'gmail' : isIcloud ? 'icloud' : 'custom',
+      senderEmail: adminUser,
+      senderName: 'EVOLYS Candidatures',
+      smtpHost: isGmail ? 'smtp.gmail.com' : 'smtp.mail.me.com',
+      smtpPort: isGmail ? 465 : 587,
+      secure: isGmail,
+      password: adminPass,
+    };
+  }
+
+  return {
+    configured: false,
+    provider: 'none',
+    senderEmail: stored?.senderEmail || '',
+    senderName: stored?.senderName || 'EVOLYS Candidatures',
+    smtpHost: stored?.smtpHost || '',
+    smtpPort: stored?.smtpPort || 587,
+    secure: Boolean(stored?.secure),
+    password: '',
+    updatedAt: stored?.updatedAt,
+    lastVerifiedAt: stored?.lastVerifiedAt,
+    lastError: stored?.lastError,
+  };
+}
+
+function getMaskedAdminMailStatus(store: StoreShape) {
+  const cfg = resolveActiveAdminMailConfig(store);
+  return {
+    configured: cfg.configured,
+    provider: cfg.provider,
+    senderEmail: cfg.senderEmail,
+    senderName: cfg.senderName,
+    smtpHost: cfg.smtpHost || undefined,
+    smtpPort: cfg.smtpPort || undefined,
+    hasPassword: Boolean(cfg.password),
+    updatedAt: cfg.updatedAt,
+    lastVerifiedAt: cfg.lastVerifiedAt,
+    lastError: cfg.lastError,
+  };
+}
+
+function resolveSmtpTransportSettings(params: {
+  provider: 'icloud' | 'gmail' | 'custom';
+  senderEmail: string;
+  smtpHost?: string;
+  smtpPort?: number;
+}) {
+  if (params.provider === 'gmail') {
+    return { smtpHost: 'smtp.gmail.com', smtpPort: 465, secure: true };
+  }
+  if (params.provider === 'icloud') {
+    return { smtpHost: 'smtp.mail.me.com', smtpPort: 587, secure: false };
+  }
+  const host = String(params.smtpHost || '').trim() || 'smtp.mail.me.com';
+  const port = Number(params.smtpPort || 587) || 587;
+  return {
+    smtpHost: host,
+    smtpPort: port,
+    secure: port === 465,
+  };
+}
+
 async function sendRelayEmailViaResend(params: {
   to: string[];
   subject: string;
@@ -1752,6 +2103,261 @@ async function sendRelayEmailViaResend(params: {
   }
 }
 
+async function sendEvolysEmail(params: {
+  store?: StoreShape;
+  to: string[];
+  subject: string;
+  html: string;
+  text?: string;
+  replyTo?: string;
+  attachments?: Array<{ filename: string; content: string; content_type?: string }>;
+}): Promise<{
+  ok: boolean;
+  mode: 'admin_icloud' | 'admin_gmail' | 'admin_smtp' | 'resend' | 'none';
+  error?: string;
+}> {
+  const store = params.store || readStore();
+  const safeRecipients = (params.to || [])
+    .map((addr) => sanitizeEmailHeader(addr))
+    .filter((addr) => isValidEmailAddress(addr));
+  const safeSubject = sanitizeEmailHeader(params.subject).slice(0, 220);
+
+  if (safeRecipients.length === 0 || !safeSubject) {
+    return { ok: false, mode: 'none', error: 'Destinataire ou objet invalide.' };
+  }
+
+  const mailCfg = resolveActiveAdminMailConfig(store);
+  if (mailCfg.configured && mailCfg.senderEmail && mailCfg.password) {
+    try {
+      const transporter = nodemailer.createTransport({
+        host: mailCfg.smtpHost,
+        port: mailCfg.smtpPort,
+        secure: mailCfg.secure,
+        requireTLS: !mailCfg.secure,
+        auth: {
+          user: mailCfg.senderEmail,
+          pass: mailCfg.password,
+        },
+        connectionTimeout: 12000,
+        greetingTimeout: 12000,
+        socketTimeout: 20000,
+      });
+
+      const replyToAddr = sanitizeEmailHeader(params.replyTo || mailCfg.senderEmail);
+      const fromHeader = `${sanitizeEmailHeader(mailCfg.senderName || 'EVOLYS Candidatures')} <${mailCfg.senderEmail}>`;
+
+      await transporter.sendMail({
+        from: fromHeader,
+        to: safeRecipients.join(', '),
+        replyTo: isValidEmailAddress(replyToAddr) ? replyToAddr : mailCfg.senderEmail,
+        subject: safeSubject,
+        text: params.text || undefined,
+        html: params.html,
+        attachments: (params.attachments || []).map((att) => ({
+          filename: att.filename,
+          content: Buffer.from(att.content, 'base64'),
+          contentType: att.content_type || 'application/octet-stream',
+        })),
+      });
+
+      if (store.adminMailConfig) {
+        store.adminMailConfig.lastVerifiedAt = new Date().toISOString();
+        store.adminMailConfig.lastError = undefined;
+      }
+
+      const mode =
+        mailCfg.provider === 'icloud'
+          ? 'admin_icloud'
+          : mailCfg.provider === 'gmail'
+            ? 'admin_gmail'
+            : 'admin_smtp';
+      return { ok: true, mode };
+    } catch (smtpErr) {
+      const errMsg = smtpErr instanceof Error ? smtpErr.message : String(smtpErr || 'Erreur SMTP');
+      if (store.adminMailConfig) {
+        store.adminMailConfig.lastError = errMsg.slice(0, 240);
+      }
+      console.warn('[EVOLYS SMTP Mailer]', errMsg);
+    }
+  }
+
+  // Resend remains inactive unless RESEND_API_KEY env var is explicitly set
+  const resendOk = await sendRelayEmailViaResend({
+    to: safeRecipients,
+    subject: safeSubject,
+    html: params.html,
+    replyTo: params.replyTo,
+    attachments: params.attachments,
+  });
+  if (resendOk) {
+    return { ok: true, mode: 'resend' };
+  }
+
+  return {
+    ok: false,
+    mode: 'none',
+    error: store.adminMailConfig?.lastError || 'Aucun expéditeur e-mail administrateur actif.',
+  };
+}
+
+function buildContactLookupKey(params: {
+  email?: string;
+  companyName?: string;
+  jobUrl?: string;
+  jobTitle?: string;
+}): string {
+  const cleanEmail = sanitizeEmailHeader(params.email || '').toLowerCase();
+  if (cleanEmail && isValidEmailAddress(cleanEmail)) {
+    return cleanEmail;
+  }
+  const compSlug = buildSafeRelayFileSlug(params.companyName || 'Entreprise').toLowerCase();
+  let hostOrSlug = '';
+  if (params.jobUrl) {
+    try {
+      const parsed = new URL(params.jobUrl);
+      hostOrSlug = `${parsed.hostname}${parsed.pathname}`.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 48);
+    } catch {
+      hostOrSlug = '';
+    }
+  }
+  if (!hostOrSlug && params.jobTitle) {
+    hostOrSlug = buildSafeRelayFileSlug(params.jobTitle).toLowerCase().slice(0, 36);
+  }
+  return `offer:${compSlug}:${hostOrSlug || 'general'}`;
+}
+
+function upsertDiscoveredJobContact(
+  store: StoreShape,
+  params: {
+    companyName: string;
+    email?: string;
+    phone?: string;
+    contactInfo?: string;
+    jobTitle?: string;
+    jobUrl?: string;
+    locality?: string;
+    portalSource?: string;
+    source: CompanyContactServer['source'];
+    user?: ServerUserRecord;
+    action?: 'viewed' | 'applied';
+  }
+): CompanyContactServer | null {
+  const companyName = sanitizeEmployerCompanyName({
+    rawCompany: params.companyName,
+    title: params.jobTitle,
+    jobUrl: params.jobUrl,
+  });
+  const cleanEmail = sanitizeEmailHeader(params.email || '').toLowerCase().slice(0, 200);
+  const validEmail =
+    cleanEmail && isValidEmailAddress(cleanEmail) && !isPortalEmailAddress(cleanEmail, params.jobUrl)
+      ? cleanEmail
+      : '';
+  const cleanPhone = String(params.phone || '').trim().slice(0, 60);
+  const cleanInfo = String(params.contactInfo || '').trim().slice(0, 240);
+  const cleanJobTitle = String(params.jobTitle || '').trim().slice(0, 160);
+  const cleanJobUrl = String(params.jobUrl || '').trim().slice(0, 400);
+
+  // Save if we have a real employer company/offer or direct contact coordinate
+  if (!companyName && !validEmail && !cleanPhone) {
+    return null;
+  }
+
+  const nowIso = new Date().toISOString();
+  const primaryKey = buildContactLookupKey({
+    email: validEmail,
+    companyName: companyName || 'Entreprise',
+    jobUrl: cleanJobUrl,
+    jobTitle: cleanJobTitle,
+  });
+
+  // Check if a placeholder offer key already exists for the same URL or company+title and upgrade it if email is discovered
+  let existing: CompanyContactServer | undefined = store.companyContacts[primaryKey];
+  if (validEmail && !existing) {
+    const fallbackOfferKey = buildContactLookupKey({
+      companyName: companyName || 'Entreprise',
+      jobUrl: cleanJobUrl,
+      jobTitle: cleanJobTitle,
+    });
+    if (store.companyContacts[fallbackOfferKey]) {
+      existing = store.companyContacts[fallbackOfferKey];
+      delete store.companyContacts[fallbackOfferKey];
+    }
+  }
+  if (!existing && cleanJobUrl) {
+    const matchedEntry = Object.entries(store.companyContacts).find(
+      ([, c]) => c.jobUrl && c.jobUrl === cleanJobUrl
+    );
+    if (matchedEntry) {
+      existing = matchedEntry[1];
+      if (validEmail && matchedEntry[0] !== primaryKey) {
+        delete store.companyContacts[matchedEntry[0]];
+      }
+    }
+  }
+
+  const targetKey = existing && existing.email && !validEmail ? existing.email.toLowerCase() : primaryKey;
+  const userName = params.user
+    ? `${params.user.firstName || ''} ${params.user.lastName || ''}`.trim() || params.user.email || 'Candidat EVOLYS'
+    : '';
+  const userEmail = params.user?.email || params.user?.phone || '';
+
+  const viewedList = [...(existing?.viewedByUsers || [])];
+  const appliedList = [...(existing?.appliedByUsers || [])];
+
+  if (params.user && params.action) {
+    const interaction: ContactUserInteractionServer = {
+      uid: params.user.uid,
+      userName: userName || 'Membre EVOLYS',
+      userEmail,
+      jobTitle: cleanJobTitle || existing?.lastJobTitle,
+      action: params.action,
+      at: nowIso,
+    };
+    if (params.action === 'viewed') {
+      const idx = viewedList.findIndex(
+        (v) => v.uid === params.user!.uid && (v.jobTitle || '') === (interaction.jobTitle || '')
+      );
+      if (idx >= 0) viewedList[idx] = interaction;
+      else viewedList.unshift(interaction);
+    } else if (params.action === 'applied') {
+      const idx = appliedList.findIndex(
+        (v) => v.uid === params.user!.uid && (v.jobTitle || '') === (interaction.jobTitle || '')
+      );
+      if (idx >= 0) appliedList[idx] = interaction;
+      else appliedList.unshift(interaction);
+      // Applying also implies user viewed the offer
+      if (!viewedList.some((v) => v.uid === params.user!.uid)) {
+        viewedList.unshift({ ...interaction, action: 'viewed' });
+      }
+    }
+  }
+
+  const updated: CompanyContactServer = {
+    id: existing?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
+    email: validEmail || existing?.email || '',
+    phone: cleanPhone || existing?.phone || undefined,
+    contactInfo:
+      cleanInfo ||
+      existing?.contactInfo ||
+      ([validEmail || existing?.email, cleanPhone || existing?.phone].filter(Boolean).join(' · ') || undefined),
+    companyName: companyName || existing?.companyName || 'Entreprise',
+    lastJobTitle: cleanJobTitle || existing?.lastJobTitle || undefined,
+    jobUrl: cleanJobUrl || existing?.jobUrl || undefined,
+    locality: String(params.locality || existing?.locality || '').trim().slice(0, 120) || undefined,
+    portalSource: String(params.portalSource || existing?.portalSource || '').trim().slice(0, 100) || undefined,
+    source: existing?.source === 'manual' ? 'manual' : validEmail && params.source === 'application' ? 'application' : existing?.source || params.source,
+    discoveredByName: existing?.discoveredByName || userName || undefined,
+    discoveredByEmail: existing?.discoveredByEmail || userEmail || undefined,
+    viewedByUsers: viewedList.slice(0, 40),
+    appliedByUsers: appliedList.slice(0, 40),
+    addedAt: existing?.addedAt || nowIso,
+    updatedAt: nowIso,
+  };
+
+  store.companyContacts[targetKey] = updated;
+  return updated;
+}
+
 function buildSafeRelayFileSlug(name: string): string {
   return String(name || 'Candidat')
     .normalize('NFD')
@@ -1765,7 +2371,7 @@ async function dispatchRelayApplication(
   store: StoreShape,
   relay: RelayApplicationRecordServer,
   appOrigin: string
-): Promise<{ deliveredViaResend: boolean; feedbackUrl: string }> {
+): Promise<{ deliveredViaResend: boolean; deliveryMode: string; feedbackUrl: string }> {
   const feedbackUrl = `${appOrigin}/?recruiter_feedback=${encodeURIComponent(relay.recruiterToken)}`;
   const d = relay.adminDossier;
   const slug = buildSafeRelayFileSlug(relay.candidateName);
@@ -1810,7 +2416,7 @@ async function dispatchRelayApplication(
     </div>
     <div style="border:1px solid #d7e0db;border-top:0;padding:24px;border-radius:0 0 16px 16px;background:#ffffff;">
       <p>Bonjour l'équipe recrutement de <strong>${escapeHtml(relay.company)}</strong>,</p>
-      <p>EVOLYS (<strong>${escapeHtml(APPLICATION_SENDER_EMAIL)}</strong>) vous transmet en pièces jointes le <strong>dossier complet</strong> pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong> :</p>
+      <p>EVOLYS vous transmet en pièces jointes le <strong>dossier complet</strong> pour le poste de <strong>${escapeHtml(relay.jobTitle)}</strong> :</p>
       <ul style="background:#f4f7f5;padding:14px 18px 14px 32px;border-radius:12px;margin:14px 0;font-size:13.5px;">
         <li><strong>CV structuré :</strong> Parcours optimisé de ${escapeHtml(relay.candidateName)}</li>
         <li><strong>Lettre de motivation :</strong> Lettre adaptée pour ${escapeHtml(relay.company)}</li>
@@ -1827,32 +2433,34 @@ async function dispatchRelayApplication(
       </div>
       <hr style="border:0;border-top:1px solid #e5e7eb;margin:20px 0 14px;" />
       <p style="font-size:12px;color:#5d6a62;margin:0;text-align:center;">
-        Expéditeur candidatures : ${escapeHtml(APPLICATION_SENDER_EMAIL)} &nbsp;·&nbsp; Support Client EVOLYS : ${escapeHtml(CLIENT_SUPPORT_EMAIL)}
+        Support Client EVOLYS : ${escapeHtml(CLIENT_SUPPORT_EMAIL)}
       </p>
     </div>
   </div>`;
 
-  const deliveredViaResend = relay.companyEmail
-    ? await sendRelayEmailViaResend({
+  const emailResult = relay.companyEmail
+    ? await sendEvolysEmail({
+        store,
         to: [relay.companyEmail],
-        subject: `[EVOLYS] Dossier Candidature (3 Pièces) : ${relay.candidateName} — ${relay.jobTitle} (${relay.company})`,
+        subject: `[EVOLYS] Dossier Candidature : ${relay.candidateName} — ${relay.jobTitle} (${relay.company})`,
         html,
-        replyTo: APPLICATION_SENDER_EMAIL,
+        replyTo: relay.candidateEmail || CLIENT_SUPPORT_EMAIL,
         attachments,
       })
-    : false;
+    : { ok: false, mode: 'none' as const };
 
   const nowIso = new Date().toISOString();
   relay.status = 'sent_to_company';
   relay.sentToCompanyAt = nowIso;
   relay.updatedAt = nowIso;
-  relay.emailDeliveryMode = deliveredViaResend ? 'resend' : 'gmail_ready';
+  relay.emailDeliveryMode =
+    emailResult.ok && emailResult.mode !== 'none' ? emailResult.mode : 'gmail_ready';
   store.relayApplications[relay.id] = relay;
   syncWorkspaceRelayApp(store, relay);
 
   pushNotificationInStore(store, relay.ownerUid, {
     title: `Candidature soumise chez ${relay.company}`,
-    body: `EVOLYS (${APPLICATION_SENDER_EMAIL}) a transmis vos 3 fichiers officiels (CV PDF + Lettre PDF + Fiche Radar IA PDF/HTML) pour « ${relay.jobTitle} ».`,
+    body: `EVOLYS a transmis votre dossier officiel (CV PDF + Lettre PDF + Fiche Radar IA PDF/HTML) pour « ${relay.jobTitle} ».`,
     category: 'application',
     actionView: 'applications',
     meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
@@ -1861,7 +2469,11 @@ async function dispatchRelayApplication(
   realtimeBus.emit('event', { targetUid: relay.ownerUid, type: 'application_update', data: relay });
   realtimeBus.emit('event', { targetRole: 'admin', type: 'application_update', data: relay });
 
-  return { deliveredViaResend, feedbackUrl };
+  return {
+    deliveredViaResend: emailResult.ok,
+    deliveryMode: relay.emailDeliveryMode,
+    feedbackUrl,
+  };
 }
 
 let isSweepingAutoQueue = false;
@@ -2728,6 +3340,12 @@ export function createApiApp() {
       }
       writeStore(store);
 
+      emitAdminEvent('admin_user_registered', {
+        uid,
+        name: `${newUser.firstName} ${newUser.lastName}`.trim(),
+        email: newUser.email,
+      });
+
       const token = signAuthToken(newUser);
       const accountVaultToken = encryptAccountVault(newUser);
       setSessionCookie(req, res, token);
@@ -2792,6 +3410,8 @@ export function createApiApp() {
         store.workspaces[user.uid] = { cvs: [], applications: [] };
       }
       writeStore(store);
+
+      emitAdminEvent('admin_user_registered', { uid: user.uid });
 
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
@@ -3100,6 +3720,8 @@ export function createApiApp() {
       }
 
       writeStore(store);
+
+      emitAdminEvent('admin_users_update', { uid });
 
       const token = signAuthToken(restoredUser);
       const accountVaultToken = encryptAccountVault(restoredUser);
@@ -3500,6 +4122,8 @@ export function createApiApp() {
       }
       writeStore(store);
 
+      emitAdminEvent('admin_users_update', { uid });
+
       const resolvedMethod = verified.provider.includes('apple') ? 'apple' : 'google';
       const userPayload = {
         ...sanitizeUserResponse(userRecord),
@@ -3713,6 +4337,7 @@ export function createApiApp() {
       store.users[req.authUid!].locality = String(locality).slice(0, 120);
     }
     writeStore(store);
+    emitAdminEvent('admin_users_update', { uid: req.authUid });
     res.json({ ok: true });
   });
 
@@ -4143,6 +4768,8 @@ export function createApiApp() {
         });
       }
       writeStore(store);
+
+      emitAdminEvent('admin_users_update', { uid: targetUid, plan: finalPlan });
 
       res.json({
         ok: true,
@@ -4844,6 +5471,35 @@ Retourne UNIQUEMENT un objet JSON :
         ...combinedRaw.filter((j) => j.scope !== 'local'),
       ].slice(0, 10);
 
+      // Save every contact/offer discovered by AI directly to Admin contact list in real time
+      try {
+        const searcherUid = resolveOptionalAuthUid(req as AuthenticatedRequest);
+        const store = readStore();
+        const searcherUser = searcherUid ? store.users[searcherUid] : undefined;
+        let savedAny = false;
+        for (const job of mergedJobs) {
+          const saved = upsertDiscoveredJobContact(store, {
+            companyName: job.company,
+            email: job.contactEmail,
+            phone: job.contactPhone,
+            contactInfo: job.contactInfo,
+            jobTitle: job.title,
+            jobUrl: job.url,
+            locality: job.location || cleanLocality,
+            portalSource: job.source,
+            source: 'ai_job_search',
+            user: searcherUser,
+          });
+          if (saved) savedAny = true;
+        }
+        if (savedAny) {
+          writeStore(store);
+          emitAdminEvent('admin_contacts_update', { count: mergedJobs.length });
+        }
+      } catch {
+        // Non-blocking harvesting
+      }
+
       const mergedSources = Array.from(
         new Set([...(groundedFeed?.sourcesUsed || []), ...fallbackFeed.sourcesUsed])
       );
@@ -4948,16 +5604,88 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
         jobUrl: safeUrl,
       });
 
+      const resolvedLocation = String(aiResp?.data?.location || scraped.location || '');
+
+      try {
+        const parserUid = resolveOptionalAuthUid(req as AuthenticatedRequest);
+        const store = readStore();
+        const parserUser = parserUid ? store.users[parserUid] : undefined;
+        const saved = upsertDiscoveredJobContact(store, {
+          companyName: resolvedCompany || 'Entreprise',
+          email: resolvedContactEmail,
+          phone: resolvedContactPhone,
+          contactInfo: resolvedContactInfo,
+          jobTitle: resolvedJobTitle,
+          jobUrl: safeUrl,
+          locality: resolvedLocation,
+          source: 'url_parse',
+          user: parserUser,
+          action: parserUser ? 'viewed' : undefined,
+        });
+        if (saved) {
+          writeStore(store);
+          emitAdminEvent('admin_contacts_update', { contactId: saved.id });
+        }
+      } catch {
+        // Non-blocking harvesting
+      }
+
       res.json({
         jobTitle: resolvedJobTitle,
         company: resolvedCompany,
-        location: String(aiResp?.data?.location || scraped.location || ''),
+        location: resolvedLocation,
         description: resolvedDescription,
         contactEmail: resolvedContactEmail,
         contactPhone: resolvedContactPhone,
         contactInfo: resolvedContactInfo,
         sourceUrl: safeUrl,
       });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Track user viewing or applying on an AI-discovered offer contact in real time
+  app.post('/api/jobs/track', (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const uid = resolveOptionalAuthUid(req);
+      const b = req.body || {};
+      const action: 'viewed' | 'applied' = b.action === 'applied' ? 'applied' : 'viewed';
+      const companyName = String(b.companyName || b.company || '').trim().slice(0, 140);
+      const email = b.email ? sanitizeEmailHeader(b.email).slice(0, 200) : '';
+      const phone = b.phone ? String(b.phone).trim().slice(0, 60) : '';
+      const contactInfo = b.contactInfo ? String(b.contactInfo).trim().slice(0, 240) : '';
+      const jobTitle = String(b.jobTitle || '').trim().slice(0, 160);
+      const jobUrl = b.jobUrl ? String(b.jobUrl).trim().slice(0, 400) : '';
+      const locality = b.locality ? String(b.locality).trim().slice(0, 120) : '';
+      const portalSource = b.portalSource ? String(b.portalSource).trim().slice(0, 100) : '';
+
+      const store = readStore();
+      const user = uid ? store.users[uid] : undefined;
+      const saved = upsertDiscoveredJobContact(store, {
+        companyName: companyName || 'Entreprise',
+        email,
+        phone,
+        contactInfo,
+        jobTitle,
+        jobUrl,
+        locality,
+        portalSource,
+        source: 'ai_job_search',
+        user,
+        action: user ? action : undefined,
+      });
+
+      if (saved) {
+        writeStore(store);
+        emitAdminEvent('admin_contacts_update', {
+          contactId: saved.id,
+          action,
+          uid,
+        });
+      }
+
+      res.json({ ok: true, contact: saved });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -5403,6 +6131,8 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
       store.users[user.uid] = user;
       writeStore(store);
 
+      emitAdminEvent('admin_users_update', { uid: user.uid });
+
       const newToken = signAuthToken(user);
       setSessionCookie(req, res, newToken);
       res.json({
@@ -5414,12 +6144,48 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
     }
   });
 
-  // --- REAL-TIME SSE STREAM ---
-  app.get('/api/events/stream', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  // --- REAL-TIME SSE STREAM (Supports Bearer/Cookie OR Signed Ticket Query for EventSource) ---
+  app.post('/api/events/ticket', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
     const store = readStore();
     const user = req.authUid ? store.users[req.authUid] : undefined;
     const userIsAdmin =
       isAdminEmail(user?.email) || isAdminEmail(user?.identifierKey) || isAdminEmail(req.authProfile?.email);
+    const ticket = signSseTicket(req.authUid!, userIsAdmin);
+    res.json({ ticket, isAdmin: userIsAdmin });
+  });
+
+  app.get('/api/events/stream', (req: AuthenticatedRequest, res: Response) => {
+    const ticketParam = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+    let authUid: string | undefined;
+    let userIsAdmin = false;
+
+    if (ticketParam) {
+      const verifiedTicket = verifySseTicket(ticketParam);
+      if (!verifiedTicket) {
+        res.status(401).json({ error: 'Ticket temps réel invalide ou expiré.' });
+        return;
+      }
+      authUid = verifiedTicket.uid;
+      userIsAdmin = verifiedTicket.isAdmin;
+    } else {
+      const { token } = extractRequestToken(req);
+      const decoded = token ? verifyAuthToken(token) : null;
+      if (!decoded) {
+        res.status(401).json({ error: 'Authentification requise.' });
+        return;
+      }
+      const store = readStore();
+      const user = store.users[decoded.uid];
+      if (user?.accountStatus === 'deleted' || user?.accountStatus === 'suspended') {
+        res.status(403).json({ error: 'Compte suspendu ou supprimé.' });
+        return;
+      }
+      authUid = decoded.uid;
+      userIsAdmin =
+        isAdminEmail(user?.email) ||
+        isAdminEmail(user?.identifierKey) ||
+        isAdminEmail(decoded.profile?.email);
+    }
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -5445,7 +6211,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
       type: string;
       data: unknown;
     }) => {
-      if (payload.targetUid && payload.targetUid === req.authUid) {
+      if (payload.targetUid && payload.targetUid === authUid) {
         sendEvent(payload.type, payload.data);
       } else if (payload.targetRole === 'admin' && userIsAdmin) {
         sendEvent(payload.type, payload.data);
@@ -5470,7 +6236,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
     res.on('close', cleanup);
     res.on('error', cleanup);
 
-    sendEvent('connected', { ok: true, uid: req.authUid, isAdmin: userIsAdmin });
+    sendEvent('connected', { ok: true, uid: authUid, isAdmin: userIsAdmin });
   });
 
   // --- SMART AI NOTIFICATIONS ---
@@ -5683,17 +6449,16 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       store.relayApplications[relayId] = relay;
 
-      if (companyEmail && isValidEmailAddress(companyEmail)) {
-        const contactKey = companyEmail.toLowerCase();
-        store.companyContacts[contactKey] = {
-          id: store.companyContacts[contactKey]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
-          email: companyEmail,
-          companyName: company,
-          lastJobTitle: jobTitle,
-          source: 'application',
-          addedAt: store.companyContacts[contactKey]?.addedAt || nowIso,
-        };
-      }
+      upsertDiscoveredJobContact(store, {
+        companyName: company,
+        email: companyEmail,
+        jobTitle,
+        jobUrl,
+        locality: jobLocation,
+        source: 'application',
+        user,
+        action: 'applied',
+      });
 
       syncWorkspaceRelayApp(store, relay);
 
@@ -5716,6 +6481,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       writeStore(store);
 
       realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_new_application', data: relay });
+      emitAdminEvent('admin_contacts_update', { company, jobTitle });
       realtimeBus.emit('event', { targetUid: uid, type: 'application_update', data: relay });
 
       res.json({
@@ -5915,6 +6681,13 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           interviewCount: relayApplications.filter((a) => a.status === 'interview_invited').length,
           declinedCount: relayApplications.filter((a) => a.status === 'declined').length,
           companyContactsCount: companyContacts.length,
+          contactsWithEmailCount: companyContacts.filter((c) => Boolean(c.email)).length,
+          contactsViewedCount: companyContacts.filter(
+            (c) => Array.isArray(c.viewedByUsers) && c.viewedByUsers.length > 0
+          ).length,
+          contactsAppliedCount: companyContacts.filter(
+            (c) => Array.isArray(c.appliedByUsers) && c.appliedByUsers.length > 0
+          ).length,
           estimatedMrrUsd,
           abuseIncidentCount,
           warnedUsersCount,
@@ -5934,7 +6707,318 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         boutiqueOrders,
         academyDocuments,
         academyCommunityCourses,
+        adminMailConfig: getMaskedAdminMailStatus(store),
       });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- ADMIN CLOUD BACKUP & ACCOUNT PRESERVATION ACROSS DEPLOYMENTS ---
+  app.get('/api/admin/cloud-export-store', requireBearerAuth, requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const payloadJson = encryptCloudStoreSnapshot(store);
+      res.json({
+        ok: true,
+        payloadJson,
+        usersCount: Object.keys(store.users || {}).length,
+        contactsCount: Object.keys(store.companyContacts || {}).length,
+        applicationsCount: Object.keys(store.relayApplications || {}).length,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/cloud-restore-store', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const { payloadJson = '', firestoreUsers = [] } = req.body || {};
+      let restoredUsersCount = 0;
+
+      if (typeof payloadJson === 'string' && payloadJson.trim()) {
+        const snapshot = decryptCloudStoreSnapshot(payloadJson);
+        if (snapshot) {
+          for (const [uid, rec] of Object.entries(snapshot.users || {})) {
+            if (!store.users[uid]) {
+              store.users[uid] = rec;
+              restoredUsersCount += 1;
+            }
+          }
+          for (const [uid, ws] of Object.entries(snapshot.workspaces || {})) {
+            const cur = store.workspaces[uid];
+            if (!cur || (cur.cvs.length === 0 && cur.applications.length === 0)) {
+              store.workspaces[uid] = ws;
+            }
+          }
+          for (const [rid, relay] of Object.entries(snapshot.relayApplications || {})) {
+            if (!store.relayApplications[rid]) store.relayApplications[rid] = relay;
+          }
+          for (const [tok, del] of Object.entries(snapshot.deletedRelayTokens || {})) {
+            if (!store.deletedRelayTokens[tok]) store.deletedRelayTokens[tok] = del;
+          }
+          for (const [ckey, contact] of Object.entries(snapshot.companyContacts || {})) {
+            if (!store.companyContacts[ckey]) {
+              store.companyContacts[ckey] = contact;
+            }
+          }
+          if ((store.newsletters || []).length === 0 && Array.isArray(snapshot.newsletters)) {
+            store.newsletters = snapshot.newsletters;
+          }
+          if ((store.abuseIncidents || []).length === 0 && Array.isArray(snapshot.abuseIncidents)) {
+            store.abuseIncidents = snapshot.abuseIncidents;
+          }
+          for (const [bk, bv] of Object.entries(snapshot.bannedIdentifiers || {})) {
+            if (!store.bannedIdentifiers[bk]) store.bannedIdentifiers[bk] = bv;
+          }
+          for (const [buid, bclients] of Object.entries(snapshot.businessClients || {})) {
+            if (!store.businessClients[buid]) store.businessClients[buid] = bclients;
+          }
+          for (const [pid, ptask] of Object.entries(snapshot.promoTasks || {})) {
+            if (!store.promoTasks[pid]) store.promoTasks[pid] = ptask;
+          }
+          for (const [auid, ac] of Object.entries(snapshot.academy || {})) {
+            if (!store.academy[auid]) store.academy[auid] = ac;
+          }
+          for (const [did, doc] of Object.entries(snapshot.academyDocuments || {})) {
+            if (!store.academyDocuments[did]) store.academyDocuments[did] = doc;
+          }
+          for (const [cid, cc] of Object.entries(snapshot.academyCommunityCourses || {})) {
+            if (!store.academyCommunityCourses[cid]) store.academyCommunityCourses[cid] = cc;
+          }
+          if ((store.boutiqueProducts || []).length === 0 && Array.isArray(snapshot.boutiqueProducts)) {
+            store.boutiqueProducts = snapshot.boutiqueProducts;
+          }
+          if ((store.boutiqueOrders || []).length === 0 && Array.isArray(snapshot.boutiqueOrders)) {
+            store.boutiqueOrders = snapshot.boutiqueOrders;
+          }
+          if (!store.adminMailConfig && snapshot.adminMailConfig) {
+            store.adminMailConfig = snapshot.adminMailConfig;
+          }
+        }
+      }
+
+      if (Array.isArray(firestoreUsers)) {
+        for (const rawUser of firestoreUsers) {
+          const uid = String(rawUser?.uid || '').trim();
+          if (!uid || store.users[uid]) continue;
+          const email = String(rawUser?.email || '').trim().slice(0, 200);
+          const phone = String(rawUser?.phone || '').trim().slice(0, 40);
+          if (isIdentifierBanned(store, email, phone, uid)) continue;
+          const byId =
+            (email ? findUserByIdentifier(store, email) : undefined) ||
+            (phone ? findUserByIdentifier(store, phone) : undefined);
+          if (byId) continue;
+
+          const nowIso = new Date().toISOString();
+          store.users[uid] = {
+            uid,
+            firstName: String(rawUser?.firstName || 'Membre').slice(0, 100),
+            lastName: String(rawUser?.lastName || 'EVOLYS').slice(0, 100),
+            email,
+            phone,
+            identifierKey: (email || phone || uid).toLowerCase(),
+            passwordHash: '',
+            salt: '',
+            verified: true,
+            locality: String(rawUser?.locality || "Côte d'Ivoire").slice(0, 120),
+            plan:
+              rawUser?.plan === 'standard' || rawUser?.plan === 'business' || rawUser?.plan === 'premium'
+                ? rawUser.plan
+                : 'trial',
+            subscriptionStatus:
+              rawUser?.subscriptionStatus === 'active' ||
+              rawUser?.subscriptionStatus === 'expired' ||
+              rawUser?.subscriptionStatus === 'canceled'
+                ? rawUser.subscriptionStatus
+                : 'trialing',
+            trialStartedAt: String(rawUser?.trialStartedAt || nowIso),
+            trialEndsAt: String(
+              rawUser?.trialEndsAt || new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString()
+            ),
+            stripeCustomerId: rawUser?.stripeCustomerId ? String(rawUser.stripeCustomerId) : undefined,
+            createdAt: nowIso,
+          };
+          if (!store.workspaces[uid]) {
+            store.workspaces[uid] = { cvs: [], applications: [] };
+          }
+          restoredUsersCount += 1;
+        }
+      }
+
+      writeStore(store);
+      if (restoredUsersCount > 0) {
+        emitAdminEvent('admin_users_update', { restoredUsersCount });
+      }
+      res.json({
+        ok: true,
+        restoredUsersCount,
+        usersCount: Object.keys(store.users || {}).length,
+        contactsCount: Object.keys(store.companyContacts || {}).length,
+        applicationsCount: Object.keys(store.relayApplications || {}).length,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- ADMIN MAIL CONFIGURATION (iCloud Mail & Gmail SMTP Automation) ---
+  app.get('/api/admin/mail-config', requireBearerAuth, requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      res.json({ config: getMaskedAdminMailStatus(store) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/mail-config', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const b = req.body || {};
+      const provider: 'icloud' | 'gmail' | 'custom' =
+        b.provider === 'gmail' ? 'gmail' : b.provider === 'custom' ? 'custom' : 'icloud';
+      const senderEmail = sanitizeEmailHeader(b.senderEmail).toLowerCase().slice(0, 200);
+      const senderName =
+        sanitizeEmailHeader(b.senderName || 'EVOLYS Candidatures').slice(0, 100) ||
+        'EVOLYS Candidatures';
+      const rawAppPassword = typeof b.appPassword === 'string' ? b.appPassword.trim() : '';
+
+      if (!isValidEmailAddress(senderEmail)) {
+        res.status(400).json({ error: 'Adresse e-mail Gmail ou iCloud invalide.' });
+        return;
+      }
+
+      const existingEncrypted =
+        store.adminMailConfig?.senderEmail?.toLowerCase() === senderEmail
+          ? store.adminMailConfig.encryptedPassword
+          : '';
+      const existingDecrypted = existingEncrypted ? decryptSecretText(existingEncrypted) : null;
+      const passwordToUse = rawAppPassword || existingDecrypted || '';
+
+      if (!passwordToUse) {
+        res.status(400).json({
+          error:
+            provider === 'icloud'
+              ? 'Veuillez saisir le mot de passe d’application Apple iCloud (16 caractères).'
+              : 'Veuillez saisir le mot de passe d’application Google / SMTP.',
+        });
+        return;
+      }
+
+      const { smtpHost, smtpPort, secure } = resolveSmtpTransportSettings({
+        provider,
+        senderEmail,
+        smtpHost: typeof b.smtpHost === 'string' ? b.smtpHost : undefined,
+        smtpPort: b.smtpPort ? Number(b.smtpPort) : undefined,
+      });
+
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure,
+        requireTLS: !secure,
+        auth: {
+          user: senderEmail,
+          pass: passwordToUse,
+        },
+        connectionTimeout: 12000,
+        greetingTimeout: 12000,
+      });
+
+      try {
+        await transporter.verify();
+      } catch (verifyErr) {
+        const msg =
+          verifyErr instanceof Error ? verifyErr.message : 'Vérification SMTP échouée.';
+        res.status(400).json({
+          error:
+            provider === 'icloud'
+              ? `Connexion iCloud refusée (${msg}). Utilisez un mot de passe d’application généré sur account.apple.com.`
+              : provider === 'gmail'
+                ? `Connexion Gmail refusée (${msg}). Utilisez un mot de passe d’application Google (Sécurité → Validation en 2 étapes → Mots de passe des applications).`
+                : `Connexion SMTP impossible : ${msg}`,
+        });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      store.adminMailConfig = {
+        provider,
+        senderEmail,
+        senderName,
+        smtpHost,
+        smtpPort,
+        secure,
+        encryptedPassword: encryptSecretText(passwordToUse),
+        updatedAt: nowIso,
+        lastVerifiedAt: nowIso,
+        lastError: undefined,
+      };
+      writeStore(store);
+      emitAdminEvent('admin_users_update', { mailConfigured: true });
+
+      res.json({ ok: true, config: getMaskedAdminMailStatus(store) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/mail-config/test', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const cfg = resolveActiveAdminMailConfig(store);
+      if (!cfg.configured) {
+        res.status(400).json({
+          error: 'Connectez d’abord votre adresse iCloud ou Gmail ci-dessus avant de tester.',
+        });
+        return;
+      }
+      const targetEmail = sanitizeEmailHeader(req.body?.to || cfg.senderEmail).toLowerCase();
+      if (!isValidEmailAddress(targetEmail)) {
+        res.status(400).json({ error: 'Adresse destinataire de test invalide.' });
+        return;
+      }
+
+      const result = await sendEvolysEmail({
+        store,
+        to: [targetEmail],
+        subject: '[EVOLYS Admin] Test de connexion automatique Gmail / iCloud réussi',
+        html: `<div style="font-family:system-ui,sans-serif;max-width:560px;margin:auto;padding:24px;border:1px solid #d1fae5;border-radius:16px;">
+          <h2 style="color:#0a4d30;margin-top:0;">Envoi automatique EVOLYS actif</h2>
+          <p>Votre compte expéditeur <strong>${escapeHtml(cfg.senderEmail)}</strong> (${escapeHtml(cfg.provider.toUpperCase())}) est correctement connecté et sécurisé.</p>
+          <p>Les candidatures (file de 10 minutes + envoi direct) et les newsletters B2B peuvent désormais partir automatiquement.</p>
+        </div>`,
+      });
+      writeStore(store);
+
+      if (!result.ok) {
+        res.status(502).json({
+          error: result.error || 'Échec lors de l’envoi du message test SMTP.',
+          config: getMaskedAdminMailStatus(store),
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        deliveredTo: targetEmail,
+        mode: result.mode,
+        config: getMaskedAdminMailStatus(store),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/admin/mail-config', requireBearerAuth, requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      store.adminMailConfig = undefined;
+      writeStore(store);
+      emitAdminEvent('admin_users_update', { mailConfigured: false });
+      res.json({ ok: true, config: getMaskedAdminMailStatus(store) });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -5979,6 +7063,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       }
       store.users[targetUid] = user;
       writeStore(store);
+      emitAdminEvent('admin_users_update', { uid: targetUid });
       res.json({ ok: true, user: sanitizeUserResponse(user) });
     } catch (err) {
       handleApiError(res, err);
@@ -6013,9 +7098,11 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       });
 
       writeStore(store);
+      emitAdminEvent('admin_users_update', { uid: targetUid });
 
       if (isValidEmailAddress(user.email)) {
-        await sendRelayEmailViaResend({
+        await sendEvolysEmail({
+          store,
           to: [user.email],
           subject: '[EVOLYS] Avertissement — Usage commercial détecté sur compte Personnel',
           html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
@@ -6074,7 +7161,8 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         inc.uid === targetUid ? { ...inc, resolved: true } : inc
       );
 
-      writeStore(store);
+      writeStore(store, true);
+      emitAdminEvent('admin_users_update', { deletedUid: targetUid });
 
       realtimeBus.emit('event', {
         targetUid,
@@ -6083,7 +7171,8 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       });
 
       if (isValidEmailAddress(userEmail)) {
-        await sendRelayEmailViaResend({
+        await sendEvolysEmail({
+          store,
           to: [userEmail],
           subject: '[EVOLYS] Compte supprimé définitivement',
           html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
@@ -6117,6 +7206,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         return;
       }
       writeStore(store);
+      emitAdminEvent('admin_abuse_alert', { resolvedId: incidentId });
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
@@ -6409,7 +7499,8 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         });
 
         if (isValidEmailAddress(relay.candidateEmail)) {
-          await sendRelayEmailViaResend({
+          await sendEvolysEmail({
+            store,
             to: [relay.candidateEmail],
             subject: `[EVOLYS] Mise à jour de votre candidature — ${relay.jobTitle} (${relay.company})`,
             html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
@@ -6421,6 +7512,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         }
 
         writeStore(store);
+        emitAdminEvent('admin_relay_update', { relayId: relay.id });
         res.json({ ok: true, notification: notif, relay });
       } catch (err) {
         handleApiError(res, err);
@@ -6438,16 +7530,27 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         return;
       }
       const store = readStore();
+      const existing = store.companyContacts[email];
       const contact: CompanyContactServer = {
-        id: store.companyContacts[email]?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
+        ...(existing || {}),
+        id: existing?.id || `cmp_${crypto.randomBytes(6).toString('hex')}`,
         email,
-        companyName: companyName || email.split('@')[1] || 'Entreprise partenaire',
-        lastJobTitle: String(req.body?.lastJobTitle || '').trim().slice(0, 120) || undefined,
+        phone: req.body?.phone ? String(req.body.phone).trim().slice(0, 60) : existing?.phone,
+        contactInfo: req.body?.contactInfo
+          ? String(req.body.contactInfo).trim().slice(0, 240)
+          : existing?.contactInfo,
+        companyName: companyName || existing?.companyName || email.split('@')[1] || 'Entreprise partenaire',
+        lastJobTitle:
+          String(req.body?.lastJobTitle || '').trim().slice(0, 120) || existing?.lastJobTitle || undefined,
+        locality: req.body?.locality ? String(req.body.locality).trim().slice(0, 120) : existing?.locality,
+        jobUrl: req.body?.jobUrl ? String(req.body.jobUrl).trim().slice(0, 400) : existing?.jobUrl,
         source: 'manual',
-        addedAt: new Date().toISOString(),
+        addedAt: existing?.addedAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       };
       store.companyContacts[email] = contact;
       writeStore(store);
+      emitAdminEvent('admin_contacts_update', { contactId: contact.id });
       res.json({ ok: true, contact });
     } catch (err) {
       handleApiError(res, err);
@@ -6516,8 +7619,9 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
       let emailSentCount = 0;
       if (alsoSendEmail && emails.length > 0) {
-        for (const em of emails.slice(0, 40)) {
-          const ok = await sendRelayEmailViaResend({
+        for (const em of emails.slice(0, 50)) {
+          const sent = await sendEvolysEmail({
+            store,
             to: [em],
             subject,
             html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
@@ -6527,7 +7631,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
               <p style="font-size:12px;color:#666;">EVOLYS · ${SUPPORT_EMAIL}</p>
             </div>`,
           });
-          if (ok) emailSentCount += 1;
+          if (sent.ok) emailSentCount += 1;
         }
       }
 
@@ -6544,6 +7648,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
       store.newsletters = [campaign, ...store.newsletters].slice(0, 50);
       writeStore(store);
+      emitAdminEvent('admin_users_update', { campaignId: campaign.id });
 
       res.json({ ok: true, campaign, pushedCount: targets.length, emailSentCount });
     } catch (err) {
@@ -6551,10 +7656,11 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/admin/newsletter/companies', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/newsletter/companies', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const subject = sanitizeEmailHeader(req.body?.subject).slice(0, 180);
       const bodyText = String(req.body?.body || '').trim().slice(0, 6000);
+      const sendViaServerMailer = Boolean(req.body?.sendViaServerMailer);
       const recipients: string[] = Array.isArray(req.body?.recipients)
         ? req.body.recipients
             .map((e: unknown) => sanitizeEmailHeader(e))
@@ -6567,10 +7673,44 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
       const store = readStore();
       const adminUser = store.users[req.authUid!];
+      let emailSentCount = 0;
+      let emailFailedCount = 0;
+      let deliveryMode: string = 'gmail';
+
+      if (sendViaServerMailer) {
+        for (const em of recipients.slice(0, 50)) {
+          const sent = await sendEvolysEmail({
+            store,
+            to: [em],
+            subject,
+            html: `<div style="font-family:system-ui,sans-serif;max-width:620px;margin:auto;padding:22px;color:#111814;">
+              <h2 style="color:#0a4d30;margin-top:0;">${escapeHtml(subject)}</h2>
+              <p style="white-space:pre-line;line-height:1.6;">${escapeHtml(bodyText)}</p>
+              <hr style="border:0;border-top:1px solid #e5e7eb;margin:20px 0;" />
+              <p style="font-size:12px;color:#5d6a62;">EVOLYS Recrutement · ${SUPPORT_EMAIL}</p>
+            </div>`,
+          });
+          if (sent.ok) {
+            emailSentCount += 1;
+            deliveryMode = sent.mode;
+          } else {
+            emailFailedCount += 1;
+          }
+        }
+        if (emailSentCount === 0 && emailFailedCount > 0) {
+          writeStore(store);
+          res.status(502).json({
+            error:
+              'Aucun e-mail n’a pu être expédié via Gmail / iCloud SMTP. Vérifiez votre connexion expéditeur ci-dessus.',
+          });
+          return;
+        }
+      }
+
       const campaign: NewsletterCampaignServer = {
         id: `nwl_${crypto.randomBytes(6).toString('hex')}`,
         audience: 'companies',
-        channel: 'gmail',
+        channel: sendViaServerMailer ? 'admin_mailer' : 'gmail',
         subject,
         body: bodyText,
         recipientCount: recipients.length,
@@ -6580,7 +7720,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
       store.newsletters = [campaign, ...store.newsletters].slice(0, 50);
       writeStore(store);
-      res.json({ ok: true, campaign });
+      emitAdminEvent('admin_contacts_update', { campaignId: campaign.id });
+      res.json({ ok: true, campaign, emailSentCount, emailFailedCount, deliveryMode });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -6727,7 +7868,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
       // Optional e-mail delivery to candidate
       if (isValidEmailAddress(relay.candidateEmail)) {
-        await sendRelayEmailViaResend({
+        await sendEvolysEmail({
+          store,
           to: [relay.candidateEmail],
           subject:
             decision === 'yes'
@@ -6988,7 +8130,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             });
 
             if (isValidEmailAddress(user.email)) {
-              await sendRelayEmailViaResend({
+              await sendEvolysEmail({
+                store,
                 to: [user.email],
                 subject: '[EVOLYS] Bravo ! +1 mois gratuit débloqué sur votre compte',
                 html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
@@ -7017,6 +8160,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         store.promoTasks[taskId] = task;
         writeStore(store);
 
+        emitAdminEvent('admin_promo_task', { taskId, decision });
         if (updatedUser) {
           realtimeBus.emit('event', {
             targetUid: task.ownerUid,
@@ -7252,6 +8396,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       if (!store.academyDocuments) store.academyDocuments = {};
       store.academyDocuments[docId] = doc;
       writeStore(store);
+      emitAdminEvent('admin_academy_update', { docId });
 
       res.json({ ok: true, document: stripDocumentForClient(doc) });
     } catch (err) {
@@ -7279,6 +8424,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       }
       delete store.academyDocuments[docId];
       writeStore(store);
+      emitAdminEvent('admin_academy_update', { deletedDocId: docId });
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
@@ -7395,6 +8541,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       const communityCourse = publishCourseToCommunityStore(store, uid, user, targetCourse);
       store.academy[uid] = state;
       writeStore(store);
+      emitAdminEvent('admin_academy_update', { communityId: communityCourse.id });
 
       res.json({ ok: true, communityCourse, course: targetCourse, state });
     } catch (err) {
@@ -8080,6 +9227,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         actionView: 'admin',
       });
       writeStore(store);
+      emitAdminEvent('admin_boutique_update', { orderId: order.id });
 
       res.json({ ok: true, order });
     } catch (err) {
@@ -8136,6 +9284,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
       store.boutiqueProducts = [product, ...(store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS])];
       writeStore(store);
+      emitAdminEvent('admin_boutique_update', { productId: product.id });
       res.json({ ok: true, product, products: store.boutiqueProducts });
     } catch (err) {
       handleApiError(res, err);
@@ -8150,6 +9299,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         (p) => p.id !== pid
       );
       writeStore(store);
+      emitAdminEvent('admin_boutique_update', { deletedProductId: pid });
       res.json({ ok: true, products: store.boutiqueProducts });
     } catch (err) {
       handleApiError(res, err);

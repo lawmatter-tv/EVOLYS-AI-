@@ -15,6 +15,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email_verified == true
+        && (
+          request.auth.token.email == 'artifexoption@gmail.com'
+          || request.auth.token.email == 'evolys.support@icloud.com'
+        );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -138,10 +147,30 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidAdminBackup(data, backupId) {
+      return data.keys().hasAll([
+          'id', 'ownerEmail', 'payloadJson', 'usersCount', 'contactsCount',
+          'applicationsCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'ownerEmail', 'payloadJson', 'usersCount', 'contactsCount',
+          'applicationsCount', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == backupId
+        && data.ownerEmail is string && data.ownerEmail.size() >= 3 && data.ownerEmail.size() <= 200
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 900000
+        && data.usersCount is int && data.usersCount >= 0
+        && data.contactsCount is int && data.contactsCount >= 0
+        && data.applicationsCount is int && data.applicationsCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
     match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -169,8 +198,8 @@ service cloud.firestore {
       allow delete: if false;
 
       match /cvs/{cvId} {
-        allow get: if isValidId(userId) && isValidId(cvId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(cvId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().ownerUid == request.auth.uid));
 
         allow create: if isValidId(userId)
           && isValidId(cvId)
@@ -201,8 +230,8 @@ service cloud.firestore {
       }
 
       match /applications/{appId} {
-        allow get: if isValidId(userId) && isValidId(appId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(appId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().ownerUid == request.auth.uid));
 
         allow create: if isValidId(userId)
           && isValidId(appId)
@@ -233,8 +262,8 @@ service cloud.firestore {
       }
 
       match /academy/{stateId} {
-        allow get: if isValidId(userId) && isValidId(stateId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerUid == request.auth.uid;
+        allow get: if isValidId(userId) && isValidId(stateId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isAdmin() || (isOwner(userId) && existing().ownerUid == request.auth.uid));
 
         allow create: if isValidId(userId)
           && isValidId(stateId)
@@ -257,6 +286,25 @@ service cloud.firestore {
 
         allow delete: if isValidId(userId) && isValidId(stateId) && isOwner(userId);
       }
+    }
+
+    match /admin_backups/{backupId} {
+      allow get, list: if isValidId(backupId) && isAdmin();
+
+      allow create: if isValidId(backupId)
+        && isAdmin()
+        && isValidAdminBackup(incoming(), backupId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(backupId)
+        && isAdmin()
+        && isValidAdminBackup(incoming(), backupId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
     }
   }
 }

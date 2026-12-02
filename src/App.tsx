@@ -16,8 +16,10 @@ import {
   analyzeCvRequest,
   bridgeSupabaseSessionRequest,
   clearNotificationsRequest,
+  cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   deleteNotificationRequest,
+  fetchEventsTicketRequest,
   fetchNotificationsRequest,
   fetchSharedAtsRequest,
   fetchWorkspaceDataRequest,
@@ -46,6 +48,7 @@ import {
   auth,
   ensureFirestoreUserProfile,
   firebaseSignOut,
+  getAcademyStateFromFirestore,
   listApplicationsFromFirestore,
   listCvsFromFirestore,
   saveApplicationToFirestore,
@@ -565,7 +568,7 @@ export default function App() {
           }
         }
       })
-      .catch((err) => {
+      .catch(async (err) => {
         const status = (err as { status?: number })?.status;
         const code = (err as { code?: string })?.code;
         if (code === 'ACCOUNT_BANNED') {
@@ -574,9 +577,84 @@ export default function App() {
               ? err.message
               : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
           );
+          try {
+            localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+            localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
+          } catch {
+            // Ignore storage error
+          }
+          setCurrentUser(null);
+          setActiveApiBearerToken(null);
+          setOtpBearerToken(null);
+          return;
         }
+
+        // Attempt seamless cloud recovery if Firebase session exists (survives server restarts/updates)
+        if (status === 401 || status === 403 || status === 404 || !savedToken) {
+          try {
+            if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+              await (auth as { authStateReady: () => Promise<void> }).authStateReady();
+            }
+          } catch {
+            // Ignore authStateReady error
+          }
+          const fbUser = auth.currentUser;
+          if (fbUser) {
+            try {
+              const idToken = await fbUser.getIdToken();
+              let cachedUser: UserAccountProfile | undefined;
+              try {
+                const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
+                cachedUser = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
+              } catch {
+                cachedUser = undefined;
+              }
+              const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
+                ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
+                listCvsFromFirestore(fbUser.uid).catch(() => []),
+                listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+                getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
+              ]);
+              const restored = await cloudRestoreSessionRequest({
+                idToken,
+                identifier: profile?.email || fbUser.email || undefined,
+                profile,
+                cvs: cloudCvs,
+                applications: cloudApps,
+                academy: cloudAcademy,
+              });
+              if (restored?.user) {
+                setCurrentUser(restored.user);
+                setActiveApiBearerToken(restored.token);
+                setOtpBearerToken(restored.token);
+                if (restored.accountVaultToken) {
+                  saveAccountVaultTokens(
+                    [restored.user.email, restored.user.phone],
+                    restored.accountVaultToken
+                  );
+                }
+                try {
+                  localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, restored.token);
+                  localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(restored.user));
+                } catch {
+                  // Ignore storage error
+                }
+                if (restored.user.locality) setUserLocality(restored.user.locality);
+                if (restored.user.targetRole && !targetRole) setTargetRole(restored.user.targetRole);
+                if (cloudCvs.length > 0) setHistory((prev) => mergeCloudCvs(cloudCvs, prev));
+                if (cloudApps.length > 0) {
+                  setApplications((prev) => mergeCloudApplications(cloudApps, prev));
+                }
+                return;
+              }
+            } catch {
+              // Fall through to clean logout if cloud restore failed
+            }
+          }
+        }
+
         // Only drop cached session if server explicitly rejected the token (401/403)
-        if (status === 401 || status === 403 || code === 'ACCOUNT_BANNED') {
+        if (status === 401 || status === 403) {
           try {
             localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
             localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
@@ -740,7 +818,7 @@ export default function App() {
     }
   };
 
-  // Real-time SSE stream + 15s polling fallback for Notifications, Tracker & Admin Console
+  // Real-time SSE stream + polling fallback for Notifications, Tracker & Admin Console
   useEffect(() => {
     if (!currentUser) {
       setNotifications([]);
@@ -751,10 +829,28 @@ export default function App() {
 
     void refreshNotifications(false);
 
+    let cancelled = false;
     let es: EventSource | null = null;
-    if (typeof EventSource !== 'undefined') {
+    let reconnectTimer: number | null = null;
+
+    const connectSse = async () => {
+      if (cancelled || typeof EventSource === 'undefined') return;
       try {
-        es = new EventSource(resolveApiUrl('/api/events/stream'), { withCredentials: true });
+        let streamUrl = resolveApiUrl('/api/events/stream');
+        try {
+          const ticketRes = await fetchEventsTicketRequest(otpBearerToken);
+          if (cancelled) return;
+          if (ticketRes?.ticket) {
+            streamUrl = resolveApiUrl(
+              `/api/events/stream?ticket=${encodeURIComponent(ticketRes.ticket)}`
+            );
+          }
+        } catch {
+          // Fallback to cookie-authenticated stream URL
+        }
+        if (cancelled) return;
+
+        es = new EventSource(streamUrl, { withCredentials: true });
         es.addEventListener('notification', (ev) => {
           try {
             const payload = JSON.parse((ev as MessageEvent).data) as SmartNotification;
@@ -776,9 +872,29 @@ export default function App() {
             .catch(() => {});
           setAdminRefreshTick((t) => t + 1);
         });
-        es.addEventListener('admin_relay_update', () => {
+        es.addEventListener('recruiter_feedback', () => {
+          void refreshNotifications(true);
+          void fetchWorkspaceDataRequest(otpBearerToken)
+            .then((ws) => {
+              if (ws?.applications) setApplications(ws.applications);
+            })
+            .catch(() => {});
           setAdminRefreshTick((t) => t + 1);
         });
+        const adminLiveEvents = [
+          'admin_new_application',
+          'admin_relay_update',
+          'admin_user_registered',
+          'admin_users_update',
+          'admin_contacts_update',
+          'admin_boutique_update',
+          'admin_academy_update',
+        ];
+        for (const evName of adminLiveEvents) {
+          es.addEventListener(evName, () => {
+            setAdminRefreshTick((t) => t + 1);
+          });
+        }
         es.addEventListener('admin_promo_task', () => {
           setAdminRefreshTick((t) => t + 1);
           void refreshNotifications(true);
@@ -790,6 +906,7 @@ export default function App() {
             })
             .catch(() => {});
           void refreshNotifications(true);
+          setAdminRefreshTick((t) => t + 1);
         });
         es.addEventListener('admin_abuse_alert', () => {
           setAdminRefreshTick((t) => t + 1);
@@ -811,10 +928,24 @@ export default function App() {
           }
           void handleLogout();
         });
+        es.onerror = () => {
+          if (es) {
+            es.close();
+            es = null;
+          }
+          if (!cancelled && reconnectTimer === null) {
+            reconnectTimer = window.setTimeout(() => {
+              reconnectTimer = null;
+              void connectSse();
+            }, 5000);
+          }
+        };
       } catch {
         // Fallback polling below handles it
       }
-    }
+    };
+
+    void connectSse();
 
     const pollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -824,10 +955,12 @@ export default function App() {
           if (ws?.applications?.length) setApplications(ws.applications);
         })
         .catch(() => {});
-    }, 45000);
+    }, 30000);
 
     return () => {
+      cancelled = true;
       clearInterval(pollTimer);
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (es) es.close();
     };
   }, [currentUser?.uid, otpBearerToken]);

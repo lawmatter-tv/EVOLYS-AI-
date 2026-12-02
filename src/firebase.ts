@@ -43,6 +43,7 @@ import {
 } from './types';
 
 export const GMAIL_COMPOSE_SCOPE = 'https://www.googleapis.com/auth/gmail.compose';
+export const GMAIL_SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
 
 const app = initializeApp(firebaseConfig);
 const resolvedDbId =
@@ -209,6 +210,7 @@ export async function connectGmailComposeAccount(): Promise<{
 }> {
   const provider = new GoogleAuthProvider();
   provider.addScope(GMAIL_COMPOSE_SCOPE);
+  provider.addScope(GMAIL_SEND_SCOPE);
   provider.setCustomParameters({ prompt: 'consent select_account' });
 
   isSigningIn = true;
@@ -833,5 +835,104 @@ export async function syncFirebasePasswordUpdate(newPassword: string): Promise<v
     }
   } catch {
     // Ignore if recent-login is required on Firebase Auth client
+  }
+}
+
+export interface AdminCloudBackupSnapshot {
+  id: string;
+  ownerEmail: string;
+  payloadJson: string;
+  usersCount: number;
+  contactsCount: number;
+  applicationsCount: number;
+}
+
+const ADMIN_BACKUP_DOC_ID = 'evolys_store_v1';
+
+export async function syncAdminCloudBackupToFirestore(params: {
+  payloadJson: string;
+  usersCount: number;
+  contactsCount: number;
+  applicationsCount: number;
+}): Promise<boolean> {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.email) return false;
+  if (!params.payloadJson || params.payloadJson.length > 895000) return false;
+
+  try {
+    const ref = doc(db, 'admin_backups', ADMIN_BACKUP_DOC_ID);
+    const existingSnap = await getDoc(ref).catch(() => null);
+    const ownerEmail = clampStr(currentUser.email, 200);
+
+    if (existingSnap && existingSnap.exists()) {
+      await updateDoc(ref, {
+        ownerEmail,
+        payloadJson: params.payloadJson,
+        usersCount: Math.max(0, Math.round(params.usersCount)),
+        contactsCount: Math.max(0, Math.round(params.contactsCount)),
+        applicationsCount: Math.max(0, Math.round(params.applicationsCount)),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        id: ADMIN_BACKUP_DOC_ID,
+        ownerEmail,
+        payloadJson: params.payloadJson,
+        usersCount: Math.max(0, Math.round(params.usersCount)),
+        contactsCount: Math.max(0, Math.round(params.contactsCount)),
+        applicationsCount: Math.max(0, Math.round(params.applicationsCount)),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function loadAdminCloudBackupFromFirestore(): Promise<AdminCloudBackupSnapshot | null> {
+  if (!auth.currentUser) return null;
+  try {
+    const ref = doc(db, 'admin_backups', ADMIN_BACKUP_DOC_ID);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      id: String(data.id || ADMIN_BACKUP_DOC_ID),
+      ownerEmail: String(data.ownerEmail || ''),
+      payloadJson: String(data.payloadJson || ''),
+      usersCount: Number(data.usersCount || 0),
+      contactsCount: Number(data.contactsCount || 0),
+      applicationsCount: Number(data.applicationsCount || 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function listAllFirestoreUsersForAdmin(): Promise<UserAccountProfile[]> {
+  if (!auth.currentUser) return [];
+  try {
+    const snap = await getDocs(collection(db, 'users'));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        uid: String(data.uid || d.id),
+        firstName: String(data.firstName || 'Membre'),
+        lastName: String(data.lastName || 'EVOLYS'),
+        email: String(data.email || ''),
+        phone: String(data.phone || ''),
+        authMethod: (data.authMethod as UserAccountProfile['authMethod']) || 'password',
+        locality: String(data.locality || "Côte d'Ivoire"),
+        plan: (data.plan as SubscriptionPlan) || 'trial',
+        subscriptionStatus: (data.subscriptionStatus as SubscriptionStatus) || 'trialing',
+        trialStartedAt: String(data.trialStartedAt || new Date().toISOString()),
+        trialEndsAt: String(data.trialEndsAt || new Date(Date.now() + 3 * 86400000).toISOString()),
+        stripeCustomerId: data.stripeCustomerId ? String(data.stripeCustomerId) : undefined,
+      };
+    });
+  } catch {
+    return [];
   }
 }

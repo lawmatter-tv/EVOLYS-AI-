@@ -49,6 +49,7 @@ import {
   sanitizeHttpUrl,
   searchLocalizedJobsRequest,
   tailorCvToOfferRequest,
+  trackJobInteractionRequest,
 } from '../utils/api';
 import { formatStructuredCvAsText, normalizeStructuredCv } from '../utils/cvFormat';
 import { exportCoverLetterToPdf } from '../utils/pdfExport';
@@ -229,6 +230,32 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     return `${base}\n${summaryBlock}`;
   };
 
+  const trackOfferInteraction = (
+    action: 'viewed' | 'applied',
+    job: {
+      company?: string;
+      title?: string;
+      email?: string;
+      phone?: string;
+      contactInfo?: string;
+      url?: string;
+      location?: string;
+      source?: string;
+    }
+  ) => {
+    void trackJobInteractionRequest(bearerToken, {
+      action,
+      companyName: (job.company || companyName || 'Entreprise').trim(),
+      email: job.email || undefined,
+      phone: job.phone || undefined,
+      contactInfo: job.contactInfo || undefined,
+      jobTitle: (job.title || jobTitle || targetRole || '').trim() || undefined,
+      jobUrl: job.url || undefined,
+      locality: job.location || userLocality || undefined,
+      portalSource: job.source || undefined,
+    }).catch(() => {});
+  };
+
   const handleImportExternalUrl = async (): Promise<boolean> => {
     if (!externalOfferUrl.trim()) return false;
     setLoadingUrlImport(true);
@@ -250,6 +277,15 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       if (parsed.company) setCompanyName(parsed.company);
       if (parsed.description) setJobOfferText(parsed.description);
       if (parsed.contactEmail) setRecipientEmail(parsed.contactEmail);
+      trackOfferInteraction('viewed', {
+        company: parsed.company,
+        title: parsed.jobTitle,
+        email: parsed.contactEmail,
+        phone: parsed.contactPhone,
+        contactInfo: parsed.contactInfo,
+        url: externalOfferUrl.trim(),
+        source: 'Lien externe',
+      });
       return true;
     } catch (err) {
       setError(
@@ -307,6 +343,16 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         ? `Application: ${job.title} — ${resolvedStructuredCv.fullName}`
         : `Candidature : ${job.title} — ${resolvedStructuredCv.fullName}`
     );
+    trackOfferInteraction('viewed', {
+      company: job.company,
+      title: job.title,
+      email: job.contactEmail,
+      phone: job.contactPhone,
+      contactInfo: job.contactInfo,
+      url: job.url,
+      location: job.location,
+      source: job.source,
+    });
     return offerText;
   };
 
@@ -470,6 +516,12 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
 
       setShowGmailConfirmModal(false);
       setSavedToTracker(true);
+      trackOfferInteraction('applied', {
+        company: companyName.trim() || (isEn ? 'Target Company' : 'Entreprise ciblée'),
+        title: jobTitle.trim() || targetRole || (isEn ? 'Target Role' : 'Poste visé'),
+        email: recipientEmail.trim(),
+        url: externalOfferUrl.trim() || undefined,
+      });
       setGmailNotice(
         isEn
           ? `Application sent via Gmail to ${recipientEmail.trim()} and logged in Tracker.`
@@ -601,6 +653,14 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       jobDescription: params.jobDescription || '',
       contactEmail: resolvedContactEmail || undefined,
       contactInfo: params.contactInfo,
+    });
+    trackOfferInteraction('viewed', {
+      company: params.company,
+      title: params.jobTitle,
+      email: resolvedContactEmail || undefined,
+      contactInfo: params.contactInfo,
+      url: params.jobUrl,
+      location: params.jobLocation,
     });
   };
 
@@ -1094,6 +1154,18 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                     href={sanitizeHttpUrl(job.url)}
                                     target="_blank"
                                     rel="noopener noreferrer"
+                                    onClick={() =>
+                                      trackOfferInteraction('viewed', {
+                                        company: job.company,
+                                        title: job.title,
+                                        email: job.contactEmail,
+                                        phone: job.contactPhone,
+                                        contactInfo: job.contactInfo,
+                                        url: job.url,
+                                        location: job.location,
+                                        source: job.source,
+                                      })
+                                    }
                                     className="hover:text-[var(--accent-text)] hover:underline transition-colors"
                                   >
                                     {job.title}
@@ -1112,6 +1184,18 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 href={sanitizeHttpUrl(job.url)}
                                 target="_blank"
                                 rel="noopener noreferrer"
+                                onClick={() =>
+                                  trackOfferInteraction('viewed', {
+                                    company: job.company,
+                                    title: job.title,
+                                    email: job.contactEmail,
+                                    phone: job.contactPhone,
+                                    contactInfo: job.contactInfo,
+                                    url: job.url,
+                                    location: job.location,
+                                    source: job.source,
+                                  })
+                                }
                                 className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] inline-flex items-center gap-1 text-[11px] font-semibold hover:opacity-85 shrink-0"
                                 title={isEn ? 'Open direct job posting' : 'Ouvrir l’offre exacte'}
                               >

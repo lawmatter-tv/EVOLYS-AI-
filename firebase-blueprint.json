@@ -270,6 +270,53 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdminBackup": {
+      "title": "AdminBackup",
+      "description": "AES-256-GCM encrypted server store snapshot synced by verified Admin to preserve all user accounts, CVs, contacts, and settings across deployments.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerEmail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "payloadJson": {
+          "type": "string",
+          "maxLength": 900000
+        },
+        "usersCount": {
+          "type": "integer"
+        },
+        "contactsCount": {
+          "type": "integer"
+        },
+        "applicationsCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerEmail",
+        "payloadJson",
+        "usersCount",
+        "contactsCount",
+        "applicationsCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -296,6 +343,12 @@
         "$ref": "#/entities/AcademyProgress"
       },
       "description": "User's Skill Academy XP, streak, and synced competency courses."
+    },
+    "/admin_backups/{backupId}": {
+      "schema": {
+        "$ref": "#/entities/AdminBackup"
+      },
+      "description": "Verified Admin-only encrypted platform state snapshots preserving accounts, contacts, and mail configuration across updates."
     }
   }
 }

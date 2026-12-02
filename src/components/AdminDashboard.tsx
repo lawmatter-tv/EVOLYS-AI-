@@ -9,17 +9,24 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Cloud,
   Copy,
   Download,
   ExternalLink,
+  Eye,
   FileBarChart2,
   FileText,
   Gift,
+  Globe,
   GraduationCap,
+  KeyRound,
   Loader2,
+  Lock,
   Mail,
+  MapPin,
   PauseCircle,
   PenLine,
+  Phone,
   Plus,
   RefreshCw,
   Search,
@@ -33,6 +40,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AdminMailProvider,
   AdminOverviewPayload,
   AppLanguage,
   BoutiqueProductCategory,
@@ -44,7 +52,10 @@ import {
 import {
   adminAddBoutiqueProductRequest,
   adminAddCompanyContactRequest,
+  adminCloudExportStoreRequest,
+  adminCloudRestoreStoreRequest,
   adminDeleteBoutiqueProductRequest,
+  adminDeleteMailConfigRequest,
   adminDeleteUserPermanentlyRequest,
   adminDismissAbuseIncidentRequest,
   adminDispatchApplicationRequest,
@@ -52,7 +63,9 @@ import {
   adminLogCompanyNewsletterRequest,
   adminNotifyCandidateRequest,
   adminReviewPromoTaskRequest,
+  adminSaveMailConfigRequest,
   adminSendUserNewsletterRequest,
+  adminTestMailConfigRequest,
   adminToggleAutoDispatchRequest,
   adminUpdateUserPlanRequest,
   adminWarnUserRequest,
@@ -63,6 +76,12 @@ import {
   sanitizeHttpUrl,
   uploadAcademyDocumentRequest,
 } from '../utils/api';
+import {
+  auth,
+  listAllFirestoreUsersForAdmin,
+  loadAdminCloudBackupFromFirestore,
+  syncAdminCloudBackupToFirestore,
+} from '../firebase';
 import {
   exportAdminDossierToPdf,
   exportCoverLetterToPdf,
@@ -83,6 +102,7 @@ interface AdminDashboardProps {
 type AdminSectionTab =
   | 'applications'
   | 'users'
+  | 'contacts'
   | 'moderation'
   | 'newsletter'
   | 'missions'
@@ -142,12 +162,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [selectedCompanyEmails, setSelectedCompanyEmails] = useState<string[]>([]);
   const [newCompanyName, setNewCompanyName] = useState('');
   const [newCompanyEmail, setNewCompanyEmail] = useState('');
+  const [newCompanyPhone, setNewCompanyPhone] = useState('');
+  const [newCompanyJobTitle, setNewCompanyJobTitle] = useState('');
   const [addingContact, setAddingContact] = useState(false);
   const [compNlTopic, setCompNlTopic] = useState('');
   const [compNlSubject, setCompNlSubject] = useState('');
   const [compNlBody, setCompNlBody] = useState('');
   const [compNlDrafting, setCompNlDrafting] = useState(false);
   const [compNlSending, setCompNlSending] = useState(false);
+
+  // Contacts IA tab state
+  const [contactFilter, setContactFilter] = useState<'all' | 'with_email' | 'applied' | 'viewed'>('all');
+  const [contactSearch, setContactSearch] = useState('');
+
+  // Admin Mail (Gmail / iCloud) & Cloud Vault state
+  const [mailPanelOpen, setMailPanelOpen] = useState(false);
+  const [mailProvider, setMailProvider] = useState<Exclude<AdminMailProvider, 'none'>>('gmail');
+  const [mailSenderEmail, setMailSenderEmail] = useState('artifexoption@gmail.com');
+  const [mailSenderName, setMailSenderName] = useState('EVOLYS Candidatures');
+  const [mailAppPassword, setMailAppPassword] = useState('');
+  const [mailSmtpHost, setMailSmtpHost] = useState('');
+  const [mailSmtpPort, setMailSmtpPort] = useState('587');
+  const [savingMail, setSavingMail] = useState(false);
+  const [testingMail, setTestingMail] = useState(false);
+  const [syncingVault, setSyncingVault] = useState(false);
+  const [lastCloudSyncAt, setLastCloudSyncAt] = useState<string | null>(null);
+  const cloudRestoreDoneRef = React.useRef(false);
+  const prevRefreshTickRef = React.useRef(refreshTick);
 
   // Promo Missions review state
   const [missionFeedbacks, setMissionFeedbacks] = useState<Record<string, string>>({});
@@ -172,12 +213,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [academyUploading, setAcademyUploading] = useState(false);
   const [busyAcademyId, setBusyAcademyId] = useState<string | null>(null);
 
+  const syncMailFormFromConfig = (cfg?: AdminOverviewPayload['adminMailConfig']) => {
+    if (!cfg) return;
+    if (cfg.provider && cfg.provider !== 'none') {
+      setMailProvider(cfg.provider);
+    }
+    if (cfg.senderEmail) setMailSenderEmail(cfg.senderEmail);
+    if (cfg.senderName) setMailSenderName(cfg.senderName);
+    if (cfg.smtpHost) setMailSmtpHost(cfg.smtpHost);
+    if (cfg.smtpPort) setMailSmtpPort(String(cfg.smtpPort));
+  };
+
   const loadOverview = async (silent = false) => {
     if (!silent) setLoading(true);
-    setError(null);
+    if (!silent) setError(null);
     try {
       const data = await fetchAdminOverviewRequest(bearerToken);
       setOverview(data);
+      if (!silent || !mailSenderEmail) {
+        syncMailFormFromConfig(data.adminMailConfig);
+      }
       setCompanyEmails((prev) => {
         const next = { ...prev };
         for (const r of data.relayApplications) {
@@ -198,26 +253,108 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       });
       setSelectedCompanyEmails((prev) => {
         if (prev.length > 0) return prev;
-        return data.companyContacts.map((c) => c.email);
+        return data.companyContacts.map((c) => c.email).filter(Boolean);
       });
+
+      // One-time cloud vault recovery after app updates/redeploys
+      if (!cloudRestoreDoneRef.current) {
+        cloudRestoreDoneRef.current = true;
+        void (async () => {
+          try {
+            if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+              await (auth as { authStateReady: () => Promise<void> }).authStateReady();
+            }
+            if (!auth.currentUser) return;
+            const [cloudBackup, firestoreUsers] = await Promise.all([
+              loadAdminCloudBackupFromFirestore().catch(() => null),
+              listAllFirestoreUsersForAdmin().catch(() => []),
+            ]);
+            const shouldRestore =
+              (cloudBackup &&
+                (cloudBackup.usersCount > data.users.length ||
+                  cloudBackup.contactsCount > data.companyContacts.length ||
+                  cloudBackup.applicationsCount > data.relayApplications.length)) ||
+              firestoreUsers.length > data.users.length;
+            if (shouldRestore) {
+              const restored = await adminCloudRestoreStoreRequest(bearerToken, {
+                payloadJson: cloudBackup?.payloadJson,
+                firestoreUsers,
+              });
+              if (
+                restored.restoredUsersCount > 0 ||
+                restored.contactsCount > data.companyContacts.length ||
+                restored.applicationsCount > data.relayApplications.length
+              ) {
+                const refreshed = await fetchAdminOverviewRequest(bearerToken);
+                setOverview(refreshed);
+                syncMailFormFromConfig(refreshed.adminMailConfig);
+                setNotice(
+                  `Sauvegarde cloud restaurée : ${restored.usersCount} compte(s) et ${restored.contactsCount} contact(s) préservés.`
+                );
+              }
+            }
+          } catch {
+            // Non-blocking cloud vault check
+          }
+        })();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erreur lors du chargement de l’espace admin.');
+      if (!silent) {
+        setError(err instanceof Error ? err.message : 'Erreur lors du chargement de l’espace admin.');
+      }
     } finally {
       if (!silent) setLoading(false);
     }
   };
 
   useEffect(() => {
-    void loadOverview(false);
+    const isRealtimeTickOnly = prevRefreshTickRef.current !== refreshTick && overview !== null;
+    prevRefreshTickRef.current = refreshTick;
+    void loadOverview(isRealtimeTickOnly);
   }, [bearerToken, refreshTick]);
 
-  // Live 10s countdown tick for 10-minute auto-dispatch queue
+  // Real-time visibility-aware polling (12s) + 10s countdown tick
   useEffect(() => {
-    const id = setInterval(() => {
+    const countdownId = setInterval(() => {
       setNowMs(Date.now());
     }, 10000);
-    return () => clearInterval(id);
-  }, []);
+    const livePollId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void loadOverview(true);
+      }
+    }, 12000);
+    return () => {
+      clearInterval(countdownId);
+      clearInterval(livePollId);
+    };
+  }, [bearerToken]);
+
+  // Debounced auto-backup of full store into Firestore Admin Cloud Vault
+  useEffect(() => {
+    if (!overview || !auth.currentUser) return;
+    const timer = window.setTimeout(() => {
+      void adminCloudExportStoreRequest(bearerToken)
+        .then((exp) =>
+          syncAdminCloudBackupToFirestore({
+            payloadJson: exp.payloadJson,
+            usersCount: exp.usersCount,
+            contactsCount: exp.contactsCount,
+            applicationsCount: exp.applicationsCount,
+          })
+        )
+        .then((ok) => {
+          if (ok) setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
+        })
+        .catch(() => {});
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [
+    overview?.stats.totalUsers,
+    overview?.stats.totalApplications,
+    overview?.stats.companyContactsCount,
+    overview?.adminMailConfig?.updatedAt,
+    bearerToken,
+  ]);
 
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -272,6 +409,42 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       })
       .map((u) => u.email);
   }, [overview, userNewsletterFilter]);
+
+  const contactsWithEmail = useMemo(() => {
+    if (!overview) return [];
+    return overview.companyContacts.filter((c) => Boolean(c.email && c.email.includes('@')));
+  }, [overview]);
+
+  const filteredCompanyContacts = useMemo(() => {
+    if (!overview) return [];
+    const q = contactSearch.trim().toLowerCase();
+    return overview.companyContacts.filter((c) => {
+      const hasEmail = Boolean(c.email && c.email.includes('@'));
+      const appliedCount = c.appliedByUsers?.length || 0;
+      const viewedCount = c.viewedByUsers?.length || 0;
+      if (contactFilter === 'with_email' && !hasEmail) return false;
+      if (contactFilter === 'applied' && appliedCount === 0) return false;
+      if (contactFilter === 'viewed' && viewedCount === 0) return false;
+      if (!q) return true;
+      const userMatches = [...(c.viewedByUsers || []), ...(c.appliedByUsers || [])].some(
+        (u) =>
+          u.userName.toLowerCase().includes(q) ||
+          u.userEmail.toLowerCase().includes(q) ||
+          (u.jobTitle || '').toLowerCase().includes(q)
+      );
+      return (
+        c.companyName.toLowerCase().includes(q) ||
+        (c.email || '').toLowerCase().includes(q) ||
+        (c.phone || '').toLowerCase().includes(q) ||
+        (c.contactInfo || '').toLowerCase().includes(q) ||
+        (c.lastJobTitle || '').toLowerCase().includes(q) ||
+        (c.locality || '').toLowerCase().includes(q) ||
+        (c.portalSource || '').toLowerCase().includes(q) ||
+        (c.discoveredByName || '').toLowerCase().includes(q) ||
+        userMatches
+      );
+    });
+  }, [overview, contactFilter, contactSearch]);
 
   const handleCopyText = async (text: string, id: string) => {
     try {
@@ -520,6 +693,91 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleManualCloudBackup = async () => {
+    if (!auth.currentUser) {
+      setError('Connectez-vous avec votre compte Google/Firebase Admin pour synchroniser le coffre cloud.');
+      return;
+    }
+    setSyncingVault(true);
+    setError(null);
+    try {
+      const exp = await adminCloudExportStoreRequest(bearerToken);
+      const ok = await syncAdminCloudBackupToFirestore({
+        payloadJson: exp.payloadJson,
+        usersCount: exp.usersCount,
+        contactsCount: exp.contactsCount,
+        applicationsCount: exp.applicationsCount,
+      });
+      if (!ok) {
+        throw new Error('Sauvegarde cloud refusée par les règles Firestore ou taille limite atteinte.');
+      }
+      setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
+      setNotice(
+        `Coffre cloud synchronisé : ${exp.usersCount} compte(s), ${exp.contactsCount} contact(s), ${exp.applicationsCount} candidature(s) préservés.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la sauvegarde cloud.');
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
+  const handleSaveMailConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingMail(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminSaveMailConfigRequest(bearerToken, {
+        provider: mailProvider,
+        senderEmail: mailSenderEmail.trim(),
+        senderName: mailSenderName.trim() || 'EVOLYS Candidatures',
+        appPassword: mailAppPassword.trim() || undefined,
+        smtpHost: mailProvider === 'custom' ? mailSmtpHost.trim() : undefined,
+        smtpPort: mailProvider === 'custom' ? Number(mailSmtpPort) || 587 : undefined,
+      });
+      setMailAppPassword('');
+      syncMailFormFromConfig(res.config);
+      setNotice(
+        `Boîte ${res.config.provider.toUpperCase()} (${res.config.senderEmail}) connectée et vérifiée ! L'envoi automatique est actif.`
+      );
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Connexion SMTP impossible.');
+    } finally {
+      setSavingMail(false);
+    }
+  };
+
+  const handleTestMailConfig = async () => {
+    setTestingMail(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminTestMailConfigRequest(bearerToken, mailSenderEmail.trim() || undefined);
+      setNotice(`E-mail de test envoyé avec succès à ${res.deliveredTo} via ${res.mode}.`);
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Échec du test d’envoi.');
+    } finally {
+      setTestingMail(false);
+    }
+  };
+
+  const handleDeleteMailConfig = async () => {
+    setSavingMail(true);
+    setError(null);
+    try {
+      await adminDeleteMailConfigRequest(bearerToken);
+      setNotice('Connexion SMTP automatique déconnectée.');
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la déconnexion.');
+    } finally {
+      setSavingMail(false);
+    }
+  };
+
   const handleAddCompanyContact = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newCompanyEmail.trim() || !newCompanyName.trim()) return;
@@ -529,12 +787,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const res = await adminAddCompanyContactRequest(bearerToken, {
         email: newCompanyEmail.trim(),
         companyName: newCompanyName.trim(),
+        phone: newCompanyPhone.trim() || undefined,
+        lastJobTitle: newCompanyJobTitle.trim() || undefined,
       });
       setSelectedCompanyEmails((prev) =>
         prev.includes(res.contact.email) ? prev : [...prev, res.contact.email]
       );
       setNewCompanyName('');
       setNewCompanyEmail('');
+      setNewCompanyPhone('');
+      setNewCompanyJobTitle('');
+      setNotice(`Contact ${res.contact.companyName} ajouté.`);
       await loadOverview(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible d’ajouter le contact.');
@@ -557,6 +820,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setError(err instanceof Error ? err.message : 'Erreur génération brouillon B2B.');
     } finally {
       setCompNlDrafting(false);
+    }
+  };
+
+  const handleSendCompanyNewsletterViaAutoMailer = async () => {
+    const validTargets = selectedCompanyEmails.filter((e) => e.includes('@'));
+    if (!compNlSubject.trim() || !compNlBody.trim() || validTargets.length === 0) {
+      setError('Sélectionnez au moins un contact entreprise avec e-mail et renseignez objet + message.');
+      return;
+    }
+    setCompNlSending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminLogCompanyNewsletterRequest(bearerToken, {
+        subject: compNlSubject.trim(),
+        body: compNlBody.trim(),
+        recipients: validTargets,
+        sendViaServerMailer: true,
+      });
+      setNotice(
+        `Newsletter B2B expédiée automatiquement à ${res.emailSentCount || validTargets.length} entreprise(s) via votre boîte connectée !`
+      );
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de l’envoi automatique B2B.');
+    } finally {
+      setCompNlSending(false);
     }
   };
 
@@ -653,9 +943,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
+            onClick={() => void handleManualCloudBackup()}
+            disabled={syncingVault}
+            title={
+              lastCloudSyncAt
+                ? `Dernière sauvegarde cloud à ${lastCloudSyncAt}`
+                : 'Sauvegarder comptes, contacts et candidatures dans le coffre cloud'
+            }
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {syncingVault ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
+            <span>{isEn ? 'Cloud Vault' : 'Coffre Cloud'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMailPanelOpen((o) => !o)}
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
+              overview?.adminMailConfig?.configured
+                ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)] text-[var(--status-ok)]'
+                : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
+            }`}
+          >
+            <KeyRound className="w-3.5 h-3.5" />
+            <span>
+              {overview?.adminMailConfig?.configured
+                ? `${overview.adminMailConfig.provider.toUpperCase()} Auto`
+                : 'Gmail / iCloud'}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => void loadOverview(false)}
             disabled={loading}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)] cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             {isEn ? 'Refresh' : 'Actualiser'}
@@ -675,6 +995,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   label: isEn ? 'Users' : 'Mes utilisateurs',
                   icon: Users,
                   count: overview?.stats.totalUsers ?? 0,
+                  alert: false,
+                },
+                {
+                  id: 'contacts' as const,
+                  label: isEn ? 'AI Contacts' : 'Contacts IA',
+                  icon: Building2,
+                  count:
+                    overview?.stats.companyContactsCount ?? overview?.companyContacts?.length ?? 0,
                   alert: false,
                 },
                 {
@@ -855,6 +1183,186 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
         </div>
+      )}
+
+      {/* Automated Admin Mailer Panel (Gmail & iCloud SMTP + Gmail 1-Click OAuth) */}
+      {overview && (mailPanelOpen || section === 'newsletter') && (
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                <Lock className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-sm sm:text-base font-bold text-[var(--text-primary)]">
+                  Messagerie Automatique Admin (Gmail & iCloud sécurisé)
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {overview.adminMailConfig?.configured
+                    ? `Active (${overview.adminMailConfig.provider.toUpperCase()}) : ${overview.adminMailConfig.senderEmail} — utilisée automatiquement pour la file 10 min et les newsletters B2B.`
+                    : 'Connectez votre adresse Gmail ou iCloud (mot de passe d’application) pour automatiser tous les envois de candidatures et newsletters.'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void onConnectGmail()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Mail className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                {gmailAccessToken ? 'OAuth Gmail prêt' : 'Autoriser Gmail OAuth'}
+              </button>
+              {mailPanelOpen && section !== 'newsletter' && (
+                <button
+                  type="button"
+                  onClick={() => setMailPanelOpen(false)}
+                  className="min-h-[36px] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Fermer
+                </button>
+              )}
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveMailConfig} className="space-y-3 pt-2 border-t border-[var(--border-hairline)]">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'gmail' as const, label: 'Gmail (artifexoption@gmail.com)' },
+                  { id: 'icloud' as const, label: 'iCloud Mail (evolys.support@icloud.com)' },
+                  { id: 'custom' as const, label: 'Autre SMTP' },
+                ] as const
+              ).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => {
+                    setMailProvider(p.id);
+                    if (p.id === 'icloud' && (!mailSenderEmail || mailSenderEmail.endsWith('@gmail.com'))) {
+                      setMailSenderEmail('evolys.support@icloud.com');
+                    } else if (p.id === 'gmail' && (!mailSenderEmail || mailSenderEmail.endsWith('@icloud.com'))) {
+                      setMailSenderEmail('artifexoption@gmail.com');
+                    }
+                  }}
+                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-xl border cursor-pointer whitespace-nowrap ${
+                    mailProvider === p.id
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
+                      : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                  E-mail expéditeur *
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={mailSenderEmail}
+                  onChange={(e) => setMailSenderEmail(e.target.value)}
+                  placeholder={mailProvider === 'icloud' ? 'evolys.support@icloud.com' : 'artifexoption@gmail.com'}
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                  Mot de passe d’application {overview.adminMailConfig?.hasPassword ? '(enregistré)' : '*'}
+                </label>
+                <input
+                  type="password"
+                  value={mailAppPassword}
+                  onChange={(e) => setMailAppPassword(e.target.value)}
+                  placeholder={
+                    overview.adminMailConfig?.hasPassword
+                      ? '•••••••••••• (laisser vide pour conserver)'
+                      : '16 caractères (App Password)'
+                  }
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                  Nom affiché aux entreprises
+                </label>
+                <input
+                  type="text"
+                  value={mailSenderName}
+                  onChange={(e) => setMailSenderName(e.target.value)}
+                  placeholder="EVOLYS Candidatures"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+            </div>
+
+            {mailProvider === 'custom' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input
+                  type="text"
+                  value={mailSmtpHost}
+                  onChange={(e) => setMailSmtpHost(e.target.value)}
+                  placeholder="Hôte SMTP (ex : smtp.mail.me.com)"
+                  className="min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+                <input
+                  type="number"
+                  value={mailSmtpPort}
+                  onChange={(e) => setMailSmtpPort(e.target.value)}
+                  placeholder="Port (587 ou 465)"
+                  className="min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                />
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {mailProvider === 'icloud'
+                  ? 'Apple iCloud (smtp.mail.me.com:587) : générez un mot de passe d’application sur account.apple.com → Connexion et sécurité.'
+                  : mailProvider === 'gmail'
+                    ? 'Google Gmail (smtp.gmail.com:465) : activez la validation en 2 étapes → Mots de passe des applications sur myaccount.google.com.'
+                    : 'Vos identifiants sont chiffrés en AES-256-GCM et sauvegardés dans le coffre cloud.'}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  disabled={savingMail}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {savingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                  Enregistrer & Vérifier SMTP
+                </button>
+                {overview.adminMailConfig?.configured && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={testingMail}
+                      onClick={() => void handleTestMailConfig()}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {testingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                      Tester l’envoi
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingMail}
+                      onClick={() => void handleDeleteMailConfig()}
+                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] whitespace-nowrap shrink-0 cursor-pointer"
+                      style={{ color: 'var(--status-err)' }}
+                    >
+                      Déconnecter
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </form>
+        </section>
       )}
 
       {loading && !overview ? (
@@ -1499,6 +2007,337 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
+      {/* SECTION 2C: REAL-TIME AI JOB CONTACTS & USER VIEW/APPLY TRACKING */}
+      {overview && section === 'contacts' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Contacts IA sauvegardés
+              </p>
+              <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)] mt-1">
+                {overview.companyContacts.length}
+              </p>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Avec e-mail B2B
+              </p>
+              <p className="text-2xl font-extrabold font-mono-tabular text-[var(--accent-text)] mt-1">
+                {overview.stats.contactsWithEmailCount ?? contactsWithEmail.length}
+              </p>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Offres vues (utilisateurs)
+              </p>
+              <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)] mt-1">
+                {overview.stats.contactsViewedCount ??
+                  overview.companyContacts.filter((c) => (c.viewedByUsers?.length || 0) > 0).length}
+              </p>
+            </div>
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Candidatures postulées
+              </p>
+              <p className="text-2xl font-extrabold font-mono-tabular text-[var(--accent-text)] mt-1">
+                {overview.stats.contactsAppliedCount ??
+                  overview.companyContacts.filter((c) => (c.appliedByUsers?.length || 0) > 0).length}
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
+                {(
+                  [
+                    { id: 'all', label: `Tous (${overview.companyContacts.length})` },
+                    { id: 'with_email', label: `Avec e-mail (${contactsWithEmail.length})` },
+                    {
+                      id: 'applied',
+                      label: `Postulés (${overview.companyContacts.filter((c) => (c.appliedByUsers?.length || 0) > 0).length})`,
+                    },
+                    {
+                      id: 'viewed',
+                      label: `Vus (${overview.companyContacts.filter((c) => (c.viewedByUsers?.length || 0) > 0).length})`,
+                    },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setContactFilter(f.id)}
+                    className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                      contactFilter === f.id
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                  <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder="Entreprise, e-mail, poste, candidat..."
+                    className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedCompanyEmails(contactsWithEmail.map((c) => c.email));
+                    setSection('newsletter');
+                  }}
+                  disabled={contactsWithEmail.length === 0}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  Newsletter B2B ({contactsWithEmail.length})
+                </button>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleAddCompanyContact}
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-[var(--border-hairline)]"
+            >
+              <input
+                type="text"
+                required
+                value={newCompanyName}
+                onChange={(e) => setNewCompanyName(e.target.value)}
+                placeholder="Entreprise *"
+                className="sm:col-span-3 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <input
+                type="email"
+                required
+                value={newCompanyEmail}
+                onChange={(e) => setNewCompanyEmail(e.target.value)}
+                placeholder="recrutement@entreprise.com *"
+                className="sm:col-span-3 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <input
+                type="text"
+                value={newCompanyPhone}
+                onChange={(e) => setNewCompanyPhone(e.target.value)}
+                placeholder="Téléphone (optionnel)"
+                className="sm:col-span-2 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <input
+                type="text"
+                value={newCompanyJobTitle}
+                onChange={(e) => setNewCompanyJobTitle(e.target.value)}
+                placeholder="Poste associé (optionnel)"
+                className="sm:col-span-2 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+              <button
+                type="submit"
+                disabled={addingContact}
+                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Ajouter
+              </button>
+            </form>
+          </div>
+
+          {filteredCompanyContacts.length === 0 ? (
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2">
+              <Building2 className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
+              <p className="text-sm font-bold text-[var(--text-primary)]">
+                Aucun contact IA capturé pour ce filtre
+              </p>
+              <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
+                Dès qu’un utilisateur recherche des offres ou importe un lien, l’IA sauvegarde automatiquement les coordonnées des recruteurs et enregistre qui a vu ou postulé à chaque offre.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {filteredCompanyContacts.map((c) => {
+                const sourceLabel =
+                  c.source === 'ai_job_search'
+                    ? 'Recherche IA'
+                    : c.source === 'url_parse'
+                      ? 'Lien importé'
+                      : c.source === 'application'
+                        ? 'Candidature'
+                        : 'Manuel';
+                const isSelectedForNl = Boolean(c.email && selectedCompanyEmails.includes(c.email));
+                const viewedUsers = c.viewedByUsers || [];
+                const appliedUsers = c.appliedByUsers || [];
+                const safeOfferUrl = sanitizeHttpUrl(c.jobUrl);
+
+                return (
+                  <article
+                    key={c.id}
+                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-5 space-y-3 flex flex-col justify-between"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                              {sourceLabel}
+                            </span>
+                            {c.portalSource && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                                <Globe className="w-3 h-3" />
+                                {c.portalSource}
+                              </span>
+                            )}
+                            {c.locality && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                                <MapPin className="w-3 h-3" />
+                                {c.locality}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="text-sm font-bold text-[var(--text-primary)] mt-1.5">
+                            {c.companyName}
+                          </h3>
+                          {c.lastJobTitle && (
+                            <p className="text-xs font-medium text-[var(--accent-text)]">
+                              Poste : {c.lastJobTitle}
+                            </p>
+                          )}
+                        </div>
+
+                        {safeOfferUrl && (
+                          <a
+                            href={safeOfferUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl shrink-0"
+                          >
+                            Offre
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="p-3 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1 text-xs">
+                        {c.email && (
+                          <p className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] break-all">
+                            <Mail className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                            <span>{c.email}</span>
+                          </p>
+                        )}
+                        {c.phone && (
+                          <p className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+                            <Phone className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                            <span>{c.phone}</span>
+                          </p>
+                        )}
+                        {c.contactInfo && c.contactInfo !== c.email && c.contactInfo !== c.phone && (
+                          <p className="text-[11px] text-[var(--text-secondary)]">{c.contactInfo}</p>
+                        )}
+                        {!c.email && !c.phone && !c.contactInfo && (
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            Offre capturée sans e-mail public direct (lien / portail enregistré)
+                          </p>
+                        )}
+                        {c.discoveredByName && (
+                          <p className="text-[10px] text-[var(--text-tertiary)] pt-0.5">
+                            Découvert lors de la recherche de {c.discoveredByName}
+                            {c.discoveredByEmail ? ` (${c.discoveredByEmail})` : ''}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Real-Time User Interactions: Applied vs Viewed */}
+                      <div className="space-y-1.5 pt-1">
+                        {appliedUsers.length > 0 && (
+                          <div className="p-2.5 rounded-xl border text-xs space-y-1" style={{ backgroundColor: 'var(--status-ok-bg)', borderColor: 'var(--status-ok)' }}>
+                            <p className="font-bold text-[11px] flex items-center gap-1.5" style={{ color: 'var(--status-ok)' }}>
+                              <Send className="w-3 h-3" />
+                              A postulé sur ce contact ({appliedUsers.length}) :
+                            </p>
+                            {appliedUsers.map((u, idx) => (
+                              <p key={`${u.uid}_${idx}`} className="text-[11px] text-[var(--text-primary)]">
+                                • <span className="font-semibold">{u.userName}</span> ({u.userEmail || u.uid})
+                                {u.jobTitle ? ` — ${u.jobTitle}` : ''} · {new Date(u.at).toLocaleString('fr-FR')}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+
+                        {viewedUsers.length > 0 && (
+                          <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-xs space-y-1">
+                            <p className="font-bold text-[11px] text-[var(--accent-text)] flex items-center gap-1.5">
+                              <Eye className="w-3 h-3" />
+                              A vu l’offre ({viewedUsers.length}) :
+                            </p>
+                            {viewedUsers.map((u, idx) => (
+                              <p key={`${u.uid}_${idx}`} className="text-[11px] text-[var(--text-secondary)]">
+                                • <span className="font-semibold text-[var(--text-primary)]">{u.userName}</span> ({u.userEmail || u.uid})
+                                {u.jobTitle ? ` — ${u.jobTitle}` : ''} · {new Date(u.at).toLocaleString('fr-FR')}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-2 border-t border-[var(--border-hairline)] flex flex-wrap items-center gap-2">
+                      {c.email && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedCompanyEmails((prev) =>
+                                isSelectedForNl
+                                  ? prev.filter((x) => x !== c.email)
+                                  : [...prev, c.email]
+                              )
+                            }
+                            className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
+                              isSelectedForNl
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
+                                : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                            {isSelectedForNl ? 'Sélectionné B2B' : 'Ajouter Newsletter'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCompanyEmails([c.email]);
+                              setSection('newsletter');
+                            }}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            <Mail className="w-3 h-3" />
+                            Envoyer Newsletter
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyText(c.email, `cnt_${c.id}`)}
+                            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer ml-auto"
+                          >
+                            <Copy className="w-3 h-3" />
+                            {copiedId === `cnt_${c.id}` ? 'Copié' : 'Copier'}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* SECTION 2B: AI ANTI-ABUSE MODERATION */}
       {overview && section === 'moderation' && (
         <div className="space-y-4">
@@ -1836,14 +2675,43 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </form>
 
             {/* Collected Company Recipients */}
-            <div className="max-h-32 overflow-y-auto p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-1.5">
-              {overview.companyContacts.length === 0 ? (
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="font-semibold text-[var(--text-secondary)]">
+                {contactsWithEmail.length} contact(s) entreprise avec e-mail
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSelectedCompanyEmails(contactsWithEmail.map((c) => c.email))}
+                  className="font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                >
+                  Tout cocher
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedCompanyEmails([])}
+                  className="text-[var(--text-secondary)] hover:underline cursor-pointer"
+                >
+                  Vider
+                </button>
+              </div>
+            </div>
+            <div className="max-h-40 overflow-y-auto p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-1.5">
+              {contactsWithEmail.length === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">
-                  Aucun contact entreprise collecté pour l’instant. Ajoutez-en un ci-dessus ou attendez une candidature.
+                  Aucun contact entreprise avec e-mail collecté pour l’instant. Ajoutez-en un ci-dessus ou lancez une recherche d’offres IA.
                 </p>
               ) : (
-                overview.companyContacts.map((c) => {
+                contactsWithEmail.map((c) => {
                   const checked = selectedCompanyEmails.includes(c.email);
+                  const badgeSource =
+                    c.source === 'ai_job_search'
+                      ? 'IA'
+                      : c.source === 'url_parse'
+                        ? 'Lien'
+                        : c.source === 'application'
+                          ? 'Candidature'
+                          : 'Manuel';
                   return (
                     <label
                       key={c.id}
@@ -1866,7 +2734,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span className="text-[var(--text-secondary)] truncate">{c.email}</span>
                       </span>
                       <span className="text-[10px] text-[var(--text-tertiary)] shrink-0">
-                        {c.source === 'application' ? 'Candidature' : 'Manuel'}
+                        {badgeSource}
                       </span>
                     </label>
                   );
@@ -1913,11 +2781,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             />
 
             <div className="flex flex-wrap gap-2">
+              {overview.adminMailConfig?.configured && (
+                <button
+                  type="button"
+                  disabled={compNlSending}
+                  onClick={() => void handleSendCompanyNewsletterViaAutoMailer()}
+                  className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {compNlSending ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4" />
+                  )}
+                  Envoi Auto {overview.adminMailConfig.provider.toUpperCase()} ({selectedCompanyEmails.filter((e) => e.includes('@')).length})
+                </button>
+              )}
+
               <button
                 type="button"
                 disabled={compNlSending}
                 onClick={() => void handleSendCompanyNewsletterViaGmail()}
-                className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+                className={`min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                  overview.adminMailConfig?.configured
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)]'
+                    : 'flex-1 text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
+                }`}
               >
                 {compNlSending ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1925,8 +2813,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <Mail className="w-4 h-4" />
                 )}
                 {gmailAccessToken
-                  ? `Envoyer via Gmail (${selectedCompanyEmails.length})`
-                  : 'Connecter Gmail & Envoyer'}
+                  ? `Gmail OAuth (${selectedCompanyEmails.length})`
+                  : 'Connecter Gmail OAuth'}
               </button>
 
               <a
@@ -1950,7 +2838,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       });
                   }
                 }}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl whitespace-nowrap shrink-0"
               >
                 Ouvrir Gmail Web
                 <ExternalLink className="w-3.5 h-3.5" />

@@ -270,7 +270,7 @@ export interface RelayApplicationRecord {
   queuedAt: string;
   scheduledSendAt: string;
   sentToCompanyAt?: string;
-  emailDeliveryMode?: 'resend' | 'gmail_ready';
+  emailDeliveryMode?: 'resend' | 'gmail_ready' | 'admin_icloud' | 'admin_gmail' | 'admin_smtp';
   recruiterToken: string;
   recruiterFeedback?: RecruiterFeedbackPayload;
   aiCandidateMessage?: string;
@@ -383,19 +383,53 @@ export interface SmartNotification {
   };
 }
 
+export interface ContactUserInteraction {
+  uid: string;
+  userName: string;
+  userEmail: string;
+  jobTitle?: string;
+  action: 'viewed' | 'applied';
+  at: string;
+}
+
 export interface CompanyContact {
   id: string;
   email: string;
+  phone?: string;
+  contactInfo?: string;
   companyName: string;
   lastJobTitle?: string;
-  source: 'application' | 'manual';
+  jobUrl?: string;
+  locality?: string;
+  portalSource?: string;
+  source: 'ai_job_search' | 'url_parse' | 'application' | 'manual';
+  discoveredByName?: string;
+  discoveredByEmail?: string;
+  viewedByUsers?: ContactUserInteraction[];
+  appliedByUsers?: ContactUserInteraction[];
   addedAt: string;
+  updatedAt?: string;
+}
+
+export type AdminMailProvider = 'icloud' | 'gmail' | 'custom' | 'none';
+
+export interface AdminMailConfigStatus {
+  configured: boolean;
+  provider: AdminMailProvider;
+  senderEmail: string;
+  senderName: string;
+  smtpHost?: string;
+  smtpPort?: number;
+  hasPassword: boolean;
+  updatedAt?: string;
+  lastVerifiedAt?: string;
+  lastError?: string;
 }
 
 export interface NewsletterCampaign {
   id: string;
   audience: 'users' | 'companies';
-  channel: 'in_app_and_email' | 'gmail';
+  channel: 'in_app_and_email' | 'gmail' | 'admin_mailer';
   subject: string;
   body: string;
   recipientCount: number;
@@ -714,6 +748,9 @@ export interface AdminOverviewPayload {
     boutiqueOrdersCount?: number;
     academyDocumentsCount?: number;
     academyCommunityCount?: number;
+    contactsWithEmailCount?: number;
+    contactsViewedCount?: number;
+    contactsAppliedCount?: number;
     estimatedMrrUsd: string;
   };
   users: AdminUserOverview[];
@@ -726,6 +763,5 @@ export interface AdminOverviewPayload {
   boutiqueOrders?: BoutiqueOrder[];
   academyDocuments?: AcademySourceDocument[];
   academyCommunityCourses?: CommunityAcademyCourse[];
+  adminMailConfig?: AdminMailConfigStatus;
 }
-
-

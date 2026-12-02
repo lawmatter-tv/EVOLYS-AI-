@@ -5,6 +5,8 @@ import {
   AcademyState,
   AcademyWebMediaItem,
   AccountModerationStatus,
+  AdminMailConfigStatus,
+  AdminMailProvider,
   AdminOverviewPayload,
   AppLanguage,
   BoutiqueOrder,
@@ -1152,7 +1154,15 @@ export function adminNotifyCandidateRequest(
 
 export function adminAddCompanyContactRequest(
   bearerToken: string | null | undefined,
-  payload: { email: string; companyName: string; lastJobTitle?: string }
+  payload: {
+    email: string;
+    companyName: string;
+    lastJobTitle?: string;
+    phone?: string;
+    contactInfo?: string;
+    locality?: string;
+    jobUrl?: string;
+  }
 ): Promise<{ ok: boolean; contact: CompanyContact }> {
   return requestJson('/api/admin/company-contacts', {
     body: payload,
@@ -1184,10 +1194,132 @@ export function adminSendUserNewsletterRequest(
 
 export function adminLogCompanyNewsletterRequest(
   bearerToken: string | null | undefined,
-  payload: { subject: string; body: string; recipients: string[] }
-): Promise<{ ok: boolean; campaign: NewsletterCampaign }> {
+  payload: { subject: string; body: string; recipients: string[]; sendViaServerMailer?: boolean }
+): Promise<{
+  ok: boolean;
+  campaign: NewsletterCampaign;
+  emailSentCount?: number;
+  emailFailedCount?: number;
+  deliveryMode?: string;
+}> {
   return requestJson('/api/admin/newsletter/companies', {
     body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function fetchEventsTicketRequest(
+  bearerToken?: string | null
+): Promise<{ ticket: string; isAdmin: boolean }> {
+  return requestJson('/api/events/ticket', {
+    method: 'POST',
+    body: {},
+    bearerToken,
+    timeoutMs: 8000,
+  });
+}
+
+export function trackJobInteractionRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    action: 'viewed' | 'applied';
+    companyName: string;
+    email?: string;
+    phone?: string;
+    contactInfo?: string;
+    jobTitle?: string;
+    jobUrl?: string;
+    locality?: string;
+    portalSource?: string;
+  }
+): Promise<{ ok: boolean; contact: CompanyContact | null }> {
+  return requestJson('/api/jobs/track', {
+    body: payload,
+    bearerToken,
+    timeoutMs: 8000,
+  });
+}
+
+export function adminCloudExportStoreRequest(
+  bearerToken?: string | null
+): Promise<{
+  ok: boolean;
+  payloadJson: string;
+  usersCount: number;
+  contactsCount: number;
+  applicationsCount: number;
+}> {
+  return requestJson('/api/admin/cloud-export-store', {
+    method: 'GET',
+    bearerToken,
+  });
+}
+
+export function adminCloudRestoreStoreRequest(
+  bearerToken: string | null | undefined,
+  payload: { payloadJson?: string; firestoreUsers?: UserAccountProfile[] }
+): Promise<{
+  ok: boolean;
+  restoredUsersCount: number;
+  usersCount: number;
+  contactsCount: number;
+  applicationsCount: number;
+}> {
+  return requestJson('/api/admin/cloud-restore-store', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function adminFetchMailConfigRequest(
+  bearerToken?: string | null
+): Promise<{ config: AdminMailConfigStatus }> {
+  return requestJson('/api/admin/mail-config', {
+    method: 'GET',
+    bearerToken,
+  });
+}
+
+export function adminSaveMailConfigRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    provider: Exclude<AdminMailProvider, 'none'>;
+    senderEmail: string;
+    senderName?: string;
+    appPassword?: string;
+    smtpHost?: string;
+    smtpPort?: number;
+  }
+): Promise<{ ok: boolean; config: AdminMailConfigStatus }> {
+  return requestJson('/api/admin/mail-config', {
+    body: payload,
+    bearerToken,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function adminTestMailConfigRequest(
+  bearerToken: string | null | undefined,
+  to?: string
+): Promise<{
+  ok: boolean;
+  deliveredTo: string;
+  mode: string;
+  config: AdminMailConfigStatus;
+}> {
+  return requestJson('/api/admin/mail-config/test', {
+    body: { to },
+    bearerToken,
+    timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function adminDeleteMailConfigRequest(
+  bearerToken?: string | null
+): Promise<{ ok: boolean; config: AdminMailConfigStatus }> {
+  return requestJson('/api/admin/mail-config', {
+    method: 'DELETE',
     bearerToken,
   });
 }
