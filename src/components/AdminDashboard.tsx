@@ -63,6 +63,7 @@ import {
   adminDismissAbuseIncidentRequest,
   adminDispatchApplicationRequest,
   adminDraftNewsletterAiRequest,
+  adminFindRelayEmailRequest,
   adminLogCompanyNewsletterRequest,
   adminNotifyCandidateRequest,
   adminReviewPromoTaskRequest,
@@ -123,7 +124,7 @@ type AdminSectionTab =
 
 function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   const diff = new Date(scheduledSendAt).getTime() - nowMs;
-  if (diff <= 0) return 'Imminent (< 25s)';
+  if (diff <= 0) return 'Délai 10 min écoulé · Prête à expédier';
   const totalSec = Math.floor(diff / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
@@ -310,6 +311,17 @@ function mergeById<T extends { id: string }>(baseList: T[] | undefined, incList:
   return Array.from(map.values());
 }
 
+function isAutomatedTestUserAccount(u: { email?: string; firstName?: string; lastName?: string }): boolean {
+  const em = String(u?.email || '').trim().toLowerCase();
+  const fn = String(u?.firstName || '').trim().toLowerCase();
+  const ln = String(u?.lastName || '').trim().toLowerCase();
+  return (
+    em.endsWith('@evolys.test') ||
+    em.startsWith('test_compaction_') ||
+    (fn === 'test' && ln === 'user' && (!em || em.includes('test')))
+  );
+}
+
 function mergeAdminOverviews(
   base: AdminOverviewPayload | null,
   incoming: AdminOverviewPayload,
@@ -320,7 +332,9 @@ function mergeAdminOverviews(
   }
 ): AdminOverviewPayload {
   if (!base) {
-    const cleanUsers = incoming.users.filter((u) => !guards.deletedUserIds.has(u.uid));
+    const cleanUsers = incoming.users.filter(
+      (u) => !guards.deletedUserIds.has(u.uid) && !isAutomatedTestUserAccount(u)
+    );
     const cleanRelays = incoming.relayApplications.filter((r) => !guards.deletedRelayIds.has(r.id));
     const cleanContacts = incoming.companyContacts.filter(
       (c) => !guards.deletedContactKeys.has(getContactMatchKey(c))
@@ -346,10 +360,10 @@ function mergeAdminOverviews(
   // Merge Users monotonically
   const userMap = new Map<string, AdminUserOverview>();
   for (const u of base.users) {
-    if (!guards.deletedUserIds.has(u.uid)) userMap.set(u.uid, u);
+    if (!guards.deletedUserIds.has(u.uid) && !isAutomatedTestUserAccount(u)) userMap.set(u.uid, u);
   }
   for (const u of incoming.users) {
-    if (guards.deletedUserIds.has(u.uid)) continue;
+    if (guards.deletedUserIds.has(u.uid) || isAutomatedTestUserAccount(u)) continue;
     const prev = userMap.get(u.uid);
     if (!prev) {
       userMap.set(u.uid, u);
@@ -507,6 +521,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [companyEmails, setCompanyEmails] = useState<Record<string, string>>({});
   const [candidateMsgs, setCandidateMsgs] = useState<Record<string, string>>({});
   const [busyRelayId, setBusyRelayId] = useState<string | null>(null);
+  const [findingEmailRelayId, setFindingEmailRelayId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Users & Moderation tab state
@@ -606,14 +621,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     overviewRef.current = next;
     setOverview(next);
     writeCachedAdminOverview(next);
+    try {
+      localStorage.setItem(
+        'evolys_public_stats_cache_v1',
+        JSON.stringify({
+          registeredUsersCount: next.stats.totalUsers,
+          activeApplicationsCount: next.stats.totalApplications,
+        })
+      );
+    } catch {
+      // Ignore storage error
+    }
   };
 
   const syncAuxiliaryStatesFromOverview = (data: AdminOverviewPayload) => {
     setCompanyEmails((prev) => {
       const next = { ...prev };
       for (const r of data.relayApplications) {
-        if (next[r.id] === undefined || (!next[r.id] && r.companyEmail)) {
-          next[r.id] = r.companyEmail || '';
+        let suggested = r.companyEmail || '';
+        if (!suggested) {
+          const rUrl = (r.jobUrl || '').trim().toLowerCase();
+          const rComp = (r.company || '').trim().toLowerCase();
+          const matchedContact = data.companyContacts.find(
+            (c) =>
+              c.email &&
+              c.email.includes('@') &&
+              ((rUrl && c.jobUrl && c.jobUrl.trim().toLowerCase() === rUrl) ||
+                (rComp.length >= 3 &&
+                  (c.companyName || '').trim().toLowerCase() === rComp))
+          );
+          if (matchedContact?.email) suggested = matchedContact.email;
+        }
+        if (next[r.id] === undefined || (!next[r.id] && suggested)) {
+          next[r.id] = suggested;
         }
       }
       return next;
@@ -686,10 +726,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               await (auth as { authStateReady: () => Promise<void> }).authStateReady();
             }
             if (!canRunAdminFirestoreRealtime()) return;
-            const [cloudBackup, firestoreUsers] = await Promise.all([
+            const [cloudBackup, rawFirestoreUsers] = await Promise.all([
               loadAdminCloudBackupFromFirestore().catch(() => null),
               listAllFirestoreUsersForAdmin().catch(() => []),
             ]);
+            const testFsUsers = rawFirestoreUsers.filter((u) => isAutomatedTestUserAccount(u));
+            for (const tu of testFsUsers) {
+              deletedUserIdsRef.current.add(tu.uid);
+              void deleteFirestoreUserByAdmin(tu.uid).catch(() => {});
+            }
+            const firestoreUsers = rawFirestoreUsers.filter((u) => !isAutomatedTestUserAccount(u));
             if (cloudBackup) {
               latestCloudBackupRef.current = {
                 payloadJson: cloudBackup.payloadJson,
@@ -1198,6 +1244,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setError(err instanceof Error ? err.message : 'Erreur Gmail lors de l’envoi.');
     } finally {
       setBusyRelayId(null);
+    }
+  };
+
+  const handleFindCompanyEmail = async (relay: RelayApplicationRecord) => {
+    setFindingEmailRelayId(relay.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminFindRelayEmailRequest(bearerToken, relay.id);
+      if (res.email) {
+        setCompanyEmails((prev) => ({ ...prev, [relay.id]: res.email }));
+        setNotice(
+          `E-mail RH trouvé pour ${relay.company} : ${res.email}${
+            res.sourceNote ? ` (${res.sourceNote})` : ''
+          }`
+        );
+      } else {
+        setNotice(
+          res.sourceNote ||
+            `Aucun e-mail RH public trouvé pour ${relay.company}. Utilisez le lien de l’offre ou le numéro ci-dessous.`
+        );
+      }
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Recherche d’e-mail impossible.');
+    } finally {
+      setFindingEmailRelayId(null);
     }
   };
 
@@ -2252,6 +2325,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {relay.jobLocation ? ` · ${relay.jobLocation}` : ''} · Reçue le{' '}
                           {new Date(relay.createdAt).toLocaleString('fr-FR')}
                         </p>
+                        {(relay.companyPhone || relay.contactInfo || sanitizeHttpUrl(relay.jobUrl)) && (
+                          <div className="flex flex-wrap items-center gap-2 text-[11px] pt-0.5">
+                            {(relay.companyPhone || relay.contactInfo) && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold">
+                                <Phone className="w-3 h-3 shrink-0" />
+                                {relay.contactInfo || relay.companyPhone}
+                              </span>
+                            )}
+                            {sanitizeHttpUrl(relay.jobUrl) && (
+                              <a
+                                href={sanitizeHttpUrl(relay.jobUrl)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-semibold text-[var(--accent-text)] hover:underline"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                Source de l’offre
+                              </a>
+                            )}
+                          </div>
+                        )}
                         {relay.candidateNote && (
                           <p className="text-xs text-[var(--text-secondary)] italic">
                             Note candidat : « {relay.candidateNote} »
@@ -2393,9 +2487,24 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                       {/* Dispatch Controls */}
                       <div className="lg:col-span-5 space-y-2.5 p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
-                        <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
-                          E-mail de l’entreprise destinataire
-                        </label>
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
+                            E-mail de l’entreprise destinataire
+                          </label>
+                          <button
+                            type="button"
+                            disabled={findingEmailRelayId === relay.id}
+                            onClick={() => void handleFindCompanyEmail(relay)}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg hover:opacity-85 disabled:opacity-50 cursor-pointer"
+                          >
+                            {findingEmailRelayId === relay.id ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Search className="w-3 h-3" />
+                            )}
+                            Chercher e-mail RH (IA)
+                          </button>
+                        </div>
                         <input
                           type="email"
                           value={recipientVal}
@@ -2405,6 +2514,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           placeholder="recrutement@entreprise.com"
                           className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
                         />
+                        {!recipientVal && (
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            Aucun e-mail RH détecté sur ce portail — cliquez « Chercher e-mail RH (IA) » ou saisissez-le ci-dessus.
+                          </p>
+                        )}
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"

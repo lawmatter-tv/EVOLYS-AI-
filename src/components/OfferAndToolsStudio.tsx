@@ -175,6 +175,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     jobUrl: string;
     jobDescription: string;
     contactEmail?: string;
+    contactPhone?: string;
     contactInfo?: string;
   } | null>(null);
   const [easyApplyCompanyEmail, setEasyApplyCompanyEmail] = useState('');
@@ -693,6 +694,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     jobUrl?: string;
     jobDescription: string;
     contactEmail?: string;
+    contactPhone?: string;
     contactInfo?: string;
   }) => {
     setError(null);
@@ -711,6 +713,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       jobUrl: params.jobUrl || '',
       jobDescription: params.jobDescription || '',
       contactEmail: resolvedContactEmail || undefined,
+      contactPhone: params.contactPhone || undefined,
       contactInfo: params.contactInfo,
     });
     trackOfferInteraction('viewed', {
@@ -768,6 +771,8 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       const res = await easyApplyRequest(bearerToken, {
         company: easyApplyJob.company,
         companyEmail: easyApplyCompanyEmail.trim() || undefined,
+        companyPhone: easyApplyJob.contactPhone || undefined,
+        contactInfo: easyApplyJob.contactInfo || undefined,
         jobTitle: easyApplyJob.jobTitle,
         jobLocation: easyApplyJob.jobLocation,
         jobUrl: easyApplyJob.jobUrl || undefined,
@@ -1429,12 +1434,54 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                             {job.summary || job.description}
                           </p>
+                          {(job.requiredExperience ||
+                            job.targetProfile ||
+                            job.salaryRange ||
+                            job.applicationInstructions) && (
+                            <div className="p-2.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1 text-[11px] text-[var(--text-primary)]">
+                              {job.requiredExperience && (
+                                <p>
+                                  <span className="font-bold text-[var(--text-secondary)]">
+                                    {isEn ? 'Experience:' : 'Expérience requise :'}{' '}
+                                  </span>
+                                  {job.requiredExperience}
+                                </p>
+                              )}
+                              {job.targetProfile && (
+                                <p>
+                                  <span className="font-bold text-[var(--text-secondary)]">
+                                    {isEn ? 'Target Profile:' : 'Profil recherché :'}{' '}
+                                  </span>
+                                  {job.targetProfile}
+                                </p>
+                              )}
+                              {job.salaryRange && (
+                                <p>
+                                  <span className="font-bold text-[var(--text-secondary)]">
+                                    {isEn ? 'Compensation:' : 'Rémunération :'}{' '}
+                                  </span>
+                                  {job.salaryRange}
+                                </p>
+                              )}
+                              {job.applicationInstructions && (
+                                <p>
+                                  <span className="font-bold text-[var(--text-secondary)]">
+                                    {isEn ? 'Instructions:' : 'Consigne :'}{' '}
+                                  </span>
+                                  {job.applicationInstructions}
+                                </p>
+                              )}
+                            </div>
+                          )}
                           {(job.contactEmail || job.contactPhone || job.contactInfo) && (
-                            <p className="text-[11px] font-medium text-[var(--accent-text)] truncate">
-                              {isEn ? 'Extracted recruiter contact:' : 'Contact extrait : '}{' '}
-                              {[job.contactEmail, job.contactPhone, job.contactInfo]
+                            <p className="text-[11px] font-medium text-[var(--accent-text)]">
+                              {isEn ? 'Recruiter Contact:' : 'Contact recrutement : '}{' '}
+                              {[
+                                job.contactEmail ? `E-mail : ${job.contactEmail}` : '',
+                                job.contactPhone ? `Tél : ${job.contactPhone}` : '',
+                                !job.contactEmail && !job.contactPhone ? job.contactInfo : '',
+                              ]
                                 .filter(Boolean)
-                                .slice(0, 2)
                                 .join(' · ')}
                             </p>
                           )}
@@ -1451,6 +1498,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 jobUrl: job.url,
                                 jobDescription: job.description || job.summary,
                                 contactEmail: job.contactEmail,
+                                contactPhone: job.contactPhone,
                                 contactInfo: job.contactInfo || job.contactPhone,
                               })
                             }

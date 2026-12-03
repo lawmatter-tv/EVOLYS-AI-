@@ -9,7 +9,9 @@ import {
   Linkedin,
   Loader2,
   Lock,
+  Plus,
   Target,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { AppLanguage, SavedCvHistoryItem, UserAccountProfile } from '../types';
@@ -22,6 +24,26 @@ import {
 } from '../utils/api';
 import { CollapsibleSection } from './CollapsibleSection';
 
+export interface CreateCvFromScratchPayload {
+  mode: 'text' | 'form' | 'qa';
+  rawText?: string;
+  formData?: {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    location?: string;
+    headline?: string;
+    summary?: string;
+    skills?: string[];
+    languages?: string[];
+    interests?: string[];
+    additionalInfo?: string;
+    experiences?: Array<{ role: string; company: string; period: string; achievements: string[] }>;
+    education?: Array<{ degree: string; institution: string; period: string }>;
+  };
+  qaAnswers?: Record<string, string>;
+}
+
 interface ImportLandingProps {
   language: AppLanguage;
   targetRole: string;
@@ -30,6 +52,7 @@ interface ImportLandingProps {
   error: string | null;
   onAnalyzeFile: (file: File) => void;
   onAnalyzeText: (text: string, fileName: string) => void;
+  onCreateCvFromScratch?: (payload: CreateCvFromScratchPayload) => void;
   history: SavedCvHistoryItem[];
   onSelectHistory: (item: SavedCvHistoryItem) => void;
   currentUser?: UserAccountProfile | null;
@@ -46,6 +69,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   error,
   onAnalyzeFile,
   onAnalyzeText,
+  onCreateCvFromScratch,
   history,
   onSelectHistory,
   currentUser,
@@ -55,11 +79,43 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liUrlInputRef = useRef<HTMLInputElement | null>(null);
-  const [inputMode, setInputMode] = useState<'file' | 'paste' | 'linkedin'>('file');
+  const [inputMode, setInputMode] = useState<'file' | 'paste' | 'linkedin' | 'create'>('file');
   const [pastedText, setPastedText] = useState('');
   const [pastedTitle, setPastedTitle] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [analysisStep, setAnalysisStep] = useState(0);
+
+  // Create CV From Scratch state (for users without an existing CV)
+  const [createSubMode, setCreateSubMode] = useState<'form' | 'qa' | 'text'>('form');
+  const [scratchName, setScratchName] = useState('');
+  const [scratchEmail, setScratchEmail] = useState('');
+  const [scratchPhone, setScratchPhone] = useState('');
+  const [scratchLocation, setScratchLocation] = useState('');
+  const [scratchHeadline, setScratchHeadline] = useState('');
+  const [scratchSummary, setScratchSummary] = useState('');
+  const [scratchSkills, setScratchSkills] = useState('');
+  const [scratchLanguages, setScratchLanguages] = useState('Français');
+  const [scratchInterests, setScratchInterests] = useState('');
+  const [scratchAdditionalInfo, setScratchAdditionalInfo] = useState('');
+  const [scratchExps, setScratchExps] = useState<
+    Array<{ role: string; company: string; period: string; achievementsText: string }>
+  >([{ role: '', company: '', period: '', achievementsText: '' }]);
+  const [scratchEdus, setScratchEdus] = useState<
+    Array<{ degree: string; institution: string; period: string }>
+  >([{ degree: '', institution: '', period: '' }]);
+  const [scratchRawNotes, setScratchRawNotes] = useState('');
+  const [qaStep, setQaStep] = useState(0);
+  const [qaAnswers, setQaAnswers] = useState<Record<string, string>>({
+    identity: '',
+    goal: '',
+    experiences: '',
+    education: '',
+    skills: '',
+    languages: '',
+    interests: '',
+    additionalInfo: '',
+  });
+  const [scratchError, setScratchError] = useState<string | null>(null);
 
   const [liStatus, setLiStatus] = useState<{
     configured: boolean;
@@ -146,9 +202,24 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   useEffect(() => {
     if (!currentUser) return;
     const full = `${currentUser.firstName} ${currentUser.lastName}`.trim();
-    if (full) setLiName((prev) => prev || full);
-    if (currentUser.email) setLiEmail((prev) => prev || currentUser.email);
-    if (currentUser.locality) setLiLocation((prev) => prev || currentUser.locality);
+    if (full) {
+      setLiName((prev) => prev || full);
+      setScratchName((prev) => prev || full);
+    }
+    if (currentUser.email) {
+      setLiEmail((prev) => prev || currentUser.email);
+      setScratchEmail((prev) => prev || currentUser.email);
+    }
+    if (currentUser.phone) {
+      setScratchPhone((prev) => prev || currentUser.phone);
+    }
+    if (currentUser.locality) {
+      setLiLocation((prev) => prev || currentUser.locality);
+      setScratchLocation((prev) => prev || currentUser.locality);
+    }
+    if (currentUser.targetRole) {
+      setScratchHeadline((prev) => prev || currentUser.targetRole || '');
+    }
   }, [currentUser]);
 
   const handleConnectLinkedIn = async () => {
@@ -272,6 +343,118 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
     onAnalyzeText(sections, safeFileName);
   };
 
+  const handleScratchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setScratchError(null);
+    if (createSubMode === 'text') {
+      const txt = scratchRawNotes.trim();
+      if (txt.length < 15) {
+        setScratchError(
+          isEn
+            ? 'Write a few sentences about your background, skills, or target job first.'
+            : 'Décrivez en quelques lignes votre parcours, vos compétences ou le poste souhaité.'
+        );
+        return;
+      }
+      if (onCreateCvFromScratch) {
+        onCreateCvFromScratch({ mode: 'text', rawText: txt });
+      } else {
+        onAnalyzeText(txt, 'Nouveau_CV_EVOLYS.txt');
+      }
+      return;
+    }
+
+    if (createSubMode === 'qa') {
+      const hasAny = Object.values(qaAnswers).some((v) => v.trim().length > 0);
+      if (!hasAny) {
+        setScratchError(
+          isEn
+            ? 'Answer at least 2 questions so the AI can build your complete CV.'
+            : 'Répondez à au moins 2 questions pour que l’IA construise votre CV complet.'
+        );
+        return;
+      }
+      const enrichedQa = {
+        ...qaAnswers,
+        identity:
+          qaAnswers.identity.trim() ||
+          [scratchName, scratchEmail, scratchPhone, scratchLocation].filter(Boolean).join(' · '),
+        goal: qaAnswers.goal.trim() || targetRole || scratchHeadline,
+      };
+      if (onCreateCvFromScratch) {
+        onCreateCvFromScratch({ mode: 'qa', qaAnswers: enrichedQa });
+      } else {
+        onAnalyzeText(
+          Object.entries(enrichedQa)
+            .filter(([, v]) => v.trim())
+            .map(([k, v]) => `${k}: ${v}`)
+            .join('\n'),
+          'Nouveau_CV_Guide.txt'
+        );
+      }
+      return;
+    }
+
+    // Guided Form mode
+    if (!scratchName.trim() && !scratchHeadline.trim() && !targetRole.trim()) {
+      setScratchError(
+        isEn
+          ? 'Please enter at least your name or target position.'
+          : 'Renseignez au minimum votre nom complet ou le poste recherché.'
+      );
+      return;
+    }
+    const cleanExps = scratchExps
+      .filter((x) => x.role.trim() || x.company.trim() || x.achievementsText.trim())
+      .map((x) => ({
+        role: x.role.trim() || scratchHeadline.trim() || targetRole.trim() || 'Collaborateur',
+        company: x.company.trim() || 'Projet / Structure',
+        period: x.period.trim() || 'Récent',
+        achievements: x.achievementsText
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .filter(Boolean),
+      }));
+    const cleanEdus = scratchEdus
+      .filter((ed) => ed.degree.trim() || ed.institution.trim())
+      .map((ed) => ({
+        degree: ed.degree.trim(),
+        institution: ed.institution.trim(),
+        period: ed.period.trim(),
+      }));
+    const payload: CreateCvFromScratchPayload = {
+      mode: 'form',
+      formData: {
+        fullName: scratchName.trim(),
+        email: scratchEmail.trim(),
+        phone: scratchPhone.trim(),
+        location: scratchLocation.trim(),
+        headline: scratchHeadline.trim() || targetRole.trim(),
+        summary: scratchSummary.trim(),
+        skills: scratchSkills
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        languages: scratchLanguages
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        interests: scratchInterests
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        additionalInfo: scratchAdditionalInfo.trim(),
+        experiences: cleanExps,
+        education: cleanEdus,
+      },
+    };
+    if (onCreateCvFromScratch) {
+      onCreateCvFromScratch(payload);
+    } else {
+      onAnalyzeText(JSON.stringify(payload.formData), 'Nouveau_CV_Formulaire.txt');
+    }
+  };
+
   const capabilities = isEn
     ? [
         'ATS Format Score & 10 technical checks',
@@ -380,6 +563,18 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               >
                 <Linkedin className="w-3.5 h-3.5" />
                 LinkedIn
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputMode('create')}
+                className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  inputMode === 'create'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] border border-b-2 border-[var(--border-strong)]'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                {isEn ? 'Create New CV' : 'Créer un CV (0 CV)'}
               </button>
             </div>
 
@@ -517,7 +712,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                 </button>
               </div>
             </form>
-          ) : (
+          ) : inputMode === 'linkedin' ? (
             <form onSubmit={handleLinkedInAnalyzeSubmit} className="space-y-4">
               <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-3.5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
@@ -689,6 +884,438 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                   <ArrowRight className="w-4 h-4" />
                 )}
                 {isEn ? 'Build & Analyze CV from LinkedIn' : 'Créer & Analyser le CV LinkedIn'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleScratchSubmit} className="space-y-4">
+              <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-[var(--text-primary)]">
+                      {isEn
+                        ? 'No CV yet? Build an ATS-ready CV from scratch'
+                        : 'Pas encore de CV ? Créez un CV complet aux normes ATS'}
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {isEn
+                        ? 'Choose guided form, quick AI Q&A, or paste rough notes — AI formats and scores it.'
+                        : 'Choisissez le formulaire guidé, les questions-réponses IA ou un texte libre en vrac.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl shrink-0">
+                    {(
+                      [
+                        { id: 'form' as const, label: isEn ? 'Form' : 'Formulaire' },
+                        { id: 'qa' as const, label: isEn ? 'AI Q&A' : 'Questions IA' },
+                        { id: 'text' as const, label: isEn ? 'Rough Notes' : 'Texte libre' },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setScratchError(null);
+                          setCreateSubMode(m.id);
+                        }}
+                        className={`min-h-[30px] px-2.5 py-1 text-[11px] font-bold rounded-lg cursor-pointer transition-colors ${
+                          createSubMode === m.id
+                            ? 'bg-[var(--accent)] text-white'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {createSubMode === 'form' && (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <input
+                        type="text"
+                        value={scratchName}
+                        onChange={(e) => setScratchName(e.target.value)}
+                        placeholder={isEn ? 'Full Name *' : 'Nom complet *'}
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                      />
+                      <input
+                        type="text"
+                        value={scratchHeadline}
+                        onChange={(e) => setScratchHeadline(e.target.value)}
+                        placeholder={isEn ? 'Target Title (e.g. Junior Accountant)' : 'Titre / Métier visé *'}
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                      />
+                      <input
+                        type="email"
+                        value={scratchEmail}
+                        onChange={(e) => setScratchEmail(e.target.value)}
+                        placeholder="E-mail"
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                      />
+                      <input
+                        type="text"
+                        value={scratchPhone}
+                        onChange={(e) => setScratchPhone(e.target.value)}
+                        placeholder={isEn ? 'Phone' : 'Téléphone'}
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                      />
+                      <input
+                        type="text"
+                        value={scratchLocation}
+                        onChange={(e) => setScratchLocation(e.target.value)}
+                        placeholder={isEn ? 'City / Country' : 'Ville / Pays'}
+                        className="min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl sm:col-span-2"
+                      />
+                    </div>
+
+                    <textarea
+                      rows={2}
+                      value={scratchSummary}
+                      onChange={(e) => setScratchSummary(e.target.value)}
+                      placeholder={
+                        isEn
+                          ? 'Short career objective or strengths (AI will polish it professionally)...'
+                          : 'Résumé rapide ou objectif professionnel (ex : Jeune diplômé motivé en gestion...)'
+                      }
+                      className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                    />
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[var(--text-primary)]">
+                          {isEn ? 'Experiences / Internships / Projects' : 'Expériences, Stages ou Projets'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setScratchExps((prev) => [
+                              ...prev,
+                              { role: '', company: '', period: '', achievementsText: '' },
+                            ])
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          {isEn ? 'Add row' : 'Ajouter'}
+                        </button>
+                      </div>
+                      {scratchExps.map((exp, idx) => (
+                        <div
+                          key={idx}
+                          className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-2"
+                        >
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                            <input
+                              type="text"
+                              value={exp.role}
+                              onChange={(e) =>
+                                setScratchExps((prev) =>
+                                  prev.map((row, i) => (i === idx ? { ...row, role: e.target.value } : row))
+                                )
+                              }
+                              placeholder={isEn ? 'Role / Position' : 'Poste / Rôle'}
+                              className="min-h-[36px] px-2.5 py-1 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] rounded-lg"
+                            />
+                            <input
+                              type="text"
+                              value={exp.company}
+                              onChange={(e) =>
+                                setScratchExps((prev) =>
+                                  prev.map((row, i) =>
+                                    i === idx ? { ...row, company: e.target.value } : row
+                                  )
+                                )
+                              }
+                              placeholder={isEn ? 'Company / Organization' : 'Entreprise / Structure'}
+                              className="min-h-[36px] px-2.5 py-1 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] rounded-lg"
+                            />
+                            <div className="flex gap-1.5">
+                              <input
+                                type="text"
+                                value={exp.period}
+                                onChange={(e) =>
+                                  setScratchExps((prev) =>
+                                    prev.map((row, i) =>
+                                      i === idx ? { ...row, period: e.target.value } : row
+                                    )
+                                  )
+                                }
+                                placeholder="2023 - 2025"
+                                className="flex-1 min-h-[36px] px-2.5 py-1 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] rounded-lg"
+                              />
+                              {scratchExps.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setScratchExps((prev) => prev.filter((_, i) => i !== idx))
+                                  }
+                                  className="px-2 text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer"
+                                  aria-label="Remove"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={exp.achievementsText}
+                            onChange={(e) =>
+                              setScratchExps((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, achievementsText: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder={
+                              isEn
+                                ? 'Tasks & achievements (one per line)...'
+                                : 'Missions réalisées (1 par ligne)...'
+                            }
+                            className="w-full p-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] rounded-lg"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-[var(--text-primary)]">
+                          {isEn ? 'Education / Training' : 'Formation & Diplômes'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setScratchEdus((prev) => [...prev, { degree: '', institution: '', period: '' }])
+                          }
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          {isEn ? 'Add row' : 'Ajouter'}
+                        </button>
+                      </div>
+                      {scratchEdus.map((edu, idx) => (
+                        <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <input
+                            type="text"
+                            value={edu.degree}
+                            onChange={(e) =>
+                              setScratchEdus((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, degree: e.target.value } : row))
+                              )
+                            }
+                            placeholder={isEn ? 'Degree / Certificate' : 'Diplôme / Formation'}
+                            className="min-h-[36px] px-2.5 py-1 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg"
+                          />
+                          <input
+                            type="text"
+                            value={edu.institution}
+                            onChange={(e) =>
+                              setScratchEdus((prev) =>
+                                prev.map((row, i) =>
+                                  i === idx ? { ...row, institution: e.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder={isEn ? 'School / University' : 'École / Université'}
+                            className="min-h-[36px] px-2.5 py-1 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg"
+                          />
+                          <input
+                            type="text"
+                            value={edu.period}
+                            onChange={(e) =>
+                              setScratchEdus((prev) =>
+                                prev.map((row, i) => (i === idx ? { ...row, period: e.target.value } : row))
+                              )
+                            }
+                            placeholder="2020 - 2023"
+                            className="min-h-[36px] px-2.5 py-1 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-lg"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-primary)] mb-1">
+                          {isEn ? 'Skills (comma separated)' : 'Compétences (séparées par virgule)'}
+                        </label>
+                        <input
+                          type="text"
+                          value={scratchSkills}
+                          onChange={(e) => setScratchSkills(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? 'Excel, Python, Sales, Accounting...'
+                              : 'Excel, Vente, Comptabilité, Gestion...'
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-primary)] mb-1">
+                          {isEn ? 'Languages (comma separated)' : 'Langues parlées & niveau'}
+                        </label>
+                        <input
+                          type="text"
+                          value={scratchLanguages}
+                          onChange={(e) => setScratchLanguages(e.target.value)}
+                          placeholder={
+                            isEn ? 'French (Fluent), English (Intermediate)...' : 'Français (Courant), Anglais (Intermédiaire)...'
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-primary)] mb-1">
+                          {isEn ? 'Interests (comma separated)' : "Centres d'intérêt"}
+                        </label>
+                        <input
+                          type="text"
+                          value={scratchInterests}
+                          onChange={(e) => setScratchInterests(e.target.value)}
+                          placeholder={
+                            isEn ? 'Reading, Volunteering, Football, Tech watch...' : 'Lecture, Sport, Bénévolat, Veille tech...'
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-bold text-[var(--text-primary)] mb-1">
+                          {isEn ? 'Additional Information' : 'Informations supplémentaires'}
+                        </label>
+                        <input
+                          type="text"
+                          value={scratchAdditionalInfo}
+                          onChange={(e) => setScratchAdditionalInfo(e.target.value)}
+                          placeholder={
+                            isEn
+                              ? 'Driver license B, immediate availability, mobility...'
+                              : 'Permis B, disponibilité immédiate, mobilité...'
+                          }
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {createSubMode === 'qa' && (() => {
+                  const questions = isEn
+                    ? [
+                        { key: 'identity', q: '1/8 · Full name, city/country, e-mail & phone?', ph: 'e.g. Amina Koné, Abidjan, amina@mail.com, +225 07...' },
+                        { key: 'goal', q: '2/8 · What job position are you aiming for and what is your current level?', ph: 'e.g. Junior Marketing Officer with 1 year internship experience...' },
+                        { key: 'experiences', q: '3/8 · What jobs, internships, volunteering, or practical projects have you done?', ph: 'e.g. Sales intern at Orange CI (2024): customer reception, CRM tracking...' },
+                        { key: 'education', q: '4/8 · What degrees, certifications, or training did you complete?', ph: 'e.g. Bachelor in Management, University Félix Houphouët-Boigny (2023)...' },
+                        { key: 'skills', q: '5/8 · Which technical skills, software, and tools do you master?', ph: 'e.g. Excel, Canva, Meta Ads, Sage Saari, Customer Care...' },
+                        { key: 'languages', q: '6/8 · Which languages do you speak and at what proficiency level?', ph: 'e.g. French (Native), English (Upper-intermediate), Dioula...' },
+                        { key: 'interests', q: '7/8 · What are your personal interests, associations, or hobbies?', ph: 'e.g. Football, community volunteering, reading, digital creation...' },
+                        { key: 'additionalInfo', q: '8/8 · Any additional details (driver license, availability, mobility, achievements)?', ph: 'e.g. Driver license B, available immediately, ready to relocate, Top intern award...' },
+                      ]
+                    : [
+                        { key: 'identity', q: '1/8 · Quel est votre nom complet, ville/pays, e-mail et téléphone ?', ph: 'Ex : Amadou Diallo, Bamako, amadou@mail.com, +223 70...' },
+                        { key: 'goal', q: '2/8 · Quel poste recherchez-vous et quel est votre niveau ?', ph: 'Ex : Assistant Comptable junior ou Commercial terrain...' },
+                        { key: 'experiences', q: '3/8 · Quels emplois, stages, projets scolaires ou bénévolats avez-vous faits ?', ph: 'Ex : Stage 6 mois au Cabinet Alpha (2024) : saisie factures, relance clients...' },
+                        { key: 'education', q: '4/8 · Quels diplômes, formations ou certificats avez-vous obtenus ?', ph: 'Ex : Licence Gestion, Université de Bamako (2023) ; Certificat Excel...' },
+                        { key: 'skills', q: '5/8 · Quelles compétences techniques, logiciels et savoir-faire maîtrisez-vous ?', ph: 'Ex : Sage Saari, Excel, Word, Prospection, Gestion de stock...' },
+                        { key: 'languages', q: '6/8 · Quelles langues parlez-vous et quel est votre niveau dans chacune ?', ph: 'Ex : Français (Courant), Anglais (Intermédiaire), Bambara (Natif)...' },
+                        { key: 'interests', q: '7/8 · Quels sont vos centres d’intérêt, passions ou activités associatives ?', ph: 'Ex : Lecture, Sport collectif, Bénévolat associatif, Veille technologique...' },
+                        { key: 'additionalInfo', q: '8/8 · Avez-vous des informations supplémentaires (permis, disponibilité, mobilité, atouts) ?', ph: 'Ex : Permis B, disponibilité immédiate, mobile sur toute la sous-région, 150 dossiers/mois...' },
+                      ];
+                  const activeQ = questions[qaStep] || questions[0];
+                  return (
+                    <div className="space-y-3 pt-1">
+                      <div className="flex items-center gap-1">
+                        {questions.map((item, idx) => (
+                          <button
+                            key={item.key}
+                            type="button"
+                            onClick={() => setQaStep(idx)}
+                            className={`flex-1 h-2 rounded-full cursor-pointer transition-colors ${
+                              idx === qaStep
+                                ? 'bg-[var(--accent)]'
+                                : qaAnswers[item.key]?.trim()
+                                  ? 'bg-emerald-500/60'
+                                  : 'bg-[var(--border-strong)]'
+                            }`}
+                            aria-label={`Question ${idx + 1}`}
+                          />
+                        ))}
+                      </div>
+                      <div className="p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] space-y-2">
+                        <p className="text-xs font-bold text-[var(--text-primary)]">{activeQ.q}</p>
+                        <textarea
+                          rows={4}
+                          value={qaAnswers[activeQ.key] || ''}
+                          onChange={(e) =>
+                            setQaAnswers((prev) => ({ ...prev, [activeQ.key]: e.target.value }))
+                          }
+                          placeholder={activeQ.ph}
+                          className="w-full p-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] rounded-xl"
+                        />
+                        <div className="flex items-center justify-between pt-1">
+                          <button
+                            type="button"
+                            disabled={qaStep === 0}
+                            onClick={() => setQaStep((s) => Math.max(0, s - 1))}
+                            className="min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg border border-[var(--border-strong)] disabled:opacity-40 cursor-pointer"
+                          >
+                            {isEn ? 'Previous' : 'Précédent'}
+                          </button>
+                          {qaStep < questions.length - 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setQaStep((s) => Math.min(questions.length - 1, s + 1))}
+                              className="min-h-[32px] px-3 py-1 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg cursor-pointer"
+                            >
+                              {isEn ? 'Next question' : 'Question suivante'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {createSubMode === 'text' && (
+                  <textarea
+                    rows={6}
+                    value={scratchRawNotes}
+                    onChange={(e) => setScratchRawNotes(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'Write your background freely in rough notes (name, phone, studies, internships, jobs, skills, languages)... AI will turn it into a clean structured ATS CV.'
+                        : 'Écrivez ou collez vos informations même en vrac (nom, téléphone, études, stages, petits boulots, compétences, langues)... L’IA structure automatiquement votre CV ATS.'
+                    }
+                    className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-xl"
+                  />
+                )}
+
+                {scratchError && (
+                  <p className="text-xs font-semibold" style={{ color: 'var(--status-err)' }}>
+                    {scratchError}
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                disabled={isAnalyzing}
+                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {isAnalyzing ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4" />
+                )}
+                {isAnalyzing
+                  ? isEn
+                    ? 'Building your ATS CV...'
+                    : 'Création du CV ATS par l’IA...'
+                  : isEn
+                    ? 'Generate My EVOLYS ATS CV'
+                    : 'Générer mon CV ATS EVOLYS'}
               </button>
             </form>
           )}

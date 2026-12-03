@@ -57,7 +57,8 @@ const resolvedDbId =
 export const db = initializeFirestore(
   app,
   {
-    experimentalForceLongPolling: true,
+    experimentalAutoDetectLongPolling: true,
+    ignoreUndefinedProperties: true,
   },
   resolvedDbId
 );
@@ -68,11 +69,12 @@ export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/p
 
 // Validate connection to Firestore on startup without false offline errors
 async function testConnection() {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.warn('[EVOLYS Firestore] Backend unreachable right now; operating with local cache fallback.');
     }
   }
 }

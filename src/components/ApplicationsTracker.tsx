@@ -245,26 +245,38 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                  {app.relayStatus && (
-                    <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                        <Clock className="w-3 h-3" />
-                        {app.relayStatus === 'queued_10m'
-                          ? isEn
-                            ? 'Preparing Delivery'
-                            : 'Préparation de l’envoi'
-                          : app.relayStatus === 'sent_to_company'
+                  {(app.relayStatus || app.status === 'envoye') && (() => {
+                    const windowElapsed =
+                      app.relayStatus === 'queued_10m' &&
+                      Boolean(app.scheduledSendAt) &&
+                      new Date(app.scheduledSendAt!).getTime() <= Date.now();
+                    const isSent =
+                      app.relayStatus === 'sent_to_company' ||
+                      (app.relayStatus === 'queued_10m' && app.status === 'envoye');
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                          <Clock className="w-3 h-3" />
+                          {app.relayStatus === 'interview_invited'
                             ? isEn
-                              ? 'Dispatched by EVOLYS'
-                              : 'Transmise par EVOLYS'
-                            : app.relayStatus === 'interview_invited'
+                              ? 'Interview Requested'
+                              : 'Entretien demandé'
+                            : app.relayStatus === 'declined'
                               ? isEn
-                                ? 'Interview Requested'
-                                : 'Entretien demandé'
-                              : isEn
                                 ? 'Company Response'
-                                : 'Réponse reçue'}
-                      </span>
+                                : 'Réponse reçue'
+                              : isSent
+                                ? isEn
+                                  ? 'Dispatched by EVOLYS'
+                                  : 'Transmise par EVOLYS'
+                                : windowElapsed
+                                  ? isEn
+                                    ? 'Ready · Admin Dispatch'
+                                    : 'Dossier prêt · Envoi Admin'
+                                  : isEn
+                                    ? 'Preparing Delivery'
+                                    : 'Préparation de l’envoi'}
+                        </span>
                       {app.recruiterFeedback?.decision === 'yes' && (
                         <button
                           type="button"
@@ -286,7 +298,13 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                           .ics
                         </button>
                       )}
-                    </div>
+                      </div>
+                    );
+                  })()}
+                  {(app.dispatchNote || app.notes) && !app.aiCandidateMessage && (
+                    <p className="text-xs text-[var(--text-secondary)]">
+                      {app.dispatchNote || app.notes}
+                    </p>
                   )}
                   {app.aiCandidateMessage && (
                     <div className="p-2.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] whitespace-pre-line">
@@ -303,9 +321,6 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       {isEn ? 'Open interview link' : 'Lien entretien / localisation'}
                       <ExternalLink className="w-3 h-3" />
                     </a>
-                  )}
-                  {app.notes && !app.aiCandidateMessage && (
-                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2">{app.notes}</p>
                   )}
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <span className="text-[11px] font-medium text-[var(--text-secondary)]">
@@ -355,25 +370,36 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       <td className="py-3.5 px-4 text-[var(--text-secondary)] max-w-sm">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="text-[var(--text-primary)] font-semibold">{app.jobTitle}</p>
-                          {app.relayStatus && (
-                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                              {app.relayStatus === 'queued_10m'
-                                ? 'EVOLYS 10m'
-                                : app.relayStatus === 'sent_to_company'
-                                  ? 'Transmise EVOLYS'
-                                  : app.relayStatus === 'interview_invited'
-                                    ? 'Entretien'
-                                    : 'Réponse'}
-                            </span>
-                          )}
+                          {(app.relayStatus || app.status === 'envoye') && (() => {
+                            const windowElapsed =
+                              app.relayStatus === 'queued_10m' &&
+                              Boolean(app.scheduledSendAt) &&
+                              new Date(app.scheduledSendAt!).getTime() <= Date.now();
+                            const isSent =
+                              app.relayStatus === 'sent_to_company' ||
+                              (app.relayStatus === 'queued_10m' && app.status === 'envoye');
+                            return (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                                {app.relayStatus === 'interview_invited'
+                                  ? 'Entretien'
+                                  : app.relayStatus === 'declined'
+                                    ? 'Réponse'
+                                    : isSent
+                                      ? 'Transmise EVOLYS'
+                                      : windowElapsed
+                                        ? 'Dossier prêt · Envoi Admin'
+                                        : 'EVOLYS 10m'}
+                              </span>
+                            );
+                          })()}
                         </div>
                         {app.aiCandidateMessage ? (
                           <p className="text-xs text-[var(--text-primary)] mt-1 whitespace-pre-line line-clamp-3">
                             {app.aiCandidateMessage}
                           </p>
-                        ) : app.notes ? (
+                        ) : app.dispatchNote || app.notes ? (
                           <p className="text-xs text-[var(--text-secondary)] truncate max-w-xs">
-                            {app.notes}
+                            {app.dispatchNote || app.notes}
                           </p>
                         ) : null}
                         {app.recruiterFeedback?.decision === 'yes' && (

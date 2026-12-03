@@ -1143,6 +1143,44 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
                         className="w-full p-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                       />
                     </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
+                        {isEn ? 'Interests (comma separated)' : "Centres d'intérêt (virgules)"}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={(editableCv.interests || []).join(', ')}
+                        onChange={(e) =>
+                          updateCvField(
+                            'interests',
+                            e.target.value
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean)
+                          )
+                        }
+                        placeholder={
+                          isEn ? 'Reading, Volunteering, Tech watch...' : 'Lecture, Sport, Bénévolat...'
+                        }
+                        className="w-full p-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
+                        {isEn ? 'Additional Information' : 'Informations supplémentaires'}
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={editableCv.additionalInfo || ''}
+                        onChange={(e) => updateCvField('additionalInfo', e.target.value)}
+                        placeholder={
+                          isEn
+                            ? 'Driver license, immediate availability, mobility...'
+                            : 'Permis B, disponibilité immédiate, mobilité...'
+                        }
+                        className="w-full p-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                      />
+                    </div>
                   </div>
                 )}
               </div>
@@ -1317,6 +1355,40 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
                     </h3>
                     <p className="mt-2 text-xs text-[#242E29]">
                       {editableCv.languages.join(' · ')}
+                    </p>
+                  </section>
+                )}
+
+                {editableCv.interests && editableCv.interests.length > 0 && (
+                  <section>
+                    <h3
+                      className="text-xs font-bold tracking-wider uppercase pb-1 border-b"
+                      style={{
+                        color: accentHex,
+                        borderColor: sectionBorderHex,
+                      }}
+                    >
+                      {isEn ? 'Interests' : "Centres d'intérêt"}
+                    </h3>
+                    <p className="mt-2 text-xs text-[#242E29]">
+                      {editableCv.interests.join(' · ')}
+                    </p>
+                  </section>
+                )}
+
+                {editableCv.additionalInfo && editableCv.additionalInfo.trim() && (
+                  <section>
+                    <h3
+                      className="text-xs font-bold tracking-wider uppercase pb-1 border-b"
+                      style={{
+                        color: accentHex,
+                        borderColor: sectionBorderHex,
+                      }}
+                    >
+                      {isEn ? 'Additional Information' : 'Informations supplémentaires'}
+                    </h3>
+                    <p className="mt-2 text-xs text-[#242E29] leading-relaxed whitespace-pre-line">
+                      {editableCv.additionalInfo}
                     </p>
                   </section>
                 )}

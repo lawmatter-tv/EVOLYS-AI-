@@ -138,6 +138,8 @@ export interface StructuredCvData {
   skills: string[];
   languages: string[];
   certifications: string[];
+  interests?: string[];
+  additionalInfo?: string;
 }
 
 export interface ExtractedUpload {
@@ -700,6 +702,8 @@ function classifyHeading(line: string):
   | 'skills'
   | 'languages'
   | 'certifications'
+  | 'interests'
+  | 'additionalInfo'
   | null {
   const clean = line
     .toLowerCase()
@@ -725,6 +729,12 @@ function classifyHeading(line: string):
   }
   if (/^(certifications?|attestations?|licences?|certificates?)$/i.test(clean)) {
     return 'certifications';
+  }
+  if (/^(centres?\s+d['’]?int[ée]r[êe]ts?|int[ée]r[êe]ts?|loisirs|hobbies|interests?)$/i.test(clean)) {
+    return 'interests';
+  }
+  if (/^(informations?\s+suppl[ée]mentaires?|informations?\s+compl[ée]mentaires?|divers|autres?\s+informations?|atouts|additional\s+information|additional\s+details|miscellaneous)$/i.test(clean)) {
+    return 'additionalInfo';
   }
   return null;
 }
@@ -765,6 +775,12 @@ export function formatStructuredCvTextServer(cv: Partial<StructuredCvData> | unk
   if (Array.isArray(src.certifications) && src.certifications.length > 0) {
     lines.push('', 'CERTIFICATIONS', src.certifications.join(', '));
   }
+  if (Array.isArray(src.interests) && src.interests.length > 0) {
+    lines.push('', "CENTRES D'INTÉRÊT", src.interests.join(', '));
+  }
+  if (src.additionalInfo && String(src.additionalInfo).trim()) {
+    lines.push('', 'INFORMATIONS SUPPLÉMENTAIRES', String(src.additionalInfo).trim());
+  }
   return lines.join('\n').trim();
 }
 
@@ -790,6 +806,10 @@ export function parseCvLocally(rawText: string, targetRole = ''): StructuredCvDa
           certifications: Array.isArray(parsedJson.certifications)
             ? parsedJson.certifications.map(String)
             : [],
+          interests: Array.isArray(parsedJson.interests)
+            ? parsedJson.interests.map(String)
+            : [],
+          additionalInfo: String(parsedJson.additionalInfo || '').trim(),
         };
       }
     } catch {
@@ -847,6 +867,8 @@ export function parseCvLocally(rawText: string, targetRole = ''): StructuredCvDa
     skills: [],
     languages: [],
     certifications: [],
+    interests: [],
+    additionalInfo: [],
   };
 
   let currentSection = 'intro';
@@ -959,6 +981,8 @@ export function parseCvLocally(rawText: string, targetRole = ''): StructuredCvDa
   const skills = splitTags(sections.skills).slice(0, 24);
   const languages = splitTags(sections.languages).slice(0, 8);
   const certifications = splitTags(sections.certifications).slice(0, 10);
+  const interests = splitTags(sections.interests || []).slice(0, 12);
+  const additionalInfo = (sections.additionalInfo || []).join('\n').trim();
 
   return {
     fullName,
@@ -973,6 +997,8 @@ export function parseCvLocally(rawText: string, targetRole = ''): StructuredCvDa
     skills,
     languages,
     certifications,
+    interests,
+    additionalInfo,
   };
 }
 
@@ -2425,9 +2451,20 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'ml',
     label: 'Mali',
     matchTokens: ['mali', 'bamako', 'sikasso', 'segou', 'ségou', 'mopti', 'kayes', 'koutiala', 'gao'],
-    localDomains: ['malipages.com', 'anpe-mali.org', 'emploi.ml', 'koulouba.com', 'malijet.com', 'reliefweb.int'],
+    localDomains: [
+      'malipages.com',
+      'anpe-mali.org',
+      'emploi.ml',
+      'koulouba.com',
+      'malijet.com',
+      'malibaara.com',
+      'maliweb.net',
+      'reliefweb.int',
+      'unjobs.org',
+      'impactpool.org',
+    ],
     siteQuery:
-      '(site:malipages.com/emploi OR site:emploi.ml OR site:anpe-mali.org OR site:koulouba.com OR site:reliefweb.int/job)',
+      '(site:malipages.com/emploi OR site:emploi.ml OR site:anpe-mali.org OR site:koulouba.com OR site:malibaara.com OR site:maliweb.net OR site:reliefweb.int/job)',
   },
   {
     key: 'ci',
@@ -2440,9 +2477,14 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
       'jobivoire.ci',
       'emploirapide.net',
       'agenceemploijeunes.ci',
+      'novojob.com',
+      'mondjob.net',
+      'rmo-jobcenter.com',
+      'talent.com',
+      'reliefweb.int',
     ],
     siteQuery:
-      '(site:emploi.ci OR site:emploi.educarriere.ci OR site:jobivoire.ci OR site:emploirapide.net OR site:agenceemploijeunes.ci)',
+      '(site:emploi.ci OR site:emploi.educarriere.ci OR site:jobivoire.ci OR site:emploirapide.net OR site:agenceemploijeunes.ci OR site:novojob.com OR site:rmo-jobcenter.com)',
     emploiBase: {
       portalBase: 'https://www.emploi.ci',
       searchPath: '/recherche-jobs-cote-ivoire/',
@@ -2454,8 +2496,18 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'sn',
     label: 'Sénégal',
     matchTokens: ['senegal', 'sénégal', 'dakar', 'thies', 'thiès', 'saint-louis', 'touba'],
-    localDomains: ['emploisenegal.com', 'senjob.com', 'offres-emploi.sn', 'emploi.sn'],
-    siteQuery: '(site:emploisenegal.com OR site:senjob.com OR site:offres-emploi.sn)',
+    localDomains: [
+      'emploisenegal.com',
+      'senjob.com',
+      'offres-emploi.sn',
+      'emploi.sn',
+      'empleos.sn',
+      'dakarposte.com',
+      'novojob.com',
+      'reliefweb.int',
+    ],
+    siteQuery:
+      '(site:emploisenegal.com OR site:senjob.com OR site:offres-emploi.sn OR site:emploi.sn OR site:novojob.com OR site:reliefweb.int/job)',
     emploiBase: {
       portalBase: 'https://www.emploisenegal.com',
       searchPath: '/recherche-jobs-senegal/',
@@ -2467,8 +2519,18 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'bf',
     label: 'Burkina Faso',
     matchTokens: ['burkina', 'ouagadougou', 'bobo-dioulasso', 'bobo'],
-    localDomains: ['emploi.bf', 'burkina24.com', 'lefaso.net', 'anpe.bf', 'emploiburkina.com'],
-    siteQuery: '(site:emploi.bf OR site:emploiburkina.com OR site:burkina24.com OR site:lefaso.net)',
+    localDomains: [
+      'emploi.bf',
+      'burkina24.com',
+      'lefaso.net',
+      'anpe.bf',
+      'emploiburkina.com',
+      'ondirait.bf',
+      'reliefweb.int',
+      'unjobs.org',
+    ],
+    siteQuery:
+      '(site:emploi.bf OR site:emploiburkina.com OR site:burkina24.com OR site:lefaso.net OR site:anpe.bf OR site:reliefweb.int/job)',
     emploiBase: {
       portalBase: 'https://www.emploiburkina.com',
       searchPath: '/recherche-jobs-burkina-faso/',
@@ -2480,8 +2542,17 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'cm',
     label: 'Cameroun',
     matchTokens: ['cameroun', 'cameroon', 'douala', 'yaounde', 'yaoundé', 'bafoussam'],
-    localDomains: ['emploi.cm', 'cameroun-emploi.com', 'emploicm.com', 'jobincamer.com'],
-    siteQuery: '(site:emploi.cm OR site:cameroun-emploi.com OR site:jobincamer.com)',
+    localDomains: [
+      'emploi.cm',
+      'cameroun-emploi.com',
+      'emploicm.com',
+      'jobincamer.com',
+      'mina-job.com',
+      'camerdesire.com',
+      'reliefweb.int',
+    ],
+    siteQuery:
+      '(site:emploi.cm OR site:cameroun-emploi.com OR site:jobincamer.com OR site:emploicm.com OR site:reliefweb.int/job)',
     emploiBase: {
       portalBase: 'https://www.emploi.cm',
       searchPath: '/recherche-jobs-cameroun/',
@@ -2493,8 +2564,15 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'bj',
     label: 'Bénin',
     matchTokens: ['benin', 'bénin', 'cotonou', 'porto-novo', 'parakou'],
-    localDomains: ['emploibenin.com', 'anpe.bj', 'benin-emploi.com', 'emploi.bj'],
-    siteQuery: '(site:emploibenin.com OR site:anpe.bj OR site:emploi.bj)',
+    localDomains: [
+      'emploibenin.com',
+      'anpe.bj',
+      'benin-emploi.com',
+      'emploi.bj',
+      'beninwebtv.com',
+      'reliefweb.int',
+    ],
+    siteQuery: '(site:emploibenin.com OR site:anpe.bj OR site:emploi.bj OR site:benin-emploi.com)',
     emploiBase: {
       portalBase: 'https://www.emploibenin.com',
       searchPath: '/recherche-jobs-benin/',
@@ -2506,8 +2584,8 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'tg',
     label: 'Togo',
     matchTokens: ['togo', 'lome', 'lomé', 'kara'],
-    localDomains: ['emploitogo.info', 'anpetogo.org', 'emploi.tg'],
-    siteQuery: '(site:emploitogo.info OR site:anpetogo.org OR site:emploi.tg)',
+    localDomains: ['emploitogo.info', 'anpetogo.org', 'emploi.tg', 'togorecrute.com', 'reliefweb.int'],
+    siteQuery: '(site:emploitogo.info OR site:anpetogo.org OR site:emploi.tg OR site:togorecrute.com)',
     emploiBase: {
       portalBase: 'https://www.emploitogo.info',
       searchPath: '/recherche-jobs-togo/',
@@ -2519,15 +2597,15 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'ne',
     label: 'Niger',
     matchTokens: ['niger', 'niamey', 'zinder', 'maradi'],
-    localDomains: ['nigeremploi.com', 'emploi.ne', 'anpe-niger.ne'],
-    siteQuery: '(site:nigeremploi.com OR site:emploi.ne)',
+    localDomains: ['nigeremploi.com', 'emploi.ne', 'anpe-niger.ne', 'actuniger.com', 'reliefweb.int'],
+    siteQuery: '(site:nigeremploi.com OR site:emploi.ne OR site:anpe-niger.ne OR site:reliefweb.int/job)',
   },
   {
     key: 'gn',
     label: 'Guinée',
     matchTokens: ['guinee', 'guinée', 'conakry', 'kankan'],
-    localDomains: ['emploiguinee.com', 'guinee-emploi.com'],
-    siteQuery: '(site:emploiguinee.com OR site:guinee-emploi.com)',
+    localDomains: ['emploiguinee.com', 'guinee-emploi.com', 'agpguinee.com', 'reliefweb.int'],
+    siteQuery: '(site:emploiguinee.com OR site:guinee-emploi.com OR site:reliefweb.int/job)',
     emploiBase: {
       portalBase: 'https://www.emploiguinee.com',
       searchPath: '/recherche-jobs-guinee/',
@@ -2536,11 +2614,25 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     },
   },
   {
+    key: 'cd',
+    label: 'RD Congo',
+    matchTokens: ['rdc', 'congo', 'kinshasa', 'lubumbashi', 'goma', 'kisangani'],
+    localDomains: ['emploidrc.com', 'mediacongo.net', 'congoemploi.com', 'reliefweb.int', 'unjobs.org'],
+    siteQuery: '(site:emploidrc.com OR site:mediacongo.net OR site:reliefweb.int/job OR site:unjobs.org)',
+  },
+  {
+    key: 'ga',
+    label: 'Gabon',
+    matchTokens: ['gabon', 'libreville', 'port-gentil'],
+    localDomains: ['emploigabon.com', 'gabon-emploi.com', 'one-gabon.org'],
+    siteQuery: '(site:emploigabon.com OR site:gabon-emploi.com)',
+  },
+  {
     key: 'ma',
     label: 'Maroc',
     matchTokens: ['maroc', 'morocco', 'casablanca', 'rabat', 'tanger', 'marrakech'],
-    localDomains: ['rekrute.com', 'emploi.ma', 'marocannonces.com'],
-    siteQuery: '(site:rekrute.com OR site:emploi.ma)',
+    localDomains: ['rekrute.com', 'emploi.ma', 'marocannonces.com', 'anapec.org', 'alwadifa-maroc.com'],
+    siteQuery: '(site:rekrute.com OR site:emploi.ma OR site:alwadifa-maroc.com OR site:anapec.org)',
     emploiBase: {
       portalBase: 'https://www.emploi.ma',
       searchPath: '/recherche-jobs-maroc/',
@@ -2552,23 +2644,32 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
     key: 'tn',
     label: 'Tunisie',
     matchTokens: ['tunisie', 'tunisia', 'tunis', 'sfax', 'sousse'],
-    localDomains: ['tanitjobs.com', 'keejob.com', 'emploitunisie.com'],
-    siteQuery: '(site:tanitjobs.com OR site:keejob.com)',
+    localDomains: ['tanitjobs.com', 'keejob.com', 'emploitunisie.com', 'optioncarriere.tn'],
+    siteQuery: '(site:tanitjobs.com OR site:keejob.com OR site:emploitunisie.com)',
   },
   {
     key: 'fr',
     label: 'France',
     matchTokens: ['france', 'paris', 'lyon', 'marseille', 'toulouse', 'bordeaux', 'lille', 'nantes'],
-    localDomains: ['hellowork.com', 'francetravail.fr', 'welcometothejungle.com', 'apec.fr', 'fr.indeed.com'],
+    localDomains: [
+      'hellowork.com',
+      'francetravail.fr',
+      'welcometothejungle.com',
+      'apec.fr',
+      'fr.indeed.com',
+      'meteojob.com',
+      'cadremploi.fr',
+    ],
     siteQuery:
-      '(site:hellowork.com OR site:welcometothejungle.com OR site:candidat.francetravail.fr OR site:fr.indeed.com/viewjob)',
+      '(site:hellowork.com OR site:welcometothejungle.com OR site:candidat.francetravail.fr OR site:apec.fr OR site:meteojob.com)',
   },
   {
     key: 'ca',
     label: 'Canada',
     matchTokens: ['canada', 'montreal', 'montréal', 'quebec', 'québec', 'toronto', 'ottawa'],
-    localDomains: ['jobbank.gc.ca', 'guichetemplois.gc.ca', 'ca.indeed.com', 'jobboom.com'],
-    siteQuery: '(site:jobbank.gc.ca OR site:guichetemplois.gc.ca OR site:ca.indeed.com/viewjob OR site:jobboom.com)',
+    localDomains: ['jobbank.gc.ca', 'guichetemplois.gc.ca', 'ca.indeed.com', 'jobboom.com', 'jobillico.com'],
+    siteQuery:
+      '(site:jobbank.gc.ca OR site:guichetemplois.gc.ca OR site:jobboom.com OR site:jobillico.com)',
   },
 ];
 
@@ -3580,9 +3681,109 @@ export interface GroundedJobRecord {
   deadlineLabel?: string;
   deadlineStatus?: 'urgent' | 'open' | 'expired' | 'unspecified';
   daysRemaining?: number;
+  requiredExperience?: string;
+  targetProfile?: string;
+  applicationInstructions?: string;
+  salaryRange?: string;
   contactEmail?: string;
   contactPhone?: string;
   contactInfo?: string;
+}
+
+function enrichOfferStructuredDetails(params: {
+  title: string;
+  description: string;
+  summary: string;
+  contractType?: string;
+  requiredExperience?: string;
+  targetProfile?: string;
+  applicationInstructions?: string;
+  salaryRange?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  url: string;
+  lang: 'fr' | 'en';
+}): {
+  requiredExperience: string;
+  targetProfile: string;
+  applicationInstructions: string;
+  salaryRange?: string;
+} {
+  const isEn = params.lang === 'en';
+  const corpus = `${params.title} ${params.summary} ${params.description}`.replace(/\s+/g, ' ').trim();
+
+  let requiredExperience = String(params.requiredExperience || '').trim();
+  if (!requiredExperience) {
+    const expMatch =
+      corpus.match(
+        /(?:exp[eé]rience(?:\s+requise|\s+exig[eé]e|\s+minimale)?|experience(?:\s+required)?|anciennet[eé])\s*[:\-]?\s*([^.;\n]{4,90})/i
+      ) ||
+      corpus.match(/\b(\d+\s*(?:[àa-]\s*\d+\s*)?(?:ans?|years?)\s*(?:d['’]exp[eé]rience|of experience)[^.;\n]{0,40})/i);
+    if (expMatch?.[1]) {
+      requiredExperience = expMatch[1].trim().slice(0, 110);
+    } else if (/junior|d[eé]butant|entry[- ]level|stage|intern/i.test(corpus)) {
+      requiredExperience = isEn ? '0–2 years (Junior / Entry)' : '0 à 2 ans (Junior / Débutant)';
+    } else if (/senior|directeur|responsable|manager|head of|lead/i.test(params.title)) {
+      requiredExperience = isEn ? '3–5+ years recommended' : '3 à 5+ ans recommandés';
+    } else {
+      requiredExperience = isEn ? '1–3 years (Check listing)' : '1 à 3 ans (selon offre)';
+    }
+  }
+
+  let targetProfile = String(params.targetProfile || '').trim();
+  if (!targetProfile) {
+    const profMatch =
+      corpus.match(
+        /(?:profil(?:\s+recherch[eé])?|formation(?:\s+requise)?|dipl[oô]me|qualification|niveau\s+d['’][eé]tudes)\s*[:\-]?\s*([^.\n]{8,140})/i
+      ) ||
+      corpus.match(/\b(bac\s*\+\s*\d[^.;\n]{0,80}|licence[^.;\n]{0,80}|master[^.;\n]{0,80}|bts[^.;\n]{0,80}|ingenieur[^.;\n]{0,80})/i);
+    if (profMatch?.[1]) {
+      targetProfile = profMatch[1].trim().slice(0, 140);
+    } else {
+      targetProfile = isEn
+        ? `Qualified ${params.title} candidate`
+        : `Candidat qualifié en ${params.title}`;
+    }
+  }
+
+  let applicationInstructions = String(params.applicationInstructions || '').trim();
+  if (!applicationInstructions) {
+    const instrMatch = corpus.match(
+      /(?:pour postuler|comment postuler|dossier [aà] fournir|consignes?|modalit[eé]s?|how to apply|send your cv|envoyer votre cv|candidature)\s*[:\-]?\s*([^.\n]{10,180})/i
+    );
+    if (instrMatch?.[1]) {
+      applicationInstructions = instrMatch[1].trim().slice(0, 180);
+    } else if (params.contactEmail) {
+      applicationInstructions = isEn
+        ? `Send CV + Cover Letter via EVOLYS or directly to ${params.contactEmail}`
+        : `Envoyer CV + Lettre via EVOLYS ou par e-mail à ${params.contactEmail}`;
+    } else if (params.contactPhone) {
+      applicationInstructions = isEn
+        ? `Apply via EVOLYS 1-click dossier or contact ${params.contactPhone}`
+        : `Postuler en 1 clic via EVOLYS ou contacter le ${params.contactPhone}`;
+    } else {
+      applicationInstructions = isEn
+        ? `Submit CV & Cover Letter online on recruiter portal (${detectJobBoardSource(params.url)})`
+        : `Postuler avec CV & Lettre via EVOLYS ou sur l'annonce (${detectJobBoardSource(params.url)})`;
+    }
+  }
+
+  let salaryRange = String(params.salaryRange || '').trim() || undefined;
+  if (!salaryRange) {
+    const salMatch = corpus.match(
+      /(?:salaire|r[eé]mun[eé]ration|salary|compensation)\s*[:\-]?\s*([^.;\n]{4,70})/i
+    );
+    if (salMatch?.[1] && /\d|fcfa|xof|eur|usd|\$|€|k\b|n[eé]gociable/i.test(salMatch[1])) {
+      salaryRange = salMatch[1].trim().slice(0, 70);
+    }
+  }
+
+  return {
+    requiredExperience,
+    targetProfile,
+    applicationInstructions,
+    ...(salaryRange ? { salaryRange } : {}),
+  };
 }
 
 function canonicalJobUrlKey(rawUrl: string): string {
@@ -3767,6 +3968,21 @@ async function runGeminiGroundedJobBatch(params: {
         jobUrl: candidateUrl,
       });
 
+      const structuredDetails = enrichOfferStructuredDetails({
+        title,
+        description: description || `${title} — ${resolvedCompany}`,
+        summary: summary || title,
+        contractType: String(item.contractType || ''),
+        requiredExperience: String(item.requiredExperience || item.experienceRequired || ''),
+        targetProfile: String(item.targetProfile || item.profilRecherche || ''),
+        applicationInstructions: String(item.applicationInstructions || item.consignes || ''),
+        salaryRange: String(item.salaryRange || item.salary || ''),
+        contactEmail,
+        contactPhone,
+        url: candidateUrl,
+        lang: params.lang,
+      });
+
       results.push({
         id: `${params.batchLabel}_${results.length + 1}`,
         title: title.slice(0, 120),
@@ -3783,6 +3999,10 @@ async function runGeminiGroundedJobBatch(params: {
         deadlineLabel: deadlineInfo.deadlineLabel,
         deadlineStatus: deadlineInfo.deadlineStatus,
         daysRemaining: deadlineInfo.daysRemaining,
+        requiredExperience: structuredDetails.requiredExperience,
+        targetProfile: structuredDetails.targetProfile,
+        applicationInstructions: structuredDetails.applicationInstructions,
+        ...(structuredDetails.salaryRange ? { salaryRange: structuredDetails.salaryRange } : {}),
         ...(contactEmail ? { contactEmail } : {}),
         ...(contactPhone ? { contactPhone } : {}),
         ...(contactInfo ? { contactInfo } : {}),
@@ -3834,33 +4054,33 @@ export async function searchJobsWithGoogleGrounding(
   const localPromptPrimary = `${
     isEn
       ? `Today is ${todayIso}. Use Google Search to find 25 SPECIFIC, INDIVIDUAL, CURRENTLY OPEN (NOT EXPIRED) job postings in "${locality}" matching the candidate profile: "${effectiveQuery}"${topSkillsHint ? ` (Skills: ${topSkillsHint})` : ''}.
-STRICT PRIORITY: Search ONLY local portals for "${locality}" (${localSiteQuery}) and local recruiters/NGOs in "${locality}".`
+STRICT PRIORITY: Search DIVERSE local portals for "${locality}" (${localSiteQuery}) and local recruiters/NGOs in "${locality}" — spread results across AT LEAST 4 DIFFERENT local portals, never from a single site.`
       : `Nous sommes le ${todayIso}. Utilise Google Search pour trouver 25 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et TOUJOURS OUVERTES (NON EXPIRÉES) à « ${locality} » correspondant au profil : « ${effectiveQuery} »${topSkillsHint ? ` (Compétences : ${topSkillsHint})` : ''}.
-PRIORITÉ ABSOLUE : Cherche en priorité sur les portails locaux identifiés pour « ${locality} » : ${localSiteQuery}.`
+PRIORITÉ ABSOLUE : Varie les sites locaux pour « ${locality} » (${localSiteQuery}) — répartis tes résultats sur AU MOINS 4 portails locaux différents (évite de tout prendre sur un seul site).`
   }
 RÈGLES IMPÉRATIVES :
 1. Chaque "url" DOIT pointer directement vers une annonce précise (JAMAIS une page d'accueil ou de recherche /?s=, /jobs/search).
-2. Extrais la DATE LIMITE de candidature si présente ("deadline": "YYYY-MM-DD" ou vide si non précisée). Exclus toute offre dont la date limite est antérieure à ${todayIso}.
+2. Extrais TOUS les détails pratiques : DATE LIMITE ("deadline": "YYYY-MM-DD" ou vide), EXPÉRIENCE REQUISE ("requiredExperience"), PROFIL RECHERCHÉ ("targetProfile"), CONSIGNES DE CANDIDATURE ("applicationInstructions"), et SALAIRE ("salaryRange" si indiqué). Exclus toute offre expirée avant ${todayIso}.
 3. "company" = vrai nom du recruteur (JAMAIS le nom du portail comme MaliPages, Emploi.ci, LinkedIn, Educarriere).
 4. Extrais l'e-mail/téléphone direct du recruteur s'il apparaît dans l'annonce (jamais l'e-mail support du portail).
 5. Retourne UNIQUEMENT un JSON valide :
-{ "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
+{ "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "requiredExperience": string, "targetProfile": string, "applicationInstructions": string, "salaryRange": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
 
   const localPromptAdjacent = `${
     isEn
-      ? `Today is ${todayIso}. Search Google for 25 MORE open individual job postings in "${locality}" across local recruitment sites (${localSiteQuery} OR site:reliefweb.int/job "${locality}") for related roles (${relatedRolesHint || effectiveQuery}) and active local opportunities in "${locality}".`
-      : `Nous sommes le ${todayIso}. Recherche sur Google 25 AUTRES offres d'emploi individuelles actives à « ${locality} » sur les sites d'emploi locaux (${localSiteQuery} OU site:reliefweb.int/job « ${locality} ») pour les postes connexes (${relatedRolesHint || effectiveQuery}) et métiers du secteur à « ${locality} ».`
+      ? `Today is ${todayIso}. Search Google for 25 MORE open individual job postings in "${locality}" across varied local recruitment sites (${localSiteQuery} OR site:reliefweb.int/job "${locality}" OR site:unjobs.org "${locality}") for related roles (${relatedRolesHint || effectiveQuery}) and active local opportunities in "${locality}". Include requiredExperience, targetProfile, applicationInstructions, and direct contacts.`
+      : `Nous sommes le ${todayIso}. Recherche sur Google 25 AUTRES offres d'emploi individuelles actives à « ${locality} » sur des sites locaux variés (${localSiteQuery} OU site:reliefweb.int/job « ${locality} » OU site:unjobs.org « ${locality} ») pour les postes connexes (${relatedRolesHint || effectiveQuery}) et métiers du secteur à « ${locality} ».`
   }
 Exclus toute offre expirée avant ${todayIso}. Retourne UNIQUEMENT le JSON :
-{ "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
+{ "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "requiredExperience": string, "targetProfile": string, "applicationInstructions": string, "salaryRange": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
 
   const intlPrompt = `${
     isEn
-      ? `Today is ${todayIso}. After prioritizing local portals, search Google for 25 open individual job postings on international & regional platforms (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job) matching "${detectedProfile?.englishQuery || effectiveQuery}" / "${effectiveQuery}" (${topSkillsHint}) for "${locality}", West Africa, or Remote.`
-      : `Nous sommes le ${todayIso}. En complément des sites locaux, cherche sur Google 25 offres d'emploi individuelles actives sur les plateformes internationales et régionales (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job) correspondant au profil « ${effectiveQuery} » / « ${detectedProfile?.englishQuery || effectiveQuery} » (${topSkillsHint}) à « ${locality} », en Afrique de l'Ouest ou en Télétravail.`
+      ? `Today is ${todayIso}. After prioritizing local portals, search Google for 25 open individual job postings on international & regional platforms (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job OR site:impactpool.org) matching "${detectedProfile?.englishQuery || effectiveQuery}" / "${effectiveQuery}" (${topSkillsHint}) for "${locality}", West Africa, or Remote.`
+      : `Nous sommes le ${todayIso}. En complément des sites locaux, cherche sur Google 25 offres d'emploi individuelles actives sur les plateformes internationales et régionales (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job OR site:impactpool.org) correspondant au profil « ${effectiveQuery} » / « ${detectedProfile?.englishQuery || effectiveQuery} » (${topSkillsHint}) à « ${locality} », en Afrique de l'Ouest ou en Télétravail.`
   }
 Exclus toute offre expirée avant ${todayIso}. Retourne UNIQUEMENT le JSON :
-{ "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
+{ "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "requiredExperience": string, "targetProfile": string, "applicationInstructions": string, "salaryRange": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
 
   const [bLocal1, bLocal2, bIntl] = await Promise.all([
     runGeminiGroundedJobBatch({
@@ -4528,20 +4748,56 @@ export async function searchLocalizedJobsPipeline(params: {
       lang,
     });
 
+    const structuredDetails = enrichOfferStructuredDetails({
+      title: job.title,
+      description: job.description || job.summary,
+      summary: job.summary,
+      contractType: job.contractType,
+      requiredExperience: job.requiredExperience,
+      targetProfile: job.targetProfile,
+      applicationInstructions: job.applicationInstructions,
+      salaryRange: job.salaryRange,
+      contactEmail: job.contactEmail,
+      contactPhone: job.contactPhone,
+      url: job.url,
+      lang,
+    });
+
+    const isStrictlyRelevant = isJobRelevantToQuery(
+      `${job.title} ${job.company}`,
+      effectiveQuery,
+      locality,
+      profileContext,
+      `${job.summary} ${job.description}`,
+      detectedProfile
+    );
+
+    // Filter out off-profile noise unless we have very few matched offers
+    if (!isStrictlyRelevant && matchScore < 44 && scoredJobs.length >= 25) {
+      continue;
+    }
+
     scoredJobs.push({
       ...job,
       scope,
-      matchScore,
+      matchScore: isStrictlyRelevant ? Math.max(matchScore, 52) : Math.min(matchScore, 48),
       matchReasons,
       deadline: deadlineChecked.deadline,
       deadlineLabel: deadlineChecked.deadlineLabel,
       deadlineStatus: deadlineChecked.deadlineStatus,
       daysRemaining: deadlineChecked.daysRemaining,
+      requiredExperience: structuredDetails.requiredExperience,
+      targetProfile: structuredDetails.targetProfile,
+      applicationInstructions: structuredDetails.applicationInstructions,
+      ...(structuredDetails.salaryRange ? { salaryRange: structuredDetails.salaryRange } : {}),
     });
   }
 
-  // Strict sorting: Local priority portals FIRST, then higher CV matchScore, then offers with active deadlines
+  // Strict sorting: Profile match tier + Local priority FIRST + Active deadline, with domain diversity
   scoredJobs.sort((a, b) => {
+    const aRel = (a.matchScore || 0) >= 50 ? 1 : 0;
+    const bRel = (b.matchScore || 0) >= 50 ? 1 : 0;
+    if (aRel !== bRel) return bRel - aRel;
     if (a.scope !== b.scope) return a.scope === 'local' ? -1 : 1;
     const scoreDiff = (b.matchScore || 0) - (a.matchScore || 0);
     if (scoreDiff !== 0) return scoreDiff;
@@ -4550,7 +4806,22 @@ export async function searchLocalizedJobsPipeline(params: {
     return bHasDeadline - aHasDeadline;
   });
 
-  const finalJobs = scoredJobs.slice(0, 65).map((j, idx) => ({
+  // Enforce source/domain diversity so local results come from varied portals instead of 1 site dominating
+  const diversified: GroundedJobRecord[] = [];
+  const deferred: GroundedJobRecord[] = [];
+  const sourceCounts = new Map<string, number>();
+  for (const job of scoredJobs) {
+    const srcKey = (job.source || 'web').toLowerCase();
+    const seen = sourceCounts.get(srcKey) || 0;
+    if (diversified.length < 40 && seen >= 6) {
+      deferred.push(job);
+      continue;
+    }
+    sourceCounts.set(srcKey, seen + 1);
+    diversified.push(job);
+  }
+
+  const finalJobs = [...diversified, ...deferred].slice(0, 65).map((j, idx) => ({
     ...j,
     id: `evolys_job_${idx + 1}`,
   }));
@@ -6829,5 +7100,513 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     })),
   };
 }
+
+// ============================================================================
+// CREATE CV FROM SCRATCH (TEXT / STRUCTURED FORM / AI Q&A)
+// ============================================================================
+
+export async function createCvFromScratchAi(params: {
+  mode: 'text' | 'form' | 'qa';
+  rawText?: string;
+  formData?: {
+    fullName?: string;
+    headline?: string;
+    email?: string;
+    phone?: string;
+    location?: string;
+    summary?: string;
+    experiences?: Array<{
+      role?: string;
+      company?: string;
+      period?: string;
+      location?: string;
+      description?: string;
+      achievements?: string[] | string;
+    }>;
+    education?: Array<{
+      degree?: string;
+      school?: string;
+      institution?: string;
+      period?: string;
+      details?: string;
+    }>;
+    skills?: string | string[];
+    languages?: string | string[];
+    certifications?: string | string[];
+    interests?: string | string[];
+    additionalInfo?: string;
+  };
+  qaAnswers?: Record<string, string | undefined>;
+  targetRole?: string;
+  locality?: string;
+  language: 'fr' | 'en';
+}): Promise<{ extractedText: string; structuredCv: StructuredCvData }> {
+  const isEn = params.language === 'en';
+  const fd = params.formData || {};
+  const qa: Record<string, string> = {};
+  if (params.qaAnswers && typeof params.qaAnswers === 'object') {
+    for (const [k, v] of Object.entries(params.qaAnswers)) {
+      if (typeof v === 'string' && v.trim()) {
+        qa[k] = v.trim();
+      }
+    }
+  }
+
+  const joinStringOrArray = (val: unknown): string => {
+    if (Array.isArray(val)) {
+      return val.map((v) => String(v || '').trim()).filter(Boolean).join(', ');
+    }
+    return String(val || '').trim();
+  };
+
+  const toStringArray = (val: unknown): string[] => {
+    if (Array.isArray(val)) {
+      return val.map((v) => String(v || '').trim()).filter(Boolean);
+    }
+    return String(val || '')
+      .split(/[,;\n•]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  };
+
+  // Extract structured identity bits from qa.identity when provided as "Name · email · phone · location"
+  const rawQaIdentity = qa.identity || '';
+  const qaEmailMatch = rawQaIdentity.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const qaPhoneMatch = rawQaIdentity.match(/(?:\+?\d[\d\s().-]{6,}\d)/);
+  const qaIdentityParts = rawQaIdentity
+    .split(/[·|,\n]+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const qaDerivedName =
+    qa.fullName ||
+    qaIdentityParts.find(
+      (p) =>
+        !/[@\d+]/.test(p) ||
+        (p.length >= 3 && !p.includes('@') && !/^\+?\d[\d\s().-]{5,}$/.test(p))
+    ) ||
+    '';
+  const qaDerivedLocation =
+    qa.location ||
+    qaIdentityParts.find(
+      (p) =>
+        p !== qaDerivedName &&
+        !p.includes('@') &&
+        !/^\+?\d[\d\s().-]{5,}$/.test(p)
+    ) ||
+    '';
+
+  const deterministicName =
+    String(fd.fullName || qaDerivedName || '').trim() ||
+    (isEn ? 'EVOLYS Candidate' : 'Candidat EVOLYS');
+  const deterministicRole = String(
+    params.targetRole ||
+      fd.headline ||
+      qa.targetRole ||
+      qa.goal ||
+      (isEn ? 'Professional' : 'Candidat professionnel')
+  ).trim();
+  const deterministicEmail = String(fd.email || qa.email || qaEmailMatch?.[0] || '').trim();
+  const deterministicPhone = String(fd.phone || qa.phone || qaPhoneMatch?.[0] || '').trim();
+  const deterministicLocation = String(
+    fd.location || qaDerivedLocation || params.locality || "Côte d'Ivoire"
+  ).trim();
+
+  const normalizedFormExperiences = (Array.isArray(fd.experiences) ? fd.experiences : [])
+    .filter((e) => {
+      if (!e) return false;
+      const ach = Array.isArray(e.achievements)
+        ? e.achievements.some((a) => String(a || '').trim().length > 0)
+        : Boolean(String(e.achievements || '').trim());
+      return Boolean(e.role || e.company || e.description || ach);
+    })
+    .map((e) => {
+      const bullets = Array.isArray(e.achievements)
+        ? e.achievements.map((a) => String(a || '').trim()).filter(Boolean)
+        : String(e.description || e.achievements || '')
+            .split(/\r?\n+/)
+            .map((line) => line.replace(/^[-•*]\s*/, '').trim())
+            .filter(Boolean);
+      return {
+        role: String(e.role || deterministicRole).trim(),
+        company: String(e.company || '').trim(),
+        period: String(e.period || '').trim(),
+        location: String(e.location || '').trim(),
+        bullets,
+      };
+    });
+
+  const normalizedFormEducation = (Array.isArray(fd.education) ? fd.education : [])
+    .filter((e) => e && (e.degree || e.school || e.institution))
+    .map((e) => ({
+      degree: String(e.degree || '').trim(),
+      school: String(e.school || e.institution || '').trim(),
+      period: String(e.period || '').trim(),
+      details: String(e.details || '').trim(),
+    }));
+
+  const formSkillsText = joinStringOrArray(fd.skills);
+  const formLanguagesText = joinStringOrArray(fd.languages);
+  const formCertsText = joinStringOrArray(fd.certifications);
+  const formInterestsText = joinStringOrArray(fd.interests);
+  const formAdditionalInfoText = String(fd.additionalInfo || '').trim();
+
+  const buildDeterministicText = (): string => {
+    if (params.mode === 'text') {
+      return String(params.rawText || '').trim();
+    }
+    if (params.mode === 'form') {
+      const expLines = normalizedFormExperiences
+        .map((e) =>
+          [
+            `${e.role || deterministicRole}${e.company ? ` — ${e.company}` : ''}${e.period ? ` (${e.period})` : ''}${e.location ? ` · ${e.location}` : ''}`,
+            e.bullets.map((b) => `- ${b}`).join('\n'),
+          ]
+            .filter(Boolean)
+            .join('\n')
+        )
+        .join('\n\n');
+      const eduLines = normalizedFormEducation
+        .map((e) =>
+          `${e.degree || ''}${e.school ? ` — ${e.school}` : ''}${e.period ? ` (${e.period})` : ''}${e.details ? `\n${e.details}` : ''}`.trim()
+        )
+        .join('\n');
+      const summaryText = String(fd.summary || '').trim();
+      return [
+        deterministicName,
+        deterministicRole,
+        [deterministicEmail, deterministicPhone, deterministicLocation].filter(Boolean).join(' · '),
+        summaryText ? `\nPROFIL\n${summaryText}` : '',
+        expLines ? `\nEXPÉRIENCES PROFESSIONNELLES\n${expLines}` : '',
+        eduLines ? `\nFORMATIONS\n${eduLines}` : '',
+        formSkillsText ? `\nCOMPÉTENCES\n${formSkillsText}` : '',
+        formLanguagesText ? `\nLANGUES\n${formLanguagesText}` : '',
+        formCertsText ? `\nCERTIFICATIONS\n${formCertsText}` : '',
+        formInterestsText ? `\nCENTRES D'INTÉRÊT\n${formInterestsText}` : '',
+        formAdditionalInfoText ? `\nINFORMATIONS SUPPLÉMENTAIRES\n${formAdditionalInfoText}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+    }
+    // qa mode (supports both frontend keys: identity, goal, experiences, education, skills, languages, interests, additionalInfo and legacy keys)
+    const handledKeys = new Set([
+      'fullName',
+      'email',
+      'phone',
+      'location',
+      'identity',
+      'targetRole',
+      'goal',
+      'experienceLevel',
+      'pastRolesAndTasks',
+      'experiences',
+      'keyAchievements',
+      'strengths',
+      'educationAndDiplomas',
+      'education',
+      'skillsAndLanguages',
+      'skills',
+      'languages',
+      'interests',
+      'additionalInfo',
+    ]);
+    const expSection = qa.pastRolesAndTasks || qa.experiences || '';
+    const achSection = qa.keyAchievements || qa.strengths || '';
+    const eduSection = qa.educationAndDiplomas || qa.education || '';
+    const skillsSection = qa.skillsAndLanguages || qa.skills || '';
+    const langSection = qa.languages || '';
+    const interestsSection = qa.interests || '';
+    const additionalSection = qa.additionalInfo || '';
+    const extraQaLines = Object.entries(qa)
+      .filter(([k, v]) => !handledKeys.has(k) && v)
+      .map(([k, v]) => `\n${k.toUpperCase()}\n${v}`)
+      .join('\n');
+
+    return [
+      deterministicName,
+      deterministicRole,
+      [deterministicEmail, deterministicPhone, deterministicLocation].filter(Boolean).join(' · '),
+      qa.experienceLevel
+        ? `\nPROFIL & NIVEAU\n${deterministicRole} (${qa.experienceLevel})`
+        : qa.goal && qa.goal !== deterministicRole
+          ? `\nOBJECTIF PROFESSIONNEL\n${qa.goal}`
+          : '',
+      expSection ? `\nEXPÉRIENCES ET MISSIONS\n${expSection}` : '',
+      achSection ? `\nRÉALISATIONS ET ATOUTS\n${achSection}` : '',
+      eduSection ? `\nFORMATIONS ET DIPLÔMES\n${eduSection}` : '',
+      skillsSection ? `\nCOMPÉTENCES\n${skillsSection}` : '',
+      langSection ? `\nLANGUES\n${langSection}` : '',
+      interestsSection ? `\nCENTRES D'INTÉRÊT\n${interestsSection}` : '',
+      additionalSection ? `\nINFORMATIONS SUPPLÉMENTAIRES\n${additionalSection}` : '',
+      extraQaLines,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  };
+
+  const baselineText = buildDeterministicText();
+  const baselineParsed = parseCvLocally(baselineText, deterministicRole);
+  if (!baselineParsed.fullName || baselineParsed.fullName === 'Candidat EVOLYS') {
+    baselineParsed.fullName = deterministicName;
+  }
+  if (!baselineParsed.headline) baselineParsed.headline = deterministicRole;
+  if (!baselineParsed.email && deterministicEmail) baselineParsed.email = deterministicEmail;
+  if (!baselineParsed.phone && deterministicPhone) baselineParsed.phone = deterministicPhone;
+  if (!baselineParsed.location && deterministicLocation) baselineParsed.location = deterministicLocation;
+  if (params.mode === 'form') {
+    if (!baselineParsed.summary && fd.summary) baselineParsed.summary = String(fd.summary).trim();
+    if (normalizedFormExperiences.length > 0 && baselineParsed.experiences.length === 0) {
+      baselineParsed.experiences = normalizedFormExperiences;
+    }
+    if (normalizedFormEducation.length > 0 && baselineParsed.education.length === 0) {
+      baselineParsed.education = normalizedFormEducation;
+    }
+    const formSkillsArr = toStringArray(fd.skills);
+    if (formSkillsArr.length > 0 && baselineParsed.skills.length === 0) {
+      baselineParsed.skills = formSkillsArr;
+    }
+    const formLangsArr = toStringArray(fd.languages);
+    if (formLangsArr.length > 0 && baselineParsed.languages.length === 0) {
+      baselineParsed.languages = formLangsArr;
+    }
+    const formCertsArr = toStringArray(fd.certifications);
+    if (formCertsArr.length > 0 && baselineParsed.certifications.length === 0) {
+      baselineParsed.certifications = formCertsArr;
+    }
+    const formInterestsArr = toStringArray(fd.interests);
+    if (formInterestsArr.length > 0 && (!baselineParsed.interests || baselineParsed.interests.length === 0)) {
+      baselineParsed.interests = formInterestsArr;
+    }
+    if (formAdditionalInfoText && !baselineParsed.additionalInfo) {
+      baselineParsed.additionalInfo = formAdditionalInfoText;
+    }
+  } else if (params.mode === 'qa') {
+    const qaSkillsArr = toStringArray(qa.skillsAndLanguages || qa.skills);
+    if (qaSkillsArr.length > 0 && baselineParsed.skills.length === 0) {
+      baselineParsed.skills = qaSkillsArr;
+    }
+    const qaLangsArr = toStringArray(qa.languages);
+    if (qaLangsArr.length > 0 && baselineParsed.languages.length === 0) {
+      baselineParsed.languages = qaLangsArr;
+    }
+    const qaInterestsArr = toStringArray(qa.interests);
+    if (qaInterestsArr.length > 0 && (!baselineParsed.interests || baselineParsed.interests.length === 0)) {
+      baselineParsed.interests = qaInterestsArr;
+    }
+    if (qa.additionalInfo && !baselineParsed.additionalInfo) {
+      baselineParsed.additionalInfo = qa.additionalInfo;
+    }
+    if (!baselineParsed.summary && (qa.strengths || qa.keyAchievements || qa.goal)) {
+      baselineParsed.summary = [qa.goal, qa.strengths || qa.keyAchievements]
+        .filter(Boolean)
+        .join(' — ');
+    }
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return {
+      extractedText: baselineText || formatStructuredCvTextServer(baselineParsed),
+      structuredCv: baselineParsed,
+    };
+  }
+
+  try {
+    const prompt = `${
+      isEn
+        ? 'You are a senior ATS resume architect at EVOLYS. Build a clean, structured, impactful ATS resume strictly from the candidate information provided below. NEVER invent unstated employers, degrees, dates, or credentials — only clarify, polish wording, and organize into ATS sections.'
+        : 'Tu es un architecte CV ATS senior chez EVOLYS. Transforme les informations ci-dessous en un CV ATS complet, structuré et percutant. N’INVENTE JAMAIS d’entreprise, de diplôme, de date ou de certification absente : améliore uniquement la formulation, les verbes d’action et l’organisation ATS.'
+    }
+
+Mode d'entrée : ${params.mode}
+Poste visé : ${deterministicRole}
+Localité : ${deterministicLocation}
+Informations fournies :
+"""
+${baselineText.slice(0, 12000)}
+"""
+
+Retourne UNIQUEMENT un objet JSON valide :
+{
+  "extractedText": string,
+  "structuredCv": {
+    "fullName": string,
+    "headline": string,
+    "email": string,
+    "phone": string,
+    "location": string,
+    "links": string[],
+    "summary": string,
+    "experiences": [{ "role": string, "company": string, "period": string, "location": string, "bullets": string[] }],
+    "education": [{ "degree": string, "school": string, "period": string, "details": string }],
+    "skills": string[],
+    "languages": string[],
+    "certifications": string[],
+    "interests": string[],
+    "additionalInfo": string
+  }
+}`;
+
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: isEn
+        ? 'Respond strictly with valid JSON representing an ATS-structured CV.'
+        : 'Réponds strictement avec un JSON valide représentant un CV ATS structuré.',
+      userPrompt: prompt,
+    });
+
+    const scv = (aiResp?.data?.structuredCv || null) as Partial<StructuredCvData> | null;
+    if (scv && typeof scv === 'object') {
+      const merged: StructuredCvData = {
+        fullName: String(scv.fullName || baselineParsed.fullName || deterministicName).trim(),
+        headline: String(scv.headline || baselineParsed.headline || deterministicRole).trim(),
+        email: String(scv.email || baselineParsed.email || deterministicEmail).trim(),
+        phone: String(scv.phone || baselineParsed.phone || deterministicPhone).trim(),
+        location: String(scv.location || baselineParsed.location || deterministicLocation).trim(),
+        links: Array.isArray(scv.links) ? scv.links.map(String).filter(Boolean) : baselineParsed.links,
+        summary: String(scv.summary || baselineParsed.summary || '').trim(),
+        experiences:
+          Array.isArray(scv.experiences) && scv.experiences.length > 0
+            ? scv.experiences.map((e) => ({
+                role: String(e?.role || ''),
+                company: String(e?.company || ''),
+                period: String(e?.period || ''),
+                location: String(e?.location || ''),
+                bullets: Array.isArray(e?.bullets) ? e.bullets.map(String).filter(Boolean) : [],
+              }))
+            : baselineParsed.experiences,
+        education:
+          Array.isArray(scv.education) && scv.education.length > 0
+            ? scv.education.map((e) => ({
+                degree: String(e?.degree || ''),
+                school: String(e?.school || ''),
+                period: String(e?.period || ''),
+                details: String(e?.details || ''),
+              }))
+            : baselineParsed.education,
+        skills:
+          Array.isArray(scv.skills) && scv.skills.length > 0
+            ? scv.skills.map(String).filter(Boolean)
+            : baselineParsed.skills,
+        languages:
+          Array.isArray(scv.languages) && scv.languages.length > 0
+            ? scv.languages.map(String).filter(Boolean)
+            : baselineParsed.languages,
+        certifications: Array.isArray(scv.certifications)
+          ? scv.certifications.map(String).filter(Boolean)
+          : baselineParsed.certifications,
+        interests:
+          Array.isArray(scv.interests) && scv.interests.length > 0
+            ? scv.interests.map(String).filter(Boolean)
+            : baselineParsed.interests || [],
+        additionalInfo:
+          String(scv.additionalInfo || baselineParsed.additionalInfo || '').trim(),
+      };
+      const finalText =
+        String(aiResp?.data?.extractedText || '').trim() || formatStructuredCvTextServer(merged);
+      return { extractedText: finalText, structuredCv: merged };
+    }
+  } catch {
+    // Fallback to deterministic baseline
+  }
+
+  return {
+    extractedText: baselineText || formatStructuredCvTextServer(baselineParsed),
+    structuredCv: baselineParsed,
+  };
+}
+
+// ============================================================================
+// ADMIN HR EMAIL FINDER (URL SCRAPE + GEMINI GOOGLE SEARCH)
+// ============================================================================
+
+export async function findCompanyHrEmailAi(params: {
+  company: string;
+  jobTitle?: string;
+  jobLocation?: string;
+  jobUrl?: string;
+  jobDescription?: string;
+}): Promise<{ email?: string; phone?: string; sourceNote: string }> {
+  const company = String(params.company || '').trim();
+  const jobUrl = String(params.jobUrl || '').trim();
+  const jobDesc = String(params.jobDescription || '').trim();
+
+  // 1. Check inline jobDescription first
+  const inline = extractJobContactDetails(jobDesc, '', jobUrl);
+  if (inline.contactEmail && !isPortalEmailAddress(inline.contactEmail, jobUrl)) {
+    return {
+      email: inline.contactEmail,
+      phone: inline.contactPhone,
+      sourceNote: 'Extrait directement depuis le texte de l’offre',
+    };
+  }
+
+  // 2. Scrape jobUrl if available
+  if (jobUrl && /^https?:\/\//i.test(jobUrl)) {
+    try {
+      const scraped = await withTimeout(scrapeExternalOfferHtml(jobUrl), 5500, 'Scrape relay jobUrl');
+      if (scraped.contactEmail && !isPortalEmailAddress(scraped.contactEmail, jobUrl)) {
+        return {
+          email: scraped.contactEmail,
+          phone: scraped.contactPhone || inline.contactPhone,
+          sourceNote: `Trouvé sur la page de l’annonce (${detectJobBoardSource(jobUrl)})`,
+        };
+      }
+    } catch {
+      // Continue to Gemini Grounding
+    }
+  }
+
+  // 3. Query Gemini Google Search for the official recruitment / HR email of the company
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (apiKey && apiKey !== 'MY_GEMINI_API_KEY' && company) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const prompt = `Utilise Google Search pour trouver l'adresse e-mail officielle de recrutement / RH (ou contact officiel) de l'entreprise « ${company} »${
+        params.jobLocation ? ` (${params.jobLocation})` : ''
+      }${params.jobTitle ? ` pour le poste « ${params.jobTitle} »` : ''}${jobUrl ? ` (annonce : ${jobUrl})` : ''}.
+RÈGLE STRICTE : Retourne UNIQUEMENT une vraie adresse e-mail de l'entreprise recruteuse ou du recruteur (JAMAIS l'adresse support d'un portail comme emploi.ci, malipages, linkedin, educarriere, etc.). Si aucune adresse fiable n'est trouvée publiquement, laisse "email" vide.
+Retourne UNIQUEMENT : { "email": string, "phone": string, "sourceNote": string }`;
+
+      const resp = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: { tools: [{ googleSearch: {} }] },
+        }),
+        10000,
+        'Gemini HR Email Search'
+      );
+      const obj = extractJsonObject(resp.text ?? '{}');
+      const rawEmail = String(obj.email || '').trim().toLowerCase();
+      const rawPhone = String(obj.phone || inline.contactPhone || '').trim();
+      if (
+        /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawEmail) &&
+        !isPortalEmailAddress(rawEmail, jobUrl)
+      ) {
+        return {
+          email: rawEmail,
+          phone: rawPhone || undefined,
+          sourceNote: String(obj.sourceNote || 'Trouvé via recherche web RH EVOLYS').slice(0, 140),
+        };
+      }
+      if (rawPhone) {
+        return {
+          phone: rawPhone,
+          sourceNote: 'Téléphone recruteur trouvé (aucun e-mail RH public détecté)',
+        };
+      }
+    } catch {
+      // Fallback cleanly
+    }
+  }
+
+  return {
+    phone: inline.contactPhone,
+    sourceNote: 'Aucun e-mail RH public détecté automatiquement pour cette offre',
+  };
+}
+
 
 

@@ -543,6 +543,43 @@ export function cloudRestoreSessionRequest(payload: {
   return requestJson('/api/auth/cloud-restore', { body: payload });
 }
 
+export function vaultRestoreSessionRequest(payload: {
+  accountVaultToken: string;
+  cvs?: SavedCvHistoryItem[];
+  applications?: CandidateApplication[];
+  locality?: string;
+}): Promise<{ token: string; accountVaultToken?: string; user: UserAccountProfile }> {
+  return requestJson('/api/auth/vault-restore', { body: payload, timeoutMs: 8000 });
+}
+
+export function createCvFromScratchRequest(payload: {
+  mode: 'text' | 'form' | 'qa';
+  rawText?: string;
+  formData?: {
+    fullName?: string;
+    email?: string;
+    phone?: string;
+    location?: string;
+    headline?: string;
+    summary?: string;
+    skills?: string[];
+    languages?: string[];
+    interests?: string[];
+    additionalInfo?: string;
+    experiences?: Array<{ role: string; company: string; period: string; achievements: string[] }>;
+    education?: Array<{ degree: string; institution: string; period: string }>;
+  };
+  qaAnswers?: Record<string, string>;
+  targetRole?: string;
+  locality?: string;
+  language: AppLanguage;
+}): Promise<{ analysis: CvAnalysisResult; recreated: RecreatedCvResult }> {
+  return requestJson('/api/cv/create-from-scratch', {
+    body: payload,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
 export function forgotPasswordRequest(payload: {
   email: string;
 }): Promise<{ ok: boolean; expiresMinutes?: number; maskedEmail?: string }> {
@@ -964,6 +1001,8 @@ export function easyApplyRequest(
   payload: {
     company: string;
     companyEmail?: string;
+    companyPhone?: string;
+    contactInfo?: string;
     jobTitle: string;
     jobLocation?: string;
     jobUrl?: string;
@@ -1102,6 +1141,24 @@ export function adminDispatchApplicationRequest(
     body: payload,
     bearerToken,
     timeoutMs: DEFAULT_TIMEOUT_MS,
+  });
+}
+
+export function adminFindRelayEmailRequest(
+  bearerToken: string | null | undefined,
+  relayId: string
+): Promise<{
+  ok: boolean;
+  email: string;
+  phone: string;
+  sourceNote: string;
+  relay: RelayApplicationRecord;
+}> {
+  return requestJson(`/api/admin/applications/${encodeURIComponent(relayId)}/find-email`, {
+    method: 'POST',
+    body: {},
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
   });
 }
 
@@ -1674,4 +1731,12 @@ export function fetchAppVersionRequest(): Promise<{
   launchLabel: string;
 }> {
   return requestJson('/api/app-version', { method: 'GET', timeoutMs: 8000 });
+}
+
+export function fetchPublicStatsRequest(): Promise<{
+  registeredUsersCount: number;
+  activeApplicationsCount: number;
+  updatedAt: string;
+}> {
+  return requestJson('/api/public/stats', { method: 'GET', timeoutMs: 8000 });
 }

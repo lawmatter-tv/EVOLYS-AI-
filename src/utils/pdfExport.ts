@@ -164,6 +164,8 @@ export function exportCvToPdf(
           skills: 'SKILLS',
           languages: 'LANGUAGES',
           certifications: 'CERTIFICATIONS',
+          interests: 'INTERESTS',
+          additionalInfo: 'ADDITIONAL INFORMATION',
         }
       : {
           summary: 'PROFIL PROFESSIONNEL',
@@ -172,6 +174,8 @@ export function exportCvToPdf(
           skills: 'COMPÉTENCES',
           languages: 'LANGUES',
           certifications: 'CERTIFICATIONS',
+          interests: "CENTRES D'INTÉRÊT",
+          additionalInfo: 'INFORMATIONS SUPPLÉMENTAIRES',
         };
 
   const drawSectionHeader = (title: string) => {
@@ -447,6 +451,34 @@ export function exportCvToPdf(
       doc.text(cLines, marginX, y);
       y += cLines.length * 4.4 + 1;
     }
+  }
+
+  // --- 7. Interests ---
+  const validInterests = (cv.interests || []).map((i) => i.trim()).filter(Boolean);
+  if (validInterests.length > 0) {
+    const intLines = measureLines(validInterests.join('  •  '), contentWidth, 9.5, 'normal');
+    const intSectionHeight = sectionHeaderHeight + intLines.length * 4.5 + 2;
+    startNewPageIfNeeded(intSectionHeight);
+    drawSectionHeader(labels.interests);
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...bodyColor);
+    doc.text(intLines, marginX, y);
+    y += intLines.length * 4.5 + 2;
+  }
+
+  // --- 8. Additional Information ---
+  const cleanExtra = String(cv.additionalInfo || '').trim();
+  if (cleanExtra) {
+    const extraLines = measureLines(cleanExtra, contentWidth, 9.5, 'normal');
+    const extraSectionHeight = sectionHeaderHeight + extraLines.length * 4.5 + 2;
+    startNewPageIfNeeded(extraSectionHeight);
+    drawSectionHeader(labels.additionalInfo);
+    doc.setFont(fontFamily, 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...bodyColor);
+    doc.text(extraLines, marginX, y);
+    y += extraLines.length * 4.5 + 2;
   }
 
   // Subtle ATS page indicator on multi-page resumes

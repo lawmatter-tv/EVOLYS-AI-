@@ -12,27 +12,57 @@ export async function requestBrowserNotificationPermission(): Promise<Notificati
   }
 }
 
-export async function showBrowserPushNotification(title: string, body: string): Promise<void> {
+export async function showBrowserPushNotification(
+  title: string,
+  body: string,
+  options?: { tag?: string; actionView?: string }
+): Promise<void> {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
+
+  const tag = options?.tag || `evolys_${Date.now()}`;
+  const actionView = options?.actionView || '';
+  const url = actionView ? `/?view=${encodeURIComponent(actionView)}` : '/';
 
   try {
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.getRegistration();
       if (reg) {
+        if (reg.active) {
+          reg.active.postMessage({
+            type: 'SHOW_EVOLYS_NOTIFICATION',
+            title,
+            body,
+            tag,
+            actionView,
+          });
+          return;
+        }
         await reg.showNotification(title, {
           body,
           icon: '/pwa-192x192.png',
           badge: '/pwa-192x192.png',
-          tag: `evolys_${Date.now()}`,
+          tag,
+          data: { url, view: actionView },
         });
         return;
       }
     }
-    new Notification(title, {
+    const notif = new Notification(title, {
       body,
       icon: '/pwa-192x192.png',
+      tag,
     });
+    notif.onclick = () => {
+      try {
+        window.focus();
+        if (actionView) {
+          window.dispatchEvent(new CustomEvent('evolys:navigate', { detail: { view: actionView } }));
+        }
+      } catch {
+        // Ignore focus restriction
+      }
+    };
   } catch {
     // Ignore restricted browser notification environment
   }

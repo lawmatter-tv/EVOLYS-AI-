@@ -76,6 +76,8 @@ export interface StructuredCvData {
   skills: string[];
   languages: string[];
   certifications: string[];
+  interests?: string[];
+  additionalInfo?: string;
 }
 
 export interface RadarCriteriaMetrics {
@@ -189,6 +191,10 @@ export interface JobListingItem {
   deadlineLabel?: string;
   deadlineStatus?: 'urgent' | 'open' | 'expired' | 'unspecified';
   daysRemaining?: number;
+  requiredExperience?: string;
+  targetProfile?: string;
+  applicationInstructions?: string;
+  salaryRange?: string;
   contactEmail?: string;
   contactPhone?: string;
   contactInfo?: string;
@@ -268,6 +274,8 @@ export interface RelayApplicationRecord {
   candidatePhone: string;
   company: string;
   companyEmail?: string;
+  companyPhone?: string;
+  contactInfo?: string;
   jobTitle: string;
   jobLocation?: string;
   jobUrl?: string;
@@ -283,6 +291,7 @@ export interface RelayApplicationRecord {
   scheduledSendAt: string;
   sentToCompanyAt?: string;
   emailDeliveryMode?: 'resend' | 'gmail_ready' | 'admin_icloud' | 'admin_gmail' | 'admin_smtp';
+  dispatchNote?: string;
   recruiterToken: string;
   recruiterFeedback?: RecruiterFeedbackPayload;
   aiCandidateMessage?: string;
@@ -307,6 +316,7 @@ export interface CandidateApplication {
   relayStatus?: RelayApplicationStatus;
   scheduledSendAt?: string;
   sentToCompanyAt?: string;
+  dispatchNote?: string;
   aiCandidateMessage?: string;
   recruiterFeedback?: RecruiterFeedbackPayload;
   jobUrl?: string;

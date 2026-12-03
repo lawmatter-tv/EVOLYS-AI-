@@ -28,7 +28,6 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
-  Sparkles,
   Star,
   Target,
   Trash2,
@@ -1117,6 +1116,15 @@ const DrawSketchBoard: React.FC<{
           >
             <animate attributeName="stroke-dashoffset" from="400" to="0" begin="1.65s" dur="0.55s" fill="freeze" />
           </path>
+          {/* Animated glowing chalk stylus tracing key nodes */}
+          <circle r="4.5" fill="#fbbf24" stroke="#ffffff" strokeWidth="1.5">
+            <animateMotion
+              dur="2.2s"
+              repeatCount="1"
+              fill="freeze"
+              path="M 16 26 L 128 27 L 168 62 L 230 66 L 321 62 L 406 29 L 398 143"
+            />
+          </circle>
           <text x="24" y="164" fontSize="10" fontWeight="700" fill="#93c5fd">
             ✓ {c3 ? c3.slice(0, 58) : diagram.nodes[0]?.detail.slice(0, 58)}
           </text>
@@ -1402,7 +1410,7 @@ const LessonIllustrationDeck: React.FC<{
   onMediaRefreshed,
 }) => {
   const isEn = language === 'en';
-  const [activeTab, setActiveTab] = useState<'lab' | 'schema' | 'draw' | 'web'>('lab');
+  const [activeTab, setActiveTab] = useState<'draw' | 'schema' | 'lab' | 'web'>('draw');
 
   const diagram = useMemo(
     () => synthesizeDiagramForDay(dayModule, topic, isEn),
@@ -1421,13 +1429,13 @@ const LessonIllustrationDeck: React.FC<{
   }, [dayModule.webMedia, courseResources]);
 
   const tabs: Array<{
-    id: 'lab' | 'schema' | 'draw' | 'web';
+    id: 'draw' | 'schema' | 'lab' | 'web';
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'lab', label: isEn ? 'Practice Lab' : 'Atelier', icon: Sparkles },
+    { id: 'draw', label: isEn ? 'Draw Animation' : 'Dessin animé (Draw)', icon: PenTool },
     { id: 'schema', label: isEn ? 'Animated Schema' : 'Schéma animé', icon: Zap },
-    { id: 'draw', label: isEn ? 'Sketch (Draw)' : 'Dessin (Draw)', icon: PenTool },
+    { id: 'lab', label: isEn ? 'Practice Lab' : 'Atelier', icon: Dumbbell },
     {
       id: 'web',
       label: isEn
@@ -4302,7 +4310,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                   <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
                     <div className="flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-[var(--accent-text)]" />
+                      <Target className="w-4 h-4 text-[var(--accent-text)]" />
                       <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
                         {isEn ? 'AI Picks For Your CV' : 'Recommandé par l’IA selon votre CV'}
                       </h3>

@@ -68,6 +68,8 @@ export function normalizeStructuredCv(raw: unknown): StructuredCvData {
     skills: toStringArray(src.skills),
     languages: toStringArray(src.languages),
     certifications: toStringArray(src.certifications),
+    interests: toStringArray(src.interests),
+    additionalInfo: String(src.additionalInfo || '').trim(),
   };
 }
 
@@ -117,6 +119,14 @@ export function formatStructuredCvAsText(cvInput: StructuredCvData | unknown): s
 
   if (cv.certifications.length > 0) {
     lines.push('', 'CERTIFICATIONS', cv.certifications.join(', '));
+  }
+
+  if (cv.interests && cv.interests.length > 0) {
+    lines.push('', "CENTRES D'INTÉRÊT", cv.interests.join(', '));
+  }
+
+  if (cv.additionalInfo && cv.additionalInfo.trim()) {
+    lines.push('', 'INFORMATIONS SUPPLÉMENTAIRES', cv.additionalInfo.trim());
   }
 
   return lines.join('\n').trim();
@@ -187,6 +197,8 @@ export function buildLinkedInProfileJson(cvInput: StructuredCvData | unknown): s
     skills: cv.skills,
     languages: cv.languages,
     certifications: cv.certifications,
+    interests: cv.interests || [],
+    additionalInfo: cv.additionalInfo || '',
   };
 
   return JSON.stringify(payload, null, 2);
@@ -256,6 +268,22 @@ export function buildLinkedInProfileText(
       '',
       isEn ? '=== LICENSES & CERTIFICATIONS ===' : '=== LICENCES & CERTIFICATIONS ===',
       cv.certifications.join(', ')
+    );
+  }
+
+  if (cv.interests && cv.interests.length > 0) {
+    sections.push(
+      '',
+      isEn ? '=== INTERESTS ===' : "=== CENTRES D'INTÉRÊT ===",
+      cv.interests.join(', ')
+    );
+  }
+
+  if (cv.additionalInfo && cv.additionalInfo.trim()) {
+    sections.push(
+      '',
+      isEn ? '=== ADDITIONAL INFORMATION ===' : '=== INFORMATIONS SUPPLÉMENTAIRES ===',
+      cv.additionalInfo.trim()
     );
   }
 

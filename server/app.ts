@@ -13,10 +13,12 @@ import {
   companyCompatibilityLocally,
   compareOfferLocally,
   coverLetterLocally,
+  createCvFromScratchAi,
   discoverEducationalWebMediaAi,
   extractExternalOfferWithUrlContext,
   extractLinkedInPublicProfile,
   extractTextFromUpload,
+  findCompanyHrEmailAi,
   formatStructuredCvTextServer,
   generateAcademyCourseAi,
   HttpError,
@@ -56,8 +58,11 @@ const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
 let activeDataDir = DEFAULT_DATA_DIR;
 
-function deriveDeterministicFallbackSecret(): string {
-  const parts: string[] = ['evolys-cv-studio-v2-session-anchor'];
+function deriveDeterministicSecretVariants(): { primary: string; variants: string[] } {
+  const anchor = 'evolys-cv-studio-v2-session-anchor';
+  let projectId = '';
+  let appId = '';
+  let firestoreDatabaseId = '';
   try {
     const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
     if (fs.existsSync(cfgPath)) {
@@ -66,9 +71,9 @@ function deriveDeterministicFallbackSecret(): string {
         appId?: string;
         firestoreDatabaseId?: string;
       };
-      if (parsed.projectId) parts.push(parsed.projectId);
-      if (parsed.appId) parts.push(parsed.appId);
-      if (parsed.firestoreDatabaseId) parts.push(parsed.firestoreDatabaseId);
+      projectId = String(parsed.projectId || '').trim();
+      appId = String(parsed.appId || '').trim();
+      firestoreDatabaseId = String(parsed.firestoreDatabaseId || '').trim();
     }
   } catch {
     // Ignore missing firebase config
@@ -80,18 +85,35 @@ function deriveDeterministicFallbackSecret(): string {
   ]
     .map((v) => String(v || '').trim())
     .filter((v) => v && !v.startsWith('MY_'));
-  parts.push(...stableEnvHints);
-  return crypto.createHash('sha256').update(parts.join('::')).digest('hex');
+
+  const buildHash = (parts: string[]) =>
+    crypto.createHash('sha256').update(parts.filter(Boolean).join('::')).digest('hex');
+
+  const currentParts = [anchor, projectId, appId, firestoreDatabaseId, ...stableEnvHints];
+  const legacyNoDbParts = [anchor, projectId, appId, ...stableEnvHints];
+  const minimalAppParts = [anchor, projectId, appId];
+  const projectOnlyParts = [anchor, projectId];
+
+  const primary = buildHash(currentParts);
+  const variants = Array.from(
+    new Set([
+      primary,
+      buildHash(legacyNoDbParts),
+      buildHash(minimalAppParts),
+      buildHash(projectOnlyParts),
+    ])
+  );
+  return { primary, variants };
 }
 
 function resolveSessionSecrets(): { primary: string; accepted: string[] } {
   const accepted = new Set<string>();
   const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
-  const deterministicSecret = deriveDeterministicFallbackSecret();
-  const primary = envSecret.length >= 16 ? envSecret : deterministicSecret;
+  const { primary: deterministicPrimary, variants } = deriveDeterministicSecretVariants();
+  const primary = envSecret.length >= 16 ? envSecret : deterministicPrimary;
 
   accepted.add(primary);
-  accepted.add(deterministicSecret);
+  for (const v of variants) accepted.add(v);
 
   let pinnedActiveDir = false;
   const tryDirs = [CUSTOM_STORE_DIR, DEFAULT_DATA_DIR, FALLBACK_TMP_DIR].filter(
@@ -176,6 +198,8 @@ interface RelayApplicationRecordServer {
   candidatePhone: string;
   company: string;
   companyEmail?: string;
+  companyPhone?: string;
+  contactInfo?: string;
   jobTitle: string;
   jobLocation?: string;
   jobUrl?: string;
@@ -191,6 +215,7 @@ interface RelayApplicationRecordServer {
   scheduledSendAt: string;
   sentToCompanyAt?: string;
   emailDeliveryMode?: 'resend' | 'gmail_ready' | 'admin_icloud' | 'admin_gmail' | 'admin_smtp';
+  dispatchNote?: string;
   recruiterToken: string;
   recruiterFeedback?: RecruiterFeedbackServer;
   aiCandidateMessage?: string;
@@ -368,6 +393,7 @@ interface ServerUserRecord {
   targetRole?: string;
   headline?: string;
   profileLocked?: boolean;
+  welcomeNotified?: boolean;
   createdAt: string;
 }
 
@@ -610,6 +636,7 @@ interface StoreShape {
   boutiqueProducts: BoutiqueProductServer[];
   boutiqueOrders: BoutiqueOrderServer[];
   adminMailConfig?: AdminMailConfigServer;
+  registeredUsersHighWatermark?: number;
 }
 
 const LEGACY_DEMO_BOUTIQUE_IDS = new Set([
@@ -673,6 +700,18 @@ function createEmptyStore(): StoreShape {
 
 let cachedStore: StoreShape | null = null;
 
+function isAutomatedTestUserRecord(u: { email?: string; firstName?: string; lastName?: string } | null | undefined): boolean {
+  if (!u) return false;
+  const em = String(u.email || '').trim().toLowerCase();
+  const fn = String(u.firstName || '').trim().toLowerCase();
+  const ln = String(u.lastName || '').trim().toLowerCase();
+  return (
+    em.endsWith('@evolys.test') ||
+    em.startsWith('test_compaction_') ||
+    (fn === 'test' && ln === 'user' && (!em || em.includes('test')))
+  );
+}
+
 function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: number } | null {
   try {
     if (!fs.existsSync(storePath)) return null;
@@ -682,12 +721,42 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
     const savedProducts = (Array.isArray(parsed.boutiqueProducts) ? parsed.boutiqueProducts : []).filter(
       (p: BoutiqueProductServer) => p && !LEGACY_DEMO_BOUTIQUE_IDS.has(String(p.id || ''))
     );
-    const { cleaned: cleanedNotifications } = pruneOldNotificationsInMap(parsed.notifications || {});
+    const rawUsers: Record<string, ServerUserRecord> = parsed.users || {};
+    const cleanedUsers: Record<string, ServerUserRecord> = {};
+    const removedTestUids = new Set<string>();
+    for (const [uid, u] of Object.entries(rawUsers)) {
+      if (isAutomatedTestUserRecord(u)) {
+        removedTestUids.add(uid);
+      } else if (u) {
+        cleanedUsers[uid] = u;
+      }
+    }
+
+    const cleanedWorkspaces = { ...(parsed.workspaces || {}) };
+    const cleanedNotifInput = { ...(parsed.notifications || {}) };
+    const cleanedAcademy = { ...(parsed.academy || {}) };
+    for (const tUid of removedTestUids) {
+      delete cleanedWorkspaces[tUid];
+      delete cleanedNotifInput[tUid];
+      delete cleanedAcademy[tUid];
+    }
+
+    const { cleaned: cleanedNotifications } = pruneOldNotificationsInMap(cleanedNotifInput);
+    const actualCleanCount = Object.keys(cleanedUsers).length;
+    const rawWatermark =
+      typeof parsed.registeredUsersHighWatermark === 'number'
+        ? parsed.registeredUsersHighWatermark
+        : actualCleanCount;
+    const adjustedWatermark =
+      removedTestUids.size > 0
+        ? Math.max(actualCleanCount, rawWatermark - removedTestUids.size)
+        : rawWatermark;
+
     return {
       mtimeMs: stat.mtimeMs || 0,
       store: {
-        users: parsed.users || {},
-        workspaces: parsed.workspaces || {},
+        users: cleanedUsers,
+        workspaces: cleanedWorkspaces,
         pendingCheckouts: parsed.pendingCheckouts || {},
         redeemedTransactions: parsed.redeemedTransactions || {},
         relayApplications: parsed.relayApplications || {},
@@ -699,17 +768,24 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
         bannedIdentifiers: parsed.bannedIdentifiers || {},
         businessClients: parsed.businessClients || {},
         promoTasks: parsed.promoTasks || {},
-        academy: parsed.academy || {},
+        academy: cleanedAcademy,
         academyDocuments: parsed.academyDocuments || {},
         academyCommunityCourses: parsed.academyCommunityCourses || {},
         boutiqueProducts: savedProducts,
         boutiqueOrders: Array.isArray(parsed.boutiqueOrders) ? parsed.boutiqueOrders : [],
         adminMailConfig: parsed.adminMailConfig || undefined,
+        registeredUsersHighWatermark: adjustedWatermark,
       },
     };
   } catch {
     return null;
   }
+}
+
+function getRegisteredUsersCount(store: StoreShape): number {
+  const actual = Object.keys(store.users || {}).length;
+  const watermark = Number(store.registeredUsersHighWatermark || 0);
+  return Math.max(actual, watermark);
 }
 
 function readStore(): StoreShape {
@@ -765,7 +841,14 @@ function readStore(): StoreShape {
     if (!base.adminMailConfig && extra.adminMailConfig) {
       base.adminMailConfig = extra.adminMailConfig;
     }
+    if (
+      typeof extra.registeredUsersHighWatermark === 'number' &&
+      extra.registeredUsersHighWatermark > (base.registeredUsersHighWatermark || 0)
+    ) {
+      base.registeredUsersHighWatermark = extra.registeredUsersHighWatermark;
+    }
   }
+  base.registeredUsersHighWatermark = getRegisteredUsersCount(base);
 
   cachedStore = base;
   return cachedStore;
@@ -782,6 +865,11 @@ function writeStore(store: StoreShape, allowShrink = false): void {
         if (!store.workspaces[uid]) store.workspaces[uid] = ws;
       }
     }
+  }
+  if (!allowShrink) {
+    store.registeredUsersHighWatermark = getRegisteredUsersCount(store);
+  } else {
+    store.registeredUsersHighWatermark = Object.keys(store.users || {}).length;
   }
   cachedStore = store;
   const serialized = JSON.stringify(store);
@@ -1640,33 +1728,108 @@ function escapeHtml(input: string): string {
 function pushNotificationInStore(
   store: StoreShape,
   uid: string,
-  notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>
+  notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>,
+  options?: { customId?: string; dedupeHours?: number }
 ): SmartNotificationServer {
-  const created: SmartNotificationServer = {
-    id: `ntf_${crypto.randomBytes(8).toString('hex')}`,
-    read: false,
-    createdAt: new Date().toISOString(),
-    ...notif,
-  };
-  const cutoffMs = Date.now() - NOTIFICATION_RETENTION_MS;
+  const nowMs = Date.now();
+  const cutoffMs = nowMs - NOTIFICATION_RETENTION_MS;
   const existing = (store.notifications[uid] || []).filter((n) => {
     const ts = n?.createdAt ? new Date(n.createdAt).getTime() : 0;
     return Number.isFinite(ts) && ts >= cutoffMs;
   });
+
+  if (options?.customId) {
+    const matchById = existing.find((n) => n.id === options.customId);
+    if (matchById) return matchById;
+  }
+
+  const dedupeMs = Math.max(1, options?.dedupeHours ?? 6) * 3600 * 1000;
+  const normTitle = String(notif.title || '').trim().toLowerCase();
+  const duplicateRecent = existing.find((n) => {
+    const ts = n?.createdAt ? new Date(n.createdAt).getTime() : 0;
+    return (
+      String(n.title || '').trim().toLowerCase() === normTitle &&
+      nowMs - ts < dedupeMs
+    );
+  });
+  if (duplicateRecent) return duplicateRecent;
+
+  const created: SmartNotificationServer = {
+    id: options?.customId || `ntf_${crypto.randomBytes(8).toString('hex')}`,
+    read: false,
+    createdAt: new Date(nowMs).toISOString(),
+    ...notif,
+  };
   store.notifications[uid] = [created, ...existing].slice(0, 60);
   realtimeBus.emit('event', { targetUid: uid, type: 'notification', data: created });
   return created;
 }
 
+function emitWelcomeNotificationOnce(store: StoreShape, user: ServerUserRecord): void {
+  if (user.welcomeNotified) return;
+  const list = store.notifications[user.uid] || [];
+  if (list.some((n) => n.id === `ntf_welcome_${user.uid}` || /bienvenue dans les alertes/i.test(n.title))) {
+    user.welcomeNotified = true;
+    return;
+  }
+  const daysLeft = Math.max(
+    0,
+    Math.ceil((new Date(user.trialEndsAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+  );
+  pushNotificationInStore(
+    store,
+    user.uid,
+    {
+      title: 'Bienvenue dans les alertes intelligentes EVOLYS',
+      body:
+        user.plan === 'trial'
+          ? `Votre essai gratuit (${daysLeft} jour${daysLeft > 1 ? 's' : ''}) est actif. Importez ou créez votre CV et postulez en 1 clic sur les offres locales (${user.locality}).`
+          : `Votre espace EVOLYS est prêt. Recevez ici en direct le suivi de vos candidatures et convocations d’entretien.`,
+      category: 'coach',
+      actionView: 'tools',
+    },
+    { customId: `ntf_welcome_${user.uid}`, dedupeHours: 24 * 365 }
+  );
+  user.welcomeNotified = true;
+}
+
 function notifyAllAdmins(
   store: StoreShape,
-  notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>
+  notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>,
+  options?: { customIdPrefix?: string; dedupeHours?: number }
 ): void {
   for (const user of Object.values(store.users)) {
     if (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)) {
-      pushNotificationInStore(store, user.uid, notif);
+      pushNotificationInStore(
+        store,
+        user.uid,
+        notif,
+        options?.customIdPrefix
+          ? { customId: `${options.customIdPrefix}_${user.uid}`, dedupeHours: options.dedupeHours }
+          : { dedupeHours: options?.dedupeHours }
+      );
     }
   }
+}
+
+function findContactForRelay(
+  store: StoreShape,
+  params: { company?: string; jobUrl?: string }
+): CompanyContactServer | undefined {
+  const cleanUrl = String(params.jobUrl || '').trim();
+  const normCompany = String(params.company || '').trim().toLowerCase();
+  const contacts = Object.values(store.companyContacts || {});
+  if (cleanUrl) {
+    const byUrl = contacts.find((c) => c.jobUrl && c.jobUrl.trim() === cleanUrl && c.email);
+    if (byUrl) return byUrl;
+  }
+  if (normCompany && normCompany !== 'entreprise' && normCompany.length >= 2) {
+    const byComp = contacts.find(
+      (c) => c.email && c.companyName && c.companyName.trim().toLowerCase() === normCompany
+    );
+    if (byComp) return byComp;
+  }
+  return undefined;
 }
 
 function syncWorkspaceRelayApp(store: StoreShape, relay: RelayApplicationRecordServer): void {
@@ -1680,9 +1843,16 @@ function syncWorkspaceRelayApp(store: StoreShape, relay: RelayApplicationRecordS
           ? 'envoye'
           : 'a_envoyer';
 
+  const isDueOrPast =
+    relay.status === 'queued_10m' &&
+    new Date(relay.scheduledSendAt).getTime() <= Date.now();
+
   const statusNote =
     relay.status === 'queued_10m'
-      ? 'Candidature enregistrée · Préparation du dossier en cours'
+      ? relay.dispatchNote ||
+        (isDueOrPast
+          ? `Dossier prêt · En attente d’expédition Admin (${relay.company})`
+          : 'Candidature enregistrée · Préparation du dossier en cours')
       : relay.status === 'sent_to_company'
         ? `Transmise à ${relay.company} par EVOLYS`
         : relay.status === 'interview_invited'
@@ -1704,6 +1874,7 @@ function syncWorkspaceRelayApp(store: StoreShape, relay: RelayApplicationRecordS
     relayStatus: relay.status,
     scheduledSendAt: relay.scheduledSendAt,
     sentToCompanyAt: relay.sentToCompanyAt,
+    dispatchNote: relay.dispatchNote,
     aiCandidateMessage: relay.aiCandidateMessage,
     recruiterFeedback: relay.recruiterFeedback,
     jobUrl: relay.jobUrl || '',
@@ -2449,6 +2620,15 @@ async function dispatchRelayApplication(
     : { ok: false, mode: 'none' as const, error: "Adresse e-mail de l'entreprise manquante." };
 
   if (!emailResult.ok || emailResult.mode === 'none') {
+    const noteMsg = !relay.companyEmail
+      ? `Dossier prêt · En attente d’adresse e-mail pour ${relay.company}`
+      : emailResult.error || 'Dossier prêt · En attente de transmission Admin (Gmail/iCloud).';
+    if (relay.dispatchNote !== noteMsg) {
+      relay.dispatchNote = noteMsg;
+      relay.updatedAt = new Date().toISOString();
+      store.relayApplications[relay.id] = relay;
+      syncWorkspaceRelayApp(store, relay);
+    }
     return {
       deliveredViaResend: false,
       deliveryMode: 'none',
@@ -2463,16 +2643,22 @@ async function dispatchRelayApplication(
   relay.sentToCompanyAt = nowIso;
   relay.updatedAt = nowIso;
   relay.emailDeliveryMode = emailResult.mode;
+  delete relay.dispatchNote;
   store.relayApplications[relay.id] = relay;
   syncWorkspaceRelayApp(store, relay);
 
-  pushNotificationInStore(store, relay.ownerUid, {
-    title: `Candidature soumise chez ${relay.company}`,
-    body: `EVOLYS a transmis votre dossier officiel (CV PDF + Lettre PDF + Fiche Analyse IA PDF) pour « ${relay.jobTitle} ».`,
-    category: 'application',
-    actionView: 'applications',
-    meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
-  });
+  pushNotificationInStore(
+    store,
+    relay.ownerUid,
+    {
+      title: `Candidature soumise chez ${relay.company}`,
+      body: `EVOLYS a transmis votre dossier officiel (CV PDF + Lettre PDF + Fiche Analyse IA PDF) pour « ${relay.jobTitle} ».`,
+      category: 'application',
+      actionView: 'applications',
+      meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+    },
+    { customId: `ntf_sent_${relay.id}`, dedupeHours: 48 }
+  );
 
   realtimeBus.emit('event', { targetUid: relay.ownerUid, type: 'application_update', data: relay });
   realtimeBus.emit('event', { targetRole: 'admin', type: 'application_update', data: relay });
@@ -2502,8 +2688,35 @@ async function processDueQueuedApplications(appOrigin = process.env.APP_URL || '
 
     if (dueApps.length === 0) return 0;
     for (const app of dueApps) {
-      await dispatchRelayApplication(store, app, appOrigin);
-      dispatchedCount += 1;
+      if (!app.companyEmail) {
+        const matchedContact = findContactForRelay(store, {
+          company: app.company,
+          jobUrl: app.jobUrl,
+        });
+        if (matchedContact?.email) {
+          app.companyEmail = matchedContact.email;
+          if (!app.companyPhone && matchedContact.phone) app.companyPhone = matchedContact.phone;
+          if (!app.contactInfo && matchedContact.contactInfo) app.contactInfo = matchedContact.contactInfo;
+        }
+      }
+      const res = await dispatchRelayApplication(store, app, appOrigin);
+      if (res.deliveredViaResend) {
+        dispatchedCount += 1;
+      } else {
+        notifyAllAdmins(
+          store,
+          {
+            title: `Action Admin requise · ${app.company}`,
+            body: `Délai 10 min écoulé pour ${app.candidateName} (${app.jobTitle}). ${app.companyEmail ? 'Envoyez via Gmail/iCloud depuis l’onglet Candidatures.' : 'Trouvez l’e-mail RH en 1 clic puis expédiez.'}`,
+            category: 'application',
+            actionView: 'admin',
+            meta: { relayId: app.id, company: app.company, jobTitle: app.jobTitle },
+          },
+          { customIdPrefix: `ntf_due_${app.id}`, dedupeHours: 48 }
+        );
+        realtimeBus.emit('event', { targetUid: app.ownerUid, type: 'application_update', data: app });
+        realtimeBus.emit('event', { targetRole: 'admin', type: 'application_update', data: app });
+      }
     }
     writeStore(store);
   } catch (err) {
@@ -3267,6 +3480,15 @@ export function createApiApp() {
     });
   });
 
+  app.get('/api/public/stats', (_req: Request, res: Response) => {
+    const store = readStore();
+    res.json({
+      registeredUsersCount: getRegisteredUsersCount(store),
+      activeApplicationsCount: Object.keys(store.relayApplications || {}).length,
+      updatedAt: new Date().toISOString(),
+    });
+  });
+
   // --- AUTH & OTP ENDPOINTS ---
   app.post('/api/auth/register', (req: Request, res: Response) => {
     try {
@@ -3347,6 +3569,7 @@ export function createApiApp() {
       if (!store.workspaces[uid]) {
         store.workspaces[uid] = { cvs: [], applications: [] };
       }
+      emitWelcomeNotificationOnce(store, newUser);
       writeStore(store);
 
       emitAdminEvent('admin_user_registered', {
@@ -3418,6 +3641,7 @@ export function createApiApp() {
       if (!store.workspaces[user.uid]) {
         store.workspaces[user.uid] = { cvs: [], applications: [] };
       }
+      emitWelcomeNotificationOnce(store, user);
       writeStore(store);
 
       emitAdminEvent('admin_user_registered', { uid: user.uid });
@@ -4125,9 +4349,13 @@ export function createApiApp() {
       if (verified.picture && !userRecord.photoDataUrl) {
         userRecord.photoDataUrl = verified.picture;
       }
+      const isBrandNewUser = !existing;
       store.users[uid] = userRecord;
       if (!store.workspaces[uid]) {
         store.workspaces[uid] = { cvs: [], applications: [] };
+      }
+      if (isBrandNewUser) {
+        emitWelcomeNotificationOnce(store, userRecord);
       }
       writeStore(store);
 
@@ -4297,12 +4525,96 @@ export function createApiApp() {
         };
         store.users[uid] = user;
         store.workspaces[uid] = { cvs: [], applications: [] };
+        emitWelcomeNotificationOnce(store, user);
         writeStore(store);
       }
 
       const token = signAuthToken(user);
       setSessionCookie(req, res, token);
       res.json({ token, user: sanitizeUserResponse(user) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- VAULT SESSION RESTORE (survives deployments & config changes without password) ---
+  app.post('/api/auth/vault-restore', (req: Request, res: Response) => {
+    try {
+      const { accountVaultToken = '', cvs = [], applications = [], locality = '' } = req.body || {};
+      if (!accountVaultToken || typeof accountVaultToken !== 'string') {
+        res.status(400).json({ error: 'Jeton de restauration manquant.' });
+        return;
+      }
+      const decrypted = decryptAccountVault(accountVaultToken);
+      if (!decrypted) {
+        res.status(401).json({ error: 'Jeton de restauration expiré ou invalide.' });
+        return;
+      }
+      const store = readStore();
+      const ban = isIdentifierBanned(store, decrypted.identifierKey, decrypted.email, decrypted.phone, decrypted.uid);
+      if (ban) {
+        res.status(403).json({
+          error: `Accès refusé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const existing =
+        store.users[decrypted.uid] ||
+        findUserByIdentifier(store, decrypted.email || decrypted.phone || decrypted.identifierKey);
+      if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const uid = existing?.uid || decrypted.uid;
+      const restored: ServerUserRecord = {
+        ...(existing || {}),
+        uid,
+        firstName: existing?.firstName || decrypted.firstName,
+        lastName: existing?.lastName || decrypted.lastName,
+        email: existing?.email || decrypted.email,
+        phone: existing?.phone || decrypted.phone,
+        identifierKey: existing?.identifierKey || decrypted.identifierKey,
+        passwordHash: existing?.passwordHash || decrypted.passwordHash,
+        salt: existing?.salt || decrypted.salt,
+        verified: true,
+        locality: existing?.locality || String(locality || decrypted.locality || "Côte d'Ivoire").slice(0, 120),
+        plan: existing?.plan && existing.plan !== 'trial' ? existing.plan : decrypted.plan,
+        subscriptionStatus:
+          existing?.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
+            ? existing.subscriptionStatus
+            : decrypted.subscriptionStatus,
+        trialStartedAt: existing?.trialStartedAt || decrypted.trialStartedAt,
+        trialEndsAt: existing?.trialEndsAt || decrypted.trialEndsAt,
+        stripeCustomerId: existing?.stripeCustomerId || decrypted.stripeCustomerId,
+        paystackReference: existing?.paystackReference || decrypted.paystackReference,
+        createdAt: existing?.createdAt || decrypted.createdAt,
+      };
+      store.users[uid] = restored;
+
+      const curWs = store.workspaces[uid] || { cvs: [], applications: [] };
+      if (curWs.cvs.length === 0 && Array.isArray(cvs) && cvs.length > 0) {
+        curWs.cvs = cvs.slice(0, 20);
+      }
+      if (curWs.applications.length === 0 && Array.isArray(applications) && applications.length > 0) {
+        curWs.applications = applications.slice(0, 100);
+      }
+      store.workspaces[uid] = curWs;
+      writeStore(store);
+
+      const token = signAuthToken(restored);
+      const refreshedVault = encryptAccountVault(restored);
+      setSessionCookie(req, res, token);
+      res.json({
+        token,
+        accountVaultToken: refreshedVault,
+        user: sanitizeUserResponse(restored),
+      });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -4328,26 +4640,118 @@ export function createApiApp() {
     res.status(404).json({ error: 'Utilisateur introuvable.' });
   });
 
-  app.get('/api/workspace/data', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
-    const store = readStore();
-    const ws = store.workspaces[req.authUid!] || { cvs: [], applications: [] };
-    res.json(ws);
+  app.get('/api/workspace/data', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await processDueQueuedApplications(resolveAppOrigin(req));
+      const store = readStore();
+      const uid = req.authUid!;
+      for (const relay of Object.values(store.relayApplications)) {
+        if (relay.ownerUid === uid) {
+          syncWorkspaceRelayApp(store, relay);
+        }
+      }
+      const ws = store.workspaces[uid] || { cvs: [], applications: [] };
+      res.json(ws);
+    } catch (err) {
+      handleApiError(res, err);
+    }
   });
 
   app.post('/api/workspace/sync', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
     const { cvs, applications, locality } = req.body || {};
     const store = readStore();
-    const existingWs = store.workspaces[req.authUid!] || { cvs: [], applications: [] };
-    store.workspaces[req.authUid!] = {
-      cvs: Array.isArray(cvs) ? cvs.slice(0, 20) : existingWs.cvs,
-      applications: Array.isArray(applications) ? applications.slice(0, 100) : existingWs.applications,
+    const uid = req.authUid!;
+    const existingWs = store.workspaces[uid] || { cvs: [], applications: [] };
+
+    const appRank = (s: unknown): number =>
+      s === 'offre' ? 4 : s === 'entretien' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
+    const relayRank = (s: unknown): number =>
+      s === 'interview_invited' ? 3 : s === 'declined' ? 2 : s === 'sent_to_company' ? 1 : 0;
+
+    // Monotonic CV merge: keep richer recreated snapshot & union by id
+    let nextCvs = Array.isArray(existingWs.cvs) ? ([...existingWs.cvs] as Record<string, unknown>[]) : [];
+    if (Array.isArray(cvs)) {
+      const byId = new Map<string, Record<string, unknown>>();
+      for (const cur of nextCvs) {
+        if (cur && typeof cur === 'object' && cur.id) byId.set(String(cur.id), cur);
+      }
+      const incomingIds = new Set<string>();
+      for (const inc of cvs as Record<string, unknown>[]) {
+        if (!inc || typeof inc !== 'object' || !inc.id) continue;
+        const cid = String(inc.id);
+        incomingIds.add(cid);
+        const prev = byId.get(cid);
+        byId.set(cid, {
+          ...(prev || {}),
+          ...inc,
+          recreated: inc.recreated || prev?.recreated,
+        });
+      }
+      nextCvs = Array.from(byId.values()).slice(0, 20);
+    }
+
+    // Monotonic Application merge: NEVER downgrade relay/dispatch states from Admin
+    let nextApps = Array.isArray(existingWs.applications)
+      ? ([...existingWs.applications] as Record<string, unknown>[])
+      : [];
+    if (Array.isArray(applications)) {
+      const appMap = new Map<string, Record<string, unknown>>();
+      const keyOf = (a: Record<string, unknown>) => String(a.relayId || a.id || '');
+      for (const cur of nextApps) {
+        if (cur && typeof cur === 'object') {
+          const k = keyOf(cur);
+          if (k) appMap.set(k, cur);
+        }
+      }
+      for (const inc of applications as Record<string, unknown>[]) {
+        if (!inc || typeof inc !== 'object') continue;
+        const k = keyOf(inc);
+        if (!k) continue;
+        const prev = appMap.get(k);
+        if (!prev) {
+          appMap.set(k, inc);
+          continue;
+        }
+        const keepPrevStatus =
+          appRank(prev.status) > appRank(inc.status) ||
+          relayRank(prev.relayStatus) > relayRank(inc.relayStatus);
+        appMap.set(k, {
+          ...prev,
+          ...inc,
+          status: keepPrevStatus ? prev.status : inc.status,
+          relayStatus:
+            relayRank(prev.relayStatus) > relayRank(inc.relayStatus)
+              ? prev.relayStatus
+              : inc.relayStatus || prev.relayStatus,
+          sentToCompanyAt: prev.sentToCompanyAt || inc.sentToCompanyAt,
+          scheduledSendAt: prev.scheduledSendAt || inc.scheduledSendAt,
+          dispatchNote: prev.dispatchNote || inc.dispatchNote,
+          aiCandidateMessage: prev.aiCandidateMessage || inc.aiCandidateMessage,
+          recruiterFeedback: prev.recruiterFeedback || inc.recruiterFeedback,
+          notes: keepPrevStatus ? prev.notes : inc.notes || prev.notes,
+        });
+      }
+      nextApps = Array.from(appMap.values()).slice(0, 100);
+    }
+
+    store.workspaces[uid] = {
+      cvs: nextCvs,
+      applications: nextApps,
     };
-    if (locality && store.users[req.authUid!]) {
-      store.users[req.authUid!].locality = String(locality).slice(0, 120);
+
+    // Always re-assert authoritative server relay states on top
+    for (const relay of Object.values(store.relayApplications)) {
+      if (relay.ownerUid === uid) {
+        syncWorkspaceRelayApp(store, relay);
+      }
+    }
+
+    if (locality && store.users[uid]) {
+      store.users[uid].locality = String(locality).slice(0, 120);
     }
     writeStore(store);
-    emitAdminEvent('admin_users_update', { uid: req.authUid });
-    res.json({ ok: true });
+    emitAdminEvent('admin_users_update', { uid });
+    res.json({ ok: true, applications: store.workspaces[uid].applications });
   });
 
   // --- BILLING & SUBSCRIPTIONS VIA PAYSTACK ($0.99 Personal & $2.99 Business plans after 3-day Trial) ---
@@ -4984,7 +5388,7 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
     "fullName": string, "headline": string, "email": string, "phone": string, "location": string, "links": string[], "summary": string,
     "experiences": [{ "role": string, "company": string, "period": string, "location": string, "bullets": string[] }],
     "education": [{ "degree": string, "school": string, "period": string, "details": string }],
-    "skills": string[], "languages": string[], "certifications": string[]
+    "skills": string[], "languages": string[], "certifications": string[], "interests": string[], "additionalInfo": string
   }
 }`;
 
@@ -5055,6 +5459,90 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
     }
   });
 
+  // --- 1B. Create Full ATS CV From Scratch (Text / Guided Form / Q&A) ---
+  app.post('/api/cv/create-from-scratch', async (req: Request, res: Response) => {
+    try {
+      const {
+        mode = 'form',
+        rawText = '',
+        formData,
+        qaAnswers,
+        targetRole = '',
+        locality = '',
+        language = 'fr',
+      } = req.body || {};
+
+      const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const safeMode: 'text' | 'form' | 'qa' =
+        mode === 'text' ? 'text' : mode === 'qa' ? 'qa' : 'form';
+
+      const built = await createCvFromScratchAi({
+        mode: safeMode,
+        rawText: typeof rawText === 'string' ? rawText : '',
+        formData,
+        qaAnswers,
+        targetRole: String(targetRole || '').trim(),
+        locality: String(locality || '').trim(),
+        language: lang,
+      });
+
+      if (!built.extractedText || built.extractedText.trim().length < 15) {
+        res.status(400).json({
+          error:
+            lang === 'en'
+              ? 'Please provide at least your name, target role, or a few details about your background.'
+              : 'Renseignez au minimum votre nom, le poste visé ou quelques détails sur votre parcours.',
+        });
+        return;
+      }
+
+      const guard = await evaluateCvCommercialAbuse({
+        req: req as AuthenticatedRequest,
+        action: 'recreate',
+        structuredCv: built.structuredCv as unknown as Record<string, unknown>,
+        cvText: built.extractedText,
+        targetRole: built.structuredCv.headline || String(targetRole || ''),
+        language: lang,
+      });
+      if (!guard.allowed) {
+        res.status(guard.status).json(guard.payload);
+        return;
+      }
+
+      const analysisBaseline = analyzeCvLocally(
+        built.extractedText,
+        built.structuredCv.headline || String(targetRole || ''),
+        lang
+      );
+      const analysis = {
+        fileName: `CV_${buildSafeRelayFileSlug(built.structuredCv.fullName)}_EVOLYS.pdf`,
+        analyzedAt: new Date().toISOString(),
+        ...analysisBaseline,
+        extractedText: built.extractedText,
+        structuredCv: built.structuredCv,
+      };
+      const recreated = {
+        cv: built.structuredCv,
+        projectedFormatScore: Math.max(92, Number(analysisBaseline.formatScore || 90)),
+        projectedContentScore: Math.max(86, Number(analysisBaseline.contentScore || 84)),
+        improvementsSummary:
+          lang === 'en'
+            ? [
+                'Structured into ATS-compliant sections directly from your provided profile',
+                'Clear impact phrasing and clean hierarchy ready for PDF export and 1-click applications',
+              ]
+            : [
+                'Structuration complète aux normes ATS à partir de vos informations réelles',
+                'Formulation professionnelle prête pour l’export PDF et les candidatures en 1 clic',
+              ],
+      };
+
+      res.json({ analysis, recreated });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // --- 2. Recreate / Improve Entire CV in One Gesture ---
   app.post('/api/cv/recreate', async (req: Request, res: Response) => {
     try {
@@ -5094,7 +5582,7 @@ ${langRule}
 RÈGLE CRITIQUE : N'INVENTE JAMAIS aucun diplôme, entreprise, date, certification ni faux chiffre statistique.
 Retourne UNIQUEMENT un objet JSON :
 {
-  "cv": { "fullName": string, "headline": string, "email": string, "phone": string, "location": string, "links": string[], "summary": string, "experiences": [{ "role": string, "company": string, "period": string, "location": string, "bullets": string[] }], "education": [{ "degree": string, "school": string, "period": string, "details": string }], "skills": string[], "languages": string[], "certifications": string[] },
+  "cv": { "fullName": string, "headline": string, "email": string, "phone": string, "location": string, "links": string[], "summary": string, "experiences": [{ "role": string, "company": string, "period": string, "location": string, "bullets": string[] }], "education": [{ "degree": string, "school": string, "period": string, "details": string }], "skills": string[], "languages": string[], "certifications": string[], "interests": string[], "additionalInfo": string },
   "projectedFormatScore": integer,
   "projectedContentScore": integer,
   "improvementsSummary": string[]
@@ -5162,7 +5650,7 @@ Réadapte ce CV pour le poste "${jobTitle}" chez "${company}" en réorganisant l
 RÈGLE D'OR (ANTI-FABRICATION) : N'INVENTE JAMAIS un diplôme, outil non maîtrisé, entreprise ou faux chiffre.
 Retourne UNIQUEMENT un objet JSON :
 {
-  "cv": { "fullName": string, "headline": string, "email": string, "phone": string, "location": string, "links": string[], "summary": string, "experiences": [{ "role": string, "company": string, "period": string, "location": string, "bullets": string[] }], "education": [{ "degree": string, "school": string, "period": string, "details": string }], "skills": string[], "languages": string[], "certifications": string[] },
+  "cv": { "fullName": string, "headline": string, "email": string, "phone": string, "location": string, "links": string[], "summary": string, "experiences": [{ "role": string, "company": string, "period": string, "location": string, "bullets": string[] }], "education": [{ "degree": string, "school": string, "period": string, "details": string }], "skills": string[], "languages": string[], "certifications": string[], "interests": string[], "additionalInfo": string },
   "projectedFormatScore": integer,
   "projectedContentScore": integer,
   "matchScoreAfterTailoring": integer,
@@ -6253,35 +6741,15 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
       await processDueQueuedApplications(resolveAppOrigin(req));
       const store = readStore();
       const uid = req.authUid!;
-      const user = store.users[uid];
       const rawList = store.notifications[uid] || [];
       const cutoffMs = Date.now() - NOTIFICATION_RETENTION_MS;
-      let list = rawList.filter((n) => {
+      const list = rawList.filter((n) => {
         const ts = n?.createdAt ? new Date(n.createdAt).getTime() : 0;
         return Number.isFinite(ts) && ts >= cutoffMs;
       });
       if (list.length !== rawList.length) {
         store.notifications[uid] = list;
         writeStore(store);
-      }
-
-      // Smart automatic trial / onboarding reminder if user has zero notifications yet
-      if (list.length === 0 && user) {
-        const daysLeft = Math.max(
-          0,
-          Math.ceil((new Date(user.trialEndsAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
-        );
-        pushNotificationInStore(store, uid, {
-          title: 'Bienvenue dans les alertes intelligentes EVOLYS',
-          body:
-            user.plan === 'trial'
-              ? `Votre essai gratuit (encore ${daysLeft} jour${daysLeft > 1 ? 's' : ''}) est actif. Importez un CV ou postulez en 1 clic sur une offre locale (${user.locality}).`
-              : `Votre forfait EVOLYS est actif. Recevez ici en direct le suivi de vos candidatures et convocations d'entretien.`,
-          category: 'coach',
-          actionView: 'tools',
-        });
-        writeStore(store);
-        list = store.notifications[uid] || [];
       }
 
       const unreadCount = list.filter((n) => !n.read).length;
@@ -6428,6 +6896,23 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       const relayId = `rel_${crypto.randomBytes(8).toString('hex')}`;
       const recruiterToken = crypto.randomBytes(18).toString('base64url');
 
+      const matchedExistingContact = !companyEmail
+        ? findContactForRelay(store, { company, jobUrl })
+        : undefined;
+      const effectiveCompanyEmail = companyEmail || matchedExistingContact?.email || '';
+      const companyPhone =
+        String(body.companyPhone || matchedExistingContact?.phone || '').trim().slice(0, 60) || undefined;
+      const contactInfo =
+        String(
+          body.contactInfo ||
+            matchedExistingContact?.contactInfo ||
+            [effectiveCompanyEmail ? `E-mail : ${effectiveCompanyEmail}` : '', companyPhone ? `Tél : ${companyPhone}` : '']
+              .filter(Boolean)
+              .join(' · ')
+        )
+          .trim()
+          .slice(0, 240) || undefined;
+
       const relay: RelayApplicationRecordServer = {
         id: relayId,
         ownerUid: uid,
@@ -6435,7 +6920,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         candidateEmail: cvData.email || user?.email || '',
         candidatePhone: cvData.phone || user?.phone || '',
         company,
-        companyEmail: companyEmail || undefined,
+        companyEmail: effectiveCompanyEmail || undefined,
+        companyPhone,
+        contactInfo,
         jobTitle,
         jobLocation,
         jobUrl: jobUrl || undefined,
@@ -6459,7 +6946,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       upsertDiscoveredJobContact(store, {
         companyName: company,
-        email: companyEmail,
+        email: effectiveCompanyEmail,
+        phone: companyPhone,
+        contactInfo,
         jobTitle,
         jobUrl,
         locality: jobLocation,
@@ -6899,6 +7388,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         const snapshot = decryptCloudStoreSnapshot(payloadJson);
         if (snapshot) {
           for (const [uid, rec] of Object.entries(snapshot.users || {})) {
+            if (isAutomatedTestUserRecord(rec)) continue;
             const cur = store.users[uid];
             if (!cur) {
               if (!isIdentifierBanned(store, rec.email, rec.phone, uid)) {
@@ -6986,6 +7476,15 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           if (!uid) continue;
           const email = String(rawUser?.email || '').trim().slice(0, 200);
           const phone = String(rawUser?.phone || '').trim().slice(0, 40);
+          if (
+            isAutomatedTestUserRecord({
+              email,
+              firstName: String(rawUser?.firstName || ''),
+              lastName: String(rawUser?.lastName || ''),
+            })
+          ) {
+            continue;
+          }
           if (isIdentifierBanned(store, email, phone, uid)) continue;
 
           const existingDirect = store.users[uid];
@@ -7384,6 +7883,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         inc.uid === targetUid ? { ...inc, resolved: true } : inc
       );
 
+      store.registeredUsersHighWatermark = Object.keys(store.users).length;
       writeStore(store, true);
       emitAdminEvent('admin_users_update', { deletedUid: targetUid });
 
@@ -7487,6 +7987,12 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         certifications: Array.isArray(rawCv.certifications)
           ? rawCv.certifications.map((c) => String(c)).slice(0, 12)
           : [],
+        interests: Array.isArray(rawCv.interests)
+          ? rawCv.interests.map((i) => String(i)).slice(0, 12)
+          : [],
+        additionalInfo: typeof rawCv.additionalInfo === 'string'
+          ? rawCv.additionalInfo.trim().slice(0, 1000)
+          : '',
       };
 
       const nowIso = new Date().toISOString();
@@ -7630,6 +8136,98 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           feedbackUrl,
           supportSender: APPLICATION_SENDER_EMAIL,
           clientSupportEmail: CLIENT_SUPPORT_EMAIL,
+        });
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    }
+  );
+
+  // Admin 1-click AI lookup for missing company recruitment email
+  app.post(
+    '/api/admin/applications/:id/find-email',
+    requireBearerAuth,
+    requireAdminAuth,
+    async (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const appId = String(req.params.id || '').trim();
+        const store = readStore();
+        const relay = store.relayApplications[appId];
+        if (!relay) {
+          res.status(404).json({ error: 'Candidature introuvable.' });
+          return;
+        }
+
+        // Check existing saved company contacts first
+        const existingContact = findContactForRelay(store, {
+          company: relay.company,
+          jobUrl: relay.jobUrl,
+        });
+        if (existingContact?.email && !isPortalEmailAddress(existingContact.email, relay.jobUrl)) {
+          relay.companyEmail = existingContact.email;
+          if (!relay.companyPhone && existingContact.phone) relay.companyPhone = existingContact.phone;
+          relay.updatedAt = new Date().toISOString();
+          store.relayApplications[relay.id] = relay;
+          syncWorkspaceRelayApp(store, relay);
+          writeStore(store);
+          emitAdminEvent('admin_relay_update', { relayId: relay.id });
+          res.json({
+            ok: true,
+            email: relay.companyEmail,
+            phone: relay.companyPhone,
+            sourceNote: 'Retrouvé dans les contacts entreprises EVOLYS',
+            relay,
+          });
+          return;
+        }
+
+        const found = await findCompanyHrEmailAi({
+          company: relay.company,
+          jobTitle: relay.jobTitle,
+          jobLocation: relay.jobLocation,
+          jobUrl: relay.jobUrl,
+          jobDescription: relay.jobDescription,
+        });
+
+        if (found.email && isValidEmailAddress(found.email)) {
+          relay.companyEmail = found.email;
+          if (found.phone && !relay.companyPhone) relay.companyPhone = found.phone;
+          relay.contactInfo = [
+            `E-mail : ${found.email}`,
+            relay.companyPhone ? `Tél : ${relay.companyPhone}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          relay.updatedAt = new Date().toISOString();
+          store.relayApplications[relay.id] = relay;
+          syncWorkspaceRelayApp(store, relay);
+
+          upsertDiscoveredJobContact(store, {
+            companyName: relay.company,
+            email: found.email,
+            phone: relay.companyPhone,
+            contactInfo: relay.contactInfo,
+            jobTitle: relay.jobTitle,
+            jobUrl: relay.jobUrl,
+            locality: relay.jobLocation,
+            source: 'application',
+          });
+          writeStore(store);
+          emitAdminEvent('admin_relay_update', { relayId: relay.id });
+          emitAdminEvent('admin_contacts_update', { company: relay.company });
+        } else if (found.phone && !relay.companyPhone) {
+          relay.companyPhone = found.phone;
+          relay.updatedAt = new Date().toISOString();
+          store.relayApplications[relay.id] = relay;
+          writeStore(store);
+        }
+
+        res.json({
+          ok: Boolean(found.email),
+          email: found.email || '',
+          phone: found.phone || relay.companyPhone || '',
+          sourceNote: found.sourceNote,
+          relay,
         });
       } catch (err) {
         handleApiError(res, err);

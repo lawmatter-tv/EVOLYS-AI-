@@ -19,9 +19,11 @@ import {
   clearNotificationsRequest,
   cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
+  createCvFromScratchRequest,
   deleteNotificationRequest,
   fetchEventsTicketRequest,
   fetchNotificationsRequest,
+  fetchPublicStatsRequest,
   fetchSharedAtsRequest,
   fetchWorkspaceDataRequest,
   generateAiTipNotificationRequest,
@@ -29,6 +31,7 @@ import {
   LinkedInProfilePayload,
   logoutAccountRequest,
   markNotificationsReadRequest,
+  readAllAccountVaultTokens,
   redeemLinkedInTokenRequest,
   resolveApiUrl,
   saveAccountVaultTokens,
@@ -36,6 +39,7 @@ import {
   SharedAtsReport,
   syncWorkspaceDataRequest,
   updateProfileRequest,
+  vaultRestoreSessionRequest,
 } from './utils/api';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
@@ -59,7 +63,10 @@ import {
   updateFirestoreUserProfileDetails,
 } from './firebase';
 import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
-import { showBrowserPushNotification } from './utils/notifications';
+import {
+  requestBrowserNotificationPermission,
+  showBrowserPushNotification,
+} from './utils/notifications';
 import { ImportLanding } from './components/ImportLanding';
 import { AnalysisDashboard, WorkspaceToolTarget } from './components/AnalysisDashboard';
 import { CvRecreatorStudio } from './components/CvRecreatorStudio';
@@ -82,6 +89,7 @@ import { BoutiqueView } from './components/BoutiqueView';
 import { EvolysEmblem } from './components/EvolysEmblem';
 import {
   AlertTriangle,
+  Bell,
   Briefcase,
   Building2,
   CheckCircle2,
@@ -103,6 +111,7 @@ import {
   SlidersHorizontal,
   Sun,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 
@@ -127,6 +136,9 @@ const STORAGE_LOCALITY_KEY = 'evolys_cv_locality_v1';
 const STORAGE_THEME_KEY = 'evolys_theme_mode_v1';
 const STORAGE_SESSION_TOKEN_KEY = 'evolys_session_token_v1';
 const STORAGE_ACTIVE_USER_KEY = 'evolys_active_user_v1';
+const STORAGE_SEEN_NOTIF_KEY = 'evolys_seen_notif_ids_v1';
+const STORAGE_PUBLIC_STATS_KEY = 'evolys_public_stats_cache_v1';
+const STORAGE_NOTIF_PROMPT_DISMISSED_KEY = 'evolys_notif_prompt_dismissed_v1';
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -265,7 +277,61 @@ export default function App() {
 
   const [notifications, setNotifications] = useState<SmartNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const seenNotifIdsRef = useRef<Set<string>>(new Set());
+  const seenNotifIdsRef = useRef<Set<string>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem(STORAGE_SEEN_NOTIF_KEY);
+        const arr = raw ? (JSON.parse(raw) as string[]) : [];
+        return new Set(Array.isArray(arr) ? arr.slice(0, 200) : []);
+      } catch {
+        return new Set<string>();
+      }
+    })()
+  );
+  const persistSeenNotifIds = () => {
+    try {
+      localStorage.setItem(
+        STORAGE_SEEN_NOTIF_KEY,
+        JSON.stringify(Array.from(seenNotifIdsRef.current).slice(-200))
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+  const [publicStats, setPublicStats] = useState<{
+    registeredUsersCount: number;
+    activeApplicationsCount: number;
+  }>(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_PUBLIC_STATS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          registeredUsersCount?: number;
+          activeApplicationsCount?: number;
+        };
+        if (typeof parsed.registeredUsersCount === 'number') {
+          return {
+            registeredUsersCount: Math.max(0, parsed.registeredUsersCount),
+            activeApplicationsCount: Math.max(0, parsed.activeApplicationsCount || 0),
+          };
+        }
+      }
+    } catch {
+      // Ignore parse error
+    }
+    return { registeredUsersCount: 0, activeApplicationsCount: 0 };
+  });
+  const [notifPermission, setNotifPermission] = useState<NotificationPermission | 'unsupported'>(() => {
+    if (typeof window === 'undefined' || !('Notification' in window)) return 'unsupported';
+    return Notification.permission;
+  });
+  const [notifPromptDismissed, setNotifPromptDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_NOTIF_PROMPT_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const deletedNotifIdsRef = useRef<Set<string>>(new Set());
   const deletedAppIdsRef = useRef<Set<string>>(new Set());
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -523,6 +589,65 @@ export default function App() {
       setOtpBearerToken(savedToken);
     }
 
+    // Public registered users counter (syncs live and caches in localStorage for offline visibility)
+    const refreshPublicStats = () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void fetchPublicStatsRequest()
+        .then((stats) => {
+          if (typeof stats?.registeredUsersCount === 'number') {
+            const next = {
+              registeredUsersCount: Math.max(0, stats.registeredUsersCount),
+              activeApplicationsCount: Math.max(0, stats.activeApplicationsCount || 0),
+            };
+            setPublicStats(next);
+            try {
+              localStorage.setItem(STORAGE_PUBLIC_STATS_KEY, JSON.stringify(next));
+            } catch {
+              // Ignore storage errors
+            }
+          }
+        })
+        .catch(() => {});
+    };
+    refreshPublicStats();
+    const statsIntervalId = window.setInterval(refreshPublicStats, 60000);
+
+    // Handle notification click deep navigation (?view=... or SW postMessage)
+    const applyTargetView = (viewCandidate?: string | null) => {
+      const allowed: MainView[] = [
+        'import',
+        'analysis',
+        'recreate',
+        'tools',
+        'applications',
+        'academy',
+        'missions',
+        'boutique',
+        'business',
+        'settings',
+        'admin',
+      ];
+      if (viewCandidate && allowed.includes(viewCandidate as MainView)) {
+        setActiveView(viewCandidate as MainView);
+      }
+    };
+    applyTargetView(params.get('view'));
+
+    const onSwMessage = (ev: MessageEvent) => {
+      const data = ev.data as { type?: string; view?: string } | undefined;
+      if (data?.type === 'EVOLYS_NAVIGATE' && data.view) {
+        applyTargetView(data.view);
+      }
+    };
+    const onCustomNav = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ view?: string }>).detail;
+      if (detail?.view) applyTargetView(detail.view);
+    };
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+    window.addEventListener('evolys:navigate', onCustomNav);
+
     getMeRequest(savedToken)
       .then(async (res) => {
         if (res?.user) {
@@ -555,14 +680,16 @@ export default function App() {
                 listApplicationsFromFirestore(fbUser.uid).catch(() => []),
               ])
             : [[], []];
-          const mergedCvs = mergeCloudCvs(ws?.cvs || [], cloudCvs);
-          const mergedApps = mergeCloudApplications(ws?.applications || [], cloudApps);
+          const mergedCvs = mergeCloudCvs(ws?.cvs || [], mergeCloudCvs(cloudCvs, history));
+          const mergedApps = mergeApplicationsMonotonic(
+            mergeCloudApplications(ws?.applications || [], cloudApps),
+            applications
+          );
           if (mergedCvs.length > 0) setHistory(mergedCvs);
           if (mergedApps.length > 0) setApplications(mergedApps);
           if (
-            fbUser &&
-            (cloudCvs.length > (ws?.cvs?.length || 0) ||
-              cloudApps.length > (ws?.applications?.length || 0))
+            mergedCvs.length > (ws?.cvs?.length || 0) ||
+            mergedApps.length > (ws?.applications?.length || 0)
           ) {
             syncWorkspaceDataRequest(effectiveToken, {
               cvs: mergedCvs,
@@ -593,7 +720,7 @@ export default function App() {
           return;
         }
 
-        // Attempt seamless cloud recovery if Firebase session exists (survives server restarts/updates)
+        // Attempt seamless cloud recovery if Firebase session OR encrypted local Vault token exists
         if (status === 401 || status === 403 || status === 404 || !savedToken) {
           try {
             if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
@@ -623,8 +750,8 @@ export default function App() {
                 idToken,
                 identifier: profile?.email || fbUser.email || undefined,
                 profile,
-                cvs: cloudCvs,
-                applications: cloudApps,
+                cvs: mergeCloudCvs(cloudCvs, history),
+                applications: mergeCloudApplications(cloudApps, applications),
                 academy: cloudAcademy,
               });
               if (restored?.user) {
@@ -647,17 +774,62 @@ export default function App() {
                 if (restored.user.targetRole && !targetRole) setTargetRole(restored.user.targetRole);
                 if (cloudCvs.length > 0) setHistory((prev) => mergeCloudCvs(cloudCvs, prev));
                 if (cloudApps.length > 0) {
-                  setApplications((prev) => mergeCloudApplications(cloudApps, prev));
+                  setApplications((prev) => mergeApplicationsMonotonic(prev, cloudApps));
                 }
                 return;
               }
             } catch {
-              // Fall through to clean logout if cloud restore failed
+              // Fall through to Vault token recovery
+            }
+          }
+
+          // Try local encrypted Account Vault token(s) so deployments never log users out
+          const vaultTokens = readAllAccountVaultTokens();
+          for (const vt of vaultTokens) {
+            try {
+              const restored = await vaultRestoreSessionRequest({
+                accountVaultToken: vt,
+                cvs: history,
+                applications,
+                locality: userLocality,
+              });
+              if (restored?.user) {
+                setCurrentUser(restored.user);
+                setActiveApiBearerToken(restored.token);
+                setOtpBearerToken(restored.token);
+                if (restored.accountVaultToken) {
+                  saveAccountVaultTokens(
+                    [restored.user.email, restored.user.phone],
+                    restored.accountVaultToken
+                  );
+                }
+                try {
+                  localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, restored.token);
+                  localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(restored.user));
+                } catch {
+                  // Ignore storage error
+                }
+                if (restored.user.locality) setUserLocality(restored.user.locality);
+                if (restored.user.targetRole && !targetRole) setTargetRole(restored.user.targetRole);
+                const ws = await fetchWorkspaceDataRequest(restored.token).catch(() => null);
+                if (ws?.cvs?.length) setHistory((prev) => mergeCloudCvs(ws.cvs, prev));
+                if (ws?.applications?.length) {
+                  setApplications((prev) => mergeApplicationsMonotonic(prev, ws.applications));
+                }
+                return;
+              }
+            } catch (vErr) {
+              if ((vErr as { code?: string })?.code === 'ACCOUNT_BANNED') {
+                setAccountStatusNotice(
+                  vErr instanceof Error ? vErr.message : 'Ce compte a été suspendu.'
+                );
+                break;
+              }
             }
           }
         }
 
-        // Only drop cached session if server explicitly rejected the token (401/403)
+        // Only drop cached session if server explicitly rejected all tokens (401/403), NEVER on network/5xx offline errors
         if (status === 401 || status === 403) {
           try {
             localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
@@ -676,6 +848,11 @@ export default function App() {
 
     return () => {
       unsubscribeSupabase();
+      window.clearInterval(statsIntervalId);
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+      window.removeEventListener('evolys:navigate', onCustomNav);
     };
   }, []);
 
@@ -802,7 +979,7 @@ export default function App() {
   };
 
   const appStatusRank = (s?: ApplicationStatus): number =>
-    s === 'entretien' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
+    s === 'offre' ? 4 : s === 'entretien' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
 
   const relayStatusRank = (s?: string): number =>
     s === 'interview_invited' ? 3 : s === 'declined' ? 2 : s === 'sent_to_company' ? 1 : 0;
@@ -816,14 +993,21 @@ export default function App() {
           : relay.status === 'sent_to_company'
             ? 'envoye'
             : 'a_envoyer';
+    const isWindowElapsed =
+      relay.status === 'queued_10m' &&
+      relay.scheduledSendAt &&
+      new Date(relay.scheduledSendAt).getTime() <= Date.now();
     const statusNote =
-      relay.status === 'queued_10m'
-        ? 'Candidature enregistrée · Préparation du dossier en cours'
+      relay.dispatchNote ||
+      (relay.status === 'queued_10m'
+        ? isWindowElapsed
+          ? 'Dossier prêt · En attente d’expédition par l’équipe EVOLYS'
+          : 'Candidature enregistrée · Préparation du dossier en cours'
         : relay.status === 'sent_to_company'
           ? `Transmise à ${relay.company} par EVOLYS`
           : relay.status === 'interview_invited'
             ? `Entretien confirmé chez ${relay.company}`
-            : `Réponse recruteur reçue (${relay.company})`;
+            : `Réponse recruteur reçue (${relay.company})`);
     return {
       id: `app_${relay.id}`,
       relayId: relay.id,
@@ -833,6 +1017,7 @@ export default function App() {
       recipientEmail: relay.companyEmail || '',
       status: mappedStatus,
       relayStatus: relay.status,
+      dispatchNote: relay.dispatchNote || statusNote,
       scheduledSendAt: relay.scheduledSendAt,
       sentToCompanyAt: relay.sentToCompanyAt,
       aiCandidateMessage: relay.aiCandidateMessage,
@@ -880,6 +1065,7 @@ export default function App() {
           ...inc,
           status: nextStatus,
           relayStatus: nextRelayStatus || cur.relayStatus || inc.relayStatus,
+          dispatchNote: inc.dispatchNote || cur.dispatchNote,
           recipientEmail: inc.recipientEmail || cur.recipientEmail,
           sentToCompanyAt: inc.sentToCompanyAt || cur.sentToCompanyAt,
           aiCandidateMessage: inc.aiCandidateMessage || cur.aiCandidateMessage,
@@ -918,24 +1104,27 @@ export default function App() {
       if (firePushForNew) {
         for (const n of res.notifications) {
           if (!n.read && !seenNotifIdsRef.current.has(n.id) && !deletedNotifIdsRef.current.has(n.id)) {
-            void showBrowserPushNotification(n.title, n.body);
+            void showBrowserPushNotification(n.title, n.body, {
+              tag: `notif_${n.id}`,
+              actionView: n.actionView,
+            });
           }
         }
       }
       for (const n of res.notifications) {
         seenNotifIdsRef.current.add(n.id);
       }
+      persistSeenNotifIds();
     } catch {
       // Ignore transient polling failures
     }
   };
 
-  // Real-time SSE stream + Firestore live relays + visibility/focus polling for Notifications, Tracker & Admin Console
+  // Real-time SSE stream + Firestore live relays + background-aware polling for out-of-app Push Alerts
   useEffect(() => {
     if (!currentUser) {
       setNotifications([]);
       setUnreadCount(0);
-      seenNotifIdsRef.current.clear();
       return;
     }
 
@@ -991,7 +1180,11 @@ export default function App() {
             setUnreadCount((c) => c + 1);
             if (!seenNotifIdsRef.current.has(payload.id)) {
               seenNotifIdsRef.current.add(payload.id);
-              void showBrowserPushNotification(payload.title, payload.body);
+              persistSeenNotifIds();
+              void showBrowserPushNotification(payload.title, payload.body, {
+                tag: `notif_${payload.id}`,
+                actionView: payload.actionView,
+              });
             }
           } catch {
             void refreshNotifications(true);
@@ -1084,8 +1277,13 @@ export default function App() {
 
     void connectSse();
 
+    let lastBgPollAt = 0;
     const syncLiveNow = () => {
-      if (typeof document !== 'undefined' && document.hidden) return;
+      const now = Date.now();
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      // Continue smart push polling in background tabs/PWA every ~20s so OS alerts fire outside the app
+      if (isHidden && now - lastBgPollAt < 20000) return;
+      lastBgPollAt = now;
       void refreshNotifications(true);
       void fetchWorkspaceDataRequest(otpBearerToken)
         .then((ws) => {
@@ -1409,6 +1607,56 @@ export default function App() {
       }
       setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
       setAnalyzeError(err instanceof Error ? err.message : 'Erreur lors de l’analyse du CV.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const handleCreateCvFromScratch = async (payload: {
+    mode: 'text' | 'form' | 'qa';
+    rawText?: string;
+    formData?: {
+      fullName?: string;
+      email?: string;
+      phone?: string;
+      location?: string;
+      headline?: string;
+      summary?: string;
+      skills?: string[];
+      languages?: string[];
+      experiences?: Array<{ role: string; company: string; period: string; achievements: string[] }>;
+      education?: Array<{ degree: string; institution: string; period: string }>;
+    };
+    qaAnswers?: Record<string, string>;
+  }) => {
+    setIsAnalyzing(true);
+    setAnalyzeError(null);
+    setAnalyzeNeedsBusiness(false);
+    try {
+      const res = await createCvFromScratchRequest({
+        ...payload,
+        targetRole: targetRole.trim(),
+        locality: userLocality,
+        language,
+      });
+      setCurrentAnalysis(res.analysis);
+      setCurrentRecreated(res.recreated);
+      saveSessionToHistory(res.analysis, res.recreated);
+      void applySmartAntiOverwriteProfileFill(res.analysis);
+      setActiveView('analysis');
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ACCOUNT_BANNED') {
+        setAccountStatusNotice(
+          err instanceof Error ? err.message : 'Votre compte a été désactivé par l’administrateur.'
+        );
+        void handleLogout();
+        return;
+      }
+      setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
+      setAnalyzeError(
+        err instanceof Error ? err.message : 'Impossible de générer ce nouveau CV.'
+      );
     } finally {
       setIsAnalyzing(false);
     }
@@ -1878,8 +2126,23 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: Language (when guest) + Theme Mode + Account + Primary Action */}
+          {/* Zone 3: Registered Users Counter (Online & Offline) + Language + Theme Mode + Account + Primary Action */}
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            {publicStats.registeredUsersCount > 0 && (
+              <span
+                title={
+                  isEn
+                    ? `${publicStats.registeredUsersCount} registered EVOLYS members`
+                    : `${publicStats.registeredUsersCount} utilisateurs inscrits sur EVOLYS`
+                }
+                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold font-mono-tabular text-[var(--text-secondary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-lg whitespace-nowrap"
+              >
+                <Users className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
+                <span>
+                  {publicStats.registeredUsersCount} {isEn ? 'users' : 'inscrits'}
+                </span>
+              </span>
+            )}
             {!currentUser && (
               <button
                 type="button"
@@ -2112,6 +2375,14 @@ export default function App() {
                   ? 'Your CVs, ATS audits, and tailored local applications stay saved safely on your device and account.'
                   : 'Vos CV, audits ATS, exports PDF et offres locales ciblées restent enregistrés sur votre compte même après fermeture de l’app.'}
               </p>
+              {publicStats.registeredUsersCount > 0 && (
+                <p className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs font-bold font-mono-tabular text-[var(--text-primary)]">
+                  <Users className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                  {isEn
+                    ? `${publicStats.registeredUsersCount} registered members on EVOLYS`
+                    : `${publicStats.registeredUsersCount} inscrits sur la plateforme EVOLYS`}
+                </p>
+              )}
             </div>
 
             {accountStatusNotice && (
@@ -2145,6 +2416,44 @@ export default function App() {
           </div>
         ) : (
           <>
+            {notifPermission === 'default' && !notifPromptDismissed && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
+                <div className="p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                    <Bell className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                    {isEn
+                      ? 'Enable smart alerts to receive interview & application updates even outside EVOLYS.'
+                      : 'Activez les notifications intelligentes pour recevoir vos alertes entretiens et suivis même en dehors de l’application.'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const perm = await requestBrowserNotificationPermission();
+                        setNotifPermission(perm);
+                      }}
+                      className="min-h-[32px] px-3 py-1 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      {isEn ? 'Enable Alerts' : 'Activer les alertes'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifPromptDismissed(true);
+                        try {
+                          localStorage.setItem(STORAGE_NOTIF_PROMPT_DISMISSED_KEY, '1');
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }}
+                      className="px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer font-semibold"
+                    >
+                      {isEn ? 'Later' : 'Plus tard'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {currentUser.accountStatus === 'warned' && currentUser.lastWarningMessage && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
@@ -2231,6 +2540,7 @@ export default function App() {
                 error={analyzeError}
                 onAnalyzeFile={handleAnalyzeFile}
                 onAnalyzeText={handleAnalyzeText}
+                onCreateCvFromScratch={handleCreateCvFromScratch}
                 history={history}
                 onSelectHistory={handleSelectHistory}
                 currentUser={currentUser}
