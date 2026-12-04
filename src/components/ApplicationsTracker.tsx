@@ -246,13 +246,10 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                     </button>
                   </div>
                   {(app.relayStatus || app.status === 'envoye') && (() => {
-                    const windowElapsed =
-                      app.relayStatus === 'queued_10m' &&
-                      Boolean(app.scheduledSendAt) &&
-                      new Date(app.scheduledSendAt!).getTime() <= Date.now();
                     const isSent =
                       app.relayStatus === 'sent_to_company' ||
-                      (app.relayStatus === 'queued_10m' && app.status === 'envoye');
+                      (app.relayStatus === 'queued_10m' && app.status === 'envoye') ||
+                      app.status === 'envoye';
                     return (
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--accent-soft)] text-[var(--accent-text)]">
@@ -267,15 +264,11 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                                 : 'Réponse reçue'
                               : isSent
                                 ? isEn
-                                  ? 'Dispatched by EVOLYS'
-                                  : 'Transmise par EVOLYS'
-                                : windowElapsed
-                                  ? isEn
-                                    ? 'Ready · Admin Dispatch'
-                                    : 'Dossier prêt · Envoi Admin'
-                                  : isEn
-                                    ? 'Preparing Delivery'
-                                    : 'Préparation de l’envoi'}
+                                  ? 'Sent Directly by EVOLYS'
+                                  : 'Envoyée directement par EVOLYS'
+                                : isEn
+                                  ? '3-PDF Dossier Ready (HR email / SMTP required)'
+                                  : 'Dossier 3 PDF prêt (e-mail RH ou SMTP requis)'}
                         </span>
                       {app.recruiterFeedback?.decision === 'yes' && (
                         <button
@@ -371,13 +364,10 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <p className="text-[var(--text-primary)] font-semibold">{app.jobTitle}</p>
                           {(app.relayStatus || app.status === 'envoye') && (() => {
-                            const windowElapsed =
-                              app.relayStatus === 'queued_10m' &&
-                              Boolean(app.scheduledSendAt) &&
-                              new Date(app.scheduledSendAt!).getTime() <= Date.now();
                             const isSent =
                               app.relayStatus === 'sent_to_company' ||
-                              (app.relayStatus === 'queued_10m' && app.status === 'envoye');
+                              (app.relayStatus === 'queued_10m' && app.status === 'envoye') ||
+                              app.status === 'envoye';
                             return (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
                                 {app.relayStatus === 'interview_invited'
@@ -385,10 +375,12 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                                   : app.relayStatus === 'declined'
                                     ? 'Réponse'
                                     : isSent
-                                      ? 'Transmise EVOLYS'
-                                      : windowElapsed
-                                        ? 'Dossier prêt · Envoi Admin'
-                                        : 'EVOLYS 10m'}
+                                      ? isEn
+                                        ? 'Sent Directly'
+                                        : 'Envoyée directement'
+                                      : isEn
+                                        ? '3-PDF Ready'
+                                        : 'Dossier 3 PDF prêt'}
                               </span>
                             );
                           })()}

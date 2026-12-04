@@ -993,18 +993,12 @@ export default function App() {
           : relay.status === 'sent_to_company'
             ? 'envoye'
             : 'a_envoyer';
-    const isWindowElapsed =
-      relay.status === 'queued_10m' &&
-      relay.scheduledSendAt &&
-      new Date(relay.scheduledSendAt).getTime() <= Date.now();
     const statusNote =
       relay.dispatchNote ||
       (relay.status === 'queued_10m'
-        ? isWindowElapsed
-          ? 'Dossier prêt · En attente d’expédition par l’équipe EVOLYS'
-          : 'Candidature enregistrée · Préparation du dossier en cours'
+        ? 'Dossier 3 PDF prêt · En attente d’e-mail RH ou SMTP actif'
         : relay.status === 'sent_to_company'
-          ? `Transmise à ${relay.company} par EVOLYS`
+          ? `Envoyée directement à ${relay.company} par EVOLYS (3 PDF joints)`
           : relay.status === 'interview_invited'
             ? `Entretien confirmé chez ${relay.company}`
             : `Réponse recruteur reçue (${relay.company})`);
@@ -2595,11 +2589,25 @@ export default function App() {
                 onBackToAnalysis={() => setActiveView('analysis')}
                 onSaveApplication={handleAddApplication}
                 bearerToken={otpBearerToken}
-                onEasyApplySuccess={(createdApp) => {
-                  setApplications((prev) => [
-                    createdApp,
-                    ...prev.filter((a) => a.id !== createdApp.id),
-                  ]);
+                onEasyApplySuccess={(createdApp, meta) => {
+                  setApplications((prev) => mergeApplicationsMonotonic(prev, [createdApp]));
+                  const notif = meta?.notification;
+                  if (notif?.id) {
+                    deletedNotifIdsRef.current.delete(notif.id);
+                    setNotifications((prev) => {
+                      const next = [notif, ...prev.filter((n) => n.id !== notif.id)];
+                      setUnreadCount(next.filter((n) => !n.read).length);
+                      return next;
+                    });
+                    if (!seenNotifIdsRef.current.has(notif.id)) {
+                      seenNotifIdsRef.current.add(notif.id);
+                      persistSeenNotifIds();
+                      void showBrowserPushNotification(notif.title, notif.body, {
+                        tag: `evolys-notif-${notif.id}`,
+                        actionView: notif.actionView || 'applications',
+                      });
+                    }
+                  }
                   void refreshNotifications(false);
                 }}
                 onOpenBusinessUpgrade={() => openBillingForPlan('business')}

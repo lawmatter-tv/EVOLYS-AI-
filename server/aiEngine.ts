@@ -2841,43 +2841,120 @@ function containsWholeTerm(normHaystack: string, term: string): boolean {
   return rx.test(normHaystack);
 }
 
+const GENERIC_SOFT_SKILL_TERMS = new Set([
+  'communication',
+  'organisation',
+  'organization',
+  'leadership',
+  'rigoureux',
+  'rigueur',
+  'autonome',
+  'autonomie',
+  'polyvalent',
+  'polyvalence',
+  'equipe',
+  'teamwork',
+  'management',
+  'gestion',
+  'bureau',
+  'bureautique',
+  'office',
+  'word',
+  'powerpoint',
+  'windows',
+  'internet',
+  'francais',
+  'french',
+  'anglais',
+  'english',
+  'arabe',
+  'espagnol',
+  'spanish',
+  'dynamique',
+  'serieux',
+  'ponctuel',
+  'adaptabilite',
+  'initiative',
+  'travail',
+  'emploi',
+  'poste',
+  'offre',
+  'recrutement',
+  'job',
+  'career',
+  'senior',
+  'junior',
+  'confirme',
+  'debutant',
+  'professionnel',
+  'responsable',
+  'charge',
+  'assistant',
+  'technicien',
+  'agent',
+  'cadre',
+]);
+
 function buildProfileMatchTerms(
   queryText: string,
   profileContext?: JobSearchProfileContext,
   detected?: DetectedCandidateProfile | null
 ): {
   effectiveQuery: string;
+  hasExplicitQuery: boolean;
   englishBoardQuery: string;
   remotiveCategory: string;
+  queryTerms: string[];
   primaryTerms: string[];
   skillTerms: string[];
   experienceTerms: string[];
 } {
+  const rawQueryTrimmed = String(queryText || '').trim();
+  const hasExplicitQuery =
+    Boolean(rawQueryTrimmed) && normalizeAsciiLower(rawQueryTrimmed) !== 'emploi';
+
   const combinedRole = [
-    queryText && queryText.toLowerCase() !== 'emploi' ? queryText : '',
+    hasExplicitQuery ? rawQueryTrimmed : '',
     detected?.primaryRole || '',
     ...(detected?.relatedRoles || []),
-    profileContext?.targetRole || '',
-    profileContext?.cvHeadline || '',
+    ...(!hasExplicitQuery
+      ? [profileContext?.targetRole || '', profileContext?.cvHeadline || '']
+      : []),
   ]
     .filter(Boolean)
     .join(' ')
     .trim();
 
   const effectiveQuery =
-    (queryText && queryText.toLowerCase() !== 'emploi' ? queryText : '') ||
+    (hasExplicitQuery ? rawQueryTrimmed : '') ||
     detected?.primaryRole ||
     profileContext?.targetRole?.trim() ||
     profileContext?.cvHeadline?.trim() ||
     (profileContext?.skills?.slice(0, 2).join(' ') || 'emploi');
 
+  const queryNorm = normalizeAsciiLower(hasExplicitQuery ? rawQueryTrimmed : effectiveQuery);
+  const queryBaseTokens = queryNorm
+    .split(/[\s/,;|()\-]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !DEFAULT_STOPWORDS.has(t) && !GENERIC_SOFT_SKILL_TERMS.has(t));
+  const queryExpanded = new Set<string>(queryBaseTokens);
+  for (const group of ROLE_SYNONYM_GROUPS) {
+    if (group.trigger.test(queryNorm)) {
+      for (const syn of group.synonyms) {
+        if (!GENERIC_SOFT_SKILL_TERMS.has(normalizeAsciiLower(syn))) {
+          queryExpanded.add(normalizeAsciiLower(syn));
+        }
+      }
+    }
+  }
+
   const normRole = normalizeAsciiLower(combinedRole || effectiveQuery);
   const rawTokens = normRole
-    .split(/[\s/,;|()]+/)
+    .split(/[\s/,;|()\-]+/)
     .map((t) => t.trim())
-    .filter((t) => t.length >= 3 && !DEFAULT_STOPWORDS.has(t));
+    .filter((t) => t.length >= 3 && !DEFAULT_STOPWORDS.has(t) && !GENERIC_SOFT_SKILL_TERMS.has(t));
 
-  const expanded = new Set<string>(rawTokens);
+  const expanded = new Set<string>([...queryExpanded, ...rawTokens]);
   let englishBoardQuery = detected?.englishQuery?.trim() || effectiveQuery;
   let remotiveCategory = '';
 
@@ -2885,12 +2962,14 @@ function buildProfileMatchTerms(
     if (group.trigger.test(normRole)) {
       if (!remotiveCategory && group.remotiveCategory) {
         remotiveCategory = group.remotiveCategory;
-        if (!detected?.englishQuery) {
+        if (!detected?.englishQuery || hasExplicitQuery) {
           englishBoardQuery = group.englishBoardQuery;
         }
       }
       for (const syn of group.synonyms) {
-        expanded.add(syn);
+        if (!GENERIC_SOFT_SKILL_TERMS.has(normalizeAsciiLower(syn))) {
+          expanded.add(normalizeAsciiLower(syn));
+        }
       }
     }
   }
@@ -2905,7 +2984,7 @@ function buildProfileMatchTerms(
       rawSkills
         .slice(0, 18)
         .map((s) => normalizeAsciiLower(String(s || '')).trim())
-        .filter((s) => s.length >= 2 && !DEFAULT_STOPWORDS.has(s))
+        .filter((s) => s.length >= 2 && !DEFAULT_STOPWORDS.has(s) && !GENERIC_SOFT_SKILL_TERMS.has(s))
     )
   );
 
@@ -2918,14 +2997,16 @@ function buildProfileMatchTerms(
       normalizeAsciiLower(expText)
         .split(/[\s/,;|().:]+/)
         .map((t) => t.trim())
-        .filter((t) => t.length >= 4 && !DEFAULT_STOPWORDS.has(t))
+        .filter((t) => t.length >= 4 && !DEFAULT_STOPWORDS.has(t) && !GENERIC_SOFT_SKILL_TERMS.has(t))
     )
   ).slice(0, 14);
 
   return {
     effectiveQuery,
+    hasExplicitQuery,
     englishBoardQuery,
     remotiveCategory,
+    queryTerms: Array.from(queryExpanded),
     primaryTerms: Array.from(expanded),
     skillTerms,
     experienceTerms,
@@ -3275,8 +3356,11 @@ export function computeProfileMatchScore(params: {
   const locPts = params.scope === 'local' ? 12 : 4;
   const bonusPts = (params.hasContact ? 2 : 0) + (params.deadlineStatus === 'urgent' || params.deadlineStatus === 'open' ? 2 : 0);
 
-  const rawScore = 18 + Math.round((rolePts + skillPts + expPts + locPts + bonusPts) * 0.82);
-  const matchScore = Math.max(20, Math.min(98, rawScore));
+  const rawScore =
+    titleHits === 0 && bodyHits === 0 && matchedSkills.length === 0
+      ? 14
+      : 16 + Math.round((rolePts + skillPts + expPts + locPts + bonusPts) * 0.84);
+  const matchScore = Math.max(14, Math.min(98, rawScore));
 
   const reasons: string[] = [];
   if (titleHits > 0) {
@@ -3308,15 +3392,32 @@ function isJobRelevantToQuery(
   const bodyNorm = normalizeAsciiLower(bodyText);
   const terms = buildProfileMatchTerms(queryText, profileContext, detected);
 
+  const titleQueryHits = terms.queryTerms.filter((tok) => containsWholeTerm(titleNorm, tok));
+  const bodyQueryHits = terms.queryTerms.filter((tok) => containsWholeTerm(bodyNorm, tok));
   const titlePrimaryHits = terms.primaryTerms.filter((tok) => containsWholeTerm(titleNorm, tok));
-  const titleSkillHits = terms.skillTerms.filter((tok) => containsWholeTerm(titleNorm, tok));
   const bodyPrimaryHits = terms.primaryTerms.filter((tok) => containsWholeTerm(bodyNorm, tok));
+  const titleSkillHits = terms.skillTerms.filter((tok) => containsWholeTerm(titleNorm, tok));
+  const bodySkillHits = terms.skillTerms.filter((tok) => containsWholeTerm(bodyNorm, tok));
 
-  if (titlePrimaryHits.length > 0 || titleSkillHits.length > 0 || bodyPrimaryHits.length >= 2) {
-    return true;
+  // If the user provided explicit search keywords, enforce strict keyword/synonym alignment
+  if (terms.hasExplicitQuery && terms.queryTerms.length > 0) {
+    if (titleQueryHits.length >= 1) return true;
+    if (bodyQueryHits.length >= 2) return true;
+    if (bodyQueryHits.length >= 1 && (titleSkillHits.length >= 1 || bodySkillHits.length >= 1)) {
+      return true;
+    }
+    return false;
   }
 
-  if (queryText.trim().toLowerCase() === 'emploi' && !profileContext?.targetRole && !profileContext?.cvHeadline) {
+  // Profile-driven auto-search (when query is generic / empty): require clear role or multi-skill overlap
+  if (titlePrimaryHits.length >= 1) return true;
+  if (titleSkillHits.length >= 1 && (bodyPrimaryHits.length >= 1 || bodySkillHits.length >= 1)) {
+    return true;
+  }
+  if (bodyPrimaryHits.length >= 2) return true;
+  if (bodySkillHits.length >= 2 && bodyPrimaryHits.length >= 1) return true;
+
+  if (queryText.trim().toLowerCase() === 'emploi' && !profileContext?.targetRole && !profileContext?.cvHeadline && (profileContext?.skills?.length || 0) === 0) {
     const target = `${titleNorm} ${bodyNorm}`;
     const locTokens = normalizeAsciiLower(locality)
       .split(/[\s/,;|]+/)
@@ -4053,10 +4154,12 @@ export async function searchJobsWithGoogleGrounding(
 
   const localPromptPrimary = `${
     isEn
-      ? `Today is ${todayIso}. Use Google Search to find 25 SPECIFIC, INDIVIDUAL, CURRENTLY OPEN (NOT EXPIRED) job postings in "${locality}" matching the candidate profile: "${effectiveQuery}"${topSkillsHint ? ` (Skills: ${topSkillsHint})` : ''}.
-STRICT PRIORITY: Search DIVERSE local portals for "${locality}" (${localSiteQuery}) and local recruiters/NGOs in "${locality}" — spread results across AT LEAST 4 DIFFERENT local portals, never from a single site.`
-      : `Nous sommes le ${todayIso}. Utilise Google Search pour trouver 25 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et TOUJOURS OUVERTES (NON EXPIRÉES) à « ${locality} » correspondant au profil : « ${effectiveQuery} »${topSkillsHint ? ` (Compétences : ${topSkillsHint})` : ''}.
-PRIORITÉ ABSOLUE : Varie les sites locaux pour « ${locality} » (${localSiteQuery}) — répartis tes résultats sur AU MOINS 4 portails locaux différents (évite de tout prendre sur un seul site).`
+      ? `Today is ${todayIso}. Use Google Search to find 25 SPECIFIC, INDIVIDUAL, CURRENTLY OPEN (NOT EXPIRED) job postings in "${locality}" STRICTLY matching the candidate's target profession and keywords: "${effectiveQuery}"${topSkillsHint ? ` (Required keywords/skills: ${topSkillsHint})` : ''}.
+STRICT PRIORITY: Search DIVERSE local portals for "${locality}" (${localSiteQuery}) and local recruiters/NGOs in "${locality}".
+CRITICAL RELEVANCE RULE: Every single job MUST be directly in the field of "${effectiveQuery}". NEVER return unrelated professions or off-sector filler jobs.`
+      : `Nous sommes le ${todayIso}. Utilise Google Search pour trouver 25 pages d'offres d'emploi INDIVIDUELLES, RÉELLES et TOUJOURS OUVERTES (NON EXPIRÉES) à « ${locality} » correspondant STRICTEMENT au métier et aux mots-clés du candidat : « ${effectiveQuery} »${topSkillsHint ? ` (Compétences clés : ${topSkillsHint})` : ''}.
+PRIORITÉ ABSOLUE : Varie les sites locaux pour « ${locality} » (${localSiteQuery}) — répartis tes résultats sur des portails locaux différents.
+RÈGLE DE PERTINENCE STRICTE : Chaque offre retournée DOIT correspondre au domaine ou poste exact « ${effectiveQuery} ». INTERDIT d'inclure des offres d'un autre métier sans rapport.`
   }
 RÈGLES IMPÉRATIVES :
 1. Chaque "url" DOIT pointer directement vers une annonce précise (JAMAIS une page d'accueil ou de recherche /?s=, /jobs/search).
@@ -4068,16 +4171,16 @@ RÈGLES IMPÉRATIVES :
 
   const localPromptAdjacent = `${
     isEn
-      ? `Today is ${todayIso}. Search Google for 25 MORE open individual job postings in "${locality}" across varied local recruitment sites (${localSiteQuery} OR site:reliefweb.int/job "${locality}" OR site:unjobs.org "${locality}") for related roles (${relatedRolesHint || effectiveQuery}) and active local opportunities in "${locality}". Include requiredExperience, targetProfile, applicationInstructions, and direct contacts.`
-      : `Nous sommes le ${todayIso}. Recherche sur Google 25 AUTRES offres d'emploi individuelles actives à « ${locality} » sur des sites locaux variés (${localSiteQuery} OU site:reliefweb.int/job « ${locality} » OU site:unjobs.org « ${locality} ») pour les postes connexes (${relatedRolesHint || effectiveQuery}) et métiers du secteur à « ${locality} ».`
+      ? `Today is ${todayIso}. Search Google for 25 MORE open individual job postings in "${locality}" across varied local recruitment sites (${localSiteQuery} OR site:reliefweb.int/job "${locality}" OR site:unjobs.org "${locality}") STRICTLY matching "${effectiveQuery}" or closely related roles (${relatedRolesHint || effectiveQuery}). Reject unrelated industries.`
+      : `Nous sommes le ${todayIso}. Recherche sur Google 25 AUTRES offres d'emploi individuelles actives à « ${locality} » sur des sites locaux variés (${localSiteQuery} OU site:reliefweb.int/job « ${locality} » OU site:unjobs.org « ${locality} ») correspondant STRICTEMENT à « ${effectiveQuery} » ou aux intitulés directement proches (${relatedRolesHint || effectiveQuery}). Exclus tout autre secteur.`
   }
 Exclus toute offre expirée avant ${todayIso}. Retourne UNIQUEMENT le JSON :
 { "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "requiredExperience": string, "targetProfile": string, "applicationInstructions": string, "salaryRange": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
 
   const intlPrompt = `${
     isEn
-      ? `Today is ${todayIso}. After prioritizing local portals, search Google for 25 open individual job postings on international & regional platforms (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job OR site:impactpool.org) matching "${detectedProfile?.englishQuery || effectiveQuery}" / "${effectiveQuery}" (${topSkillsHint}) for "${locality}", West Africa, or Remote.`
-      : `Nous sommes le ${todayIso}. En complément des sites locaux, cherche sur Google 25 offres d'emploi individuelles actives sur les plateformes internationales et régionales (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job OR site:impactpool.org) correspondant au profil « ${effectiveQuery} » / « ${detectedProfile?.englishQuery || effectiveQuery} » (${topSkillsHint}) à « ${locality} », en Afrique de l'Ouest ou en Télétravail.`
+      ? `Today is ${todayIso}. After prioritizing local portals, search Google for 25 open individual job postings on international & regional platforms (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job OR site:impactpool.org) STRICTLY matching "${detectedProfile?.englishQuery || effectiveQuery}" / "${effectiveQuery}" (${topSkillsHint}) for "${locality}", West Africa, or Remote. Zero off-topic roles.`
+      : `Nous sommes le ${todayIso}. En complément des sites locaux, cherche sur Google 25 offres d'emploi individuelles actives sur les plateformes internationales et régionales (site:linkedin.com/jobs/view OR site:indeed.com/viewjob OR site:welcometothejungle.com OR site:reliefweb.int/job OR site:impactpool.org) correspondant STRICTEMENT au poste « ${effectiveQuery} » / « ${detectedProfile?.englishQuery || effectiveQuery} » (${topSkillsHint}) à « ${locality} », en Afrique de l'Ouest ou en Télétravail.`
   }
 Exclus toute offre expirée avant ${todayIso}. Retourne UNIQUEMENT le JSON :
 { "jobs": [{ "title": string, "company": string, "location": string, "source": string, "contractType": string, "publishedAt": string, "deadline": string, "requiredExperience": string, "targetProfile": string, "applicationInstructions": string, "salaryRange": string, "summary": string, "description": string, "url": string, "contactEmail": string, "contactPhone": string }] }`;
@@ -4156,9 +4259,30 @@ export async function searchWebJobsFallback(
     Accept: 'text/html,application/xhtml+xml,application/json,*/*;q=0.8',
   };
 
+  const hasProfileOrExplicitQuery = Boolean(
+    terms.hasExplicitQuery ||
+      profileContext?.targetRole?.trim() ||
+      profileContext?.cvHeadline?.trim() ||
+      (profileContext?.skills?.length || 0) > 0 ||
+      detectedProfile?.primaryRole
+  );
+
   const addIfActive = (candidate: Omit<GroundedJobRecord, 'deadlineLabel' | 'deadlineStatus'> & { rawDeadline?: string }) => {
     const key = canonicalJobUrlKey(candidate.url);
     if (!candidate.title || !candidate.url || seenUrls.has(key) || !isSpecificJobOfferUrl(candidate.url)) {
+      return;
+    }
+    if (
+      hasProfileOrExplicitQuery &&
+      !isJobRelevantToQuery(
+        `${candidate.title} ${candidate.company}`,
+        queryText,
+        locality,
+        profileContext,
+        `${candidate.summary} ${candidate.description}`,
+        detectedProfile
+      )
+    ) {
       return;
     }
     const deadlineInfo = parseOfferDeadline(
@@ -4765,22 +4889,30 @@ export async function searchLocalizedJobsPipeline(params: {
 
     const isStrictlyRelevant = isJobRelevantToQuery(
       `${job.title} ${job.company}`,
-      effectiveQuery,
+      query,
       locality,
       profileContext,
       `${job.summary} ${job.description}`,
       detectedProfile
     );
 
-    // Filter out off-profile noise unless we have very few matched offers
-    if (!isStrictlyRelevant && matchScore < 44 && scoredJobs.length >= 25) {
+    const hasProfileOrQueryFilter = Boolean(
+      terms.hasExplicitQuery ||
+        profileContext?.targetRole?.trim() ||
+        profileContext?.cvHeadline?.trim() ||
+        (profileContext?.skills?.length || 0) > 0 ||
+        detectedProfile?.primaryRole
+    );
+
+    // Strictly reject off-profile offers when the user searched keywords or has a CV profile
+    if (hasProfileOrQueryFilter && !isStrictlyRelevant) {
       continue;
     }
 
     scoredJobs.push({
       ...job,
       scope,
-      matchScore: isStrictlyRelevant ? Math.max(matchScore, 52) : Math.min(matchScore, 48),
+      matchScore: isStrictlyRelevant ? Math.max(matchScore, 54) : Math.min(matchScore, 44),
       matchReasons,
       deadline: deadlineChecked.deadline,
       deadlineLabel: deadlineChecked.deadlineLabel,
@@ -5068,12 +5200,10 @@ export interface GeneratedAcademyQuizQuestion {
 
 export interface GeneratedAcademyWebMediaItem {
   id: string;
-  kind: 'video' | 'image' | 'draw' | 'schema' | 'article';
+  kind: 'image' | 'draw' | 'schema' | 'article';
   title: string;
   url?: string;
-  embedUrl?: string;
   thumbnailUrl?: string;
-  youtubeId?: string;
   caption?: string;
   sourceName?: string;
 }
@@ -5096,6 +5226,8 @@ export interface GeneratedAcademyCoursePayload {
   levelLabel: string;
   estimatedDuration: string;
   summary: string;
+  coverImageUrl?: string;
+  coverSourceName?: string;
   masteryChecklist: string[];
   webResources?: GeneratedAcademyWebMediaItem[];
   days: Array<{
@@ -5138,48 +5270,124 @@ function sanitizeSafeHttpsUrl(raw?: string | null): string | undefined {
   }
 }
 
-function extractYouTubeVideoId(rawUrl?: string | null): string | undefined {
-  const safe = sanitizeSafeHttpsUrl(rawUrl);
-  if (!safe) return undefined;
+function isVideoOrBlockedMediaUrl(rawUrl?: string | null): boolean {
+  const s = String(rawUrl || '').toLowerCase();
+  if (!s) return true;
+  return /(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|tiktok\.com|\.mp4\b|\.mov\b|\.webm\b|\.avi\b)/i.test(
+    s
+  );
+}
+
+async function resolveDirectIllustrationUrl(pageUrl: string): Promise<string | undefined> {
+  const safe = sanitizeSafeHttpsUrl(pageUrl);
+  if (!safe || isVideoOrBlockedMediaUrl(safe)) return undefined;
+  if (/\.(png|jpe?g|webp|svg)(\?.*)?$/i.test(safe)) return safe;
+
+  // Direct Pexels photo CDN pattern
+  const pexelsMatch = safe.match(/pexels\.com\/(?:[a-z-]+\/)?photo\/[^/]*-(\d+)\/?/i);
+  if (pexelsMatch?.[1]) {
+    const pid = pexelsMatch[1];
+    return `https://images.pexels.com/photos/${pid}/pexels-photo-${pid}.jpeg?auto=compress&cs=tinysrgb&w=1000`;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2200);
   try {
-    const u = new URL(safe);
-    const host = u.hostname.replace(/^www\./, '').toLowerCase();
-    let id = '';
-    if (host === 'youtu.be') {
-      id = u.pathname.replace(/^\//, '').split('/')[0] || '';
-    } else if (host === 'youtube.com' || host === 'm.youtube.com') {
-      if (u.pathname === '/watch') {
-        id = u.searchParams.get('v') || '';
-      } else if (u.pathname.startsWith('/embed/') || u.pathname.startsWith('/shorts/')) {
-        id = u.pathname.split('/')[2] || '';
-      }
+    const r = await fetch(safe, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (compatible; EVOLYS-Academy/1.0; +https://evolys.app)',
+        Accept: 'text/html,*/*;q=0.8',
+      },
+    });
+    if (!r.ok) return undefined;
+    const contentType = String(r.headers.get('content-type') || '').toLowerCase();
+    if (contentType.startsWith('image/')) return safe;
+    const html = (await r.text()).slice(0, 35000);
+    const ogMatch =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+      html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
+    const candidate = sanitizeSafeHttpsUrl(ogMatch?.[1]);
+    if (candidate && !isVideoOrBlockedMediaUrl(candidate)) {
+      return candidate;
     }
-    return /^[a-zA-Z0-9_-]{11}$/.test(id) ? id : undefined;
+    return undefined;
   } catch {
     return undefined;
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-async function fetchWikimediaEducationalImages(
+const ACADEMY_MEDIA_UA = 'EVOLYS-Academy/1.0 (https://evolys.app; support@evolys.app)';
+
+function extractConciseIllustrationQueries(topic: string): string[] {
+  const raw = String(topic || '').trim();
+  if (!raw) return [];
+  const subParts = raw
+    .split(/[&/|:—–-]+|\s+\bet\b\s+|\s+\band\b\s+/i)
+    .map((p) => p.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim())
+    .filter((p) => p.length >= 3);
+
+  const stopWords = new Set([
+    'de', 'du', 'des', 'la', 'le', 'les', 'un', 'une', 'et', 'en', 'pour', 'sur', 'avec',
+    'dans', 'par', 'au', 'aux', 'of', 'the', 'and', 'for', 'with', 'in', 'to', 'on',
+    'pratique', 'maitrise', 'maîtrise', 'niveau', 'debutant', 'débutant', 'avance', 'avancé',
+    'practice', 'mastery', 'basics', 'fundamentals', 'introduction', 'guide',
+  ]);
+
+  const candidates: string[] = [];
+  const pushUnique = (q: string) => {
+    const clean = q.replace(/\s+/g, ' ').trim();
+    if (clean.length < 3) return;
+    if (!candidates.some((c) => c.toLowerCase() === clean.toLowerCase())) {
+      candidates.push(clean);
+    }
+  };
+
+  for (const part of subParts) {
+    const words = part.split(/\s+/).filter((w) => w.length >= 2 && !stopWords.has(w.toLowerCase()));
+    if (words.length >= 2) {
+      pushUnique(words.slice(0, 3).join(' '));
+      pushUnique(words.slice(0, 2).join(' '));
+    } else if (words.length === 1) {
+      pushUnique(words[0]);
+    }
+  }
+
+  const allClean = raw.replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const allMeaningful = allClean.split(/\s+/).filter((w) => w.length >= 3 && !stopWords.has(w.toLowerCase()));
+  if (allMeaningful.length >= 2) {
+    pushUnique(allMeaningful.slice(0, 2).join(' '));
+  }
+  pushUnique(allClean);
+  return candidates.slice(0, 4);
+}
+
+async function fetchWikimediaAndWikipediaIllustrations(
   topic: string,
   language: 'fr' | 'en'
 ): Promise<GeneratedAcademyWebMediaItem[]> {
   const results: GeneratedAcademyWebMediaItem[] = [];
-  const cleanQ = topic.replace(/[^\p{L}\p{N}\s-]/gu, ' ').trim();
-  if (!cleanQ) return results;
+  const queries = extractConciseIllustrationQueries(topic);
+  if (queries.length === 0) return results;
+  const primaryQ = queries[0];
+  const secondaryQ = queries[1] || queries[0];
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2800);
-  try {
-    const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=4&gsrsearch=${encodeURIComponent(
-      `${cleanQ} diagram OR chart OR scheme`
-    )}&prop=imageinfo&iiprop=url|mime|extmetadata&iiurlwidth=800&format=json&origin=*`;
-
-    const resp = await fetch(searchUrl, {
-      signal: controller.signal,
-      headers: { 'User-Agent': 'EVOLYS-Academy/1.0' },
-    });
-    if (resp.ok) {
+  const fetchCommonsQuery = async (searchQuery: string, limit: number) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3200);
+    try {
+      const searchUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=${limit}&gsrsearch=${encodeURIComponent(
+        `${searchQuery} -filetype:pdf`
+      )}&prop=imageinfo&iiprop=url|mime&iiurlwidth=960&format=json&origin=*`;
+      const resp = await fetch(searchUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': ACADEMY_MEDIA_UA },
+      });
+      if (!resp.ok) return;
       const json = (await resp.json()) as {
         query?: {
           pages?: Record<
@@ -5196,13 +5404,12 @@ async function fetchWikimediaEducationalImages(
           >;
         };
       };
-      const pages = Object.values(json.query?.pages || {});
-      for (const p of pages) {
+      for (const p of Object.values(json.query?.pages || {})) {
         const info = p.imageinfo?.[0];
         const mime = String(info?.mime || '').toLowerCase();
         if (!info || !/^image\/(png|jpeg|webp|svg\+xml)$/.test(mime)) continue;
         const imgUrl = sanitizeSafeHttpsUrl(info.thumburl || info.url);
-        if (!imgUrl) continue;
+        if (!imgUrl || isVideoOrBlockedMediaUrl(imgUrl)) continue;
         const pageUrl = sanitizeSafeHttpsUrl(info.descriptionurl) || imgUrl;
         const rawTitle = String(p.title || '')
           .replace(/^File:/i, '')
@@ -5210,79 +5417,198 @@ async function fetchWikimediaEducationalImages(
           .replace(/[_-]+/g, ' ')
           .trim()
           .slice(0, 90);
+        const isDiagram =
+          mime.includes('svg') || /diagram|schema|chart|flow|infograph|illustration|drawing/i.test(rawTitle);
         results.push({
           id: `wm_${results.length + 1}`,
-          kind: mime.includes('svg') || /diagram|schema|chart|flow/i.test(rawTitle) ? 'draw' : 'image',
-          title: rawTitle || cleanQ,
+          kind: isDiagram ? 'draw' : 'image',
+          title: rawTitle || primaryQ,
           url: pageUrl,
           thumbnailUrl: imgUrl,
-          caption:
-            language === 'en'
-              ? 'Educational visual & diagram from Wikimedia Commons'
-              : 'Illustration & schéma éducatif (Wikimedia Commons)',
+          caption: isDiagram
+            ? language === 'en'
+              ? 'Visual diagram & drawing (Wikimedia Commons)'
+              : 'Schéma & dessin explicatif (Wikimedia Commons)'
+            : language === 'en'
+              ? 'Topic visual illustration (Wikimedia Commons)'
+              : 'Illustration thématique (Wikimedia Commons)',
           sourceName: 'Wikimedia Commons',
         });
-        if (results.length >= 2) break;
       }
+    } catch {
+      // Graceful fallback when sandbox blocks external requests
+    } finally {
+      clearTimeout(timer);
     }
-  } catch {
-    // Graceful fallback when sandbox blocks external requests
-  } finally {
-    clearTimeout(timer);
-  }
+  };
 
-  // Fallback Wikipedia REST summary check for crisp encyclopedic image + article
-  if (results.length === 0) {
+  const fetchWikipediaHost = async (wikiHost: string, q: string, sourceLabel: string) => {
     const wpController = new AbortController();
-    const wpTimer = setTimeout(() => wpController.abort(), 2400);
+    const wpTimer = setTimeout(() => wpController.abort(), 3200);
     try {
-      const wikiHost = language === 'en' ? 'en.wikipedia.org' : 'fr.wikipedia.org';
       const opensearchUrl = `https://${wikiHost}/w/api.php?action=opensearch&search=${encodeURIComponent(
-        cleanQ
-      )}&limit=2&namespace=0&format=json&origin=*`;
+        q
+      )}&limit=3&namespace=0&format=json&origin=*`;
       const osResp = await fetch(opensearchUrl, {
         signal: wpController.signal,
-        headers: { 'User-Agent': 'EVOLYS-Academy/1.0' },
+        headers: { 'User-Agent': ACADEMY_MEDIA_UA },
       });
+      let titles: string[] = [];
       if (osResp.ok) {
         const tuple = (await osResp.json()) as [string, string[], string[], string[]];
-        const bestTitle = tuple?.[1]?.[0];
-        if (bestTitle) {
-          const sumResp = await fetch(
-            `https://${wikiHost}/api/rest_v1/page/summary/${encodeURIComponent(bestTitle)}`,
-            { signal: wpController.signal, headers: { 'User-Agent': 'EVOLYS-Academy/1.0' } }
-          );
-          if (sumResp.ok) {
-            const sumData = (await sumResp.json()) as {
-              title?: string;
-              extract?: string;
-              thumbnail?: { source?: string };
-              content_urls?: { desktop?: { page?: string } };
-            };
-            const thumb = sanitizeSafeHttpsUrl(sumData.thumbnail?.source);
-            const page = sanitizeSafeHttpsUrl(sumData.content_urls?.desktop?.page);
-            if (thumb || page) {
-              results.push({
-                id: 'wp_1',
-                kind: thumb ? 'image' : 'article',
-                title: String(sumData.title || bestTitle).slice(0, 90),
-                url: page || thumb,
-                thumbnailUrl: thumb,
-                caption: String(sumData.extract || '').slice(0, 140),
-                sourceName: language === 'en' ? 'Wikipedia' : 'Wikipédia',
-              });
-            }
-          }
+        titles = (tuple?.[1] || []).filter(Boolean).slice(0, 3);
+      }
+
+      if (titles.length === 0) {
+        const srResp = await fetch(
+          `https://${wikiHost}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(
+            q
+          )}&srlimit=3&format=json&origin=*`,
+          { signal: wpController.signal, headers: { 'User-Agent': ACADEMY_MEDIA_UA } }
+        );
+        if (srResp.ok) {
+          const srJson = (await srResp.json()) as { query?: { search?: Array<{ title?: string }> } };
+          titles = (srJson.query?.search || [])
+            .map((s) => String(s.title || '').trim())
+            .filter(Boolean)
+            .slice(0, 3);
         }
       }
+
+      await Promise.all(
+        titles.map(async (bestTitle, tIdx) => {
+          const sumResp = await fetch(
+            `https://${wikiHost}/api/rest_v1/page/summary/${encodeURIComponent(bestTitle)}`,
+            { signal: wpController.signal, headers: { 'User-Agent': ACADEMY_MEDIA_UA } }
+          );
+          if (!sumResp.ok) return;
+          const sumData = (await sumResp.json()) as {
+            title?: string;
+            extract?: string;
+            originalimage?: { source?: string };
+            thumbnail?: { source?: string };
+            content_urls?: { desktop?: { page?: string } };
+          };
+          const thumb = sanitizeSafeHttpsUrl(
+            sumData.originalimage?.source || sumData.thumbnail?.source
+          );
+          const page = sanitizeSafeHttpsUrl(sumData.content_urls?.desktop?.page);
+          if (thumb) {
+            results.push({
+              id: `wp_${wikiHost}_${tIdx + 1}`,
+              kind: 'image',
+              title: String(sumData.title || bestTitle).slice(0, 90),
+              url: page || thumb,
+              thumbnailUrl: thumb,
+              caption: String(sumData.extract || '').slice(0, 140),
+              sourceName: sourceLabel,
+            });
+          }
+        })
+      );
     } catch {
       // Non-fatal offline fallback
     } finally {
       clearTimeout(wpTimer);
     }
-  }
+  };
+
+  await Promise.all([
+    fetchCommonsQuery(`${primaryQ} diagram OR chart OR illustration`, 5),
+    fetchCommonsQuery(secondaryQ, 5),
+    fetchWikipediaHost(
+      language === 'en' ? 'en.wikipedia.org' : 'fr.wikipedia.org',
+      primaryQ,
+      language === 'en' ? 'Wikipedia' : 'Wikipédia'
+    ),
+    fetchWikipediaHost(
+      language === 'en' ? 'en.wikipedia.org' : 'fr.wikipedia.org',
+      secondaryQ,
+      language === 'en' ? 'Wikipedia' : 'Wikipédia'
+    ),
+    fetchWikipediaHost('en.wikipedia.org', secondaryQ, 'Wikipedia'),
+  ]);
 
   return results;
+}
+
+async function fetchInternetArchiveIllustrations(
+  topic: string,
+  language: 'fr' | 'en'
+): Promise<GeneratedAcademyWebMediaItem[]> {
+  const results: GeneratedAcademyWebMediaItem[] = [];
+  const queries = extractConciseIllustrationQueries(topic);
+  const cleanQ = queries[1] || queries[0];
+  if (!cleanQ) return results;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3200);
+  try {
+    const iaUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
+      `(${cleanQ}) AND mediatype:(image OR texts)`
+    )}&fl[]=identifier,title,description&rows=4&page=1&output=json`;
+    const resp = await fetch(iaUrl, {
+      signal: controller.signal,
+      headers: { 'User-Agent': ACADEMY_MEDIA_UA },
+    });
+    if (!resp.ok) return results;
+    const json = (await resp.json()) as {
+      response?: {
+        docs?: Array<{ identifier?: string; title?: string; description?: string | string[] }>;
+      };
+    };
+    const docs = json.response?.docs || [];
+    for (const d of docs) {
+      const id = String(d.identifier || '').trim();
+      if (!id) continue;
+      const title = String(d.title || cleanQ).trim().slice(0, 90);
+      const descRaw = Array.isArray(d.description) ? d.description[0] : d.description;
+      const caption = String(descRaw || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 140);
+      results.push({
+        id: `ia_${results.length + 1}`,
+        kind: 'image',
+        title,
+        url: `https://archive.org/details/${encodeURIComponent(id)}`,
+        thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(id)}`,
+        caption:
+          caption ||
+          (language === 'en'
+            ? 'Illustrated visual plate from Internet Archive'
+            : 'Planche & ressource illustrée (Internet Archive)'),
+        sourceName: 'Internet Archive',
+      });
+      if (results.length >= 3) break;
+    }
+  } catch {
+    // Graceful timeout
+  } finally {
+    clearTimeout(timer);
+  }
+  return results;
+}
+
+export function pickUniqueCourseCoverFromMedia(
+  media: GeneratedAcademyWebMediaItem[]
+): { coverImageUrl?: string; coverSourceName?: string } {
+  const candidates = media.filter(
+    (m) => Boolean(m.thumbnailUrl) && !isVideoOrBlockedMediaUrl(m.thumbnailUrl)
+  );
+  if (candidates.length === 0) return {};
+  // Prefer crisp photographic/illustrated covers from Pixabay/Pexels/Wikipedia/Wikimedia/Internet Archive
+  const preferred =
+    candidates.find((m) =>
+      /(pixabay|pexels|wikipedia|wikipédia|wikimedia|internet archive)/i.test(
+        m.sourceName || ''
+      ) && m.kind === 'image'
+    ) || candidates[0];
+  return {
+    coverImageUrl: preferred.thumbnailUrl,
+    coverSourceName: preferred.sourceName || 'Web',
+  };
 }
 
 export async function discoverEducationalWebMediaAi(params: {
@@ -5291,23 +5617,24 @@ export async function discoverEducationalWebMediaAi(params: {
 }): Promise<GeneratedAcademyWebMediaItem[]> {
   const cleanTopic = String(params.topic || '').trim().slice(0, 100);
   if (!cleanTopic) return [];
-  const cacheKey = `${params.language}:${cleanTopic.toLowerCase()}`;
+  const cacheKey = `img_v2:${params.language}:${cleanTopic.toLowerCase()}`;
   const cached = educationalMediaCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.items;
   }
 
   const collected: GeneratedAcademyWebMediaItem[] = [];
-  const seenUrls = new Set<string>();
+  const seenKeys = new Set<string>();
   const addItem = (item: GeneratedAcademyWebMediaItem) => {
-    const key = (item.youtubeId || item.url || item.title).toLowerCase();
-    if (!key || seenUrls.has(key)) return;
-    seenUrls.add(key);
+    if (isVideoOrBlockedMediaUrl(item.thumbnailUrl || item.url)) return;
+    const key = (item.thumbnailUrl || item.url || item.title).toLowerCase();
+    if (!key || seenKeys.has(key)) return;
+    seenKeys.add(key);
     collected.push(item);
   };
 
   const apiKey = process.env.GEMINI_API_KEY;
-  const geminiPromise = (async () => {
+  const geminiImagePromise = (async () => {
     if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return;
     try {
       const ai = new GoogleGenAI({
@@ -5316,8 +5643,8 @@ export async function discoverEducationalWebMediaAi(params: {
       });
       const prompt =
         params.language === 'en'
-          ? `Find 3 real, practical educational tutorials, visual guides, or YouTube lessons for learning "${cleanTopic}". Prefer clear step-by-step video lessons or illustrated visual cheat-sheets.`
-          : `Trouve 3 vraies ressources éducatives en ligne (tutoriels vidéo YouTube pédagogiques, schémas explicatifs ou guides illustrés fiables) pour apprendre concrètement « ${cleanTopic} ».`;
+          ? `Use Google Search to find 5 real visual illustrations, cover photos, and educational diagrams (NOT videos, NO YouTube) specifically representing "${cleanTopic}" on Pixabay, Pexels, Wikimedia Commons, Wikipedia, or Internet Archive (site:pixabay.com OR site:pexels.com OR site:commons.wikimedia.org OR site:wikipedia.org OR site:archive.org).`
+          : `Utilise Google Search pour trouver 5 vraies illustrations visuelles, photos de couverture et schémas pédagogiques (AUCUNE vidéo, ZÉRO YouTube) illustrant précisément « ${cleanTopic} » sur Pixabay, Pexels, Wikimedia Commons, Wikipédia ou Internet Archive (site:pixabay.com OR site:pexels.com OR site:commons.wikimedia.org OR site:wikipedia.org OR site:archive.org).`;
       const response = await withTimeout(
         ai.models.generateContent({
           model: 'gemini-4-hydrogen',
@@ -5327,67 +5654,92 @@ export async function discoverEducationalWebMediaAi(params: {
             thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         }),
-        3500,
-        'Gemini Academy Search Grounding'
+        3800,
+        'Gemini Academy Image Grounding'
       );
       const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-      let idx = 1;
-      for (const ch of chunks) {
-        const webUri = sanitizeSafeHttpsUrl((ch as { web?: { uri?: string; title?: string } })?.web?.uri);
-        const webTitle = String((ch as { web?: { title?: string } })?.web?.title || '').trim();
-        if (!webUri) continue;
-        const ytId = extractYouTubeVideoId(webUri);
-        if (ytId) {
-          addItem({
-            id: `yt_${idx++}`,
-            kind: 'video',
-            title: webTitle || `${cleanTopic} · Vidéo`,
-            url: `https://www.youtube.com/watch?v=${ytId}`,
-            youtubeId: ytId,
-            embedUrl: `https://www.youtube-nocookie.com/embed/${ytId}?rel=0`,
-            thumbnailUrl: `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`,
-            caption:
-              params.language === 'en'
-                ? 'Educational video tutorial discovered via web search'
-                : 'Tutoriel vidéo éducatif vérifié en ligne',
-            sourceName: 'YouTube',
-          });
-        } else {
+      const resolvedChunkItems = await Promise.all(
+        chunks.slice(0, 6).map(async (ch, idx) => {
+          const webUri = sanitizeSafeHttpsUrl(
+            (ch as { web?: { uri?: string; title?: string } })?.web?.uri
+          );
+          const webTitle = String(
+            (ch as { web?: { title?: string } })?.web?.title || ''
+          ).trim();
+          if (!webUri || isVideoOrBlockedMediaUrl(webUri)) return null;
+
           let domain = 'Web';
           try {
             domain = new URL(webUri).hostname.replace(/^www\./, '');
           } catch {
             domain = 'Web';
           }
-          addItem({
-            id: `web_${idx++}`,
-            kind: 'article',
-            title: webTitle || `${cleanTopic} (${domain})`,
+          const directThumb = await resolveDirectIllustrationUrl(webUri);
+          if (!directThumb) return null;
+
+          const sourceLabel = domain.includes('pixabay')
+            ? 'Pixabay'
+            : domain.includes('pexels')
+              ? 'Pexels'
+              : domain.includes('wikimedia')
+                ? 'Wikimedia Commons'
+                : domain.includes('wikipedia')
+                  ? params.language === 'en'
+                    ? 'Wikipedia'
+                    : 'Wikipédia'
+                  : domain.includes('archive.org')
+                    ? 'Internet Archive'
+                    : domain;
+
+          const isDraw =
+            /diagram|schema|draw|sketch|chart|svg|infograph|flow/i.test(
+              `${webTitle} ${directThumb}`
+            );
+
+          return {
+            id: `img_gs_${idx + 1}`,
+            kind: isDraw ? ('draw' as const) : ('image' as const),
+            title: (webTitle || `${cleanTopic} · ${sourceLabel}`).slice(0, 90),
             url: webUri,
+            thumbnailUrl: directThumb,
             caption:
               params.language === 'en'
-                ? 'Verified online learning resource'
-                : 'Ressource pédagogique vérifiée sur internet',
-            sourceName: domain,
-          });
-        }
-        if (collected.length >= 4) break;
+                ? `Course visual & illustration (${sourceLabel})`
+                : `Illustration & visuel pédagogique (${sourceLabel})`,
+            sourceName: sourceLabel,
+          };
+        })
+      );
+      for (const item of resolvedChunkItems) {
+        if (item) addItem(item);
       }
     } catch {
       // Non-fatal if Gemini Search Grounding times out or fails
     }
   })();
 
-  const wikimediaPromise = fetchWikimediaEducationalImages(cleanTopic, params.language).then((items) => {
-    for (const item of items) addItem(item);
-  });
+  const wikimediaPromise = fetchWikimediaAndWikipediaIllustrations(cleanTopic, params.language).then(
+    (items) => {
+      for (const item of items) addItem(item);
+    }
+  );
 
-  await Promise.all([geminiPromise, wikimediaPromise]);
+  const iaPromise = fetchInternetArchiveIllustrations(cleanTopic, params.language).then(
+    (items) => {
+      for (const item of items) addItem(item);
+    }
+  );
 
-  const finalItems = collected.slice(0, 6);
+  await Promise.all([geminiImagePromise, wikimediaPromise, iaPromise]);
+
+  // Sort so visual items with thumbnails come first and preserve source variety
+  const finalItems = collected
+    .filter((i) => Boolean(i.thumbnailUrl))
+    .slice(0, 8);
+
   if (finalItems.length > 0) {
     educationalMediaCache.set(cacheKey, {
-      expiresAt: Date.now() + 15 * 60 * 1000,
+      expiresAt: Date.now() + 20 * 60 * 1000,
       items: finalItems,
     });
   }
@@ -6842,7 +7194,14 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
 
   let rawCourseData: Record<string, unknown> | null = null;
 
-  // Instant zero-latency path for all 6 EVOLYS flagship curated French tracks when no custom document/goal overrides them
+  const pickDayWebMedia = (idx: number, items: GeneratedAcademyWebMediaItem[]) => {
+    if (items.length === 0) return [];
+    const primary = items[idx % items.length];
+    const secondary = items.length > 1 ? items[(idx + 2) % items.length] : null;
+    return secondary && secondary.id !== primary.id ? [primary, secondary] : [primary];
+  };
+
+  // Instant zero-latency path for curated French tracks when no custom document/goal overrides them
   if (
     !isEn &&
     !cleanGoal &&
@@ -6851,8 +7210,10 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     (isExcel || isDesign || isCode || isSpeaking || isVideo || isMarketing)
   ) {
     const webMedia = await webMediaPromise;
+    const coverInfo = pickUniqueCourseCoverFromMedia(webMedia);
     return {
       ...fallbackCourse,
+      ...coverInfo,
       webResources: webMedia,
       days: fallbackCourse.days.map((d, idx) => ({
         ...d,
@@ -6864,7 +7225,7 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
           practicalDrill: d.practicalDrill,
           language: params.language,
         }),
-        webMedia: webMedia.length > 0 ? [webMedia[idx % webMedia.length]] : [],
+        webMedia: pickDayWebMedia(idx, webMedia),
       })),
     };
   }
@@ -7057,7 +7418,7 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
             practicalDrill: cleanDrill,
             language: params.language,
           }),
-          webMedia: webMedia.length > 0 ? [webMedia[idx % webMedia.length]] : [],
+          webMedia: pickDayWebMedia(idx, webMedia),
           questions: mergedQuestions.length > 0 ? mergedQuestions : fb.questions,
         };
       });
@@ -7070,6 +7431,7 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
             .slice(0, 5)
         : fallbackCourse.masteryChecklist;
 
+    const coverInfo = pickUniqueCourseCoverFromMedia(webMedia);
     return {
       skillTopic: String(rawCourseData.skillTopic || cleanTopic).trim(),
       levelLabel: String(rawCourseData.levelLabel || fallbackCourse.levelLabel).trim(),
@@ -7077,14 +7439,17 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
         rawCourseData.estimatedDuration || fallbackCourse.estimatedDuration
       ).trim(),
       summary: String(rawCourseData.summary || fallbackCourse.summary).trim(),
+      ...coverInfo,
       masteryChecklist: cleanMastery,
       webResources: webMedia,
       days: normalizedDays,
     };
   }
 
+  const coverInfo = pickUniqueCourseCoverFromMedia(webMedia);
   return {
     ...fallbackCourse,
+    ...coverInfo,
     webResources: webMedia,
     days: fallbackCourse.days.map((d, idx) => ({
       ...d,
@@ -7096,7 +7461,7 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
         practicalDrill: d.practicalDrill,
         language: params.language,
       }),
-      webMedia: webMedia.length > 0 ? [webMedia[idx % webMedia.length]] : [],
+      webMedia: pickDayWebMedia(idx, webMedia),
     })),
   };
 }

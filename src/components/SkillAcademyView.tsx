@@ -34,7 +34,6 @@ import {
   Trophy,
   Upload,
   Users,
-  Video,
   Volume2,
   VolumeX,
   X,
@@ -94,7 +93,6 @@ import { EvolysEmblem } from './EvolysEmblem';
 import imgExcel from '../assets/images/academy_excel_data_1796079797113.jpg';
 import imgDesign from '../assets/images/academy_design_ui_1796079797698.jpg';
 import imgSpeaking from '../assets/images/academy_speaking_pitch_1796079797282.jpg';
-import imgVideo from '../assets/images/academy_video_media_1796079796773.jpg';
 import imgCode from '../assets/images/academy_code_auto_1796079797857.jpg';
 import imgMarketing from '../assets/images/academy_marketing_sales_1796079796834.jpg';
 
@@ -141,11 +139,11 @@ const PRESET_COMPETENCIES = [
     color: '#b45309',
   },
   {
-    id: 'video',
-    labelFr: 'Montage vidéo & Contenu',
-    labelEn: 'Video Editing & Content',
-    catFr: 'Média & Storytelling',
-    catEn: 'Media & Storytelling',
+    id: 'project',
+    labelFr: 'Gestion de Projet & Leadership',
+    labelEn: 'Project Management & Leadership',
+    catFr: 'Management & Méthode',
+    catEn: 'Management & Method',
     color: '#15803d',
   },
   {
@@ -190,28 +188,135 @@ function writeGuestAcademyState(nextState: AcademyState): void {
   }
 }
 
-type SkillDomainKind = 'excel' | 'design' | 'code' | 'speaking' | 'video' | 'marketing' | 'general';
-
-function detectSkillDomain(topic: string): SkillDomainKind {
-  const t = String(topic || '').toLowerCase();
-  if (/excel|tableur|calc|sheets|donn[eé]es|bi|comptabilit/.test(t)) return 'excel';
-  if (/design|graph|ui|ux|figma|canva|photoshop|visuel/.test(t)) return 'design';
-  if (/prog|code|python|javascript|react|web|html|sql|dev|automat/.test(t)) return 'code';
-  if (/parole|pitch|pr[eé]sentation|oral|entretien|leadership/.test(t)) return 'speaking';
-  if (/vid[eé]o|montage|capcut|premiere|reels|storytelling|m[eé]dia/.test(t)) return 'video';
-  if (/marketing|vente|r[eé]seaux|croissance|tunnel|conversion|pub/.test(t)) return 'marketing';
-  return 'general';
+function hashTopicString(input: string): number {
+  const s = String(input || 'evolys');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i += 1) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
 }
 
-function getDomainIllustration(topic: string): string {
-  const d = detectSkillDomain(topic);
-  if (d === 'excel') return imgExcel;
-  if (d === 'design') return imgDesign;
-  if (d === 'code') return imgCode;
-  if (d === 'speaking') return imgSpeaking;
-  if (d === 'video') return imgVideo;
-  if (d === 'marketing') return imgMarketing;
-  return imgExcel;
+function escapeXmlText(text: string): string {
+  return String(text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+const UNIQUE_COVER_PALETTES: Array<{ bg1: string; bg2: string; accent: string; soft: string }> = [
+  { bg1: '#064e3b', bg2: '#0f766e', accent: '#34d399', soft: '#d1fae5' },
+  { bg1: '#1e3a8a', bg2: '#0369a1', accent: '#38bdf8', soft: '#e0f2fe' },
+  { bg1: '#3b0764', bg2: '#6d28d9', accent: '#c084fc', soft: '#f3e8ff' },
+  { bg1: '#7c2d12', bg2: '#b45309', accent: '#fbbf24', soft: '#fef3c7' },
+  { bg1: '#14532d', bg2: '#15803d', accent: '#4ade80', soft: '#dcfce7' },
+  { bg1: '#0f172a', bg2: '#1d4ed8', accent: '#60a5fa', soft: '#dbeafe' },
+  { bg1: '#701a75', bg2: '#be185d', accent: '#f472b6', soft: '#fce7f3' },
+  { bg1: '#134e4a', bg2: '#047857', accent: '#2dd4bf', soft: '#ccfbf1' },
+];
+
+function buildUniqueTopicCoverSvg(topic: string, subtitle?: string): string {
+  const cleanTopic = String(topic || 'Formation EVOLYS').trim();
+  const h = hashTopicString(cleanTopic.toLowerCase());
+  const pal = UNIQUE_COVER_PALETTES[h % UNIQUE_COVER_PALETTES.length];
+  const patternMode = h % 3;
+  const words = cleanTopic.split(/\s+/).filter(Boolean);
+  let line1 = '';
+  let line2 = '';
+  for (const w of words) {
+    if ((line1 + ' ' + w).trim().length <= 24 && !line2) {
+      line1 = (line1 + ' ' + w).trim();
+    } else if ((line2 + ' ' + w).trim().length <= 26) {
+      line2 = (line2 + ' ' + w).trim();
+    }
+  }
+  if (!line1) line1 = cleanTopic.slice(0, 24);
+  const cleanSub = (subtitle || 'EVOLYS FORMATION').slice(0, 32);
+
+  const motif =
+    patternMode === 0
+      ? `<circle cx="520" cy="65" r="78" fill="${pal.accent}" opacity="0.16"/><circle cx="555" cy="185" r="46" fill="${pal.soft}" opacity="0.14"/><path d="M430 190 Q495 110 565 135 T630 55" fill="none" stroke="${pal.accent}" stroke-width="4" stroke-linecap="round" opacity="0.65"/>`
+      : patternMode === 1
+        ? `<rect x="460" y="38" width="130" height="130" rx="22" transform="rotate(14 525 103)" fill="${pal.accent}" opacity="0.16"/><rect x="495" y="75" width="76" height="76" rx="14" fill="${pal.soft}" opacity="0.15"/><path d="M450 178 L505 128 L545 148 L600 84" fill="none" stroke="${pal.accent}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.72"/>`
+        : `<polygon points="535,34 610,165 460,165" fill="${pal.accent}" opacity="0.16"/><circle cx="535" cy="118" r="34" fill="none" stroke="${pal.soft}" stroke-width="3" opacity="0.45"/><path d="M440 70 Q505 42 575 88" fill="none" stroke="${pal.accent}" stroke-width="3.5" stroke-dasharray="8 6" opacity="0.65"/>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 240" width="640" height="240">
+    <defs>
+      <linearGradient id="g${h}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="${pal.bg1}"/>
+        <stop offset="100%" stop-color="${pal.bg2}"/>
+      </linearGradient>
+    </defs>
+    <rect width="640" height="240" fill="url(#g${h})"/>
+    <g opacity="0.22">
+      <line x1="0" y1="48" x2="640" y2="48" stroke="#ffffff" stroke-width="1"/>
+      <line x1="0" y1="96" x2="640" y2="96" stroke="#ffffff" stroke-width="1"/>
+      <line x1="0" y1="144" x2="640" y2="144" stroke="#ffffff" stroke-width="1"/>
+      <line x1="0" y1="192" x2="640" y2="192" stroke="#ffffff" stroke-width="1"/>
+    </g>
+    ${motif}
+    <rect x="34" y="34" width="14" height="14" rx="4" fill="${pal.accent}"/>
+    <text x="58" y="45" font-family="system-ui,-apple-system,sans-serif" font-size="13" font-weight="700" letter-spacing="1.2" fill="${pal.soft}">${escapeXmlText(cleanSub.toUpperCase())}</text>
+    <text x="34" y="${line2 ? 124 : 142}" font-family="system-ui,-apple-system,sans-serif" font-size="29" font-weight="800" fill="#ffffff">${escapeXmlText(line1)}</text>
+    ${line2 ? `<text x="34" y="162" font-family="system-ui,-apple-system,sans-serif" font-size="25" font-weight="700" fill="${pal.soft}">${escapeXmlText(line2)}</text>` : ''}
+    <rect x="34" y="188" width="96" height="6" rx="3" fill="${pal.accent}"/>
+  </svg>`;
+
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
+function isLegacyVideoMediaItem(item: AcademyWebMediaItem | null | undefined): boolean {
+  if (!item) return true;
+  if ((item.kind as string) === 'video') return true;
+  const combinedUrl = `${item.url || ''} ${item.thumbnailUrl || ''}`.toLowerCase();
+  return /youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com|dailymotion\.com|tiktok\.com|\.(mp4|webm|mov)(\?|$)/i.test(
+    combinedUrl
+  );
+}
+
+function resolveCourseCoverUrl(
+  course: Partial<AcademyCourse> | null | undefined,
+  fallbackTopic?: string
+): string {
+  const explicitCover = sanitizeHttpUrl(course?.coverImageUrl);
+  if (explicitCover && !/youtube\.com|youtu\.be|ytimg\.com/i.test(explicitCover)) {
+    return explicitCover;
+  }
+  const webRes = Array.isArray(course?.webResources) ? course.webResources : [];
+  for (const item of webRes) {
+    if (isLegacyVideoMediaItem(item)) continue;
+    if (item.kind === 'image' || item.kind === 'draw') {
+      const candidate = sanitizeHttpUrl(item.thumbnailUrl) || sanitizeHttpUrl(item.url);
+      if (candidate && !/youtube\.com|youtu\.be|ytimg\.com/i.test(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  const firstDayMedia = Array.isArray(course?.days) ? course.days.flatMap((d) => d.webMedia || []) : [];
+  for (const item of firstDayMedia) {
+    if (isLegacyVideoMediaItem(item)) continue;
+    if (item.kind === 'image' || item.kind === 'draw') {
+      const candidate = sanitizeHttpUrl(item.thumbnailUrl) || sanitizeHttpUrl(item.url);
+      if (candidate && !/youtube\.com|youtu\.be|ytimg\.com/i.test(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  const topic = course?.skillTopic || fallbackTopic || 'EVOLYS Formation';
+  const sub = course?.level ? `NIVEAU ${course.level}` : 'EVOLYS FORMATION';
+  return buildUniqueTopicCoverSvg(topic, sub);
+}
+
+function getPresetCoverImage(presetId: string, title: string, category: string): string {
+  if (presetId === 'excel') return imgExcel;
+  if (presetId === 'design') return imgDesign;
+  if (presetId === 'speaking') return imgSpeaking;
+  if (presetId === 'code') return imgCode;
+  if (presetId === 'marketing') return imgMarketing;
+  return buildUniqueTopicCoverSvg(title, category);
 }
 
 function getDeterministicShuffledSteps(question: AcademyQuizQuestion): string[] {
@@ -231,586 +336,6 @@ function getDeterministicShuffledSteps(question: AcademyQuizQuestion): string[] 
     rotated[rotated.length - 1] = tmp;
   }
   return rotated;
-}
-
-const ConcreteLessonVisual: React.FC<{
-  visualType: AcademyInteractiveStep['visualType'];
-  topic: string;
-  exampleText?: string;
-  takeaways?: string[];
-  isEn: boolean;
-}> = ({ visualType, topic, exampleText, takeaways = [], isEn }) => {
-  const domain = detectSkillDomain(topic);
-  const [afterMode, setAfterMode] = useState<boolean>(true);
-  const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({ 0: true });
-
-  // Interactive domain sandbox states
-  const [excelFormulaKey, setExcelFormulaKey] = useState<'somme' | 'moyenne' | 'si' | 'abs'>('somme');
-  const [designGridOn, setDesignGridOn] = useState<boolean>(true);
-  const [codeQte, setCodeQte] = useState<number>(2);
-  const [pitchPhase, setPitchPhase] = useState<0 | 1 | 2>(0);
-  const [videoZone, setVideoZone] = useState<0 | 1 | 2>(0);
-  const [marketingCtr, setMarketingCtr] = useState<1 | 3 | 5>(5);
-
-  const toggleItem = (idx: number) => {
-    playTapSound();
-    setCheckedItems((prev) => ({ ...prev, [idx]: !prev[idx] }));
-  };
-
-  // Interactive Checklist / Workflow Board
-  if (visualType === 'checklist' || visualType === 'workflow') {
-    const items = takeaways.length > 0
-      ? takeaways.slice(0, 3)
-      : isEn
-        ? ['Prepare clean structured inputs', 'Apply core rule step-by-step', 'Verify final output accuracy']
-        : ['Préparer une base propre et structurée', 'Appliquer la méthode pas à pas', 'Contrôler le résultat final'];
-    const doneCount = items.filter((_, i) => checkedItems[i]).length;
-
-    return (
-      <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-            {isEn ? 'Interactive Visual Checklist' : 'Schéma d’action interactif'}
-          </span>
-          <span className="font-mono-tabular text-[11px] font-bold text-[var(--accent-text)]">
-            {doneCount}/{items.length}
-          </span>
-        </div>
-
-        <div className="h-2 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-          <div
-            className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
-            style={{ width: `${Math.round((doneCount / Math.max(1, items.length)) * 100)}%` }}
-          />
-        </div>
-
-        <div className="space-y-2">
-          {items.map((item, idx) => {
-            const checked = Boolean(checkedItems[idx]);
-            return (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => toggleItem(idx)}
-                className={`w-full text-left p-2.5 rounded-xl border-2 flex items-start gap-2.5 transition-all duration-150 cursor-pointer ${
-                  checked
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
-                }`}
-              >
-                <span
-                  className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold ${
-                    checked
-                      ? 'bg-[var(--accent)] text-white'
-                      : 'border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)]'
-                  }`}
-                >
-                  {checked ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : idx + 1}
-                </span>
-                <span className="text-xs font-medium leading-snug">{item}</span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
-  }
-
-  // Domain-Rich Interactive Mini-Sandbox + Before/After Simulator
-  if (visualType === 'example' || visualType === 'comparison') {
-    const excelFormulaMap = {
-      somme: {
-        fx: '=SOMME(B2:B4)',
-        result: '65 000 FCFA',
-        noteFr: 'Additionne toute la plage B2 à B4 en ignorant le texte.',
-        noteEn: 'Sums entire B2:B4 range cleanly.',
-      },
-      moyenne: {
-        fx: '=MOYENNE(B2:B4)',
-        result: '21 667 FCFA',
-        noteFr: 'Calcule la moyenne des 3 ventes sans divisé à la main.',
-        noteEn: 'Computes average across 3 entries automatically.',
-      },
-      si: {
-        fx: '=SI(B3>=20000;"Top";"Standard")',
-        result: 'Top (30 000 >= 20 000)',
-        noteFr: 'Renvoie "Top" dès que le montant atteint 20 000.',
-        noteEn: 'Returns "Top" when amount >= 20,000.',
-      },
-      abs: {
-        fx: '=B2*$E$1 (TVA 18%)',
-        result: '2 700 FCFA (verrouillé)',
-        noteFr: 'Les $ bloquent E1 même quand on tire vers B3 et B4.',
-        noteEn: '$ signs lock cell E1 when dragging down.',
-      },
-    };
-    const activeExcel = excelFormulaMap[excelFormulaKey];
-
-    return (
-      <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-            {isEn ? 'Interactive Practice Lab' : 'Atelier pratique interactif'}
-          </span>
-          <div className="inline-flex rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-0.5">
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound();
-                setAfterMode(false);
-              }}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                !afterMode
-                  ? 'bg-[var(--status-err-bg)] text-[var(--status-err)]'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              {isEn ? 'Before (Mistake)' : 'Avant (Erreur)'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                playTapSound();
-                setAfterMode(true);
-              }}
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                afterMode
-                  ? 'bg-[var(--accent)] text-white'
-                  : 'text-[var(--text-secondary)]'
-              }`}
-            >
-              {isEn ? 'After (Correct)' : 'Après (Correct)'}
-            </button>
-          </div>
-        </div>
-
-        {domain === 'excel' ? (
-          <div className="space-y-2.5">
-            {afterMode && (
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  [
-                    { id: 'somme', label: '=SOMME()' },
-                    { id: 'moyenne', label: '=MOYENNE()' },
-                    { id: 'si', label: '=SI()' },
-                    { id: 'abs', label: '$E$1' },
-                  ] as const
-                ).map((btn) => (
-                  <button
-                    key={btn.id}
-                    type="button"
-                    onClick={() => {
-                      playTapSound();
-                      setExcelFormulaKey(btn.id);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-mono-tabular font-bold border transition-colors cursor-pointer ${
-                      excelFormulaKey === btn.id
-                        ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                        : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-strong)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {btn.label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden text-xs font-mono-tabular">
-              <div className="px-3 py-1.5 bg-[var(--bg-elevated)] border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="font-bold text-[var(--accent-text)]">fx</span>
-                  <span className={`truncate ${afterMode ? 'text-[var(--accent-text)] font-semibold' : 'text-[var(--status-err)]'}`}>
-                    {afterMode ? activeExcel.fx : '=B2+"15000 FCFA"'}
-                  </span>
-                </div>
-                {afterMode && (
-                  <span className="text-[11px] font-bold text-[var(--accent-text)] shrink-0">
-                    → {activeExcel.result}
-                  </span>
-                )}
-              </div>
-              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)]">
-                <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">A (Produit)</div>
-                <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">B (Montant)</div>
-                <div className="p-2 font-bold bg-[var(--bg-grouped)] text-[var(--text-secondary)]">E1 (TVA 18%)</div>
-              </div>
-              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
-                <div className="p-2">Pack Pro</div>
-                <div className={`p-2 transition-colors ${afterMode && (excelFormulaKey === 'somme' || excelFormulaKey === 'moyenne' || excelFormulaKey === 'abs') ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
-                  {afterMode ? '15 000' : '15 000 FCFA'}
-                </div>
-                <div className={`p-2 ${afterMode && excelFormulaKey === 'abs' ? 'bg-[var(--accent-soft)] font-bold text-[var(--accent-text)]' : ''}`}>
-                  {afterMode ? '2 700' : '#VALEUR!'}
-                </div>
-              </div>
-              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
-                <div className="p-2">Audit Express</div>
-                <div className={`p-2 transition-colors ${afterMode && (excelFormulaKey === 'somme' || excelFormulaKey === 'moyenne' || excelFormulaKey === 'si') ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
-                  {afterMode ? '30 000' : '30 000 FCFA'}
-                </div>
-                <div className="p-2">{afterMode ? '5 400' : '#REF!'}</div>
-              </div>
-              <div className="grid grid-cols-3 divide-x divide-[var(--border-hairline)] border-t border-[var(--border-hairline)]">
-                <div className="p-2">Atelier Live</div>
-                <div className={`p-2 transition-colors ${afterMode && (excelFormulaKey === 'somme' || excelFormulaKey === 'moyenne') ? 'bg-[var(--accent-soft)] font-semibold' : ''}`}>
-                  {afterMode ? '20 000' : '20 000 FCFA'}
-                </div>
-                <div className="p-2">{afterMode ? '3 600' : '#N/A'}</div>
-              </div>
-            </div>
-            {afterMode && (
-              <p className="text-[11px] font-medium text-[var(--text-secondary)]">
-                {isEn ? activeExcel.noteEn : activeExcel.noteFr}
-              </p>
-            )}
-          </div>
-        ) : domain === 'design' ? (
-          <div className="space-y-2.5">
-            {afterMode && (
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTapSound();
-                    setDesignGridOn((v) => !v);
-                  }}
-                  className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer ${
-                    designGridOn
-                      ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border-[var(--border-strong)]'
-                  }`}
-                >
-                  {designGridOn ? (isEn ? '8px Grid: ON' : 'Grille 8px : ACTIVE') : (isEn ? '8px Grid: OFF' : 'Grille 8px : MASQUÉE')}
-                </button>
-                <span className="font-mono-tabular font-semibold text-[var(--accent-text)]">
-                  60% neutre · 30% struct · 10% accent
-                </span>
-              </div>
-            )}
-            <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 transition-all duration-150">
-              {afterMode ? (
-                <div className={`space-y-2.5 ${designGridOn ? 'outline-1 outline-dashed outline-[var(--accent)]/45 p-2 rounded-lg' : ''}`}>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-extrabold text-[var(--text-primary)]">Offre Mensuelle</span>
-                    <span className="text-[10px] font-bold text-[var(--accent-text)]">AA/AAA 7.4:1</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="col-span-2 p-2.5 rounded-lg bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1">
-                      <p className="text-xs font-bold text-[var(--text-primary)]">Hiérarchie nette (24px / 14px)</p>
-                      <p className="text-[11px] text-[var(--text-secondary)]">Marge interne 16px, aligné à gauche.</p>
-                    </div>
-                    <div className="p-2.5 rounded-lg bg-[var(--accent)] text-white flex items-center justify-center text-[11px] font-bold">
-                      CTA 10%
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-1.5 opacity-85">
-                  <div className="flex gap-1 items-center">
-                    <div className="h-4 w-16 bg-rose-400/70 rounded-none" />
-                    <div className="h-2 w-24 bg-amber-400/70 ml-2" />
-                    <span className="text-[10px] font-bold text-[var(--status-err)] ml-auto">Désaligné</span>
-                  </div>
-                  <div className="p-1.5 bg-slate-200 dark:bg-slate-800 text-[10px] text-slate-400">
-                    Texte faible contraste sans marges ni hiérarchie claire
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : domain === 'code' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3 font-mono-tabular text-xs space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="font-bold text-[var(--text-secondary)]">
-                {afterMode ? (isEn ? 'Live Parameter Test' : 'Testeur de fonction en direct') : (isEn ? 'Fragile Code' : 'Code fragile')}
-              </span>
-              {afterMode && (
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[var(--text-secondary)]">qte =</span>
-                  {[0, 1, 3].map((q) => (
-                    <button
-                      key={q}
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setCodeQte(q);
-                      }}
-                      className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
-                        codeQte === q
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)] border-[var(--border-strong)]'
-                      }`}
-                    >
-                      {q}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <pre className="p-2.5 rounded-lg bg-[var(--bg-grouped)] overflow-x-auto text-[11px] leading-relaxed text-[var(--text-primary)]">
-              {afterMode
-                ? `function calcTotal(prix, qte) {\n  if (qte <= 0) return 0;\n  return prix * qte;\n}\n// calcTotal(2500, ${codeQte}) -> ${codeQte <= 0 ? '0 (protégé)' : `${2500 * codeQte} FCFA`}`
-                : `function calc(a, b) {\n  return a * b; // plante si vide ou texte !\n}`}
-            </pre>
-          </div>
-        ) : domain === 'speaking' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2.5">
-            {afterMode ? (
-              <>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {(['1. Accroche', '2. Preuve STAR', '3. Décision'] as const).map((label, idx) => (
-                    <button
-                      key={label}
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setPitchPhase(idx as 0 | 1 | 2);
-                      }}
-                      className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border cursor-pointer transition-colors ${
-                        pitchPhase === idx
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                          : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                <div className="p-2.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-[var(--text-primary)] text-xs leading-relaxed">
-                  {pitchPhase === 0 && '« J’aide les équipes commerciales à réduire de 35 % les retards de livraison dès le premier mois. »'}
-                  {pitchPhase === 1 && '« Situation : 2 h perdues/jour. Action : tableau relié aux codes + rituel court. Résultat : 0 écart sur 3 mois. »'}
-                  {pitchPhase === 2 && '« On teste cette méthode sur une première équipe dès lundi matin à 9 h ? »'}
-                </div>
-              </>
-            ) : (
-              <div className="p-2.5 rounded-lg bg-[var(--status-err-bg)] border border-[var(--status-err)]/40 text-[var(--status-err)]">
-                <p className="font-bold text-[11px]">{isEn ? 'Unstructured Speech' : 'Discours flou sans repère'}</p>
-                <p className="text-[11px] opacity-90 mt-0.5">
-                  « Bonjour, alors je vais vous parler un peu de plein de choses depuis 2021 sans ordre précis... »
-                </p>
-              </div>
-            )}
-          </div>
-        ) : domain === 'video' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2.5">
-            {afterMode ? (
-              <>
-                <div className="grid grid-cols-3 gap-1.5 font-mono-tabular">
-                  {[
-                    { idx: 0, label: '0–3s Hook', sub: 'Cut serré' },
-                    { idx: 1, label: '3–22s B-Roll', sub: 'J-Cut -0.4s' },
-                    { idx: 2, label: '22–30s CTA', sub: 'Zone sûre' },
-                  ].map((slot) => (
-                    <button
-                      key={slot.idx}
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setVideoZone(slot.idx as 0 | 1 | 2);
-                      }}
-                      className={`p-2 rounded-lg text-left border cursor-pointer transition-colors ${
-                        videoZone === slot.idx
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)] border-[var(--border-hairline)]'
-                      }`}
-                    >
-                      <div className="text-[11px] font-extrabold">{slot.label}</div>
-                      <div className={`text-[10px] ${videoZone === slot.idx ? 'text-white/85' : 'text-[var(--text-secondary)]'}`}>{slot.sub}</div>
-                    </button>
-                  ))}
-                </div>
-                <div className="p-2.5 rounded-lg bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[11px]">
-                  <span className="font-semibold text-[var(--text-primary)]">
-                    {videoZone === 0 && 'Zéro blanc au démarrage : résultat visuel dès 0,0 s.'}
-                    {videoZone === 1 && 'Voix à -6 dB + musique -22 dB + plan d’illustration.'}
-                    {videoZone === 2 && 'Sous-titres centrés hors zone des icônes + invitation claire.'}
-                  </span>
-                  <span className="font-mono-tabular font-bold text-[var(--accent-text)] shrink-0">-6 dB / -22 dB</span>
-                </div>
-              </>
-            ) : (
-              <div className="p-2.5 rounded-lg bg-[var(--status-err-bg)] border border-[var(--status-err)]/40 text-[var(--status-err)] text-[11px]">
-                3 s d’attente au début + musique aussi forte que la voix + sous-titres coupés en bas.
-              </div>
-            )}
-          </div>
-        ) : domain === 'marketing' ? (
-          <div className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 text-xs space-y-2.5 transition-all duration-150">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="font-bold text-[var(--text-secondary)]">
-                {afterMode ? (isEn ? 'Live Funnel Simulator' : 'Simulateur de tunnel (1 000 vues)') : (isEn ? 'Generic Ad' : 'Message générique')}
-              </span>
-              {afterMode && (
-                <div className="flex items-center gap-1 font-mono-tabular">
-                  {([1, 3, 5] as const).map((ctr) => (
-                    <button
-                      key={ctr}
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setMarketingCtr(ctr);
-                      }}
-                      className={`px-2 py-0.5 rounded border font-bold cursor-pointer ${
-                        marketingCtr === ctr
-                          ? 'bg-[var(--accent)] text-white border-[var(--accent)]'
-                          : 'bg-[var(--bg-grouped)] text-[var(--text-primary)] border-[var(--border-strong)]'
-                      }`}
-                    >
-                      CTR {ctr}%
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-            <div className="grid grid-cols-3 gap-2 font-mono-tabular">
-              <div className="p-2 rounded-lg bg-[var(--bg-grouped)] text-center">
-                <div className="text-[10px] text-[var(--text-secondary)]">Vues</div>
-                <div className="font-bold text-[var(--text-primary)]">1 000</div>
-              </div>
-              <div className="p-2 rounded-lg bg-[var(--bg-grouped)] text-center">
-                <div className="text-[10px] text-[var(--text-secondary)]">Clics</div>
-                <div className={`font-bold ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                  {afterMode ? marketingCtr * 10 : '4'}
-                </div>
-              </div>
-              <div className={`p-2 rounded-lg text-center ${afterMode ? 'bg-[var(--accent-soft)]' : 'bg-[var(--status-err-bg)]'}`}>
-                <div className="text-[10px] text-[var(--text-secondary)]">Clients (20%)</div>
-                <div className={`font-bold ${afterMode ? 'text-[var(--accent-text)]' : 'text-[var(--status-err)]'}`}>
-                  {afterMode ? Math.max(1, Math.round(marketingCtr * 2)) : '0'}
-                </div>
-              </div>
-            </div>
-          </div>
-        ) : (
-          <svg viewBox="0 0 360 112" className="w-full h-28 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]" aria-hidden="true">
-            <rect x="14" y="18" width="142" height="76" rx="12" fill={!afterMode ? 'var(--status-err-bg)' : 'var(--bg-grouped)'} stroke={!afterMode ? 'var(--status-err)' : 'var(--border-strong)'} strokeWidth="2" />
-            <text x="28" y="42" fontSize="11" fontWeight="700" fill={!afterMode ? 'var(--status-err)' : 'var(--text-secondary)'}>
-              {isEn ? 'BEFORE' : 'AVANT'}
-            </text>
-            <line x1="28" y1="56" x2="128" y2="56" stroke="var(--text-tertiary)" strokeWidth="4" strokeLinecap="round" opacity="0.45" />
-            <line x1="28" y1="70" x2="104" y2="70" stroke="var(--text-tertiary)" strokeWidth="4" strokeLinecap="round" opacity="0.35" />
-
-            <path d="M164 56h30m-7-7l7 7-7 7" stroke="var(--accent)" strokeWidth="2.8" fill="none" strokeLinecap="round" strokeLinejoin="round">
-              <animate attributeName="opacity" values="0.45;1;0.45" dur="1.8s" repeatCount="indefinite" />
-            </path>
-
-            <rect x="204" y="14" width="142" height="84" rx="12" fill={afterMode ? 'var(--accent-soft)' : 'var(--bg-grouped)'} stroke={afterMode ? 'var(--accent)' : 'var(--border-strong)'} strokeWidth="2.5" />
-            <text x="218" y="38" fontSize="11" fontWeight="800" fill="var(--accent-text)">
-              {isEn ? 'AFTER (STRUCTURED)' : 'APRÈS (MAÎTRISÉ)'}
-            </text>
-            <rect x="218" y="48" width="114" height="10" rx="5" fill="var(--accent)" opacity="0.85" />
-            <rect x="218" y="64" width="88" height="8" rx="4" fill="var(--accent)" opacity="0.55" />
-            <circle cx="322" cy="76" r="10" fill="var(--accent)" />
-            <path d="M317 76l3.5 3.5 6-7" stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-          </svg>
-        )}
-
-        {exampleText && (
-          <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] whitespace-pre-line leading-relaxed">
-            {exampleText}
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  // Animated 3-Node Visual Mental Model / Scenario Flow for 'concept', 'scenario', 'pitch'
-  return (
-    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-          {visualType === 'scenario' || visualType === 'pitch'
-            ? isEn
-              ? 'Applied Visual Flow'
-              : 'Mise en situation illustrée'
-            : isEn
-              ? 'Visual Mechanism'
-              : 'Schéma animé du mécanisme'}
-        </span>
-        <span className="text-[11px] font-semibold text-[var(--text-secondary)] truncate max-w-[180px]">
-          {topic}
-        </span>
-      </div>
-
-      <svg viewBox="0 0 360 96" className="w-full h-24 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]" aria-hidden="true">
-        {/* Step 1 Node */}
-        <rect x="12" y="20" width="94" height="56" rx="12" fill="var(--bg-grouped)" stroke="var(--border-strong)" strokeWidth="2" />
-        <circle cx="30" cy="40" r="10" fill="var(--accent-soft)" />
-        <text x="30" y="44" textAnchor="middle" fontSize="11" fontWeight="800" fill="var(--accent-text)">1</text>
-        <text x="46" y="43" fontSize="10.5" fontWeight="700" fill="var(--text-primary)">
-          {isEn ? 'Inputs' : 'Base'}
-        </text>
-        <text x="22" y="61" fontSize="9" fill="var(--text-secondary)">
-          {isEn ? 'Clean structure' : 'Données propres'}
-        </text>
-
-        {/* Animated Arrow 1 -> 2 */}
-        <line x1="108" y1="48" x2="132" y2="48" stroke="var(--accent)" strokeWidth="2.5" strokeDasharray="4 4">
-          <animate attributeName="stroke-dashoffset" from="16" to="0" dur="1.2s" repeatCount="indefinite" />
-        </line>
-
-        {/* Step 2 Node */}
-        <rect x="134" y="16" width="94" height="64" rx="12" fill="var(--accent-soft)" stroke="var(--accent)" strokeWidth="2" />
-        <circle cx="152" cy="38" r="10" fill="var(--accent)" />
-        <text x="152" y="42" textAnchor="middle" fontSize="11" fontWeight="800" fill="#ffffff">2</text>
-        <text x="168" y="41" fontSize="10.5" fontWeight="800" fill="var(--accent-text)">
-          {isEn ? 'Action' : 'Méthode'}
-        </text>
-        <text x="144" y="61" fontSize="9" fill="var(--text-primary)">
-          {domain === 'excel'
-            ? '=SOMME / SI / TCD'
-            : domain === 'design'
-              ? 'Grille & Contraste'
-              : domain === 'code'
-                ? 'Logique & Test'
-                : isEn
-                  ? 'Core technique'
-                  : 'Geste clé appliqué'}
-        </text>
-
-        {/* Animated Arrow 2 -> 3 */}
-        <line x1="230" y1="48" x2="254" y2="48" stroke="var(--accent)" strokeWidth="2.5" strokeDasharray="4 4">
-          <animate attributeName="stroke-dashoffset" from="16" to="0" dur="1.2s" repeatCount="indefinite" />
-        </line>
-
-        {/* Step 3 Node */}
-        <rect x="256" y="20" width="92" height="56" rx="12" fill="var(--accent)" />
-        <circle cx="274" cy="40" r="10" fill="#ffffff" opacity="0.22" />
-        <path d="M269 40l3.5 3.5 6-7" stroke="#ffffff" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-        <text x="290" y="43" fontSize="10.5" fontWeight="800" fill="#ffffff">
-          {isEn ? 'Output' : 'Résultat'}
-        </text>
-        <text x="266" y="61" fontSize="9" fill="#ffffff" opacity="0.9">
-          {isEn ? 'Verified & Clear' : 'Fiable & Maîtrisé'}
-        </text>
-      </svg>
-    </div>
-  );
-};
-
-function extractSafeYouTubeId(rawUrl?: string, explicitId?: string): string {
-  if (explicitId && /^[A-Za-z0-9_-]{11}$/.test(explicitId)) return explicitId;
-  if (!rawUrl) return '';
-  try {
-    const parsed = new URL(rawUrl);
-    const host = parsed.hostname.toLowerCase();
-    if (host.includes('youtu.be')) {
-      const id = parsed.pathname.replace(/^\/+/, '').split('/')[0] || '';
-      return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : '';
-    }
-    if (host.includes('youtube.com') || host.includes('youtube-nocookie.com')) {
-      const vParam = parsed.searchParams.get('v') || '';
-      if (/^[A-Za-z0-9_-]{11}$/.test(vParam)) return vParam;
-      const parts = parsed.pathname.split('/').filter(Boolean);
-      const embedIdx = parts.findIndex((p) => p === 'embed' || p === 'shorts');
-      if (embedIdx >= 0 && parts[embedIdx + 1] && /^[A-Za-z0-9_-]{11}$/.test(parts[embedIdx + 1])) {
-        return parts[embedIdx + 1];
-      }
-    }
-  } catch {
-    return '';
-  }
-  return '';
 }
 
 function synthesizeDiagramForDay(
@@ -1140,13 +665,21 @@ const WebEducationalMediaDeck: React.FC<{
   courseId?: string;
   bearerToken: string | null;
   language: AppLanguage;
-  onMediaRefreshed?: (items: AcademyWebMediaItem[]) => void;
+  onMediaRefreshed?: (payload: {
+    webMedia: AcademyWebMediaItem[];
+    coverImageUrl?: string;
+    coverSourceName?: string;
+  }) => void;
 }> = ({ mediaItems, topic, courseId, bearerToken, language, onMediaRefreshed }) => {
   const isEn = language === 'en';
-  const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [loadingFresh, setLoadingFresh] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
+
+  const illustrationItems = useMemo(
+    () => mediaItems.filter((item) => !isLegacyVideoMediaItem(item)),
+    [mediaItems]
+  );
 
   const handleRefreshMedia = async () => {
     playTapSound();
@@ -1159,15 +692,19 @@ const WebEducationalMediaDeck: React.FC<{
         language,
       });
       if (Array.isArray(res.webMedia)) {
-        onMediaRefreshed?.(res.webMedia);
+        onMediaRefreshed?.({
+          webMedia: res.webMedia,
+          coverImageUrl: res.coverImageUrl,
+          coverSourceName: res.coverSourceName,
+        });
       }
     } catch (err) {
       setRefreshError(
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Unable to fetch internet resources right now.'
-            : 'Recherche web momentanément indisponible.'
+            ? 'Unable to fetch internet illustrations right now.'
+            : 'Recherche d’illustrations web momentanément indisponible.'
       );
     } finally {
       setLoadingFresh(false);
@@ -1179,12 +716,14 @@ const WebEducationalMediaDeck: React.FC<{
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
-            {isEn ? 'Internet Educational Resources' : 'Vidéos, Images & Ressources Web éducatives'}
+            {isEn
+              ? 'Internet Illustrations & Educational Sources'
+              : 'Illustrations & Ressources Web éducatives'}
           </p>
           <p className="text-xs text-[var(--text-secondary)]">
             {isEn
-              ? 'Verified YouTube tutorials, Wikimedia diagrams, and guides grounded for this topic.'
-              : 'Tutoriels vidéo, images/schémas encyclopédiques et guides web sélectionnés pour ce cours.'}
+              ? 'Real photos, drawings, and encyclopedic diagrams from Wikimedia Commons, Wikipedia, Pixabay, Pexels & Internet Archive.'
+              : 'Illustrations, dessins et schémas sourcés sur Wikimedia Commons, Wikipédia, Pixabay, Pexels & Internet Archive.'}
           </p>
         </div>
         <button
@@ -1194,7 +733,7 @@ const WebEducationalMediaDeck: React.FC<{
           className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
         >
           {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          <span>{isEn ? 'Find Web Media' : 'Charger médias web'}</span>
+          <span>{isEn ? 'Find Illustrations' : 'Charger illustrations'}</span>
         </button>
       </div>
 
@@ -1202,13 +741,13 @@ const WebEducationalMediaDeck: React.FC<{
         <p className="text-xs font-semibold text-[var(--status-err)]">{refreshError}</p>
       )}
 
-      {mediaItems.length === 0 ? (
+      {illustrationItems.length === 0 ? (
         <div className="p-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-center space-y-2.5">
           <Globe className="w-6 h-6 mx-auto text-[var(--accent-text)]" />
           <p className="text-xs text-[var(--text-secondary)]">
             {isEn
-              ? 'No web videos or diagrams attached to this lesson yet. Click below to fetch verified educational media.'
-              : 'Aucune vidéo ou image web encore chargée sur cette leçon. Cliquez pour trouver des supports éducatifs vérifiés.'}
+              ? 'No web illustrations attached to this lesson yet. Click below to fetch verified diagrams and photos.'
+              : 'Aucune illustration web encore chargée sur cette leçon. Cliquez pour trouver des images et schémas vérifiés.'}
           </p>
           <button
             type="button"
@@ -1216,109 +755,29 @@ const WebEducationalMediaDeck: React.FC<{
             onClick={() => void handleRefreshMedia()}
             className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
           >
-            {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
-            <span>{isEn ? 'Discover Educational Media' : 'Trouver vidéos & schémas sur internet'}</span>
+            {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
+            <span>
+              {isEn ? 'Discover Internet Illustrations' : 'Trouver illustrations & schémas sur internet'}
+            </span>
           </button>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {mediaItems.map((item, idx) => {
+          {illustrationItems.map((item, idx) => {
             const safeUrl = sanitizeHttpUrl(item.url);
-            const ytId = extractSafeYouTubeId(safeUrl || item.embedUrl, item.youtubeId);
-            const isVideo = item.kind === 'video' && Boolean(ytId);
-            const isExpanded = activeVideoId === (item.id || `${idx}`);
-            const imgSrc = sanitizeHttpUrl(item.thumbnailUrl) || (item.kind === 'image' ? safeUrl : '');
+            const imgSrc = sanitizeHttpUrl(item.thumbnailUrl) || (item.kind === 'image' || item.kind === 'draw' ? safeUrl : '');
             const isImgBroken = Boolean(brokenImages[item.id || `${idx}`]);
+            const fallbackCover = buildUniqueTopicCoverSvg(item.title || topic, item.sourceName || 'EVOLYS');
 
-            if (isVideo && ytId) {
+            if ((item.kind === 'image' || item.kind === 'draw') && (imgSrc || item.kind === 'draw')) {
               return (
                 <div
                   key={item.id || idx}
                   className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden flex flex-col justify-between"
                 >
-                  {isExpanded ? (
-                    <div className="aspect-video w-full bg-black">
-                      <iframe
-                        src={`https://www.youtube-nocookie.com/embed/${ytId}?rel=0`}
-                        title={item.title}
-                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        allowFullScreen
-                        className="w-full h-full border-0"
-                      />
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTapSound();
-                        setActiveVideoId(item.id || `${idx}`);
-                      }}
-                      className="relative aspect-video w-full bg-slate-900 overflow-hidden group cursor-pointer"
-                    >
-                      <img
-                        src={
-                          !isImgBroken && imgSrc
-                            ? imgSrc
-                            : `https://i.ytimg.com/vi/${ytId}/hqdefault.jpg`
-                        }
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        onError={() => setBrokenImages((p) => ({ ...p, [item.id || `${idx}`]: true }))}
-                        className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-200"
-                      />
-                      <span className="absolute inset-0 flex items-center justify-center bg-black/25">
-                        <span className="w-11 h-11 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg">
-                          <Play className="w-5 h-5 fill-white ml-0.5" />
-                        </span>
-                      </span>
-                    </button>
-                  )}
-                  <div className="p-3 space-y-1.5">
-                    <p className="text-[11px] font-bold text-[var(--accent-text)]">
-                      Vidéo · {item.sourceName || 'YouTube'}
-                    </p>
-                    <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
-                      {item.title}
-                    </p>
-                    <div className="flex items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setActiveVideoId(isExpanded ? null : item.id || `${idx}`)}
-                        className="text-[11px] font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
-                      >
-                        {isExpanded
-                          ? isEn
-                            ? 'Hide player'
-                            : 'Réduire la vidéo'
-                          : isEn
-                            ? 'Watch here'
-                            : 'Lire dans la leçon'}
-                      </button>
-                      {safeUrl && (
-                        <button
-                          type="button"
-                          onClick={() => void openExternalUrl(safeUrl)}
-                          className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1 cursor-pointer"
-                        >
-                          <ExternalLink className="w-3 h-3" />
-                          <span>{isEn ? 'Open' : 'Ouvrir'}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              );
-            }
-
-            if (item.kind === 'image' && imgSrc) {
-              return (
-                <div
-                  key={item.id || idx}
-                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden flex flex-col justify-between"
-                >
-                  <div className="aspect-video w-full bg-[var(--bg-grouped)] overflow-hidden flex items-center justify-center">
+                  <div className="aspect-video w-full bg-[var(--bg-grouped)] overflow-hidden flex items-center justify-center relative">
                     <img
-                      src={isImgBroken ? getDomainIllustration(topic) : imgSrc}
+                      src={isImgBroken || !imgSrc ? fallbackCover : imgSrc}
                       alt={item.title}
                       referrerPolicy="no-referrer"
                       loading="lazy"
@@ -1328,7 +787,14 @@ const WebEducationalMediaDeck: React.FC<{
                   </div>
                   <div className="p-3 space-y-1">
                     <p className="text-[11px] font-bold text-[var(--accent-text)]">
-                      {isEn ? 'Diagram / Image' : 'Illustration'} · {item.sourceName || 'Wikimedia'}
+                      {item.kind === 'draw'
+                        ? isEn
+                          ? 'Diagram / Sketch'
+                          : 'Dessin / Schéma'
+                        : isEn
+                          ? 'Illustration'
+                          : 'Illustration'}{' '}
+                      · {item.sourceName || 'Wikimedia Commons'}
                     </p>
                     <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
                       {item.title}
@@ -1360,7 +826,7 @@ const WebEducationalMediaDeck: React.FC<{
               >
                 <div className="space-y-1">
                   <p className="text-[11px] font-bold text-[var(--accent-text)]">
-                    {isEn ? 'Web Guide' : 'Fiche Web'} · {item.sourceName || 'Web'}
+                    {isEn ? 'Illustrated Reference' : 'Fiche Encyclopédique'} · {item.sourceName || 'Wikipédia'}
                   </p>
                   <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
                     {item.title}
@@ -1378,7 +844,7 @@ const WebEducationalMediaDeck: React.FC<{
                     className="self-start min-h-[30px] px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-bold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    <span>{isEn ? 'Open article' : 'Consulter le guide'}</span>
+                    <span>{isEn ? 'Open source' : 'Consulter la source'}</span>
                   </button>
                 )}
               </div>
@@ -1391,16 +857,18 @@ const WebEducationalMediaDeck: React.FC<{
 };
 
 const LessonIllustrationDeck: React.FC<{
-  visualType: AcademyInteractiveStep['visualType'];
   topic: string;
   dayModule: AcademyDayModule;
   courseResources?: AcademyWebMediaItem[];
   courseId?: string;
   bearerToken: string | null;
   language: AppLanguage;
-  onMediaRefreshed?: (items: AcademyWebMediaItem[]) => void;
+  onMediaRefreshed?: (payload: {
+    webMedia: AcademyWebMediaItem[];
+    coverImageUrl?: string;
+    coverSourceName?: string;
+  }) => void;
 }> = ({
-  visualType,
   topic,
   dayModule,
   courseResources = [],
@@ -1410,7 +878,7 @@ const LessonIllustrationDeck: React.FC<{
   onMediaRefreshed,
 }) => {
   const isEn = language === 'en';
-  const [activeTab, setActiveTab] = useState<'draw' | 'schema' | 'lab' | 'web'>('draw');
+  const [activeTab, setActiveTab] = useState<'draw' | 'schema' | 'web'>('draw');
 
   const diagram = useMemo(
     () => synthesizeDiagramForDay(dayModule, topic, isEn),
@@ -1420,27 +888,29 @@ const LessonIllustrationDeck: React.FC<{
   const combinedMedia = useMemo(() => {
     const raw = [...(dayModule.webMedia || []), ...(courseResources || [])];
     const seen = new Set<string>();
-    return raw.filter((item) => {
-      const key = item.url || item.id || item.title;
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    }).slice(0, 6);
+    return raw
+      .filter((item) => {
+        if (isLegacyVideoMediaItem(item)) return false;
+        const key = item.url || item.id || item.title;
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 6);
   }, [dayModule.webMedia, courseResources]);
 
   const tabs: Array<{
-    id: 'draw' | 'schema' | 'lab' | 'web';
+    id: 'draw' | 'schema' | 'web';
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'draw', label: isEn ? 'Draw Animation' : 'Dessin animé (Draw)', icon: PenTool },
     { id: 'schema', label: isEn ? 'Animated Schema' : 'Schéma animé', icon: Zap },
-    { id: 'lab', label: isEn ? 'Practice Lab' : 'Atelier', icon: Dumbbell },
     {
       id: 'web',
       label: isEn
-        ? `Web & Video (${combinedMedia.length})`
-        : `Vidéo & Web (${combinedMedia.length})`,
+        ? `Web Illustrations (${combinedMedia.length})`
+        : `Illustrations Web (${combinedMedia.length})`,
       icon: ImageIcon,
     },
   ];
@@ -1474,21 +944,8 @@ const LessonIllustrationDeck: React.FC<{
         })}
       </div>
 
-      {activeTab === 'lab' && (
-        <ConcreteLessonVisual
-          visualType={visualType}
-          topic={topic}
-          exampleText={
-            visualType === 'example' || visualType === 'comparison'
-              ? dayModule.example
-              : undefined
-          }
-          takeaways={dayModule.keyTakeaways}
-          isEn={isEn}
-        />
-      )}
-      {activeTab === 'schema' && <AnimatedSchemaCanvas diagram={diagram} isEn={isEn} />}
       {activeTab === 'draw' && <DrawSketchBoard diagram={diagram} topic={topic} isEn={isEn} />}
+      {activeTab === 'schema' && <AnimatedSchemaCanvas diagram={diagram} isEn={isEn} />}
       {activeTab === 'web' && (
         <WebEducationalMediaDeck
           mediaItems={combinedMedia}
@@ -2158,15 +1615,28 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     }
   };
 
+  const autoBackfilledCoursesRef = useRef<Set<string>>(new Set());
+
   const handleAttachRefreshedMedia = useCallback(
-    (courseId: string, items: AcademyWebMediaItem[]) => {
+    (
+      courseId: string,
+      payload: {
+        webMedia: AcademyWebMediaItem[];
+        coverImageUrl?: string;
+        coverSourceName?: string;
+      }
+    ) => {
+      const items = payload.webMedia.filter((m) => !isLegacyVideoMediaItem(m));
       setState((prev) => {
         const next: AcademyState = {
           ...prev,
           courses: prev.courses.map((c) => {
             if (c.id !== courseId) return c;
+            const nextCover = sanitizeHttpUrl(payload.coverImageUrl) || sanitizeHttpUrl(c.coverImageUrl);
             return {
               ...c,
+              coverImageUrl: nextCover || c.coverImageUrl,
+              coverSourceName: payload.coverSourceName || c.coverSourceName,
               webResources: items,
               days: c.days.map((d, idx) => ({
                 ...d,
@@ -2175,13 +1645,48 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             };
           }),
         };
-        if (isGuestMode) writeGuestAcademyState(next);
+        if (isGuestMode) {
+          writeGuestAcademyState(next);
+        } else if (bearerToken) {
+          syncAcademyStateRequest(bearerToken, next).catch(() => {});
+        }
         pushStateToFirestore(next);
         return next;
       });
     },
-    [isGuestMode, pushStateToFirestore]
+    [bearerToken, isGuestMode, pushStateToFirestore]
   );
+
+  useEffect(() => {
+    if (!activeCourse?.id || !activeCourse.skillTopic) return;
+    const courseId = activeCourse.id;
+    if (autoBackfilledCoursesRef.current.has(courseId)) return;
+
+    const hasLegacyVideo =
+      (activeCourse.webResources || []).some((m) => isLegacyVideoMediaItem(m)) ||
+      activeCourse.days.some((d) => (d.webMedia || []).some((m) => isLegacyVideoMediaItem(m)));
+    const needsCover = !sanitizeHttpUrl(activeCourse.coverImageUrl);
+    const hasNoNonVideoMedia = !(activeCourse.webResources || []).some((m) => !isLegacyVideoMediaItem(m));
+
+    if (!needsCover && !hasLegacyVideo && !hasNoNonVideoMedia) return;
+    autoBackfilledCoursesRef.current.add(courseId);
+
+    refreshAcademyMediaRequest(bearerToken, {
+      topic: activeCourse.skillTopic,
+      courseId,
+      language,
+    })
+      .then((res) => {
+        if (Array.isArray(res.webMedia) && (res.webMedia.length > 0 || res.coverImageUrl)) {
+          handleAttachRefreshedMedia(courseId, {
+            webMedia: res.webMedia,
+            coverImageUrl: res.coverImageUrl,
+            coverSourceName: res.coverSourceName,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [activeCourse, bearerToken, handleAttachRefreshedMedia, language]);
 
   const handleDeleteCourse = async (courseId: string) => {
     playTapSound();
@@ -2615,10 +2120,18 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 {teachIndex === 0 && activeCourse && (
-                  <div className="h-28 sm:h-36 w-full rounded-2xl overflow-hidden border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)]">
+                  <div className="h-32 sm:h-40 w-full rounded-2xl overflow-hidden border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] relative">
                     <img
-                      src={getDomainIllustration(activeCourse.skillTopic)}
+                      src={resolveCourseCoverUrl(activeCourse)}
                       alt={activeCourse.skillTopic}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = buildUniqueTopicCoverSvg(
+                          activeCourse.skillTopic,
+                          activeCourse.coverSourceName || `NIVEAU ${activeCourse.level}`
+                        );
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -2635,16 +2148,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 <LessonIllustrationDeck
-                  visualType={currentTeachCard.visualType}
                   topic={activeCourse?.skillTopic || ''}
                   dayModule={activeDayModule}
                   courseResources={activeCourse?.webResources}
                   courseId={activeCourse?.id}
                   bearerToken={bearerToken}
                   language={language}
-                  onMediaRefreshed={(items) => {
+                  onMediaRefreshed={(payload) => {
                     if (activeCourse?.id) {
-                      handleAttachRefreshedMedia(activeCourse.id, items);
+                      handleAttachRefreshedMedia(activeCourse.id, payload);
                     }
                   }}
                 />
@@ -3735,7 +3247,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     const title = isEn ? preset.labelEn : preset.labelFr;
                     const cat = isEn ? preset.catEn : preset.catFr;
                     const isSelected = skillTopic.trim().toLowerCase() === title.toLowerCase();
-                    const coverImg = getDomainIllustration(title);
+                    const coverImg = getPresetCoverImage(preset.id, title, cat);
                     return (
                       <button
                         key={preset.id}
@@ -3938,8 +3450,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl overflow-hidden">
                   <div className="h-32 w-full overflow-hidden bg-[var(--bg-grouped)] border-b border-[var(--border-hairline)]">
                     <img
-                      src={getDomainIllustration(activeCourse.skillTopic)}
+                      src={resolveCourseCoverUrl(activeCourse)}
                       alt={activeCourse.skillTopic}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = buildUniqueTopicCoverSvg(
+                          activeCourse.skillTopic,
+                          activeCourse.coverSourceName || `NIVEAU ${activeCourse.level}`
+                        );
+                      }}
                       className="w-full h-full object-cover"
                     />
                   </div>
@@ -4138,9 +3658,17 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       >
                         <div className="h-28 w-full overflow-hidden bg-[var(--bg-grouped)] border-b border-[var(--border-hairline)]">
                           <img
-                            src={getDomainIllustration(course.skillTopic)}
+                            src={resolveCourseCoverUrl(course)}
                             alt={course.skillTopic}
+                            referrerPolicy="no-referrer"
                             loading="lazy"
+                            onError={(e) => {
+                              e.currentTarget.onerror = null;
+                              e.currentTarget.src = buildUniqueTopicCoverSvg(
+                                course.skillTopic,
+                                course.coverSourceName || `NIVEAU ${course.level}`
+                              );
+                            }}
                             className="w-full h-full object-cover"
                           />
                         </div>
@@ -4683,9 +4211,20 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           >
                             <div className="h-24 w-full overflow-hidden bg-[var(--bg-surface)] border-b border-[var(--border-hairline)]">
                               <img
-                                src={getDomainIllustration(entry.skillTopic)}
+                                src={
+                                  sanitizeHttpUrl(entry.coverImageUrl) ||
+                                  resolveCourseCoverUrl(entry.course, entry.skillTopic)
+                                }
                                 alt={entry.skillTopic}
+                                referrerPolicy="no-referrer"
                                 loading="lazy"
+                                onError={(e) => {
+                                  e.currentTarget.onerror = null;
+                                  e.currentTarget.src = buildUniqueTopicCoverSvg(
+                                    entry.skillTopic,
+                                    entry.coverSourceName || entry.authorName
+                                  );
+                                }}
                                 className="w-full h-full object-cover"
                               />
                             </div>

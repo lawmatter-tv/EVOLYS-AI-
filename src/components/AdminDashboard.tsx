@@ -124,7 +124,7 @@ type AdminSectionTab =
 
 function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   const diff = new Date(scheduledSendAt).getTime() - nowMs;
-  if (diff <= 0) return 'Délai 10 min écoulé · Prête à expédier';
+  if (diff <= 0) return 'En attente d’e-mail RH ou SMTP actif';
   const totalSec = Math.floor(diff / 1000);
   const mins = Math.floor(totalSec / 60);
   const secs = totalSec % 60;
@@ -1679,7 +1679,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     switch (status) {
       case 'queued_10m':
         return {
-          label: isEn ? '10m Queue' : 'File 10 min',
+          label: isEn ? 'Pending Direct Send' : 'En attente d’envoi direct',
           bg: 'var(--status-warn-bg)',
           color: 'var(--status-warn)',
         };
@@ -1925,12 +1925,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? '10-Min Queue (queued_10m)' : 'File d’attente 10 min'}
+              {isEn ? 'Pending Direct Send' : 'En attente d’envoi direct'}
             </p>
             <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
               {overview.stats.pending10mCount}{' '}
               <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                en attente
+                à relancer
               </span>
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
@@ -1980,8 +1980,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </h2>
                 <p className="text-xs text-[var(--text-secondary)]">
                   {overview.adminMailConfig?.configured
-                    ? `Active (${overview.adminMailConfig.provider.toUpperCase()}) : ${overview.adminMailConfig.senderEmail} — utilisée automatiquement pour la file 10 min et les newsletters B2B.`
-                    : 'Connectez votre adresse Gmail ou iCloud (mot de passe d’application) pour automatiser tous les envois de candidatures et newsletters.'}
+                    ? `Active (${overview.adminMailConfig.provider.toUpperCase()}) : ${overview.adminMailConfig.senderEmail} — utilisée automatiquement pour l’envoi direct immédiat (3 PDF) et les newsletters B2B.`
+                    : 'Connectez votre adresse Gmail ou iCloud (mot de passe d’application) ou définissez les variables SMTP serveur pour l’envoi direct immédiat.'}
                 </p>
               </div>
             </div>
@@ -2165,22 +2165,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <Clock className="w-4 h-4 text-[var(--accent-text)]" />
                 <h2 className="text-sm font-bold text-[var(--text-primary)]">
                   {isEn
-                    ? `10-Minute Auto-Send Queue (${queuedRelays.length})`
-                    : `File d’attente 10 min — Contrôle manuel (${queuedRelays.length})`}
+                    ? `Direct Dispatch Fallbacks (${queuedRelays.length})`
+                    : `Relances / Envois directs en attente (${queuedRelays.length})`}
                 </h2>
               </div>
               <span className="text-[11px] text-[var(--text-secondary)]">
                 {isEn
-                  ? 'Manual overrides: Dispatch Now or Disable Auto-Send per application'
-                  : 'Contrôles directs : Envoyer maintenant ou Désactiver l’envoi automatique'}
+                  ? 'Only applications missing an HR email or active SMTP appear here for manual retry'
+                  : 'Seuls les dossiers sans e-mail RH ou SMTP actif apparaissent ici pour relance'}
               </span>
             </div>
 
             {queuedRelays.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)]">
                 {isEn
-                  ? 'No applications currently waiting in the 10-minute auto-send queue.'
-                  : 'Aucune candidature en attente d’envoi automatique (queued_10m) pour le moment.'}
+                  ? 'All applications have been dispatched directly with no pending fallback.'
+                  : 'Toutes les candidatures ont été envoyées directement ; aucune relance en attente.'}
               </p>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">
@@ -2197,8 +2197,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </p>
                         <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
                           {qr.autoSendEnabled
-                            ? `Envoi automatique dans ${formatCountdown(qr.scheduledSendAt, nowMs)}`
-                            : 'Envoi automatique désactivé (attente validation admin)'}
+                            ? formatCountdown(qr.scheduledSendAt, nowMs)
+                            : 'Envoi automatique en pause'}
                           {qr.companyEmail ? ` · Destinataire : ${qr.companyEmail}` : ''}
                         </p>
                       </div>
@@ -2244,7 +2244,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {(
                 [
                   { id: 'all', label: 'Toutes' },
-                  { id: 'queued_10m', label: 'File 10 min' },
+                  { id: 'queued_10m', label: 'En attente RH/SMTP' },
                   { id: 'sent_to_company', label: 'Envoyées entreprise' },
                   { id: 'interview_invited', label: 'Entretien (Oui)' },
                   { id: 'declined', label: 'Refus (Non)' },
@@ -2265,7 +2265,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ))}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              Envoi automatique sous 10 min par défaut (désactivable par candidature)
+              Envoi direct immédiat des 3 PDF au clic du candidat (avec recherche d’e-mail RH auto)
             </p>
           </div>
 
@@ -2312,7 +2312,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent-text)]">
                               <Clock className="w-3.5 h-3.5" />
                               {relay.autoSendEnabled
-                                ? `Envoi IA auto dans ${formatCountdown(relay.scheduledSendAt, nowMs)}`
+                                ? formatCountdown(relay.scheduledSendAt, nowMs)
                                 : 'Envoi auto mis en pause'}
                             </span>
                           )}

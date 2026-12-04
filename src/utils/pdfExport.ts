@@ -1072,3 +1072,224 @@ export function buildThreeRelayPdfAttachments(
   ];
 }
 
+export interface CandidateMatchSheetParams {
+  cvData: StructuredCvData;
+  jobTitle: string;
+  company: string;
+  jobLocation?: string;
+  jobUrl?: string;
+  atsScore: number;
+  matchScore?: number;
+  motivationNote?: string;
+  availability?: string;
+  matchedKeywords?: string[];
+  language?: AppLanguage;
+  returnDocOnly?: boolean;
+}
+
+export function exportCandidateMatchSheetToPdf(params: CandidateMatchSheetParams): jsPDF {
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+  });
+  const isEn = params.language === 'en';
+  const marginX = 16;
+  const contentWidth = 178;
+  let y = 18;
+
+  const cv = params.cvData;
+  const candidateName = (cv.fullName || (isEn ? 'Candidate' : 'Candidat')).trim();
+  const cleanCompany = (params.company || (isEn ? 'Target Company' : 'Entreprise ciblée')).trim();
+  const cleanJobTitle = (params.jobTitle || cv.headline || (isEn ? 'Target Position' : 'Poste visé')).trim();
+  const compatScore = Math.max(70, Math.min(98, Math.round(params.matchScore || Math.max(82, params.atsScore || 85))));
+  const atsScore = Math.max(60, Math.min(99, Math.round(params.atsScore || 84)));
+
+  doc.setProperties({
+    title: `${candidateName} — ${cleanJobTitle}`,
+    subject: cleanCompany,
+    creator: 'EVOLYS CV Studio',
+  });
+
+  // Top emerald accent bar
+  doc.setFillColor(10, 77, 48);
+  doc.rect(marginX, 11, contentWidth, 2.2, 'F');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(10, 77, 48);
+  doc.text(
+    isEn
+      ? 'APPLICATION PROFILE & FIT SUMMARY'
+      : 'FICHE DE CANDIDATURE & ADÉQUATION PROFIL',
+    marginX,
+    y
+  );
+  y += 6.5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(17, 24, 20);
+  doc.text(`${candidateName}  ·  ${cleanJobTitle} — ${cleanCompany}`, marginX, y);
+  y += 5.5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(79, 93, 85);
+  const contactLine = [cv.email, cv.phone, cv.location || params.jobLocation].filter(Boolean).join('  |  ');
+  if (contactLine) {
+    doc.text(contactLine, marginX, y);
+    y += 6;
+  }
+
+  // Fit Metrics Box
+  doc.setFillColor(236, 253, 245);
+  doc.roundedRect(marginX, y, contentWidth, 16, 2, 2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(10, 77, 48);
+  doc.text(
+    isEn ? `Profile Alignment : ${compatScore}%` : `Adéquation au poste : ${compatScore}%`,
+    marginX + 5,
+    y + 6.5
+  );
+  doc.text(
+    isEn ? `ATS Readiness : ${atsScore}/100` : `Qualité CV ATS : ${atsScore}/100`,
+    marginX + 75,
+    y + 6.5
+  );
+  if (params.availability) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(17, 24, 20);
+    doc.text(
+      `${isEn ? 'Availability' : 'Disponibilité'} : ${params.availability}`,
+      marginX + 5,
+      y + 12.5
+    );
+  }
+  y += 22;
+
+  const drawSection = (heading: string, linesInput: string[]) => {
+    const cleanLines = linesInput.map((l) => l.trim()).filter(Boolean);
+    if (cleanLines.length === 0) return;
+    if (y > 260) {
+      doc.addPage();
+      y = 18;
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(10, 77, 48);
+    doc.text(heading.toUpperCase(), marginX, y);
+    y += 1.8;
+    doc.setDrawColor(214, 224, 218);
+    doc.line(marginX, y, marginX + contentWidth, y);
+    y += 5;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.setTextColor(17, 24, 20);
+    for (const item of cleanLines) {
+      const wrapped = doc.splitTextToSize(item, contentWidth - 2) as string[];
+      if (y + wrapped.length * 4.7 > 278) {
+        doc.addPage();
+        y = 18;
+      }
+      doc.text(wrapped, marginX + 1, y);
+      y += wrapped.length * 4.7 + 2;
+    }
+    y += 3;
+  };
+
+  drawSection(isEn ? 'Candidate Executive Summary' : 'Synthèse du profil candidat', [
+    cv.summary ||
+      (isEn
+        ? `${candidateName} brings verified experience aligned with ${cleanJobTitle} requirements at ${cleanCompany}.`
+        : `${candidateName} présente un parcours structuré et des compétences directement opérationnelles pour le poste de ${cleanJobTitle} chez ${cleanCompany}.`),
+  ]);
+
+  if (params.motivationNote?.trim()) {
+    drawSection(isEn ? 'Key Value Proposition' : 'Apport immédiat pour le poste', [
+      params.motivationNote.trim(),
+    ]);
+  }
+
+  const keySkills = (
+    params.matchedKeywords && params.matchedKeywords.length > 0
+      ? params.matchedKeywords
+      : cv.skills || []
+  ).slice(0, 14);
+  if (keySkills.length > 0) {
+    drawSection(isEn ? 'Core Competencies' : 'Compétences clés mobilisables', [
+      keySkills.join('  ·  '),
+    ]);
+  }
+
+  const expHighlights = (cv.experiences || []).slice(0, 4).map((e) => {
+    const bullet = e.bullets?.[0] ? ` — ${e.bullets[0]}` : '';
+    return `• ${e.role || ''} | ${e.company || ''} (${e.period || ''})${bullet}`;
+  });
+  drawSection(isEn ? 'Relevant Experience Highlights' : 'Expériences pertinentes', expHighlights);
+
+  const eduHighlights = (cv.education || []).slice(0, 3).map(
+    (ed) => `• ${ed.degree || ''} — ${ed.school || ''}${ed.period ? ` (${ed.period})` : ''}`
+  );
+  drawSection(isEn ? 'Education & Certifications' : 'Formation & Certifications', [
+    ...eduHighlights,
+    ...(cv.certifications || []).slice(0, 3).map((c) => `• Certification : ${c}`),
+  ]);
+
+  doc.setFontSize(8);
+  doc.setTextColor(110, 120, 114);
+  doc.text(
+    isEn
+      ? `Prepared with EVOLYS · Candidate dossier for ${cleanCompany}`
+      : `Dossier préparé avec EVOLYS · Candidature pour ${cleanCompany}`,
+    marginX,
+    286
+  );
+
+  if (!params.returnDocOnly) {
+    const slug = buildSafeRelaySlug(`${candidateName}_${cleanCompany}`);
+    triggerPdfFileDownload(doc, `3_Fiche_Profil_IA_${slug}.pdf`);
+  }
+
+  return doc;
+}
+
+export async function downloadThreeApplicationPdfs(params: {
+  cvData: StructuredCvData;
+  coverLetterText: string;
+  jobTitle: string;
+  company: string;
+  jobLocation?: string;
+  jobUrl?: string;
+  atsScore: number;
+  matchScore?: number;
+  motivationNote?: string;
+  availability?: string;
+  matchedKeywords?: string[];
+  language?: AppLanguage;
+}): Promise<void> {
+  const lang = params.language || 'fr';
+  const slug = buildSafeRelaySlug(`${params.cvData.fullName || 'Candidat'}_${params.company || 'Offre'}`);
+  const cvDoc = exportCvToPdf(params.cvData, 'evolys-modern', lang, { returnDocOnly: true });
+  const letterDoc = exportCoverLetterToPdf(
+    params.coverLetterText,
+    params.cvData.fullName || 'Candidat',
+    params.company || 'Entreprise',
+    { returnDocOnly: true }
+  );
+  const sheetDoc = exportCandidateMatchSheetToPdf({
+    ...params,
+    language: lang,
+    returnDocOnly: true,
+  });
+
+  triggerPdfFileDownload(cvDoc, `1_CV_${slug}.pdf`);
+  await new Promise((r) => setTimeout(r, 260));
+  triggerPdfFileDownload(letterDoc, `2_Lettre_Motivation_${slug}.pdf`);
+  await new Promise((r) => setTimeout(r, 260));
+  triggerPdfFileDownload(sheetDoc, `3_Fiche_Profil_IA_${slug}.pdf`);
+}
+

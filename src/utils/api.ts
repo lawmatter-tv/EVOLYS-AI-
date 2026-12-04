@@ -1013,7 +1013,16 @@ export function easyApplyRequest(
     candidateNote?: string;
     language: AppLanguage;
   }
-): Promise<{ ok: boolean; relay: RelayApplicationRecord; application?: CandidateApplication }> {
+): Promise<{
+  ok: boolean;
+  dispatchedImmediately?: boolean;
+  deliveryMode?: string;
+  resolvedCompanyEmail?: string;
+  reason?: string;
+  notification?: SmartNotification;
+  relay: RelayApplicationRecord;
+  application?: CandidateApplication;
+}> {
   return requestJson('/api/applications/easy-apply', {
     body: payload,
     bearerToken,
@@ -1602,7 +1611,7 @@ export function deleteCommunityCourseRequest(
 export function refreshAcademyMediaRequest(
   bearerToken: string | null | undefined,
   payload: { topic: string; courseId?: string; language?: AppLanguage }
-): Promise<{ webMedia: AcademyWebMediaItem[] }> {
+): Promise<{ webMedia: AcademyWebMediaItem[]; coverImageUrl?: string; coverSourceName?: string }> {
   return requestJson('/api/academy/media-refresh', {
     body: payload,
     bearerToken,

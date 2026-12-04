@@ -26,6 +26,7 @@ import {
   isPortalEmailAddress,
   isPrivateOrLocalIpOrHost,
   parseCvLocally,
+  pickUniqueCourseCoverFromMedia,
   recommendAcademyFromCvAi,
   recreateCvLocally,
   runResilientJsonAi,
@@ -153,7 +154,7 @@ const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 const APP_VERSION = process.env.APP_VERSION || '2026.05.29-launch';
 const ADMIN_EMAILS = new Set(['evolys.support@icloud.com', 'artifexoption@gmail.com']);
 const SUPPORT_EMAIL = CLIENT_SUPPORT_EMAIL;
-const AUTO_DISPATCH_DELAY_MS = 10 * 60 * 1000;
+const AUTO_DISPATCH_DELAY_MS = 0;
 
 const realtimeBus = new EventEmitter();
 realtimeBus.setMaxListeners(200);
@@ -436,12 +437,10 @@ interface PromoTaskSubmissionServer {
 
 interface AcademyWebMediaItemServer {
   id: string;
-  kind: 'video' | 'image' | 'draw' | 'schema' | 'article';
+  kind: 'image' | 'draw' | 'schema' | 'article';
   title: string;
   url?: string;
-  embedUrl?: string;
   thumbnailUrl?: string;
-  youtubeId?: string;
   sourceName?: string;
   caption?: string;
 }
@@ -513,6 +512,8 @@ interface AcademyCourseServer {
   sourceDocumentTitle?: string;
   authorName?: string;
   authorRole?: 'user' | 'admin' | 'ai';
+  coverImageUrl?: string;
+  coverSourceName?: string;
   webResources?: AcademyWebMediaItemServer[];
   isPublished?: boolean;
   communityCourseId?: string;
@@ -561,6 +562,8 @@ interface CommunityAcademyCourseServer {
   estimatedOutcome: string;
   lessonsCount: number;
   enrollCount: number;
+  coverImageUrl?: string;
+  coverSourceName?: string;
   webResources?: AcademyWebMediaItemServer[];
   course: AcademyCourseServer;
   createdAt: string;
@@ -793,12 +796,13 @@ function readStore(): StoreShape {
     return cachedStore;
   }
 
-  const candidates = [
-    CUSTOM_STORE_DIR ? path.join(CUSTOM_STORE_DIR, 'evolys-store.json') : '',
-    path.join(activeDataDir, 'evolys-store.json'),
-    path.join(DEFAULT_DATA_DIR, 'evolys-store.json'),
-    path.join(FALLBACK_TMP_DIR, 'evolys-store.json'),
-  ].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
+  const candidates = CUSTOM_STORE_DIR
+    ? [path.join(CUSTOM_STORE_DIR, 'evolys-store.json')]
+    : [
+        path.join(activeDataDir, 'evolys-store.json'),
+        path.join(DEFAULT_DATA_DIR, 'evolys-store.json'),
+        path.join(FALLBACK_TMP_DIR, 'evolys-store.json'),
+      ].filter((p, idx, arr) => Boolean(p) && arr.indexOf(p) === idx);
 
   const loaded = candidates
     .map((p) => parseStoreFromFile(p))
@@ -900,7 +904,7 @@ function writeStore(store: StoreShape, allowShrink = false): void {
     persistToDir(activeDataDir);
   }
 
-  if (activeDataDir !== FALLBACK_TMP_DIR) {
+  if (!CUSTOM_STORE_DIR && activeDataDir !== FALLBACK_TMP_DIR) {
     try {
       persistToDir(FALLBACK_TMP_DIR);
     } catch {
@@ -1850,11 +1854,9 @@ function syncWorkspaceRelayApp(store: StoreShape, relay: RelayApplicationRecordS
   const statusNote =
     relay.status === 'queued_10m'
       ? relay.dispatchNote ||
-        (isDueOrPast
-          ? `Dossier prêt · En attente d’expédition Admin (${relay.company})`
-          : 'Candidature enregistrée · Préparation du dossier en cours')
+        `Dossier 3 PDF prêt · En attente d’adresse RH ou de passerelle SMTP (${relay.company})`
       : relay.status === 'sent_to_company'
-        ? `Transmise à ${relay.company} par EVOLYS`
+        ? `Candidature envoyée directement à ${relay.company}${relay.companyEmail ? ` (${relay.companyEmail})` : ''} (CV + Lettre + Fiche joints)`
         : relay.status === 'interview_invited'
           ? `Entretien confirmé chez ${relay.company}`
           : `Réponse recruteur reçue (${relay.company})`;
@@ -2082,7 +2084,7 @@ Retourne UNIQUEMENT un objet JSON : { "message": string }`,
   return fallbackMsg;
 }
 
-function resolveActiveAdminMailConfig(store: StoreShape): {
+function resolveEnvSmtpConfig(): {
   configured: boolean;
   provider: 'icloud' | 'gmail' | 'custom' | 'none';
   senderEmail: string;
@@ -2091,30 +2093,7 @@ function resolveActiveAdminMailConfig(store: StoreShape): {
   smtpPort: number;
   secure: boolean;
   password: string;
-  updatedAt?: string;
-  lastVerifiedAt?: string;
-  lastError?: string;
 } {
-  const stored = store.adminMailConfig;
-  if (stored?.senderEmail && stored?.encryptedPassword) {
-    const decryptedPass = decryptSecretText(stored.encryptedPassword);
-    if (decryptedPass) {
-      return {
-        configured: true,
-        provider: stored.provider || 'icloud',
-        senderEmail: stored.senderEmail,
-        senderName: stored.senderName || 'EVOLYS Candidatures',
-        smtpHost: stored.smtpHost,
-        smtpPort: stored.smtpPort,
-        secure: stored.secure,
-        password: decryptedPass,
-        updatedAt: stored.updatedAt,
-        lastVerifiedAt: stored.lastVerifiedAt,
-        lastError: stored.lastError,
-      };
-    }
-  }
-
   const icloudUser = (process.env.ICLOUD_SMTP_USER || '').trim();
   const icloudPass = (process.env.ICLOUD_SMTP_PASS || '').trim();
   if (icloudUser && icloudPass) {
@@ -2145,8 +2124,8 @@ function resolveActiveAdminMailConfig(store: StoreShape): {
     };
   }
 
-  const adminUser = (process.env.ADMIN_MAIL_USER || '').trim();
-  const adminPass = (process.env.ADMIN_MAIL_PASS || '').trim();
+  const adminUser = (process.env.ADMIN_MAIL_USER || process.env.SMTP_USER || '').trim();
+  const adminPass = (process.env.ADMIN_MAIL_PASS || process.env.SMTP_PASS || '').trim();
   if (adminUser && adminPass) {
     const envProv = (process.env.ADMIN_MAIL_PROVIDER || '').trim().toLowerCase();
     const isGmail = envProv === 'gmail' || adminUser.toLowerCase().endsWith('@gmail.com');
@@ -2154,16 +2133,68 @@ function resolveActiveAdminMailConfig(store: StoreShape): {
       envProv === 'icloud' ||
       adminUser.toLowerCase().endsWith('@icloud.com') ||
       adminUser.toLowerCase().endsWith('@me.com');
+    const customHost = (process.env.SMTP_HOST || '').trim();
+    const customPort = Number(process.env.SMTP_PORT || 0);
     return {
       configured: true,
       provider: isGmail ? 'gmail' : isIcloud ? 'icloud' : 'custom',
       senderEmail: adminUser,
       senderName: 'EVOLYS Candidatures',
-      smtpHost: isGmail ? 'smtp.gmail.com' : 'smtp.mail.me.com',
-      smtpPort: isGmail ? 465 : 587,
-      secure: isGmail,
+      smtpHost: customHost || (isGmail ? 'smtp.gmail.com' : 'smtp.mail.me.com'),
+      smtpPort: customPort || (isGmail ? 465 : 587),
+      secure: customPort ? customPort === 465 : isGmail,
       password: adminPass,
     };
+  }
+
+  return {
+    configured: false,
+    provider: 'none',
+    senderEmail: '',
+    senderName: 'EVOLYS Candidatures',
+    smtpHost: '',
+    smtpPort: 587,
+    secure: false,
+    password: '',
+  };
+}
+
+function resolveActiveAdminMailConfig(store: StoreShape): {
+  configured: boolean;
+  provider: 'icloud' | 'gmail' | 'custom' | 'none';
+  senderEmail: string;
+  senderName: string;
+  smtpHost: string;
+  smtpPort: number;
+  secure: boolean;
+  password: string;
+  updatedAt?: string;
+  lastVerifiedAt?: string;
+  lastError?: string;
+} {
+  const envCfg = resolveEnvSmtpConfig();
+  const stored = store.adminMailConfig;
+  if (stored?.senderEmail && stored?.encryptedPassword && !(stored.lastError && envCfg.configured)) {
+    const decryptedPass = decryptSecretText(stored.encryptedPassword);
+    if (decryptedPass) {
+      return {
+        configured: true,
+        provider: stored.provider || 'icloud',
+        senderEmail: stored.senderEmail,
+        senderName: stored.senderName || 'EVOLYS Candidatures',
+        smtpHost: stored.smtpHost,
+        smtpPort: stored.smtpPort,
+        secure: stored.secure,
+        password: decryptedPass,
+        updatedAt: stored.updatedAt,
+        lastVerifiedAt: stored.lastVerifiedAt,
+        lastError: stored.lastError,
+      };
+    }
+  }
+
+  if (envCfg.configured) {
+    return envCfg;
   }
 
   return {
@@ -2296,51 +2327,55 @@ async function sendEvolysEmail(params: {
     return { ok: false, mode: 'none', error: 'Destinataire ou objet invalide.' };
   }
 
+  const trySmtpConfig = async (cfg: ReturnType<typeof resolveActiveAdminMailConfig>) => {
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.secure,
+      requireTLS: !cfg.secure,
+      auth: {
+        user: cfg.senderEmail,
+        pass: cfg.password,
+      },
+      connectionTimeout: 12000,
+      greetingTimeout: 12000,
+      socketTimeout: 20000,
+    });
+
+    const replyToAddr = sanitizeEmailHeader(params.replyTo || cfg.senderEmail);
+    const fromHeader = `${sanitizeEmailHeader(cfg.senderName || 'EVOLYS Candidatures')} <${cfg.senderEmail}>`;
+
+    await transporter.sendMail({
+      from: fromHeader,
+      to: safeRecipients.join(', '),
+      replyTo: isValidEmailAddress(replyToAddr) ? replyToAddr : cfg.senderEmail,
+      subject: safeSubject,
+      text: params.text || undefined,
+      html: params.html,
+      attachments: (params.attachments || []).map((att) => ({
+        filename: att.filename,
+        content: Buffer.from(att.content, 'base64'),
+        contentType: att.content_type || 'application/octet-stream',
+      })),
+    });
+
+    const mode: 'admin_icloud' | 'admin_gmail' | 'admin_smtp' =
+      cfg.provider === 'icloud'
+        ? 'admin_icloud'
+        : cfg.provider === 'gmail'
+          ? 'admin_gmail'
+          : 'admin_smtp';
+    return mode;
+  };
+
   const mailCfg = resolveActiveAdminMailConfig(store);
   if (mailCfg.configured && mailCfg.senderEmail && mailCfg.password) {
     try {
-      const transporter = nodemailer.createTransport({
-        host: mailCfg.smtpHost,
-        port: mailCfg.smtpPort,
-        secure: mailCfg.secure,
-        requireTLS: !mailCfg.secure,
-        auth: {
-          user: mailCfg.senderEmail,
-          pass: mailCfg.password,
-        },
-        connectionTimeout: 12000,
-        greetingTimeout: 12000,
-        socketTimeout: 20000,
-      });
-
-      const replyToAddr = sanitizeEmailHeader(params.replyTo || mailCfg.senderEmail);
-      const fromHeader = `${sanitizeEmailHeader(mailCfg.senderName || 'EVOLYS Candidatures')} <${mailCfg.senderEmail}>`;
-
-      await transporter.sendMail({
-        from: fromHeader,
-        to: safeRecipients.join(', '),
-        replyTo: isValidEmailAddress(replyToAddr) ? replyToAddr : mailCfg.senderEmail,
-        subject: safeSubject,
-        text: params.text || undefined,
-        html: params.html,
-        attachments: (params.attachments || []).map((att) => ({
-          filename: att.filename,
-          content: Buffer.from(att.content, 'base64'),
-          contentType: att.content_type || 'application/octet-stream',
-        })),
-      });
-
+      const mode = await trySmtpConfig(mailCfg);
       if (store.adminMailConfig) {
         store.adminMailConfig.lastVerifiedAt = new Date().toISOString();
         store.adminMailConfig.lastError = undefined;
       }
-
-      const mode =
-        mailCfg.provider === 'icloud'
-          ? 'admin_icloud'
-          : mailCfg.provider === 'gmail'
-            ? 'admin_gmail'
-            : 'admin_smtp';
       return { ok: true, mode };
     } catch (smtpErr) {
       const errMsg = smtpErr instanceof Error ? smtpErr.message : String(smtpErr || 'Erreur SMTP');
@@ -2348,6 +2383,24 @@ async function sendEvolysEmail(params: {
         store.adminMailConfig.lastError = errMsg.slice(0, 240);
       }
       console.warn('[EVOLYS SMTP Mailer]', errMsg);
+
+      const envFallback = resolveEnvSmtpConfig();
+      if (
+        envFallback.configured &&
+        envFallback.senderEmail &&
+        envFallback.password &&
+        envFallback.senderEmail.toLowerCase() !== mailCfg.senderEmail.toLowerCase()
+      ) {
+        try {
+          const fallbackMode = await trySmtpConfig(envFallback);
+          return { ok: true, mode: fallbackMode };
+        } catch (fallbackErr) {
+          console.warn(
+            '[EVOLYS SMTP Env Fallback]',
+            fallbackErr instanceof Error ? fallbackErr.message : fallbackErr
+          );
+        }
+      }
     }
   }
 
@@ -2547,6 +2600,7 @@ async function dispatchRelayApplication(
   emailError?: string;
   attachmentsCount: number;
   feedbackUrl: string;
+  notification?: SmartNotificationServer;
 }> {
   const feedbackUrl = `${appOrigin}/?recruiter_feedback=${encodeURIComponent(relay.recruiterToken)}`;
   const d = relay.adminDossier;
@@ -2617,12 +2671,12 @@ async function dispatchRelayApplication(
         replyTo: relay.candidateEmail || CLIENT_SUPPORT_EMAIL,
         attachments,
       })
-    : { ok: false, mode: 'none' as const, error: "Adresse e-mail de l'entreprise manquante." };
+    : { ok: false, mode: 'none' as const, error: "Adresse e-mail RH de l'entreprise introuvable." };
 
   if (!emailResult.ok || emailResult.mode === 'none') {
     const noteMsg = !relay.companyEmail
-      ? `Dossier prêt · En attente d’adresse e-mail pour ${relay.company}`
-      : emailResult.error || 'Dossier prêt · En attente de transmission Admin (Gmail/iCloud).';
+      ? `Dossier 3 PDF prêt · Aucun e-mail RH public trouvé pour ${relay.company}`
+      : `Dossier 3 PDF prêt · En attente de passerelle SMTP serveur (${emailResult.error || 'Gmail/iCloud non configuré'})`;
     if (relay.dispatchNote !== noteMsg) {
       relay.dispatchNote = noteMsg;
       relay.updatedAt = new Date().toISOString();
@@ -2632,7 +2686,7 @@ async function dispatchRelayApplication(
     return {
       deliveredViaResend: false,
       deliveryMode: 'none',
-      emailError: emailResult.error || 'Aucun expéditeur SMTP/iCloud/Gmail actif sur le serveur.',
+      emailError: emailResult.error || 'Aucun expéditeur SMTP Gmail/iCloud actif sur le serveur.',
       attachmentsCount: attachments.length,
       feedbackUrl,
     };
@@ -2647,15 +2701,20 @@ async function dispatchRelayApplication(
   store.relayApplications[relay.id] = relay;
   syncWorkspaceRelayApp(store, relay);
 
-  pushNotificationInStore(
+  const sentNotif = pushNotificationInStore(
     store,
     relay.ownerUid,
     {
-      title: `Candidature soumise chez ${relay.company}`,
-      body: `EVOLYS a transmis votre dossier officiel (CV PDF + Lettre PDF + Fiche Analyse IA PDF) pour « ${relay.jobTitle} ».`,
+      title: `Candidature envoyée à ${relay.company}`,
+      body: `EVOLYS a transmis directement votre dossier complet (CV PDF + Lettre PDF + Fiche Analyse IA PDF) à ${relay.companyEmail} pour « ${relay.jobTitle} ».`,
       category: 'application',
       actionView: 'applications',
-      meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+      meta: {
+        relayId: relay.id,
+        company: relay.company,
+        jobTitle: relay.jobTitle,
+        companyEmail: relay.companyEmail || '',
+      },
     },
     { customId: `ntf_sent_${relay.id}`, dedupeHours: 48 }
   );
@@ -2668,6 +2727,7 @@ async function dispatchRelayApplication(
     deliveryMode: relay.emailDeliveryMode,
     attachmentsCount: attachments.length,
     feedbackUrl,
+    notification: sentNotif,
   };
 }
 
@@ -6899,14 +6959,42 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       const matchedExistingContact = !companyEmail
         ? findContactForRelay(store, { company, jobUrl })
         : undefined;
-      const effectiveCompanyEmail = companyEmail || matchedExistingContact?.email || '';
-      const companyPhone =
+      let effectiveCompanyEmail = companyEmail || matchedExistingContact?.email || '';
+      let companyPhone =
         String(body.companyPhone || matchedExistingContact?.phone || '').trim().slice(0, 60) || undefined;
+      let hrLookupSourceNote = '';
+
+      // Direct automatic HR email lookup when user clicks Send and no email is known yet
+      if (!effectiveCompanyEmail) {
+        try {
+          const foundHr = await findCompanyHrEmailAi({
+            company,
+            jobTitle,
+            jobLocation,
+            jobUrl,
+            jobDescription,
+          });
+          if (foundHr.email && isValidEmailAddress(foundHr.email)) {
+            effectiveCompanyEmail = sanitizeEmailHeader(foundHr.email).toLowerCase().slice(0, 200);
+          }
+          if (!companyPhone && foundHr.phone) {
+            companyPhone = String(foundHr.phone).trim().slice(0, 60) || undefined;
+          }
+          hrLookupSourceNote = foundHr.sourceNote || '';
+        } catch {
+          // Non-blocking fallback
+        }
+      }
+
       const contactInfo =
         String(
           body.contactInfo ||
             matchedExistingContact?.contactInfo ||
-            [effectiveCompanyEmail ? `E-mail : ${effectiveCompanyEmail}` : '', companyPhone ? `Tél : ${companyPhone}` : '']
+            [
+              effectiveCompanyEmail ? `E-mail : ${effectiveCompanyEmail}` : '',
+              companyPhone ? `Tél : ${companyPhone}` : '',
+              hrLookupSourceNote && effectiveCompanyEmail ? hrLookupSourceNote : '',
+            ]
               .filter(Boolean)
               .join(' · ')
         )
@@ -6959,21 +7047,30 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       syncWorkspaceRelayApp(store, relay);
 
-      pushNotificationInStore(store, uid, {
-        title: `Candidature enregistrée · ${company}`,
-        body: `Votre dossier complet pour ${company} (${jobTitle}) a été préparé et va être transmis automatiquement.`,
-        category: 'application',
-        actionView: 'applications',
-        meta: { relayId, company, jobTitle },
-      });
+      // Direct immediate 3-PDF dispatch (no Admin validation & no 10-minute delay)
+      const dispatchResult = await dispatchRelayApplication(store, relay, resolveAppOrigin(req));
+      let clientNotification: SmartNotificationServer | undefined = dispatchResult.notification;
+      let reason: string | undefined;
 
-      notifyAllAdmins(store, {
-        title: `Nouvelle candidature reçue : ${relay.candidateName}`,
-        body: `Poste : ${jobTitle} chez ${company} (Match ${matchScore}% · ATS ${atsScore}/100). Envoi auto dans 10 min.`,
-        category: 'application',
-        actionView: 'admin',
-        meta: { relayId, company, jobTitle },
-      });
+      if (!dispatchResult.deliveredViaResend) {
+        reason = !effectiveCompanyEmail ? 'missing_company_email' : 'missing_smtp_config';
+        clientNotification = pushNotificationInStore(
+          store,
+          uid,
+          {
+            title: !effectiveCompanyEmail
+              ? `E-mail RH introuvable · ${company}`
+              : `Dossier prêt · ${company}`,
+            body: !effectiveCompanyEmail
+              ? `Vos 3 fichiers PDF pour « ${jobTitle} » sont prêts, mais aucun e-mail RH public n’a été détecté pour ${company}.`
+              : `Vos 3 fichiers PDF pour « ${jobTitle} » sont prêts. Activez le SMTP Gmail/iCloud sur le serveur pour l’expédition directe.`,
+            category: 'application',
+            actionView: 'applications',
+            meta: { relayId, company, jobTitle },
+          },
+          { customId: `ntf_pending_${relayId}`, dedupeHours: 48 }
+        );
+      }
 
       writeStore(store);
 
@@ -6983,6 +7080,11 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       res.json({
         ok: true,
+        dispatchedImmediately: dispatchResult.deliveredViaResend,
+        deliveryMode: dispatchResult.deliveryMode,
+        resolvedCompanyEmail: effectiveCompanyEmail || undefined,
+        reason,
+        notification: clientNotification,
         relay,
         application: (store.workspaces[uid]?.applications as Record<string, unknown>[])?.find(
           (a) => a.relayId === relayId
@@ -9124,6 +9226,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       estimatedOutcome: course.estimatedOutcome,
       lessonsCount: Array.isArray(course.days) ? course.days.length : 6,
       enrollCount: existingEntry?.enrollCount || 0,
+      coverImageUrl: course.coverImageUrl,
+      coverSourceName: course.coverSourceName,
       webResources: course.webResources || [],
       course: {
         ...cloneCourseTemplateForCommunity(course),
@@ -9499,6 +9603,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         return;
       }
       const webMedia = await discoverEducationalWebMediaAi({ topic, language });
+      const coverInfo = pickUniqueCourseCoverFromMedia(webMedia);
 
       const uid = resolveOptionalAuthUid(req);
       if (uid && courseId) {
@@ -9507,16 +9612,24 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         const target = state?.courses.find((c) => c.id === courseId);
         if (target && webMedia.length > 0) {
           target.webResources = webMedia;
-          target.days = target.days.map((d, idx) => ({
-            ...d,
-            webMedia: [webMedia[idx % webMedia.length]],
-          }));
+          if (coverInfo.coverImageUrl) {
+            target.coverImageUrl = coverInfo.coverImageUrl;
+            target.coverSourceName = coverInfo.coverSourceName;
+          }
+          target.days = target.days.map((d, idx) => {
+            const primary = webMedia[idx % webMedia.length];
+            const secondary = webMedia.length > 1 ? webMedia[(idx + 2) % webMedia.length] : null;
+            return {
+              ...d,
+              webMedia: secondary && secondary.id !== primary.id ? [primary, secondary] : [primary],
+            };
+          });
           target.updatedAt = new Date().toISOString();
           writeStore(store);
         }
       }
 
-      res.json({ webMedia });
+      res.json({ webMedia, ...coverInfo });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -9629,6 +9742,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           : {}),
         authorName,
         authorRole: user ? (isAdmin ? 'admin' : 'user') : 'ai',
+        coverImageUrl: generated.coverImageUrl,
+        coverSourceName: generated.coverSourceName,
         webResources: generated.webResources || [],
         days: generated.days.map((d) => ({
           day: d.day,

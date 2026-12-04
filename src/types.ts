@@ -553,12 +553,10 @@ export interface AcademyInteractiveStep {
 
 export interface AcademyWebMediaItem {
   id: string;
-  kind: 'video' | 'image' | 'draw' | 'schema' | 'article';
+  kind: 'image' | 'draw' | 'schema' | 'article';
   title: string;
   url?: string;
-  embedUrl?: string;
   thumbnailUrl?: string;
-  youtubeId?: string;
   caption?: string;
   sourceName?: string;
 }
@@ -637,6 +635,8 @@ export interface AcademyCourse {
   sourceDocumentTitle?: string;
   authorName?: string;
   authorRole?: 'admin' | 'user' | 'ai';
+  coverImageUrl?: string;
+  coverSourceName?: string;
   webResources?: AcademyWebMediaItem[];
   isPublished?: boolean;
   communityCourseId?: string;
@@ -683,6 +683,8 @@ export interface CommunityAcademyCourse {
   estimatedOutcome: string;
   lessonsCount: number;
   enrollCount: number;
+  coverImageUrl?: string;
+  coverSourceName?: string;
   webResources?: AcademyWebMediaItem[];
   course: AcademyCourse;
   createdAt: string;

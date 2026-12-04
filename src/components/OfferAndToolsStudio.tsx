@@ -11,6 +11,7 @@ import {
   Download,
   ExternalLink,
   FileEdit,
+  FileText,
   Globe,
   Link2,
   Loader2,
@@ -37,14 +38,15 @@ import {
   JobMatchResult,
   JobSearchResult,
   RecreatedCvResult,
+  SmartNotification,
   StructuredCvData,
 } from '../types';
 import {
   companyCompatibilityRequest,
   compareOfferRequest,
-  easyApplyRequest,
   generateCoverLetterRequest,
   generateInterviewPrepRequest,
+  openExternalUrl,
   parseExternalOfferUrlRequest,
   sanitizeHttpUrl,
   searchLocalizedJobsRequest,
@@ -52,14 +54,18 @@ import {
   trackJobInteractionRequest,
 } from '../utils/api';
 import { formatStructuredCvAsText, normalizeStructuredCv } from '../utils/cvFormat';
-import { exportCoverLetterToPdf } from '../utils/pdfExport';
+import {
+  downloadThreeApplicationPdfs,
+  exportCandidateMatchSheetToPdf,
+  exportCoverLetterToPdf,
+  exportCvToPdf,
+} from '../utils/pdfExport';
 import { createDraftViaGmail, sendApplicationViaGmail } from '../utils/gmail';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { CollapsibleSection } from './CollapsibleSection';
 import {
   auth,
   saveLiveContactToFirestore,
-  saveLiveRelayToFirestore,
 } from '../firebase';
 
 export type OfferToolTab =
@@ -85,7 +91,16 @@ interface OfferAndToolsStudioProps {
   onBackToAnalysis: () => void;
   onSaveApplication: (app: Omit<CandidateApplication, 'id'>) => void;
   bearerToken?: string | null;
-  onEasyApplySuccess?: (app: CandidateApplication) => void;
+  onEasyApplySuccess?: (
+    app: CandidateApplication,
+    meta?: {
+      dispatchedImmediately?: boolean;
+      deliveryMode?: string;
+      resolvedCompanyEmail?: string;
+      reason?: string;
+      notification?: SmartNotification;
+    }
+  ) => void;
   onOpenBusinessUpgrade?: () => void;
 }
 
@@ -167,7 +182,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   const [loadingInterview, setLoadingInterview] = useState(false);
   const [revealedStarIds, setRevealedStarIds] = useState<string[]>([]);
 
-  // LinkedIn-style Easy Apply Modal State (silent auto-filled contact + fast questionnaire)
+  // 3-PDF Apply Dossier Modal State (Prepare 3 clean PDFs & redirect candidate to listing)
   const [easyApplyJob, setEasyApplyJob] = useState<{
     company: string;
     jobTitle: string;
@@ -177,14 +192,16 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     contactEmail?: string;
     contactPhone?: string;
     contactInfo?: string;
+    matchScore?: number;
   } | null>(null);
-  const [easyApplyCompanyEmail, setEasyApplyCompanyEmail] = useState('');
+  const [easyApplyPreparedCv, setEasyApplyPreparedCv] = useState<StructuredCvData | null>(null);
+  const [easyApplyLetterText, setEasyApplyLetterText] = useState('');
   const [easyApplyCandidateName, setEasyApplyCandidateName] = useState('');
   const [easyApplyAvailability, setEasyApplyAvailability] = useState('Immédiate');
-  const [easyApplyMotivation, setEasyApplyMotivation] = useState('');
-  const [easyApplyNote, setEasyApplyNote] = useState('');
   const [easyApplyAutoTailor, setEasyApplyAutoTailor] = useState(true);
-  const [submittingEasyApply, setSubmittingEasyApply] = useState(false);
+  const [preparingThreePdfs, setPreparingThreePdfs] = useState(false);
+  const [downloadingAllPdfs, setDownloadingAllPdfs] = useState(false);
+  const [copiedContactBadge, setCopiedContactBadge] = useState<string | null>(null);
   const [easyApplyNotice, setEasyApplyNotice] = useState<string | null>(null);
   const [tabMenuOpen, setTabMenuOpen] = useState(false);
 
@@ -687,6 +704,81 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     );
   };
 
+  const buildFallbackLetterForOffer = (params: {
+    candidateName: string;
+    jobTitle: string;
+    company: string;
+    skills: string[];
+  }) => {
+    const topSkills = params.skills.slice(0, 5).join(', ');
+    if (isEn) {
+      return `Dear Hiring Team at ${params.company},\n\nI am writing to express my strong interest in the ${params.jobTitle} position. Backed by hands-on experience and verified skills${topSkills ? ` (${topSkills})` : ''}, I am ready to contribute immediately to your team's objectives.\n\nEnclosed are my tailored resume and application profile sheet detailing my background and achievements. I would welcome the opportunity to discuss how my expertise aligns with your current needs.\n\nBest regards,\n${params.candidateName}`;
+    }
+    return `Madame, Monsieur,\n\nC’est avec un vif intérêt que je vous soumets ma candidature au poste de ${params.jobTitle} au sein de ${params.company}.\n\nFort(e) de mon expérience professionnelle et de mes compétences opérationnelles${topSkills ? ` (${topSkills})` : ''}, je suis prêt(e) à m’investir rapidement pour contribuer concrètement aux objectifs de votre équipe.\n\nVous trouverez ci-joint mon CV optimisé ainsi que ma fiche récapitulative de compétences. Je reste à votre entière disposition pour un entretien.\n\nJe vous prie d’agréer, Madame, Monsieur, l’expression de mes salutations distinguées.\n\n${params.candidateName}`;
+  };
+
+  const prepareThreeFilesForJob = async (
+    job: {
+      company: string;
+      jobTitle: string;
+      jobLocation: string;
+      jobUrl: string;
+      jobDescription: string;
+    },
+    candidateName: string,
+    shouldTailor: boolean
+  ) => {
+    setPreparingThreePdfs(true);
+    const baseCv: StructuredCvData = {
+      ...resolvedStructuredCv,
+      fullName: candidateName.trim() || resolvedStructuredCv.fullName,
+    };
+    setEasyApplyPreparedCv(baseCv);
+
+    const descText =
+      job.jobDescription.trim().length > 25
+        ? job.jobDescription.trim()
+        : `${job.jobTitle} chez ${job.company} (${job.jobLocation})`;
+
+    const tailorTask = shouldTailor
+      ? tailorCvToOfferRequest({
+          extractedText: analysis.extractedText || resolvedCvText,
+          structuredCv: baseCv,
+          jobOfferText: descText,
+          jobTitle: job.jobTitle,
+          company: job.company,
+          tone: 'evolys-modern',
+          language,
+        })
+          .then((res) => {
+            setEasyApplyPreparedCv({
+              ...res.cv,
+              fullName: candidateName.trim() || res.cv.fullName,
+            });
+          })
+          .catch(() => {})
+      : Promise.resolve();
+
+    const letterTask = generateCoverLetterRequest({
+      cvText: analysis.extractedText || resolvedCvText,
+      structuredCv: baseCv,
+      jobOfferText: descText,
+      companyName: job.company,
+      jobTitle: job.jobTitle,
+      tone: 'professionnel',
+      language,
+    })
+      .then((res) => {
+        if (res.fullText?.trim()) {
+          setEasyApplyLetterText(res.fullText.trim());
+        }
+      })
+      .catch(() => {});
+
+    await Promise.allSettled([tailorTask, letterTask]);
+    setPreparingThreePdfs(false);
+  };
+
   const openEasyApplyForJob = (params: {
     company: string;
     jobTitle: string;
@@ -696,17 +788,18 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     contactEmail?: string;
     contactPhone?: string;
     contactInfo?: string;
+    matchScore?: number;
   }) => {
     setError(null);
     setEasyApplyNotice(null);
+    setCopiedContactBadge(null);
     const resolvedContactEmail = params.contactEmail || recipientEmail || '';
     if (resolvedContactEmail) setRecipientEmail(resolvedContactEmail);
-    setEasyApplyCompanyEmail(resolvedContactEmail);
-    setEasyApplyCandidateName(resolvedStructuredCv.fullName || '');
+    const candName = resolvedStructuredCv.fullName || (isEn ? 'Candidate' : 'Candidat');
+    setEasyApplyCandidateName(candName);
     setEasyApplyAvailability(isEn ? 'Immediate' : 'Immédiate');
-    setEasyApplyMotivation('');
-    setEasyApplyNote('');
-    setEasyApplyJob({
+
+    const jobPayload = {
       company: params.company || (isEn ? 'Target Company' : 'Entreprise ciblée'),
       jobTitle: params.jobTitle || targetRole || (isEn ? 'Target Position' : 'Poste visé'),
       jobLocation: params.jobLocation || userLocality,
@@ -715,7 +808,24 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       contactEmail: resolvedContactEmail || undefined,
       contactPhone: params.contactPhone || undefined,
       contactInfo: params.contactInfo,
-    });
+      matchScore: params.matchScore,
+    };
+
+    const initialLetter =
+      editedLetterText.trim() && companyName.trim().toLowerCase() === jobPayload.company.toLowerCase()
+        ? editedLetterText.trim()
+        : buildFallbackLetterForOffer({
+            candidateName: candName,
+            jobTitle: jobPayload.jobTitle,
+            company: jobPayload.company,
+            skills: resolvedStructuredCv.skills || [],
+          });
+
+    setEasyApplyLetterText(initialLetter);
+    setEasyApplyPreparedCv({ ...resolvedStructuredCv, fullName: candName });
+    setEasyApplyJob(jobPayload);
+    void prepareThreeFilesForJob(jobPayload, candName, easyApplyAutoTailor);
+
     trackOfferInteraction('viewed', {
       company: params.company,
       title: params.jobTitle,
@@ -726,116 +836,98 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     });
   };
 
-  const handleSubmitEasyApply = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const getActiveDossierCv = (): StructuredCvData => ({
+    ...(easyApplyPreparedCv || resolvedStructuredCv),
+    fullName: easyApplyCandidateName.trim() || resolvedStructuredCv.fullName,
+  });
+
+  const handleDownloadAllThreePdfs = async () => {
     if (!easyApplyJob) return;
-    setSubmittingEasyApply(true);
-    setError(null);
-    setBusinessUpgradeRequired(false);
+    setDownloadingAllPdfs(true);
     try {
-      let cvToSend = {
-        ...resolvedStructuredCv,
-        fullName: easyApplyCandidateName.trim() || resolvedStructuredCv.fullName,
-      };
-      if (easyApplyAutoTailor && easyApplyJob.jobDescription.trim().length > 20) {
-        try {
-          const tailored = await tailorCvToOfferRequest({
-            extractedText: analysis.extractedText || resolvedCvText,
-            structuredCv: cvToSend,
-            jobOfferText: easyApplyJob.jobDescription,
-            jobTitle: easyApplyJob.jobTitle,
-            company: easyApplyJob.company,
-            tone: 'evolys-modern',
-            language,
-          });
-          cvToSend = {
-            ...tailored.cv,
-            fullName: easyApplyCandidateName.trim() || tailored.cv.fullName,
-          };
-        } catch (tailorErr) {
-          if ((tailorErr as { code?: string })?.code === 'BUSINESS_PLAN_REQUIRED') {
-            throw tailorErr;
-          }
-          // Keep current CV if fast tailoring fails for non-abuse reasons
-        }
-      }
-
-      const compiledNote = [
-        easyApplyAvailability ? `Disponibilité : ${easyApplyAvailability}` : '',
-        easyApplyMotivation.trim() ? `Motivation : ${easyApplyMotivation.trim()}` : '',
-        easyApplyNote.trim() ? `Note : ${easyApplyNote.trim()}` : '',
-      ]
-        .filter(Boolean)
-        .join(' | ');
-
-      const res = await easyApplyRequest(bearerToken, {
-        company: easyApplyJob.company,
-        companyEmail: easyApplyCompanyEmail.trim() || undefined,
-        companyPhone: easyApplyJob.contactPhone || undefined,
-        contactInfo: easyApplyJob.contactInfo || undefined,
+      await downloadThreeApplicationPdfs({
+        cvData: getActiveDossierCv(),
+        coverLetterText: easyApplyLetterText,
         jobTitle: easyApplyJob.jobTitle,
+        company: easyApplyJob.company,
         jobLocation: easyApplyJob.jobLocation,
-        jobUrl: easyApplyJob.jobUrl || undefined,
-        jobDescription:
-          easyApplyJob.jobDescription || `${easyApplyJob.jobTitle} — ${easyApplyJob.company}`,
+        jobUrl: easyApplyJob.jobUrl,
         atsScore: analysis.formatScore,
-        cvData: cvToSend,
-        coverLetterText: editedLetterText.trim() || undefined,
-        candidateNote: compiledNote || undefined,
+        matchScore: easyApplyJob.matchScore || matchResult?.matchScore,
+        availability: easyApplyAvailability,
+        matchedKeywords: matchResult?.matchedKeywords,
         language,
       });
-
-      if (auth.currentUser) {
-        const fbUser = auth.currentUser;
-        if (res.relay) {
-          void saveLiveRelayToFirestore(res.relay).catch(() => {});
-        }
-        const actorName = resolvedStructuredCv.fullName || fbUser.displayName || fbUser.email || 'Candidat';
-        const actorEmail = connectedEmail || fbUser.email || resolvedStructuredCv.email || '';
-        void saveLiveContactToFirestore({
-          companyName: easyApplyJob.company,
-          email: easyApplyCompanyEmail.trim() || easyApplyJob.contactEmail || undefined,
-          contactInfo: easyApplyJob.contactInfo || undefined,
-          lastJobTitle: easyApplyJob.jobTitle,
-          jobUrl: easyApplyJob.jobUrl || undefined,
-          locality: easyApplyJob.jobLocation || userLocality || undefined,
-          source: 'application',
-          discoveredByName: actorName,
-          discoveredByEmail: actorEmail || undefined,
-          interaction: {
-            uid: fbUser.uid,
-            userName: actorName,
-            userEmail: actorEmail,
-            jobTitle: easyApplyJob.jobTitle,
-            action: 'applied',
-            at: new Date().toISOString(),
-          },
-        }).catch(() => {});
-      }
-
-      if (res.application) {
-        onEasyApplySuccess?.(res.application);
-      }
-      setEasyApplyNotice(
-        isEn
-          ? `Application sent! EVOLYS is preparing and forwarding your complete file to ${easyApplyJob.company}.`
-          : `Candidature enregistrée ! EVOLYS prépare et transmet votre dossier complet à ${easyApplyJob.company}.`
-      );
-      setEasyApplyJob(null);
-    } catch (err) {
-      const code = (err as { code?: string })?.code;
-      setBusinessUpgradeRequired(code === 'BUSINESS_PLAN_REQUIRED');
-      if (code === 'BUSINESS_PLAN_REQUIRED') {
-        setEasyApplyJob(null);
-      }
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Impossible d’envoyer la candidature simple EVOLYS.'
-      );
     } finally {
-      setSubmittingEasyApply(false);
+      setDownloadingAllPdfs(false);
     }
+  };
+
+  const getDirectListingUrl = (): string => {
+    if (!easyApplyJob) return '';
+    const direct = sanitizeHttpUrl(easyApplyJob.jobUrl);
+    if (direct) return direct;
+    const q = `${easyApplyJob.jobTitle} ${easyApplyJob.company} ${easyApplyJob.jobLocation} emploi`;
+    return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+  };
+
+  const handleMarkAppliedOnListing = () => {
+    if (!easyApplyJob) return;
+    const resolvedName =
+      easyApplyCandidateName.trim() || resolvedStructuredCv.fullName || 'Candidat';
+    const savedApp: Omit<CandidateApplication, 'id'> = {
+      candidateName: resolvedName,
+      company: easyApplyJob.company,
+      jobTitle: easyApplyJob.jobTitle,
+      recipientEmail: easyApplyJob.contactEmail || undefined,
+      jobUrl: easyApplyJob.jobUrl || undefined,
+      status: 'envoye',
+      appliedDate: new Date().toISOString().slice(0, 10),
+      atsScoreSnapshot: analysis.formatScore,
+      notes: isEn
+        ? 'Applied directly on listing with EVOLYS 3-PDF pack'
+        : 'Candidature déposée directement sur l’annonce avec les 3 PDF EVOLYS',
+      coverLetterSnapshot: easyApplyLetterText,
+    };
+
+    onSaveApplication(savedApp);
+
+    if (auth.currentUser) {
+      const fbUser = auth.currentUser;
+      const actorName = easyApplyCandidateName.trim() || resolvedStructuredCv.fullName || fbUser.displayName || 'Candidat';
+      const actorEmail = connectedEmail || fbUser.email || resolvedStructuredCv.email || '';
+      void saveLiveContactToFirestore({
+        companyName: easyApplyJob.company,
+        email: easyApplyJob.contactEmail || undefined,
+        contactInfo: easyApplyJob.contactInfo || undefined,
+        lastJobTitle: easyApplyJob.jobTitle,
+        jobUrl: easyApplyJob.jobUrl || undefined,
+        locality: easyApplyJob.jobLocation || userLocality || undefined,
+        source: 'application',
+        discoveredByName: actorName,
+        discoveredByEmail: actorEmail || undefined,
+        interaction: {
+          uid: fbUser.uid,
+          userName: actorName,
+          userEmail: actorEmail,
+          jobTitle: easyApplyJob.jobTitle,
+          action: 'applied',
+          at: new Date().toISOString(),
+        },
+      }).catch(() => {});
+    }
+
+    onEasyApplySuccess?.(
+      { id: `app_${Date.now()}`, ...savedApp },
+      { dispatchedImmediately: true, deliveryMode: 'listing_direct' }
+    );
+
+    setEasyApplyNotice(
+      isEn
+        ? `Application for ${easyApplyJob.jobTitle} at ${easyApplyJob.company} recorded as Sent!`
+        : `Candidature pour « ${easyApplyJob.jobTitle} » chez ${easyApplyJob.company} enregistrée comme Envoyée !`
+    );
+    setEasyApplyJob(null);
   };
 
   return (
@@ -1500,12 +1592,13 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 contactEmail: job.contactEmail,
                                 contactPhone: job.contactPhone,
                                 contactInfo: job.contactInfo || job.contactPhone,
+                                matchScore: job.matchScore,
                               })
                             }
                             className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
                           >
-                            <Zap className="w-3.5 h-3.5" />
-                            {isEn ? 'EVOLYS Easy Apply' : 'Candidature simple EVOLYS'}
+                            <Download className="w-3.5 h-3.5" />
+                            {isEn ? 'Apply (3 PDFs Ready)' : 'Postuler (3 PDF prêts)'}
                           </button>
                           <button
                             type="button"
@@ -1720,12 +1813,13 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   jobUrl: externalOfferUrl,
                   jobDescription: jobOfferText,
                   contactEmail: recipientEmail || undefined,
+                  matchScore: matchResult?.matchScore,
                 })
               }
               className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-colors cursor-pointer"
             >
-              <Zap className="w-4 h-4" />
-              {isEn ? 'EVOLYS Easy Apply (1-Click)' : 'Candidature simple EVOLYS (1 clic)'}
+              <Download className="w-4 h-4" />
+              {isEn ? 'Prepare 3 PDFs & Apply on Listing' : 'Préparer mes 3 PDF & Postuler sur l’annonce'}
             </button>
           </form>
 
@@ -2445,28 +2539,32 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           </div>
         </div>
       )}
-      {/* LinkedIn-style EVOLYS Easy Apply Modal (Auto-filled Contact + Fast Questionnaire) */}
+      {/* Direct Listing Apply Modal: Prepare 3 Clean PDFs + Redirect to Job Posting */}
       {easyApplyJob && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
           role="dialog"
           aria-modal="true"
         >
-          <form
-            onSubmit={handleSubmitEasyApply}
-            className="max-w-lg w-full max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl"
-          >
+          <div className="max-w-xl w-full max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                  <Zap className="w-3.5 h-3.5" />
-                  {isEn ? 'EVOLYS Easy Apply' : 'Candidature simple EVOLYS'}
+                  <FileText className="w-3.5 h-3.5" />
+                  {isEn ? 'Your 3 Application PDFs Ready' : 'Vos 3 fichiers prêts pour postuler'}
                 </div>
-                <h3 className="text-base font-bold text-[var(--text-primary)] mt-0.5">
+                <h3 className="text-base font-bold text-[var(--text-primary)] mt-0.5 truncate">
                   {easyApplyJob.jobTitle} · {easyApplyJob.company}
                 </h3>
                 <p className="text-xs text-[var(--text-secondary)]">
-                  {resolvedStructuredCv.fullName} · {resolvedStructuredCv.email || connectedEmail || ''}
+                  {easyApplyJob.jobLocation}
+                  {preparingThreePdfs
+                    ? isEn
+                      ? ' · Tailoring your CV & cover letter...'
+                      : ' · Adaptation IA du CV et de la lettre en cours...'
+                    : isEn
+                      ? ' · Ready to attach directly on the job posting'
+                      : ' · Prêts à joindre directement sur l’annonce'}
                 </p>
               </div>
               <button
@@ -2478,46 +2576,26 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               </button>
             </div>
 
-            <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs text-[var(--text-secondary)] space-y-1.5">
-              <p className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                {easyApplyCompanyEmail
-                  ? isEn
-                    ? `Company contact auto-filled (${easyApplyCompanyEmail})`
-                    : `Contact entreprise détecté automatiquement (${easyApplyCompanyEmail})`
-                  : isEn
-                    ? 'Direct EVOLYS Application Delivery'
-                    : 'Envoi direct EVOLYS vers le recruteur'}
-              </p>
-              <p>
-                {isEn
-                  ? 'Answer the quick questions below and EVOLYS transmits your tailored CV, cover letter, and compatibility summary directly.'
-                  : 'Complétez ces quelques informations : EVOLYS prépare et transmet directement votre dossier complet (CV optimisé, lettre adaptée et synthèse profil).'}
-              </p>
-            </div>
-
-            <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {isEn ? 'Your Full Name *' : 'Votre nom complet *'}
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
+                  {isEn ? 'Full Name on PDFs' : 'Nom complet sur vos PDF'}
                 </label>
                 <input
                   type="text"
-                  required
                   value={easyApplyCandidateName}
                   onChange={(e) => setEasyApplyCandidateName(e.target.value)}
-                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
               </div>
-
               <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                   {isEn ? 'Availability' : 'Disponibilité'}
                 </label>
                 <select
                   value={easyApplyAvailability}
                   onChange={(e) => setEasyApplyAvailability(e.target.value)}
-                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 >
                   <option value={isEn ? 'Immediate' : 'Immédiate'}>
                     {isEn ? 'Immediate' : 'Immédiate'}
@@ -2530,84 +2608,234 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   </option>
                 </select>
               </div>
+            </div>
 
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {isEn
-                    ? 'Why this role? (2 short sentences)'
-                    : 'Votre motivation clé pour ce poste (2 phrases) *'}
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  value={easyApplyMotivation}
-                  onChange={(e) => setEasyApplyMotivation(e.target.value)}
-                  placeholder={
-                    isEn
-                      ? 'I have 3 years delivering web apps matching your stack and can start immediately...'
-                      : 'Fort(e) de mon expérience sur des projets similaires, je peux apporter des résultats rapides à votre équipe...'
-                  }
-                  className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
-                  {isEn ? 'Additional note (optional)' : 'Précision complémentaire / Prétention (optionnel)'}
-                </label>
-                <input
-                  type="text"
-                  value={easyApplyNote}
-                  onChange={(e) => setEasyApplyNote(e.target.value)}
-                  placeholder={
-                    isEn ? 'Portfolio link or mobility...' : 'Ex : Mobilité Bamako / Télétravail possible...'
-                  }
-                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
-                />
-              </div>
-
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={easyApplyAutoTailor}
-                  onChange={(e) => setEasyApplyAutoTailor(e.target.checked)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setEasyApplyAutoTailor(checked);
+                    if (checked && easyApplyJob) {
+                      void prepareThreeFilesForJob(easyApplyJob, easyApplyCandidateName, true);
+                    }
+                  }}
                   className="rounded accent-[var(--accent)]"
                 />
-                {isEn
-                  ? 'Auto-tailor my CV to this job offer before sending'
-                  : 'Réadapter automatiquement mon CV à cette offre avant l’envoi'}
+                {isEn ? 'Auto-adapt CV to this offer' : 'Adapter mon CV à cette offre'}
               </label>
+              {preparingThreePdfs && (
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--accent-text)]">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  {isEn ? 'Preparing...' : 'Préparation IA...'}
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            {/* Clean 3 PDF Files Package */}
+            <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-bold text-[var(--text-primary)]">
+                  {isEn ? 'Step 1 — Download your 3 clean PDF files' : 'Étape 1 — Téléchargez vos 3 fichiers PDF propres'}
+                </p>
+                <button
+                  type="button"
+                  disabled={downloadingAllPdfs}
+                  onClick={() => void handleDownloadAllThreePdfs()}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                >
+                  {downloadingAllPdfs ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5" />
+                  )}
+                  <span>{isEn ? 'Download All (3 PDF)' : 'Tout télécharger (3 PDF)'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCvToPdf(getActiveDossierCv(), 'evolys-modern', language)
+                  }
+                  className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-left space-y-1 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--accent-text)]">
+                    <span>1. CV ATS (PDF)</span>
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                  </div>
+                  <p className="text-[10px] text-[var(--text-secondary)] truncate">
+                    {easyApplyAutoTailor
+                      ? isEn
+                        ? 'Tailored to offer'
+                        : 'Adapté au poste'
+                      : isEn
+                        ? 'Current CV'
+                        : 'CV actuel'}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCoverLetterToPdf(
+                      easyApplyLetterText,
+                      easyApplyCandidateName.trim() || resolvedStructuredCv.fullName || 'Candidat',
+                      easyApplyJob.company
+                    )
+                  }
+                  className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-left space-y-1 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--accent-text)]">
+                    <span>2. {isEn ? 'Cover Letter' : 'Lettre'} (PDF)</span>
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                  </div>
+                  <p className="text-[10px] text-[var(--text-secondary)] truncate">
+                    {easyApplyJob.company}
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCandidateMatchSheetToPdf({
+                      cvData: getActiveDossierCv(),
+                      jobTitle: easyApplyJob.jobTitle,
+                      company: easyApplyJob.company,
+                      jobLocation: easyApplyJob.jobLocation,
+                      jobUrl: easyApplyJob.jobUrl,
+                      atsScore: analysis.formatScore,
+                      matchScore: easyApplyJob.matchScore || matchResult?.matchScore,
+                      availability: easyApplyAvailability,
+                      matchedKeywords: matchResult?.matchedKeywords,
+                      language,
+                    })
+                  }
+                  className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] text-left space-y-1 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--accent-text)]">
+                    <span>3. {isEn ? 'Profile Sheet' : 'Fiche Profil'} (PDF)</span>
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                  </div>
+                  <p className="text-[10px] text-[var(--text-secondary)] truncate">
+                    {isEn ? 'Fit summary & skills' : 'Synthèse & compétences'}
+                  </p>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick editable cover letter preview + copy */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                  {isEn ? 'Cover Letter / Message (editable before download or paste)' : 'Lettre / Message (modifiable avant téléchargement ou collage)'}
+                </label>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(easyApplyLetterText);
+                      setCopiedContactBadge('letter');
+                      setTimeout(() => setCopiedContactBadge(null), 1800);
+                    } catch {
+                      // Ignore clipboard restrictions
+                    }
+                  }}
+                  className="text-[11px] font-semibold text-[var(--accent-text)] inline-flex items-center gap-1 hover:underline cursor-pointer"
+                >
+                  <Copy className="w-3 h-3" />
+                  <span>
+                    {copiedContactBadge === 'letter'
+                      ? isEn
+                        ? 'Copied!'
+                        : 'Copiée !'
+                      : isEn
+                        ? 'Copy text'
+                        : 'Copier le texte'}
+                  </span>
+                </button>
+              </div>
+              <textarea
+                rows={4}
+                value={easyApplyLetterText}
+                onChange={(e) => setEasyApplyLetterText(e.target.value)}
+                className="w-full p-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl leading-relaxed"
+              />
+            </div>
+
+            {/* Direct Recruiter Email / Phone helper if available on the listing */}
+            {(easyApplyJob.contactEmail || easyApplyJob.contactPhone) && (
+              <div className="p-3 rounded-xl bg-[var(--accent-soft)]/60 border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-bold text-[var(--text-primary)]">
+                    {isEn ? 'Recruiter Contact on Listing:' : 'Contact repéré sur l’annonce :'}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {[easyApplyJob.contactEmail, easyApplyJob.contactPhone].filter(Boolean).join(' · ')}
+                  </p>
+                </div>
+                {easyApplyJob.contactEmail && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await navigator.clipboard.writeText(easyApplyJob.contactEmail || '');
+                        setCopiedContactBadge('email');
+                        setTimeout(() => setCopiedContactBadge(null), 1800);
+                      } catch {
+                        // Ignore
+                      }
+                    }}
+                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--accent-text)] inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>
+                      {copiedContactBadge === 'email'
+                        ? isEn
+                          ? 'Email copied'
+                          : 'E-mail copié'
+                        : isEn
+                          ? 'Copy HR email'
+                          : 'Copier l’e-mail'}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Step 2: Open Listing & Record Application */}
+            <div className="pt-2 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
               <button
                 type="button"
-                disabled={submittingEasyApply}
-                onClick={() => setEasyApplyJob(null)}
-                className="min-h-[40px] px-4 py-2 text-xs font-medium text-[var(--text-secondary)] cursor-pointer"
+                onClick={() => {
+                  const targetUrl = getDirectListingUrl();
+                  if (targetUrl) {
+                    void openExternalUrl(targetUrl);
+                  }
+                }}
+                className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
               >
-                {isEn ? 'Cancel' : 'Annuler'}
+                <ExternalLink className="w-4 h-4" />
+                <span>
+                  {isEn ? 'Step 2 — Go Apply on Listing' : 'Étape 2 — Aller postuler sur l’annonce'}
+                </span>
               </button>
+
               <button
-                type="submit"
-                disabled={submittingEasyApply}
-                className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+                type="button"
+                onClick={handleMarkAppliedOnListing}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 border border-[var(--accent)]/35 rounded-xl cursor-pointer"
               >
-                {submittingEasyApply ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Send className="w-4 h-4" />
-                )}
-                {submittingEasyApply
-                  ? isEn
-                    ? 'Preparing 3-piece dossier...'
-                    : 'Préparation du dossier...'
-                  : isEn
-                    ? 'Submit EVOLYS Easy Apply'
-                    : 'Envoyer ma candidature EVOLYS'}
+                <CheckCircle2 className="w-4 h-4" />
+                <span>
+                  {isEn ? 'I Applied → Save as Sent' : 'J’ai postulé → Enregistrer'}
+                </span>
               </button>
             </div>
-          </form>
+          </div>
         </div>
       )}
     </div>
