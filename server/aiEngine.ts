@@ -5417,22 +5417,22 @@ async function fetchWikimediaAndWikipediaIllustrations(
           .replace(/[_-]+/g, ' ')
           .trim()
           .slice(0, 90);
-        const isDiagram =
-          mime.includes('svg') || /diagram|schema|chart|flow|infograph|illustration|drawing/i.test(rawTitle);
+        const isCartoonOrDrawing =
+          mime.includes('svg') || /cartoon|drawing|dessin|illustration|vector|artwork|sketch|comic/i.test(rawTitle);
         results.push({
           id: `wm_${results.length + 1}`,
-          kind: isDiagram ? 'draw' : 'image',
+          kind: isCartoonOrDrawing ? 'draw' : 'image',
           title: rawTitle || primaryQ,
           url: pageUrl,
           thumbnailUrl: imgUrl,
-          caption: isDiagram
+          caption: isCartoonOrDrawing
             ? language === 'en'
-              ? 'Visual diagram & drawing (Wikimedia Commons)'
-              : 'Schéma & dessin explicatif (Wikimedia Commons)'
+              ? 'Royalty-free cartoon & drawing illustration (Wikimedia Commons)'
+              : 'Dessin & illustration libre de droit (Wikimedia Commons)'
             : language === 'en'
-              ? 'Topic visual illustration (Wikimedia Commons)'
-              : 'Illustration thématique (Wikimedia Commons)',
-          sourceName: 'Wikimedia Commons',
+              ? 'Royalty-free topic image (Wikimedia Commons)'
+              : 'Image libre de droit en rapport avec le cours (Wikimedia Commons)',
+          sourceName: 'Wikimedia Commons · Libre de droit',
         });
       }
     } catch {
@@ -5493,15 +5493,28 @@ async function fetchWikimediaAndWikipediaIllustrations(
             sumData.originalimage?.source || sumData.thumbnail?.source
           );
           const page = sanitizeSafeHttpsUrl(sumData.content_urls?.desktop?.page);
+          const artTitle = String(sumData.title || bestTitle).slice(0, 90);
+          const extractText = String(sumData.extract || '').slice(0, 180);
           if (thumb) {
             results.push({
               id: `wp_${wikiHost}_${tIdx + 1}`,
               kind: 'image',
-              title: String(sumData.title || bestTitle).slice(0, 90),
+              title: artTitle,
               url: page || thumb,
               thumbnailUrl: thumb,
-              caption: String(sumData.extract || '').slice(0, 140),
-              sourceName: sourceLabel,
+              caption: extractText,
+              sourceName: `${sourceLabel} · CC BY-SA`,
+            });
+          }
+          if (page && extractText.length >= 25) {
+            results.push({
+              id: `wpa_${wikiHost}_${tIdx + 1}`,
+              kind: 'article',
+              title: artTitle,
+              url: page,
+              thumbnailUrl: thumb,
+              caption: extractText,
+              sourceName: `${sourceLabel} · Article libre CC BY-SA`,
             });
           }
         })
@@ -5514,8 +5527,8 @@ async function fetchWikimediaAndWikipediaIllustrations(
   };
 
   await Promise.all([
-    fetchCommonsQuery(`${primaryQ} diagram OR chart OR illustration`, 5),
-    fetchCommonsQuery(secondaryQ, 5),
+    fetchCommonsQuery(`${primaryQ} illustration OR cartoon OR drawing OR artwork`, 6),
+    fetchCommonsQuery(`${secondaryQ} illustration OR cartoon`, 5),
     fetchWikipediaHost(
       language === 'en' ? 'en.wikipedia.org' : 'fr.wikipedia.org',
       primaryQ,
@@ -5546,7 +5559,7 @@ async function fetchInternetArchiveIllustrations(
   try {
     const iaUrl = `https://archive.org/advancedsearch.php?q=${encodeURIComponent(
       `(${cleanQ}) AND mediatype:(image OR texts)`
-    )}&fl[]=identifier,title,description&rows=4&page=1&output=json`;
+    )}&fl[]=identifier,title,description,mediatype&rows=5&page=1&output=json`;
     const resp = await fetch(iaUrl, {
       signal: controller.signal,
       headers: { 'User-Agent': ACADEMY_MEDIA_UA },
@@ -5554,7 +5567,7 @@ async function fetchInternetArchiveIllustrations(
     if (!resp.ok) return results;
     const json = (await resp.json()) as {
       response?: {
-        docs?: Array<{ identifier?: string; title?: string; description?: string | string[] }>;
+        docs?: Array<{ identifier?: string; title?: string; description?: string | string[]; mediatype?: string }>;
       };
     };
     const docs = json.response?.docs || [];
@@ -5567,21 +5580,26 @@ async function fetchInternetArchiveIllustrations(
         .replace(/<[^>]+>/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
-        .slice(0, 140);
+        .slice(0, 160);
+      const isText = String(d.mediatype || '').toLowerCase() === 'texts';
       results.push({
         id: `ia_${results.length + 1}`,
-        kind: 'image',
+        kind: isText ? 'article' : 'image',
         title,
         url: `https://archive.org/details/${encodeURIComponent(id)}`,
         thumbnailUrl: `https://archive.org/services/img/${encodeURIComponent(id)}`,
         caption:
           caption ||
-          (language === 'en'
-            ? 'Illustrated visual plate from Internet Archive'
-            : 'Planche & ressource illustrée (Internet Archive)'),
-        sourceName: 'Internet Archive',
+          (isText
+            ? language === 'en'
+              ? 'Open-access article / guide (Internet Archive)'
+              : 'Article & ressource libre de droit (Internet Archive)'
+            : language === 'en'
+              ? 'Royalty-free illustration plate (Internet Archive)'
+              : 'Illustration libre de droit (Internet Archive)'),
+        sourceName: 'Internet Archive · Libre de droit',
       });
-      if (results.length >= 3) break;
+      if (results.length >= 4) break;
     }
   } catch {
     // Graceful timeout
@@ -5603,7 +5621,7 @@ export function pickUniqueCourseCoverFromMedia(
     candidates.find((m) =>
       /(pixabay|pexels|wikipedia|wikipédia|wikimedia|internet archive)/i.test(
         m.sourceName || ''
-      ) && m.kind === 'image'
+      ) && (m.kind === 'image' || m.kind === 'draw')
     ) || candidates[0];
   return {
     coverImageUrl: preferred.thumbnailUrl,
@@ -5617,7 +5635,7 @@ export async function discoverEducationalWebMediaAi(params: {
 }): Promise<GeneratedAcademyWebMediaItem[]> {
   const cleanTopic = String(params.topic || '').trim().slice(0, 100);
   if (!cleanTopic) return [];
-  const cacheKey = `img_v2:${params.language}:${cleanTopic.toLowerCase()}`;
+  const cacheKey = `img_v3:${params.language}:${cleanTopic.toLowerCase()}`;
   const cached = educationalMediaCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.items;
@@ -5627,7 +5645,7 @@ export async function discoverEducationalWebMediaAi(params: {
   const seenKeys = new Set<string>();
   const addItem = (item: GeneratedAcademyWebMediaItem) => {
     if (isVideoOrBlockedMediaUrl(item.thumbnailUrl || item.url)) return;
-    const key = (item.thumbnailUrl || item.url || item.title).toLowerCase();
+    const key = `${item.kind}:${(item.thumbnailUrl || item.url || item.title).toLowerCase()}`;
     if (!key || seenKeys.has(key)) return;
     seenKeys.add(key);
     collected.push(item);
@@ -5643,8 +5661,8 @@ export async function discoverEducationalWebMediaAi(params: {
       });
       const prompt =
         params.language === 'en'
-          ? `Use Google Search to find 5 real visual illustrations, cover photos, and educational diagrams (NOT videos, NO YouTube) specifically representing "${cleanTopic}" on Pixabay, Pexels, Wikimedia Commons, Wikipedia, or Internet Archive (site:pixabay.com OR site:pexels.com OR site:commons.wikimedia.org OR site:wikipedia.org OR site:archive.org).`
-          : `Utilise Google Search pour trouver 5 vraies illustrations visuelles, photos de couverture et schémas pédagogiques (AUCUNE vidéo, ZÉRO YouTube) illustrant précisément « ${cleanTopic} » sur Pixabay, Pexels, Wikimedia Commons, Wikipédia ou Internet Archive (site:pixabay.com OR site:pexels.com OR site:commons.wikimedia.org OR site:wikipedia.org OR site:archive.org).`;
+          ? `Use Google Search to find 6 royalty-free cartoon illustrations, cover photos, drawings, and open-license articles (NO videos, NO YouTube) related to "${cleanTopic}" on Pixabay, Pexels, Wikimedia Commons, Wikipedia, or Internet Archive (site:pixabay.com OR site:pexels.com OR site:commons.wikimedia.org OR site:wikipedia.org OR site:archive.org).`
+          : `Utilise Google Search pour trouver 6 dessins animés/illustrations, photos libres de droit et articles gratuits (AUCUNE vidéo, ZÉRO YouTube) en rapport avec « ${cleanTopic} » sur Pixabay, Pexels, Wikimedia Commons, Wikipédia ou Internet Archive (site:pixabay.com OR site:pexels.com OR site:commons.wikimedia.org OR site:wikipedia.org OR site:archive.org).`;
       const response = await withTimeout(
         ai.models.generateContent({
           model: 'gemini-4-hydrogen',
@@ -5675,37 +5693,47 @@ export async function discoverEducationalWebMediaAi(params: {
             domain = 'Web';
           }
           const directThumb = await resolveDirectIllustrationUrl(webUri);
-          if (!directThumb) return null;
+          const isOpenArticleHost =
+            domain.includes('wikipedia.org') ||
+            domain.includes('wikiversity.org') ||
+            domain.includes('archive.org');
+          if (!directThumb && !isOpenArticleHost) return null;
 
           const sourceLabel = domain.includes('pixabay')
-            ? 'Pixabay'
+            ? 'Pixabay · Libre de droit'
             : domain.includes('pexels')
-              ? 'Pexels'
+              ? 'Pexels · Libre de droit'
               : domain.includes('wikimedia')
-                ? 'Wikimedia Commons'
+                ? 'Wikimedia Commons · Libre de droit'
                 : domain.includes('wikipedia')
                   ? params.language === 'en'
-                    ? 'Wikipedia'
-                    : 'Wikipédia'
+                    ? 'Wikipedia · CC BY-SA'
+                    : 'Wikipédia · CC BY-SA'
                   : domain.includes('archive.org')
-                    ? 'Internet Archive'
+                    ? 'Internet Archive · Libre de droit'
                     : domain;
 
+          const isArticle = isOpenArticleHost && !directThumb;
           const isDraw =
-            /diagram|schema|draw|sketch|chart|svg|infograph|flow/i.test(
-              `${webTitle} ${directThumb}`
+            !isArticle &&
+            /cartoon|draw|sketch|illustration|vector|comic|svg/i.test(
+              `${webTitle} ${directThumb || ''}`
             );
 
           return {
             id: `img_gs_${idx + 1}`,
-            kind: isDraw ? ('draw' as const) : ('image' as const),
+            kind: isArticle ? ('article' as const) : isDraw ? ('draw' as const) : ('image' as const),
             title: (webTitle || `${cleanTopic} · ${sourceLabel}`).slice(0, 90),
             url: webUri,
             thumbnailUrl: directThumb,
             caption:
-              params.language === 'en'
-                ? `Course visual & illustration (${sourceLabel})`
-                : `Illustration & visuel pédagogique (${sourceLabel})`,
+              isArticle
+                ? params.language === 'en'
+                  ? `Open-license educational article (${sourceLabel})`
+                  : `Article libre de droit en rapport avec le cours (${sourceLabel})`
+                : params.language === 'en'
+                  ? `Royalty-free illustration & drawing (${sourceLabel})`
+                  : `Illustration libre de droit (${sourceLabel})`,
             sourceName: sourceLabel,
           };
         })
@@ -5732,10 +5760,9 @@ export async function discoverEducationalWebMediaAi(params: {
 
   await Promise.all([geminiImagePromise, wikimediaPromise, iaPromise]);
 
-  // Sort so visual items with thumbnails come first and preserve source variety
-  const finalItems = collected
-    .filter((i) => Boolean(i.thumbnailUrl))
-    .slice(0, 8);
+  const visuals = collected.filter((i) => i.kind !== 'article' && Boolean(i.thumbnailUrl)).slice(0, 6);
+  const articles = collected.filter((i) => i.kind === 'article' && Boolean(i.url)).slice(0, 4);
+  const finalItems = [...visuals, ...articles];
 
   if (finalItems.length > 0) {
     educationalMediaCache.set(cacheKey, {
@@ -5760,28 +5787,28 @@ function buildLessonAnimatedDiagram(params: {
   const k3 = params.practicalDrill.slice(0, 95);
   return {
     title: params.title,
-    subtitle: isEn ? 'Animated Concept Flow & Whiteboard Sketch' : 'Schéma animé & Croquis explicatif',
+    subtitle: isEn ? 'Animated Cartoon Storyboard' : 'Dessin animé explicatif du cours',
     nodes: [
       {
         id: 'n1',
-        label: isEn ? '1. Setup' : '1. Base',
+        label: isEn ? '1. Setup' : '1. Déclic',
         detail: k1.slice(0, 120),
-        metric: isEn ? 'Input' : 'Départ',
+        metric: isEn ? 'Scene 1' : 'Scène 1',
       },
       {
         id: 'n2',
-        label: isEn ? '2. Method' : '2. Méthode',
+        label: isEn ? '2. Method' : '2. Astuce',
         detail: k2.slice(0, 120),
-        metric: isEn ? 'Core Rule' : 'Règle clé',
+        metric: isEn ? 'Scene 2' : 'Scène 2',
       },
       {
         id: 'n3',
-        label: isEn ? '3. Action' : '3. Pratique',
+        label: isEn ? '3. Action' : '3. Réussite',
         detail: k3.slice(0, 120),
-        metric: isEn ? 'Result' : 'Livrable',
+        metric: isEn ? 'Scene 3' : 'Scène 3',
       },
     ],
-    drawCaption: isEn ? `Sketch summary: ${params.title}` : `Tableau blanc : ${params.title}`,
+    drawCaption: isEn ? `Cartoon Lesson: ${params.title}` : `Dessin animé : ${params.title}`,
     drawCallouts: [
       k1.slice(0, 62),
       k2.slice(0, 62),

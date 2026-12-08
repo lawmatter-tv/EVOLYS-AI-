@@ -751,6 +751,21 @@ export interface BoutiqueOrder {
   paidAt?: string;
 }
 
+export interface AdminBroadcastNotificationRecord {
+  id: string;
+  title: string;
+  body: string;
+  category: NotificationCategory;
+  actionView: NonNullable<SmartNotification['actionView']>;
+  targetMode: 'all' | 'subscribed' | 'trial' | 'expired' | 'single';
+  targetUid?: string;
+  targetLabel?: string;
+  recipientCount: number;
+  emailSentCount: number;
+  createdAt: string;
+  sentByEmail: string;
+}
+
 export interface AdminOverviewPayload {
   stats: {
     totalUsers: number;
@@ -775,12 +790,14 @@ export interface AdminOverviewPayload {
     contactsWithEmailCount?: number;
     contactsViewedCount?: number;
     contactsAppliedCount?: number;
+    adminNotificationsCount?: number;
     estimatedMrrUsd: string;
   };
   users: AdminUserOverview[];
   relayApplications: RelayApplicationRecord[];
   companyContacts: CompanyContact[];
   newsletters: NewsletterCampaign[];
+  adminNotifications?: AdminBroadcastNotificationRecord[];
   abuseIncidents: AbuseIncidentRecord[];
   promoTasks?: PromoTaskSubmission[];
   boutiqueProducts?: BoutiqueProduct[];

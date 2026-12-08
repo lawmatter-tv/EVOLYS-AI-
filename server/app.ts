@@ -309,6 +309,21 @@ interface NewsletterCampaignServer {
   sentByEmail: string;
 }
 
+interface AdminBroadcastNotificationServer {
+  id: string;
+  title: string;
+  body: string;
+  category: SmartNotificationServer['category'];
+  actionView: NonNullable<SmartNotificationServer['actionView']>;
+  targetMode: 'all' | 'subscribed' | 'trial' | 'expired' | 'single';
+  targetUid?: string;
+  targetLabel?: string;
+  recipientCount: number;
+  emailSentCount: number;
+  createdAt: string;
+  sentByEmail: string;
+}
+
 interface TrackedCvIdentity {
   signature: string;
   nameNorm: string;
@@ -630,6 +645,7 @@ interface StoreShape {
   notifications: Record<string, SmartNotificationServer[]>;
   companyContacts: Record<string, CompanyContactServer>;
   newsletters: NewsletterCampaignServer[];
+  adminNotifications?: AdminBroadcastNotificationServer[];
   abuseIncidents: AbuseIncidentServer[];
   bannedIdentifiers: Record<string, BannedIdentifierRecord>;
   businessClients: Record<string, BusinessClientServer[]>;
@@ -689,6 +705,7 @@ function createEmptyStore(): StoreShape {
     notifications: {},
     companyContacts: {},
     newsletters: [],
+    adminNotifications: [],
     abuseIncidents: [],
     bannedIdentifiers: {},
     businessClients: {},
@@ -768,6 +785,7 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
         notifications: cleanedNotifications,
         companyContacts: parsed.companyContacts || {},
         newsletters: Array.isArray(parsed.newsletters) ? parsed.newsletters : [],
+        adminNotifications: Array.isArray(parsed.adminNotifications) ? parsed.adminNotifications : [],
         abuseIncidents: Array.isArray(parsed.abuseIncidents) ? parsed.abuseIncidents : [],
         bannedIdentifiers: parsed.bannedIdentifiers || {},
         businessClients: parsed.businessClients || {},
@@ -1876,7 +1894,7 @@ function pushNotificationInStore(
   store: StoreShape,
   uid: string,
   notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>,
-  options?: { customId?: string; dedupeHours?: number }
+  options?: { customId?: string; dedupeHours?: number; skipDedupe?: boolean }
 ): SmartNotificationServer {
   const nowMs = Date.now();
   const cutoffMs = nowMs - NOTIFICATION_RETENTION_MS;
@@ -1890,16 +1908,18 @@ function pushNotificationInStore(
     if (matchById) return matchById;
   }
 
-  const dedupeMs = Math.max(1, options?.dedupeHours ?? 6) * 3600 * 1000;
-  const normTitle = String(notif.title || '').trim().toLowerCase();
-  const duplicateRecent = existing.find((n) => {
-    const ts = n?.createdAt ? new Date(n.createdAt).getTime() : 0;
-    return (
-      String(n.title || '').trim().toLowerCase() === normTitle &&
-      nowMs - ts < dedupeMs
-    );
-  });
-  if (duplicateRecent) return duplicateRecent;
+  if (!options?.skipDedupe) {
+    const dedupeMs = Math.max(1, options?.dedupeHours ?? 6) * 3600 * 1000;
+    const normTitle = String(notif.title || '').trim().toLowerCase();
+    const duplicateRecent = existing.find((n) => {
+      const ts = n?.createdAt ? new Date(n.createdAt).getTime() : 0;
+      return (
+        String(n.title || '').trim().toLowerCase() === normTitle &&
+        nowMs - ts < dedupeMs
+      );
+    });
+    if (duplicateRecent) return duplicateRecent;
+  }
 
   const created: SmartNotificationServer = {
     id: options?.customId || `ntf_${crypto.randomBytes(8).toString('hex')}`,
@@ -7469,11 +7489,13 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           boutiqueOrdersCount: boutiqueOrders.length,
           academyDocumentsCount: academyDocuments.length,
           academyCommunityCount: academyCommunityCourses.length,
+          adminNotificationsCount: (store.adminNotifications || []).length,
         },
         users,
         relayApplications,
         companyContacts,
         newsletters: store.newsletters.slice(0, 30),
+        adminNotifications: (store.adminNotifications || []).slice(0, 50),
         abuseIncidents: abuseIncidents.slice(0, 100),
         promoTasks,
         boutiqueProducts,
@@ -8799,6 +8821,144 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       emitAdminEvent('admin_users_update', { campaignId: campaign.id });
 
       res.json({ ok: true, campaign, pushedCount: targets.length, emailSentCount });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/notifications', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const title = String(req.body?.title || '').trim().slice(0, 140);
+      const bodyText = String(req.body?.body || '').trim().slice(0, 600);
+      if (!title || !bodyText) {
+        res.status(400).json({ error: 'Titre et message de la notification requis.' });
+        return;
+      }
+
+      const ALLOWED_CATEGORIES: SmartNotificationServer['category'][] = [
+        'coach',
+        'job_alert',
+        'newsletter',
+        'application',
+        'interview',
+        'academy',
+        'promo_reward',
+        'boutique',
+        'warning',
+      ];
+      const requestedCategory = String(req.body?.category || 'coach') as SmartNotificationServer['category'];
+      const category = ALLOWED_CATEGORIES.includes(requestedCategory) ? requestedCategory : 'coach';
+
+      const ALLOWED_VIEWS: NonNullable<SmartNotificationServer['actionView']>[] = [
+        'tools',
+        'applications',
+        'academy',
+        'missions',
+        'boutique',
+        'analysis',
+        'recreate',
+        'settings',
+      ];
+      const requestedView = String(req.body?.actionView || 'tools') as NonNullable<SmartNotificationServer['actionView']>;
+      const actionView = ALLOWED_VIEWS.includes(requestedView) ? requestedView : 'tools';
+
+      const rawMode = String(req.body?.targetMode || 'all');
+      const targetMode: AdminBroadcastNotificationServer['targetMode'] =
+        rawMode === 'subscribed' || rawMode === 'trial' || rawMode === 'expired' || rawMode === 'single'
+          ? rawMode
+          : 'all';
+      const targetUid = typeof req.body?.targetUid === 'string' ? req.body.targetUid.trim() : undefined;
+      const alsoSendEmail = Boolean(req.body?.alsoSendEmail);
+
+      const store = readStore();
+      const adminUser = store.users[req.authUid!];
+      const allUsers = Object.values(store.users);
+
+      let targets: ServerUserRecord[] = [];
+      let targetLabel = 'Tous les utilisateurs';
+      if (targetMode === 'single') {
+        const one = targetUid ? store.users[targetUid] : undefined;
+        if (!one) {
+          res.status(404).json({ error: 'Utilisateur cible introuvable.' });
+          return;
+        }
+        targets = [one];
+        targetLabel = `${one.firstName} ${one.lastName}`.trim() || one.email || one.uid;
+      } else if (targetMode === 'subscribed') {
+        targets = allUsers.filter((u) => u.subscriptionStatus === 'active' && u.plan !== 'trial');
+        targetLabel = 'Abonnés actifs';
+      } else if (targetMode === 'trial') {
+        targets = allUsers.filter((u) => u.plan === 'trial' && u.subscriptionStatus === 'trialing');
+        targetLabel = 'En essai gratuit';
+      } else if (targetMode === 'expired') {
+        targets = allUsers.filter((u) => u.subscriptionStatus === 'expired' || u.subscriptionStatus === 'canceled');
+        targetLabel = 'Essai expiré / Inactifs';
+      } else {
+        targets = allUsers;
+        targetLabel = 'Tous les utilisateurs';
+      }
+
+      const broadcastId = `admntf_${crypto.randomBytes(6).toString('hex')}`;
+      const emails: string[] = [];
+      for (const u of targets) {
+        pushNotificationInStore(
+          store,
+          u.uid,
+          {
+            title,
+            body: bodyText,
+            category,
+            actionView,
+          },
+          { customId: `${broadcastId}_${u.uid}`, skipDedupe: true }
+        );
+        if (isValidEmailAddress(u.email)) {
+          emails.push(u.email);
+        }
+      }
+
+      let emailSentCount = 0;
+      if (alsoSendEmail && emails.length > 0) {
+        for (const em of emails.slice(0, 50)) {
+          const sent = await sendEvolysEmail({
+            store,
+            to: [em],
+            subject: title,
+            html: `<div style="font-family:sans-serif;max-width:600px;margin:auto;padding:20px;">
+              <h2 style="color:#0a4d30;">${escapeHtml(title)}</h2>
+              <p style="white-space:pre-line;line-height:1.6;">${escapeHtml(bodyText)}</p>
+              <hr style="border:0;border-top:1px solid #eee;margin:20px 0;" />
+              <p style="font-size:12px;color:#666;">Notification officielle EVOLYS · ${SUPPORT_EMAIL}</p>
+            </div>`,
+          });
+          if (sent.ok) emailSentCount += 1;
+        }
+      }
+
+      const record: AdminBroadcastNotificationServer = {
+        id: broadcastId,
+        title,
+        body: bodyText,
+        category,
+        actionView,
+        targetMode,
+        targetUid: targetMode === 'single' ? targetUid : undefined,
+        targetLabel,
+        recipientCount: targets.length,
+        emailSentCount,
+        createdAt: new Date().toISOString(),
+        sentByEmail: adminUser?.email || SUPPORT_EMAIL,
+      };
+      store.adminNotifications = [record, ...(store.adminNotifications || [])].slice(0, 50);
+      writeStore(store);
+      emitAdminEvent('admin_users_update', { adminNotificationId: record.id });
+
+      res.json({
+        ok: true,
+        pushedCount: targets.length,
+        emailSentCount,
+        record,
+      });
     } catch (err) {
       handleApiError(res, err);
     }

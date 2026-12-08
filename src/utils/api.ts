@@ -1283,6 +1283,30 @@ export function adminSendUserNewsletterRequest(
   });
 }
 
+export function adminCreateNotificationRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    title: string;
+    body: string;
+    category: import('../types').NotificationCategory;
+    actionView: NonNullable<SmartNotification['actionView']>;
+    targetMode: 'all' | 'subscribed' | 'trial' | 'expired' | 'single';
+    targetUid?: string;
+    alsoSendEmail?: boolean;
+  }
+): Promise<{
+  ok: boolean;
+  pushedCount: number;
+  emailSentCount: number;
+  record: import('../types').AdminBroadcastNotificationRecord;
+}> {
+  return requestJson('/api/admin/notifications', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
 export function adminLogCompanyNewsletterRequest(
   bearerToken: string | null | undefined,
   payload: { subject: string; body: string; recipients: string[]; sendViaServerMailer?: boolean }

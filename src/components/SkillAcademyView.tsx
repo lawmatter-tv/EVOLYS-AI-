@@ -21,7 +21,6 @@ import {
   Loader2,
   Lock,
   Menu,
-  Pause,
   PenTool,
   Play,
   Plus,
@@ -113,6 +112,12 @@ type AcademySection = 'learn' | 'courses' | 'community' | 'practice' | 'progress
 const MAX_HEARTS = 5;
 const GUEST_STORAGE_KEY = 'evolys_academy_guest_v1';
 
+function getScopedAcademyStorageKey(userId?: string): string {
+  return userId && userId.trim()
+    ? `evolys_academy_user_v2_${userId.trim()}`
+    : GUEST_STORAGE_KEY;
+}
+
 const PRESET_COMPETENCIES = [
   {
     id: 'excel',
@@ -164,9 +169,9 @@ const PRESET_COMPETENCIES = [
   },
 ];
 
-function readGuestAcademyState(): AcademyState {
+function readGuestAcademyState(userId?: string): AcademyState {
   try {
-    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+    const raw = localStorage.getItem(getScopedAcademyStorageKey(userId));
     if (!raw) return { xpTotal: 0, streakDays: 0, courses: [] };
     const parsed = JSON.parse(raw) as Partial<AcademyState>;
     return {
@@ -180,9 +185,9 @@ function readGuestAcademyState(): AcademyState {
   }
 }
 
-function writeGuestAcademyState(nextState: AcademyState): void {
+function writeGuestAcademyState(nextState: AcademyState, userId?: string): void {
   try {
-    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(nextState));
+    localStorage.setItem(getScopedAcademyStorageKey(userId), JSON.stringify(nextState));
   } catch {
     // Ignore storage quota issues
   }
@@ -351,140 +356,16 @@ function synthesizeDiagramForDay(
   const k3 = dayMod.practicalExercise?.slice(0, 110) || dayMod.recap || dayMod.title;
   return {
     title: dayMod.title,
-    subtitle: isEn ? 'Animated Concept Flow' : 'Schéma animé du processus',
+    subtitle: isEn ? 'Animated Cartoon Storyboard' : 'Dessin animé explicatif',
     nodes: [
-      { id: 'n1', label: isEn ? '1. Foundation' : '1. Préparation', detail: k1, metric: isEn ? 'Input' : 'Base' },
-      { id: 'n2', label: isEn ? '2. Execution' : '2. Méthode', detail: k2, metric: isEn ? 'Core' : 'Action' },
-      { id: 'n3', label: isEn ? '3. Verification' : '3. Résultat', detail: k3, metric: isEn ? 'Output' : 'Livrable' },
+      { id: 'n1', label: isEn ? '1. Foundation' : '1. Déclic', detail: k1, metric: isEn ? 'Scene 1' : 'Scène 1' },
+      { id: 'n2', label: isEn ? '2. Execution' : '2. Méthode', detail: k2, metric: isEn ? 'Scene 2' : 'Scène 2' },
+      { id: 'n3', label: isEn ? '3. Verification' : '3. Réussite', detail: k3, metric: isEn ? 'Scene 3' : 'Scène 3' },
     ],
-    drawCaption: isEn ? `Whiteboard Sketch · ${dayMod.title}` : `Tableau explicatif · ${dayMod.title}`,
+    drawCaption: isEn ? `Cartoon Scene · ${dayMod.title}` : `Dessin animé · ${dayMod.title}`,
     drawCallouts: [k1.slice(0, 62), k2.slice(0, 62), k3.slice(0, 62)].filter(Boolean),
   };
 }
-
-const AnimatedSchemaCanvas: React.FC<{
-  diagram: AcademyAnimatedDiagram;
-  isEn: boolean;
-}> = ({ diagram, isEn }) => {
-  const nodes = diagram.nodes.slice(0, 4);
-  const [activeIdx, setActiveIdx] = useState(0);
-  const [playing, setPlaying] = useState(true);
-
-  useEffect(() => {
-    setActiveIdx(0);
-  }, [diagram.title]);
-
-  useEffect(() => {
-    if (!playing || nodes.length <= 1) return;
-    const timer = window.setInterval(() => {
-      setActiveIdx((prev) => (prev + 1) % nodes.length);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [playing, nodes.length]);
-
-  const activeNode = nodes[activeIdx] || nodes[0];
-
-  return (
-    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
-            {diagram.subtitle || (isEn ? 'Animated Mechanism Schema' : 'Schéma animé interactif')}
-          </p>
-          <p className="text-xs font-bold text-[var(--text-primary)] truncate">{diagram.title}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            playTapSound();
-            setPlaying((p) => !p);
-          }}
-          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-        >
-          {playing ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-          <span>{playing ? (isEn ? 'Pause' : 'Pause') : isEn ? 'Animate' : 'Animer'}</span>
-        </button>
-      </div>
-
-      {/* Interactive Node Chain */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
-        {nodes.map((node, idx) => {
-          const isActive = idx === activeIdx;
-          return (
-            <button
-              key={node.id || idx}
-              type="button"
-              onClick={() => {
-                playTapSound();
-                setPlaying(false);
-                setActiveIdx(idx);
-              }}
-              className={`relative rounded-xl border-2 p-3 text-left transition-all duration-200 cursor-pointer flex flex-col justify-between gap-1.5 ${
-                isActive
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)] shadow-sm scale-[1.01]'
-                  : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:border-[var(--border-strong)]'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-1.5">
-                <span
-                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
-                    isActive ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {node.metric || `${isEn ? 'Step' : 'Étape'} ${idx + 1}`}
-                </span>
-                <span
-                  className={`w-5 h-5 rounded-md text-[11px] font-extrabold flex items-center justify-center font-mono-tabular ${
-                    isActive ? 'bg-[var(--accent)] text-white' : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)]'
-                  }`}
-                >
-                  {idx + 1}
-                </span>
-              </div>
-              <p className="text-xs font-extrabold text-[var(--text-primary)] leading-snug">{node.label}</p>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Animated SVG Flow Indicator */}
-      <svg viewBox="0 0 360 28" className="w-full h-7 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]" aria-hidden="true">
-        <line x1="24" y1="14" x2="336" y2="14" stroke="var(--border-strong)" strokeWidth="2.5" strokeDasharray="6 6">
-          <animate attributeName="stroke-dashoffset" from="24" to="0" dur="1.4s" repeatCount="indefinite" />
-        </line>
-        {nodes.map((_, idx) => {
-          const cx = nodes.length === 1 ? 180 : 48 + idx * ((312 - 48) / Math.max(1, nodes.length - 1));
-          const isActive = idx === activeIdx;
-          return (
-            <g key={idx}>
-              <circle
-                cx={cx}
-                cy="14"
-                r={isActive ? 9 : 6}
-                fill={isActive ? 'var(--accent)' : 'var(--bg-elevated)'}
-                stroke={isActive ? 'var(--accent-text)' : 'var(--border-strong)'}
-                strokeWidth="2"
-              />
-              {isActive && (
-                <circle cx={cx} cy="14" r="12" fill="none" stroke="var(--accent)" strokeWidth="1.5" opacity="0.55">
-                  <animate attributeName="r" values="9;14;9" dur="1.6s" repeatCount="indefinite" />
-                  <animate attributeName="opacity" values="0.7;0.1;0.7" dur="1.6s" repeatCount="indefinite" />
-                </circle>
-              )}
-            </g>
-          );
-        })}
-      </svg>
-
-      {activeNode && (
-        <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--accent)]/40 text-xs leading-relaxed">
-          <p className="font-extrabold text-[var(--accent-text)] mb-0.5">{activeNode.label}</p>
-          <p className="text-[var(--text-primary)]">{activeNode.detail}</p>
-        </div>
-      )}
-    </div>
-  );
-};
 
 const DrawSketchBoard: React.FC<{
   diagram: AcademyAnimatedDiagram;
@@ -492,20 +373,48 @@ const DrawSketchBoard: React.FC<{
   isEn: boolean;
 }> = ({ diagram, topic, isEn }) => {
   const [replaySeed, setReplaySeed] = useState(0);
+  const [activeScene, setActiveScene] = useState<0 | 1 | 2>(0);
   const callouts = (diagram.drawCallouts || []).slice(0, 3);
-  const c1 = callouts[0] || diagram.nodes[0]?.detail || topic;
-  const c2 = callouts[1] || diagram.nodes[1]?.detail || diagram.title;
-  const c3 = callouts[2] || diagram.nodes[2]?.detail || '';
+  const s1 = callouts[0] || diagram.nodes[0]?.detail || topic;
+  const s2 = callouts[1] || diagram.nodes[1]?.detail || diagram.title;
+  const s3 = callouts[2] || diagram.nodes[2]?.detail || '';
+
+  useEffect(() => {
+    setActiveScene(0);
+  }, [diagram.title, replaySeed]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setActiveScene((prev) => ((prev + 1) % 3) as 0 | 1 | 2);
+    }, 3600);
+    return () => window.clearInterval(timer);
+  }, [replaySeed]);
+
+  const activeText = activeScene === 0 ? s1 : activeScene === 1 ? s2 : s3 || diagram.title;
+  const coachBg = activeScene === 0 ? '#fef3c7' : activeScene === 1 ? '#d1fae5' : '#dbeafe';
+  const badgeColor = activeScene === 0 ? '#d97706' : activeScene === 1 ? '#059669' : '#2563eb';
+  const sceneTitle =
+    activeScene === 0
+      ? isEn
+        ? 'Scene 1 · Key Idea'
+        : 'Scène 1 · Le déclic'
+      : activeScene === 1
+        ? isEn
+          ? 'Scene 2 · Pro Trick'
+          : 'Scène 2 · La bonne méthode'
+        : isEn
+          ? 'Scene 3 · Field Action'
+          : 'Scène 3 · En pratique';
 
   return (
     <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
-            {isEn ? 'Illustrated Whiteboard Sketch (Draw)' : 'Dessin explicatif au tableau (Draw)'}
+            {isEn ? 'Animated Cartoon Illustration' : 'Dessin animé explicatif du cours'}
           </p>
           <p className="text-xs font-bold text-[var(--text-primary)] truncate">
-            {diagram.drawCaption || diagram.title}
+            {diagram.title}
           </p>
         </div>
         <button
@@ -517,143 +426,123 @@ const DrawSketchBoard: React.FC<{
           className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          <span>{isEn ? 'Replay sketch' : 'Rejouer le tracé'}</span>
+          <span>{isEn ? 'Replay animation' : 'Rejouer le dessin animé'}</span>
         </button>
       </div>
 
-      {/* Chalkboard / Sketchpad SVG with live animated stroke drawing */}
+      {/* Animated Cartoon Scene Canvas */}
       <div
-        key={replaySeed}
-        className="rounded-xl border-2 border-slate-700/80 bg-slate-900 text-slate-100 p-3 shadow-inner overflow-hidden"
+        key={`${replaySeed}-${activeScene}`}
+        className="rounded-xl border-2 border-[var(--border-strong)] overflow-hidden shadow-inner"
+        style={{ background: coachBg }}
       >
-        <svg viewBox="0 0 420 185" className="w-full h-44 sm:h-48" aria-label={diagram.drawCaption || diagram.title}>
-          <defs>
-            <pattern id={`sketchGrid-${replaySeed}`} width="20" height="20" patternUnits="userSpaceOnUse">
-              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(148,163,184,0.12)" strokeWidth="0.7" />
-            </pattern>
-          </defs>
-          <rect x="0" y="0" width="420" height="185" rx="8" fill={`url(#sketchGrid-${replaySeed})`} />
-
-          {/* Hand-drawn sketch box 1 */}
-          <path
-            d="M 16 26 Q 72 22 128 27 Q 131 66 127 104 Q 70 107 15 103 Q 13 65 16 26 Z"
-            fill="rgba(16, 185, 129, 0.12)"
-            stroke="#34d399"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeDasharray="420"
-            strokeDashoffset="420"
-          >
-            <animate attributeName="stroke-dashoffset" from="420" to="0" dur="0.7s" fill="freeze" />
-          </path>
-          <text x="26" y="45" fontSize="10.5" fontWeight="800" fill="#6ee7b7">
-            1. {diagram.nodes[0]?.metric || (isEn ? 'Input' : 'Départ')}
-          </text>
-          <text x="26" y="64" fontSize="9.5" fill="#e2e8f0">
-            {c1.slice(0, 20)}
-          </text>
-          <text x="26" y="78" fontSize="9.5" fill="#cbd5e1">
-            {c1.slice(20, 40)}
-          </text>
-
-          {/* Curved hand-drawn chalk arrow 1 -> 2 */}
-          <path
-            d="M 134 62 Q 152 46 168 62 M 161 55 L 169 62 L 160 68"
-            fill="none"
-            stroke="#fbbf24"
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeDasharray="80"
-            strokeDashoffset="80"
-          >
-            <animate attributeName="stroke-dashoffset" from="80" to="0" begin="0.45s" dur="0.45s" fill="freeze" />
-          </path>
-
-          {/* Highlighted circled key rule (Box 2) */}
-          <ellipse
-            cx="230"
-            cy="66"
-            rx="56"
-            ry="42"
-            fill="rgba(251, 191, 36, 0.1)"
-            stroke="#fbbf24"
-            strokeWidth="2.4"
-            strokeDasharray="340"
-            strokeDashoffset="340"
-          >
-            <animate attributeName="stroke-dashoffset" from="340" to="0" begin="0.7s" dur="0.7s" fill="freeze" />
+        <svg viewBox="0 0 440 205" className="w-full h-48 sm:h-52" aria-label={diagram.title}>
+          {/* Soft cartoon sky clouds & ground */}
+          <ellipse cx="75" cy="36" rx="34" ry="12" fill="#ffffff" opacity="0.72">
+            <animateTransform attributeName="transform" type="translate" values="0,0;10,0;0,0" dur="5s" repeatCount="indefinite" />
           </ellipse>
-          <text x="230" y="54" textAnchor="middle" fontSize="10.5" fontWeight="800" fill="#fcd34d">
-            2. {diagram.nodes[1]?.metric || (isEn ? 'Core Rule' : 'Méthode')}
-          </text>
-          <text x="230" y="71" textAnchor="middle" fontSize="9" fill="#f8fafc">
-            {c2.slice(0, 20)}
-          </text>
-          <text x="230" y="84" textAnchor="middle" fontSize="9" fill="#e2e8f0">
-            {c2.slice(20, 40)}
-          </text>
+          <ellipse cx="365" cy="40" rx="40" ry="13" fill="#ffffff" opacity="0.65">
+            <animateTransform attributeName="transform" type="translate" values="0,0;-10,0;0,0" dur="6s" repeatCount="indefinite" />
+          </ellipse>
+          <rect x="0" y="162" width="440" height="43" fill="#bbf7d0" opacity="0.6" />
+          <line x1="0" y1="162" x2="440" y2="162" stroke="#16a34a" strokeWidth="2.5" opacity="0.4" />
 
-          {/* Curved hand-drawn arrow 2 -> 3 */}
+          {/* Animated Cartoon Coach Character (left side) */}
+          <g transform="translate(36, 56)">
+            {/* Subtle bounce animation */}
+            <animateTransform attributeName="transform" type="translate" values="36,56;36,51;36,56" dur="2.2s" repeatCount="indefinite" />
+            {/* Body / Blazer */}
+            <path d="M 18 76 Q 42 64 66 76 L 72 110 L 12 110 Z" fill="#0a4d30" stroke="#062e1d" strokeWidth="2" />
+            <path d="M 35 72 L 42 96 L 49 72 Z" fill="#ffffff" />
+            {/* Waving cartoon arm */}
+            <path d="M 64 78 Q 84 62 92 48" fill="none" stroke="#c68642" strokeWidth="7" strokeLinecap="round">
+              <animate attributeName="d" values="M 64 78 Q 84 62 92 48; M 64 78 Q 88 54 96 42; M 64 78 Q 84 62 92 48" dur="1.8s" repeatCount="indefinite" />
+            </path>
+            <circle cx="94" cy="46" r="5.5" fill="#c68642" stroke="#5c3a1b" strokeWidth="1.5">
+              <animate attributeName="cy" values="46;41;46" dur="1.8s" repeatCount="indefinite" />
+            </circle>
+            {/* Head */}
+            <circle cx="42" cy="44" r="24" fill="#c68642" stroke="#5c3a1b" strokeWidth="2.2" />
+            {/* Stylized hair */}
+            <path d="M 19 38 Q 22 14 44 15 Q 66 15 65 38 Q 52 25 42 26 Q 30 26 19 38 Z" fill="#1e293b" />
+            {/* Cartoon glasses */}
+            <rect x="24" y="36" width="15" height="11" rx="3.5" fill="#ffffff" stroke="#0f172a" strokeWidth="1.8" />
+            <rect x="45" y="36" width="15" height="11" rx="3.5" fill="#ffffff" stroke="#0f172a" strokeWidth="1.8" />
+            <line x1="39" y1="41" x2="45" y2="41" stroke="#0f172a" strokeWidth="1.8" />
+            {/* Animated blinking pupils */}
+            <circle cx="31.5" cy="41.5" r="2.6" fill="#0f172a">
+              <animate attributeName="ry" values="2.6;0.4;2.6" dur="3.4s" repeatCount="indefinite" />
+            </circle>
+            <circle cx="52.5" cy="41.5" r="2.6" fill="#0f172a">
+              <animate attributeName="ry" values="2.6;0.4;2.6" dur="3.4s" repeatCount="indefinite" />
+            </circle>
+            {/* Friendly smile */}
+            <path d="M 34 54 Q 42 61 50 54" fill="none" stroke="#3f2713" strokeWidth="2.2" strokeLinecap="round" />
+          </g>
+
+          {/* Cartoon Speech Bubble */}
           <path
-            d="M 290 62 Q 306 78 320 62 M 313 55 L 321 62 L 312 68"
-            fill="none"
-            stroke="#34d399"
+            d="M 134 26 L 414 26 Q 426 26 426 38 L 426 138 Q 426 150 414 150 L 160 150 L 136 164 L 146 150 L 134 150 Q 122 150 122 138 L 122 38 Q 122 26 134 26 Z"
+            fill="#ffffff"
+            stroke="#0f172a"
             strokeWidth="2.4"
-            strokeLinecap="round"
             strokeLinejoin="round"
-            strokeDasharray="80"
-            strokeDashoffset="80"
-          >
-            <animate attributeName="stroke-dashoffset" from="80" to="0" begin="1.15s" dur="0.45s" fill="freeze" />
-          </path>
+          />
 
-          {/* Box 3 Final Output */}
-          <path
-            d="M 326 28 Q 368 24 406 29 Q 409 68 405 103 Q 366 106 325 101 Z"
-            fill="rgba(16, 185, 129, 0.22)"
-            stroke="#10b981"
-            strokeWidth="2.4"
-            strokeDasharray="360"
-            strokeDashoffset="360"
-          >
-            <animate attributeName="stroke-dashoffset" from="360" to="0" begin="1.35s" dur="0.6s" fill="freeze" />
-          </path>
-          <text x="335" y="48" fontSize="10.5" fontWeight="800" fill="#6ee7b7">
-            3. {diagram.nodes[2]?.metric || (isEn ? 'Result' : 'Résultat')}
-          </text>
-          <text x="335" y="66" fontSize="9" fill="#ffffff">
-            {(c3 || diagram.title).slice(0, 15)}
-          </text>
-          <text x="335" y="80" fontSize="9" fill="#cbd5e1">
-            {(c3 || diagram.title).slice(15, 30)}
+          {/* Scene Header Pill inside Cartoon Bubble */}
+          <rect x="136" y="38" width="168" height="22" rx="8" fill={badgeColor} />
+          <text x="146" y="53" fontSize="10.5" fontWeight="800" fill="#ffffff">
+            {sceneTitle}
           </text>
 
-          {/* Hand-drawn underline summary bar */}
-          <path
-            d="M 22 142 Q 210 137 398 143"
-            fill="none"
-            stroke="#60a5fa"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeDasharray="400"
-            strokeDashoffset="400"
-          >
-            <animate attributeName="stroke-dashoffset" from="400" to="0" begin="1.65s" dur="0.55s" fill="freeze" />
-          </path>
-          {/* Animated glowing chalk stylus tracing key nodes */}
-          <circle r="4.5" fill="#fbbf24" stroke="#ffffff" strokeWidth="1.5">
-            <animateMotion
-              dur="2.2s"
-              repeatCount="1"
-              fill="freeze"
-              path="M 16 26 L 128 27 L 168 62 L 230 66 L 321 62 L 406 29 L 398 143"
+          {/* Animated Idea Icon (lightbulb / notebook / trophy star) */}
+          <g transform="translate(384, 38)">
+            <circle cx="14" cy="14" r="14" fill={badgeColor} opacity="0.16">
+              <animate attributeName="r" values="13;17;13" dur="2s" repeatCount="indefinite" />
+            </circle>
+            <polygon
+              points="14,3 17,10 25,11 19,16 21,24 14,20 7,24 9,16 3,11 11,10"
+              fill="#f59e0b"
+              stroke="#b45309"
+              strokeWidth="1.2"
             />
-          </circle>
-          <text x="24" y="164" fontSize="10" fontWeight="700" fill="#93c5fd">
-            ✓ {c3 ? c3.slice(0, 58) : diagram.nodes[0]?.detail.slice(0, 58)}
+          </g>
+
+          {/* Readable Cartoon Text Lines */}
+          <text x="138" y="82" fontSize="12" fontWeight="800" fill="#0f172a">
+            {activeText.slice(0, 42)}
+          </text>
+          <text x="138" y="102" fontSize="11.5" fontWeight="600" fill="#334155">
+            {activeText.slice(42, 86)}
+          </text>
+          <text x="138" y="122" fontSize="11.5" fontWeight="600" fill="#475569">
+            {activeText.slice(86, 130)}
+          </text>
+          <text x="138" y="140" fontSize="10" fontWeight="700" fill={badgeColor}>
+            EVOLYS · {topic.slice(0, 38)}
           </text>
         </svg>
+      </div>
+
+      {/* Interactive Cartoon Scene Selector */}
+      <div className="grid grid-cols-3 gap-2">
+        {([0, 1, 2] as const).map((idx) => (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => {
+              playTapSound();
+              setActiveScene(idx);
+            }}
+            className={`min-h-[34px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+              activeScene === idx
+                ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            {isEn ? `Scene ${idx + 1}` : `Scène ${idx + 1}`}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -661,6 +550,7 @@ const DrawSketchBoard: React.FC<{
 
 const WebEducationalMediaDeck: React.FC<{
   mediaItems: AcademyWebMediaItem[];
+  mode: 'images' | 'articles';
   topic: string;
   courseId?: string;
   bearerToken: string | null;
@@ -670,16 +560,19 @@ const WebEducationalMediaDeck: React.FC<{
     coverImageUrl?: string;
     coverSourceName?: string;
   }) => void;
-}> = ({ mediaItems, topic, courseId, bearerToken, language, onMediaRefreshed }) => {
+}> = ({ mediaItems, mode, topic, courseId, bearerToken, language, onMediaRefreshed }) => {
   const isEn = language === 'en';
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [loadingFresh, setLoadingFresh] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
 
-  const illustrationItems = useMemo(
-    () => mediaItems.filter((item) => !isLegacyVideoMediaItem(item)),
-    [mediaItems]
-  );
+  const filteredItems = useMemo(() => {
+    const clean = mediaItems.filter((item) => !isLegacyVideoMediaItem(item));
+    if (mode === 'articles') {
+      return clean.filter((item) => item.kind === 'article');
+    }
+    return clean.filter((item) => item.kind === 'image' || item.kind === 'draw');
+  }, [mediaItems, mode]);
 
   const handleRefreshMedia = async () => {
     playTapSound();
@@ -703,27 +596,42 @@ const WebEducationalMediaDeck: React.FC<{
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Unable to fetch internet illustrations right now.'
-            : 'Recherche d’illustrations web momentanément indisponible.'
+            ? 'Unable to fetch open-license resources right now.'
+            : 'Recherche de ressources libres de droit momentanément indisponible.'
       );
     } finally {
       setLoadingFresh(false);
     }
   };
 
+  const wikiTopicSearchUrl = sanitizeHttpUrl(
+    `https://${isEn ? 'en' : 'fr'}.wikipedia.org/w/index.php?search=${encodeURIComponent(topic)}`
+  );
+  const commonsTopicSearchUrl = sanitizeHttpUrl(
+    `https://commons.wikimedia.org/w/index.php?search=${encodeURIComponent(`${topic} illustration`)}`
+  );
+
   return (
     <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
-            {isEn
-              ? 'Internet Illustrations & Educational Sources'
-              : 'Illustrations & Ressources Web éducatives'}
+            {mode === 'articles'
+              ? isEn
+                ? 'Open-License Educational Articles'
+                : 'Articles libres de droit'
+              : isEn
+                ? 'Royalty-Free Illustrations & Photos'
+                : 'Illustrations & Images libres de droit'}
           </p>
           <p className="text-xs text-[var(--text-secondary)]">
-            {isEn
-              ? 'Real photos, drawings, and encyclopedic diagrams from Wikimedia Commons, Wikipedia, Pixabay, Pexels & Internet Archive.'
-              : 'Illustrations, dessins et schémas sourcés sur Wikimedia Commons, Wikipédia, Pixabay, Pexels & Internet Archive.'}
+            {mode === 'articles'
+              ? isEn
+                ? 'Free CC-licensed encyclopedia articles and open texts matched to your course.'
+                : 'Articles gratuits et libres de droit (Wikipédia CC BY-SA, Internet Archive) liés à cette formation.'
+              : isEn
+                ? 'Royalty-free cartoons, drawings, and images from Wikimedia Commons, Pixabay, Pexels & Internet Archive.'
+                : 'Dessins, illustrations et images libres de droit sourcés sur Wikimedia Commons, Pixabay, Pexels & Internet Archive.'}
           </p>
         </div>
         <button
@@ -733,7 +641,15 @@ const WebEducationalMediaDeck: React.FC<{
           className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
         >
           {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-          <span>{isEn ? 'Find Illustrations' : 'Charger illustrations'}</span>
+          <span>
+            {mode === 'articles'
+              ? isEn
+                ? 'Find Articles'
+                : 'Charger articles'
+              : isEn
+                ? 'Find Illustrations'
+                : 'Charger illustrations'}
+          </span>
         </button>
       </div>
 
@@ -741,33 +657,70 @@ const WebEducationalMediaDeck: React.FC<{
         <p className="text-xs font-semibold text-[var(--status-err)]">{refreshError}</p>
       )}
 
-      {illustrationItems.length === 0 ? (
+      {filteredItems.length === 0 ? (
         <div className="p-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-center space-y-2.5">
           <Globe className="w-6 h-6 mx-auto text-[var(--accent-text)]" />
           <p className="text-xs text-[var(--text-secondary)]">
-            {isEn
-              ? 'No web illustrations attached to this lesson yet. Click below to fetch verified diagrams and photos.'
-              : 'Aucune illustration web encore chargée sur cette leçon. Cliquez pour trouver des images et schémas vérifiés.'}
+            {mode === 'articles'
+              ? isEn
+                ? 'No open-license articles cached yet for this lesson. Fetch articles now or browse Wikipedia / Internet Archive.'
+                : 'Aucun article libre de droit encore chargé pour cette leçon. Cliquez pour rechercher automatiquement.'
+              : isEn
+                ? 'No royalty-free illustrations attached to this lesson yet. Click below to fetch verified artwork and images.'
+                : 'Aucune illustration libre de droit encore chargée sur cette leçon. Cliquez pour en trouver.'}
           </p>
-          <button
-            type="button"
-            disabled={loadingFresh}
-            onClick={() => void handleRefreshMedia()}
-            className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
-            <span>
-              {isEn ? 'Discover Internet Illustrations' : 'Trouver illustrations & schémas sur internet'}
-            </span>
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              disabled={loadingFresh}
+              onClick={() => void handleRefreshMedia()}
+              className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
+              <span>
+                {mode === 'articles'
+                  ? isEn
+                    ? 'Discover Free Articles'
+                    : 'Trouver des articles libres de droit'
+                  : isEn
+                    ? 'Discover Free Illustrations'
+                    : 'Trouver des illustrations libres de droit'}
+              </span>
+            </button>
+            {mode === 'articles' && wikiTopicSearchUrl && (
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(wikiTopicSearchUrl)}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-grouped)] text-xs font-bold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Search Wikipedia' : 'Rechercher sur Wikipédia'}</span>
+              </button>
+            )}
+            {mode === 'images' && commonsTopicSearchUrl && (
+              <button
+                type="button"
+                onClick={() => void openExternalUrl(commonsTopicSearchUrl)}
+                className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-grouped)] text-xs font-bold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Wikimedia Commons</span>
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {illustrationItems.map((item, idx) => {
+          {filteredItems.map((item, idx) => {
             const safeUrl = sanitizeHttpUrl(item.url);
-            const imgSrc = sanitizeHttpUrl(item.thumbnailUrl) || (item.kind === 'image' || item.kind === 'draw' ? safeUrl : '');
+            const imgSrc =
+              sanitizeHttpUrl(item.thumbnailUrl) ||
+              (item.kind === 'image' || item.kind === 'draw' ? safeUrl : '');
             const isImgBroken = Boolean(brokenImages[item.id || `${idx}`]);
-            const fallbackCover = buildUniqueTopicCoverSvg(item.title || topic, item.sourceName || 'EVOLYS');
+            const fallbackCover = buildUniqueTopicCoverSvg(
+              item.title || topic,
+              item.sourceName || 'EVOLYS Libre de droit'
+            );
 
             if ((item.kind === 'image' || item.kind === 'draw') && (imgSrc || item.kind === 'draw')) {
               return (
@@ -789,11 +742,11 @@ const WebEducationalMediaDeck: React.FC<{
                     <p className="text-[11px] font-bold text-[var(--accent-text)]">
                       {item.kind === 'draw'
                         ? isEn
-                          ? 'Diagram / Sketch'
-                          : 'Dessin / Schéma'
+                          ? 'Cartoon / Drawing'
+                          : 'Dessin & Illustration'
                         : isEn
-                          ? 'Illustration'
-                          : 'Illustration'}{' '}
+                          ? 'Free Image'
+                          : 'Image libre de droit'}{' '}
                       · {item.sourceName || 'Wikimedia Commons'}
                     </p>
                     <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
@@ -811,7 +764,7 @@ const WebEducationalMediaDeck: React.FC<{
                         className="pt-1 text-[11px] font-semibold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1 cursor-pointer"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        <span>{isEn ? 'View source' : 'Voir la source'}</span>
+                        <span>{isEn ? 'Open license source' : 'Voir la source libre'}</span>
                       </button>
                     )}
                   </div>
@@ -822,11 +775,23 @@ const WebEducationalMediaDeck: React.FC<{
             return (
               <div
                 key={item.id || idx}
-                className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 flex flex-col justify-between gap-2"
+                className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 flex flex-col justify-between gap-2.5"
               >
-                <div className="space-y-1">
+                <div className="space-y-1.5">
+                  {imgSrc && !isImgBroken && (
+                    <div className="h-28 w-full rounded-lg overflow-hidden bg-[var(--bg-grouped)] mb-1">
+                      <img
+                        src={imgSrc}
+                        alt={item.title}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        onError={() => setBrokenImages((p) => ({ ...p, [item.id || `${idx}`]: true }))}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  )}
                   <p className="text-[11px] font-bold text-[var(--accent-text)]">
-                    {isEn ? 'Illustrated Reference' : 'Fiche Encyclopédique'} · {item.sourceName || 'Wikipédia'}
+                    {isEn ? 'Open-License Article' : 'Article libre de droit'} · {item.sourceName || 'Wikipédia CC BY-SA'}
                   </p>
                   <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
                     {item.title}
@@ -844,7 +809,7 @@ const WebEducationalMediaDeck: React.FC<{
                     className="self-start min-h-[30px] px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-bold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer"
                   >
                     <ExternalLink className="w-3 h-3" />
-                    <span>{isEn ? 'Open source' : 'Consulter la source'}</span>
+                    <span>{isEn ? 'Read free article' : 'Lire l’article libre'}</span>
                   </button>
                 )}
               </div>
@@ -878,7 +843,7 @@ const LessonIllustrationDeck: React.FC<{
   onMediaRefreshed,
 }) => {
   const isEn = language === 'en';
-  const [activeTab, setActiveTab] = useState<'draw' | 'schema' | 'web'>('draw');
+  const [activeTab, setActiveTab] = useState<'draw' | 'images' | 'articles'>('draw');
 
   const diagram = useMemo(
     () => synthesizeDiagramForDay(dayModule, topic, isEn),
@@ -891,27 +856,42 @@ const LessonIllustrationDeck: React.FC<{
     return raw
       .filter((item) => {
         if (isLegacyVideoMediaItem(item)) return false;
-        const key = item.url || item.id || item.title;
+        const key = `${item.kind}:${item.url || item.id || item.title}`;
         if (!key || seen.has(key)) return false;
         seen.add(key);
         return true;
       })
-      .slice(0, 6);
+      .slice(0, 10);
   }, [dayModule.webMedia, courseResources]);
 
+  const visualCount = useMemo(
+    () => combinedMedia.filter((m) => m.kind === 'image' || m.kind === 'draw').length,
+    [combinedMedia]
+  );
+  const articleCount = useMemo(
+    () => combinedMedia.filter((m) => m.kind === 'article').length,
+    [combinedMedia]
+  );
+
   const tabs: Array<{
-    id: 'draw' | 'schema' | 'web';
+    id: 'draw' | 'images' | 'articles';
     label: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'draw', label: isEn ? 'Draw Animation' : 'Dessin animé (Draw)', icon: PenTool },
-    { id: 'schema', label: isEn ? 'Animated Schema' : 'Schéma animé', icon: Zap },
+    { id: 'draw', label: isEn ? 'Cartoon Draw' : 'Dessin animé', icon: PenTool },
     {
-      id: 'web',
+      id: 'images',
       label: isEn
-        ? `Web Illustrations (${combinedMedia.length})`
-        : `Illustrations Web (${combinedMedia.length})`,
+        ? `Free Illustrations (${visualCount})`
+        : `Illustrations libres (${visualCount})`,
       icon: ImageIcon,
+    },
+    {
+      id: 'articles',
+      label: isEn
+        ? `Free Articles (${articleCount})`
+        : `Articles libres (${articleCount})`,
+      icon: BookOpen,
     },
   ];
 
@@ -945,10 +925,21 @@ const LessonIllustrationDeck: React.FC<{
       </div>
 
       {activeTab === 'draw' && <DrawSketchBoard diagram={diagram} topic={topic} isEn={isEn} />}
-      {activeTab === 'schema' && <AnimatedSchemaCanvas diagram={diagram} isEn={isEn} />}
-      {activeTab === 'web' && (
+      {activeTab === 'images' && (
         <WebEducationalMediaDeck
           mediaItems={combinedMedia}
+          mode="images"
+          topic={topic}
+          courseId={courseId}
+          bearerToken={bearerToken}
+          language={language}
+          onMediaRefreshed={onMediaRefreshed}
+        />
+      )}
+      {activeTab === 'articles' && (
+        <WebEducationalMediaDeck
+          mediaItems={combinedMedia}
+          mode="articles"
           topic={topic}
           courseId={courseId}
           bearerToken={bearerToken}
@@ -1022,14 +1013,18 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   isAdmin = false,
 }) => {
   const isEn = language === 'en';
-  const [state, setState] = useState<AcademyState>(() => readGuestAcademyState());
+  const [state, setState] = useState<AcademyState>(() => readGuestAcademyState(userId));
   const [isGuestMode, setIsGuestMode] = useState<boolean>(!bearerToken);
-  const [activeCourseId, setActiveCourseId] = useState<string | null>(() => readGuestAcademyState().courses[0]?.id || null);
+  const [activeCourseId, setActiveCourseId] = useState<string | null>(
+    () => readGuestAcademyState(userId).courses[0]?.id || null
+  );
   const [loading, setLoading] = useState<boolean>(() => Boolean(bearerToken));
 
   // Navigation inside Formation (EVOLYS Sidebar + Mobile Slide-out Drawer)
   const [section, setSection] = useState<AcademySection>('learn');
-  const [showCreator, setShowCreator] = useState<boolean>(() => !bearerToken && readGuestAcademyState().courses.length === 0);
+  const [showCreator, setShowCreator] = useState<boolean>(
+    () => !bearerToken && readGuestAcademyState(userId).courses.length === 0
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Course creation state
@@ -1089,13 +1084,17 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
   const [lastGainedXp, setLastGainedXp] = useState<number>(0);
   const [completionError, setCompletionError] = useState<string | null>(null);
 
-  const pushStateToFirestore = useCallback((nextState: AcademyState) => {
-    const fbUser = auth.currentUser;
-    if (!fbUser) return;
-    ensureFirestoreUserProfile(fbUser)
-      .then(() => saveAcademyStateToFirestore(fbUser.uid, nextState))
-      .catch(() => {});
-  }, []);
+  const pushStateToFirestore = useCallback(
+    (nextState: AcademyState) => {
+      const fbUser = auth.currentUser;
+      if (!fbUser) return;
+      if (userId && fbUser.uid !== userId) return;
+      ensureFirestoreUserProfile(fbUser)
+        .then(() => saveAcademyStateToFirestore(fbUser.uid, nextState))
+        .catch(() => {});
+    },
+    [userId]
+  );
 
   const cvSuggestedSkills = useMemo(() => {
     const items: string[] = [];
@@ -1112,21 +1111,27 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
   useEffect(() => {
     let mounted = true;
-    const localSnapshot = readGuestAcademyState();
+    const localSnapshot = readGuestAcademyState(userId);
     const fbUser = auth.currentUser;
+    const matchingFbUser =
+      fbUser && (!userId || fbUser.uid === userId) ? fbUser : null;
+
+    setState(localSnapshot);
+    setActiveCourseId(localSnapshot.courses[0]?.id || null);
+    setShowCreator(localSnapshot.courses.length === 0);
 
     if (!bearerToken) {
       setIsGuestMode(true);
-      setState(localSnapshot);
-      setActiveCourseId((prev) => prev || localSnapshot.courses[0]?.id || null);
-      setShowCreator(localSnapshot.courses.length === 0);
       setLoading(false);
       return;
     }
 
+    setLoading(true);
     Promise.all([
       fetchAcademyStateRequest(bearerToken).catch(() => null),
-      fbUser ? getAcademyStateFromFirestore(fbUser.uid).catch(() => null) : Promise.resolve(null),
+      matchingFbUser
+        ? getAcademyStateFromFirestore(matchingFbUser.uid).catch(() => null)
+        : Promise.resolve(null),
     ])
       .then(([res, cloudState]) => {
         if (!mounted) return;
@@ -1134,10 +1139,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           const merged = mergeAcademyStates(localSnapshot, cloudState);
           setIsGuestMode(true);
           setState(merged);
+          writeGuestAcademyState(merged, userId);
           if (merged.courses.length > 0) {
-            setActiveCourseId((prev) => prev || merged.courses[0].id);
+            setActiveCourseId(merged.courses[0].id);
             setShowCreator(false);
           } else {
+            setActiveCourseId(null);
             setShowCreator(true);
           }
           return;
@@ -1146,19 +1153,21 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         setIsGuestMode(false);
         const merged = mergeAcademyStates(res.state, cloudState);
         setState(merged);
+        writeGuestAcademyState(merged, userId);
         if (
           cloudState &&
           (merged.courses.length > res.state.courses.length || merged.xpTotal > res.state.xpTotal)
         ) {
           syncAcademyStateRequest(bearerToken, merged).catch(() => {});
-        } else if (fbUser && res.state.courses.length > (cloudState?.courses.length || 0)) {
+        } else if (matchingFbUser && res.state.courses.length > (cloudState?.courses.length || 0)) {
           pushStateToFirestore(merged);
         }
 
         if (merged.courses.length > 0) {
-          setActiveCourseId((prev) => prev || merged.courses[0].id);
+          setActiveCourseId(merged.courses[0].id);
           setShowCreator(false);
         } else {
+          setActiveCourseId(null);
           setShowCreator(true);
         }
       })
@@ -1440,12 +1449,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               ...prev.courses.filter((c) => c.skillTopic.toLowerCase() !== cleanTopic.toLowerCase()),
             ].slice(0, 12),
           };
-          writeGuestAcademyState(nextState);
+          writeGuestAcademyState(nextState, userId);
           pushStateToFirestore(nextState);
           return nextState;
         });
       } else {
         setState(res.state);
+        writeGuestAcademyState(res.state, userId);
         pushStateToFirestore(res.state);
       }
       setActiveCourseId(res.course.id);
@@ -1594,7 +1604,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               ...prev.courses.filter((c) => c.communityCourseId !== entry.id),
             ].slice(0, 15),
           };
-          if (isGuestMode) writeGuestAcademyState(nextState);
+          if (isGuestMode) writeGuestAcademyState(nextState, userId);
           pushStateToFirestore(nextState);
           return nextState;
         });
@@ -1646,15 +1656,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           }),
         };
         if (isGuestMode) {
-          writeGuestAcademyState(next);
+          writeGuestAcademyState(next, userId);
         } else if (bearerToken) {
+          writeGuestAcademyState(next, userId);
           syncAcademyStateRequest(bearerToken, next).catch(() => {});
         }
         pushStateToFirestore(next);
         return next;
       });
     },
-    [bearerToken, isGuestMode, pushStateToFirestore]
+    [bearerToken, isGuestMode, pushStateToFirestore, userId]
   );
 
   useEffect(() => {
@@ -1696,7 +1707,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         setState((prev) => {
           const nextCourses = prev.courses.filter((c) => c.id !== courseId);
           const nextState = { ...prev, courses: nextCourses };
-          writeGuestAcademyState(nextState);
+          writeGuestAcademyState(nextState, userId);
           pushStateToFirestore(nextState);
           if (activeCourseId === courseId) {
             setActiveCourseId(nextCourses[0]?.id || null);
@@ -1708,6 +1719,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         const res = await deleteAcademyCourseRequest(bearerToken, courseId);
         if (res.state) {
           setState(res.state);
+          writeGuestAcademyState(res.state, userId);
           pushStateToFirestore(res.state);
           if (activeCourseId === courseId) {
             setActiveCourseId(res.state.courses[0]?.id || null);
@@ -1724,12 +1736,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     playTapSound();
     if (isGuestMode) {
       const emptyState: AcademyState = { xpTotal: 0, streakDays: 0, courses: [] };
-      writeGuestAcademyState(emptyState);
+      writeGuestAcademyState(emptyState, userId);
       pushStateToFirestore(emptyState);
       setState(emptyState);
     } else {
       const res = await resetAcademyStateRequest(bearerToken);
       setState(res.state);
+      writeGuestAcademyState(res.state, userId);
       pushStateToFirestore(res.state);
     }
     setActiveCourseId(null);
@@ -1792,7 +1805,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       if (isGuestMode) {
         setState((prev) => {
           const next = { ...prev, xpTotal: (prev.xpTotal || 0) + 15 };
-          writeGuestAcademyState(next);
+          writeGuestAcademyState(next, userId);
           return next;
         });
       }
@@ -1835,7 +1848,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             lastCompletedDate: nextDate,
             courses: nextCourses,
           };
-          writeGuestAcademyState(nextState);
+          writeGuestAcademyState(nextState, userId);
           pushStateToFirestore(nextState);
           return nextState;
         });
@@ -1847,6 +1860,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         });
         if (res.state) {
           setState(res.state);
+          writeGuestAcademyState(res.state, userId);
           pushStateToFirestore(res.state);
         }
         setLastGainedXp(res.gainedXp);
@@ -1862,7 +1876,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     } finally {
       setCompleting(false);
     }
-  }, [practiceQuestions, activeCourse, activeDayModule, bearerToken, isGuestMode, isEn, pushStateToFirestore]);
+  }, [practiceQuestions, activeCourse, activeDayModule, bearerToken, isGuestMode, isEn, pushStateToFirestore, userId]);
 
   const handleQuizPrimaryAction = useCallback(() => {
     if (!currentQuestion) return;
@@ -2973,8 +2987,8 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       </h2>
                       <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
                         {isEn
-                          ? 'State any practical skill and your level. EVOLYS builds a progressive path with visual examples and real-case challenges.'
-                          : 'Saisis n’importe quelle compétence pratique et ton niveau. EVOLYS génère ton parcours avec schémas visuels, exemples concrets et défis quiz.'}
+                          ? 'State any practical skill and your level. EVOLYS builds a progressive path with cartoon visuals, open-license resources, and real-case challenges.'
+                          : 'Saisis n’importe quelle compétence pratique et ton niveau. EVOLYS génère ton parcours avec dessins animés, illustrations et articles libres de droit, et défis quiz.'}
                       </p>
                     </div>
                   </div>

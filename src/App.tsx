@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ApplicationStatus,
   AppLanguage,
@@ -129,17 +129,145 @@ type MainView =
   | 'settings'
   | 'admin';
 
-const STORAGE_HISTORY_KEY = 'evolys_cv_history_v1';
-const STORAGE_APPS_KEY = 'evolys_cv_applications_v1';
+const STORAGE_HISTORY_PREFIX = 'evolys_cv_history_v2_';
+const STORAGE_APPS_PREFIX = 'evolys_cv_applications_v2_';
+const STORAGE_ROLE_PREFIX = 'evolys_cv_target_role_v2_';
+const STORAGE_LOCALITY_PREFIX = 'evolys_cv_locality_v2_';
+const STORAGE_SEEN_NOTIF_PREFIX = 'evolys_seen_notif_ids_v2_';
 const STORAGE_LANG_KEY = 'evolys_cv_language_v1';
-const STORAGE_ROLE_KEY = 'evolys_cv_target_role_v1';
-const STORAGE_LOCALITY_KEY = 'evolys_cv_locality_v1';
 const STORAGE_THEME_KEY = 'evolys_theme_mode_v1';
 const STORAGE_SESSION_TOKEN_KEY = 'evolys_session_token_v1';
 const STORAGE_ACTIVE_USER_KEY = 'evolys_active_user_v1';
-const STORAGE_SEEN_NOTIF_KEY = 'evolys_seen_notif_ids_v1';
+const STORAGE_EXPLICIT_LOGOUT_KEY = 'evolys_explicit_logout_v1';
 const STORAGE_PUBLIC_STATS_KEY = 'evolys_public_stats_cache_v1';
 const STORAGE_NOTIF_PROMPT_DISMISSED_KEY = 'evolys_notif_prompt_dismissed_v1';
+
+function readInitialCachedUser(): UserAccountProfile | null {
+  try {
+    if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') {
+      return null;
+    }
+    const raw = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
+    const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+    if (raw && token) {
+      const parsed = JSON.parse(raw) as UserAccountProfile;
+      return parsed?.uid ? parsed : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function readScopedHistory(uid?: string | null): SavedCvHistoryItem[] {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(`${STORAGE_HISTORY_PREFIX}${uid}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeScopedHistory(uid: string | null | undefined, items: SavedCvHistoryItem[]): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${STORAGE_HISTORY_PREFIX}${uid}`, JSON.stringify(items.slice(0, 12)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readScopedApps(uid?: string | null): CandidateApplication[] {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(`${STORAGE_APPS_PREFIX}${uid}`);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeScopedApps(uid: string | null | undefined, items: CandidateApplication[]): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${STORAGE_APPS_PREFIX}${uid}`, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readScopedRole(uid?: string | null): string {
+  if (!uid) return '';
+  try {
+    return localStorage.getItem(`${STORAGE_ROLE_PREFIX}${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function writeScopedRole(uid: string | null | undefined, role: string): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${STORAGE_ROLE_PREFIX}${uid}`, role);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readScopedLocality(uid?: string | null): string {
+  if (!uid) return "Côte d'Ivoire";
+  try {
+    return localStorage.getItem(`${STORAGE_LOCALITY_PREFIX}${uid}`) || "Côte d'Ivoire";
+  } catch {
+    return "Côte d'Ivoire";
+  }
+}
+
+function writeScopedLocality(uid: string | null | undefined, locality: string): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(`${STORAGE_LOCALITY_PREFIX}${uid}`, locality);
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readScopedSeenNotifIds(uid?: string | null): Set<string> {
+  if (!uid) return new Set<string>();
+  try {
+    const raw = localStorage.getItem(`${STORAGE_SEEN_NOTIF_PREFIX}${uid}`);
+    const arr = raw ? (JSON.parse(raw) as string[]) : [];
+    return new Set(Array.isArray(arr) ? arr.slice(0, 200) : []);
+  } catch {
+    return new Set<string>();
+  }
+}
+
+function writeScopedSeenNotifIds(uid: string | null | undefined, ids: Set<string>): void {
+  if (!uid) return;
+  try {
+    localStorage.setItem(
+      `${STORAGE_SEEN_NOTIF_PREFIX}${uid}`,
+      JSON.stringify(Array.from(ids).slice(-200))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function isMatchingFirebaseUser(
+  fbUser: { uid?: string | null; email?: string | null } | null | undefined,
+  user: UserAccountProfile | null | undefined
+): boolean {
+  if (!fbUser || !user) return false;
+  if (fbUser.uid && user.uid && fbUser.uid === user.uid) return true;
+  const fbEmail = String(fbUser.email || '').trim().toLowerCase();
+  const userEmail = String(user.email || '').trim().toLowerCase();
+  return Boolean(fbEmail && userEmail && fbEmail === userEmail);
+}
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -184,6 +312,9 @@ function mergeCloudApplications(
 }
 
 export default function App() {
+  const initialCachedUser = useMemo(() => readInitialCachedUser(), []);
+  const hydratedUidRef = useRef<string | null>(initialCachedUser?.uid || null);
+
   const [language, setLanguage] = useState<AppLanguage>(() => {
     const saved = localStorage.getItem(STORAGE_LANG_KEY);
     return saved === 'en' ? 'en' : 'fr';
@@ -194,29 +325,19 @@ export default function App() {
     return 'light';
   });
   const [targetRole, setTargetRole] = useState<string>(
-    () => localStorage.getItem(STORAGE_ROLE_KEY) || ''
+    () => initialCachedUser?.targetRole || readScopedRole(initialCachedUser?.uid)
   );
   const [userLocality, setUserLocality] = useState<string>(
-    () => localStorage.getItem(STORAGE_LOCALITY_KEY) || "Côte d'Ivoire"
+    () => initialCachedUser?.locality || readScopedLocality(initialCachedUser?.uid)
   );
 
-  const [history, setHistory] = useState<SavedCvHistoryItem[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_HISTORY_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [history, setHistory] = useState<SavedCvHistoryItem[]>(
+    () => readScopedHistory(initialCachedUser?.uid)
+  );
 
-  const [applications, setApplications] = useState<CandidateApplication[]>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_APPS_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [applications, setApplications] = useState<CandidateApplication[]>(
+    () => readScopedApps(initialCachedUser?.uid)
+  );
 
   const [activeView, setActiveView] = useState<MainView>('import');
   const [currentAnalysis, setCurrentAnalysis] = useState<CvAnalysisResult | null>(null);
@@ -228,6 +349,7 @@ export default function App() {
   // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session)
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
     try {
+      if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
       const saved = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
       if (saved) setActiveApiBearerToken(saved);
       return saved || null;
@@ -235,20 +357,10 @@ export default function App() {
       return null;
     }
   });
-  const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-      const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
-      if (raw && token) {
-        return JSON.parse(raw) as UserAccountProfile;
-      }
-      return null;
-    } catch {
-      return null;
-    }
-  });
+  const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(() => initialCachedUser);
   const [authChecking, setAuthChecking] = useState<boolean>(() => {
     try {
+      if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return false;
       const hasCachedUser = Boolean(localStorage.getItem(STORAGE_ACTIVE_USER_KEY));
       const hasToken = Boolean(localStorage.getItem(STORAGE_SESSION_TOKEN_KEY));
       return hasToken && !hasCachedUser;
@@ -279,25 +391,11 @@ export default function App() {
   const [notifications, setNotifications] = useState<SmartNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const seenNotifIdsRef = useRef<Set<string>>(
-    (() => {
-      try {
-        const raw = localStorage.getItem(STORAGE_SEEN_NOTIF_KEY);
-        const arr = raw ? (JSON.parse(raw) as string[]) : [];
-        return new Set(Array.isArray(arr) ? arr.slice(0, 200) : []);
-      } catch {
-        return new Set<string>();
-      }
-    })()
+    readScopedSeenNotifIds(initialCachedUser?.uid)
   );
   const persistSeenNotifIds = () => {
-    try {
-      localStorage.setItem(
-        STORAGE_SEEN_NOTIF_KEY,
-        JSON.stringify(Array.from(seenNotifIdsRef.current).slice(-200))
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    const uid = hydratedUidRef.current || currentUser?.uid;
+    writeScopedSeenNotifIds(uid, seenNotifIdsRef.current);
   };
   const [publicStats, setPublicStats] = useState<{
     registeredUsersCount: number;
@@ -387,28 +485,24 @@ export default function App() {
   }, [themeMode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_ROLE_KEY, targetRole);
-  }, [targetRole]);
+    if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) return;
+    writeScopedRole(currentUser.uid, targetRole);
+  }, [targetRole, currentUser?.uid]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_LOCALITY_KEY, userLocality);
-  }, [userLocality]);
+    if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) return;
+    writeScopedLocality(currentUser.uid, userLocality);
+  }, [userLocality, currentUser?.uid]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_HISTORY_KEY, JSON.stringify(history.slice(0, 12)));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [history]);
+    if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) return;
+    writeScopedHistory(currentUser.uid, history);
+  }, [history, currentUser?.uid]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_APPS_KEY, JSON.stringify(applications));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [applications]);
+    if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) return;
+    writeScopedApps(currentUser.uid, applications);
+  }, [applications, currentUser?.uid]);
 
   useEffect(() => {
     setActiveApiBearerToken(otpBearerToken);
@@ -596,19 +690,105 @@ export default function App() {
       );
     }
 
+    const activateAccountWorkspace = async (
+      user: UserAccountProfile,
+      effectiveToken: string | null | undefined,
+      preloadedCloud?: { cvs?: SavedCvHistoryItem[]; apps?: CandidateApplication[] }
+    ) => {
+      const previousUid = hydratedUidRef.current;
+      const switchedAccount = previousUid !== user.uid;
+
+      try {
+        localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
+        if (effectiveToken) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, effectiveToken);
+        localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
+      } catch {
+        // Ignore storage errors
+      }
+
+      if (effectiveToken) {
+        setActiveApiBearerToken(effectiveToken);
+        setOtpBearerToken(effectiveToken);
+      }
+
+      if (auth.currentUser && !isMatchingFirebaseUser(auth.currentUser, user)) {
+        void firebaseSignOut().catch(() => {});
+      }
+
+      if (switchedAccount) {
+        setCurrentAnalysis(null);
+        setCurrentRecreated(null);
+        setCurrentSessionId(null);
+        setCvMismatchNotice(null);
+        setAnalyzeError(null);
+        setNotifications([]);
+        setUnreadCount(0);
+        deletedAppIdsRef.current.clear();
+        deletedNotifIdsRef.current.clear();
+        setActiveView('import');
+      }
+
+      const localCvs = readScopedHistory(user.uid);
+      const localApps = readScopedApps(user.uid);
+      const localRole = readScopedRole(user.uid);
+      const localLocality = readScopedLocality(user.uid);
+      seenNotifIdsRef.current = readScopedSeenNotifIds(user.uid);
+
+      hydratedUidRef.current = user.uid;
+      setCurrentUser(user);
+      setHistory(localCvs);
+      setApplications(localApps);
+      setTargetRole(user.targetRole || localRole || '');
+      setUserLocality(user.locality || localLocality || "Côte d'Ivoire");
+
+      const ws = await fetchWorkspaceDataRequest(effectiveToken).catch(() => null);
+      const fbUser = auth.currentUser;
+      const [cloudCvs, cloudApps] =
+        preloadedCloud
+          ? [preloadedCloud.cvs || [], preloadedCloud.apps || []]
+          : fbUser && isMatchingFirebaseUser(fbUser, user)
+            ? await Promise.all([
+                listCvsFromFirestore(fbUser.uid).catch(() => []),
+                listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+              ])
+            : [[], []];
+
+      const mergedCvs = mergeCloudCvs(ws?.cvs || [], mergeCloudCvs(cloudCvs, localCvs));
+      const mergedApps = mergeApplicationsMonotonic(
+        mergeCloudApplications(ws?.applications || [], cloudApps),
+        localApps
+      );
+
+      // Verify user hasn't switched/logged out while async fetch was in flight
+      if (hydratedUidRef.current !== user.uid) return;
+
+      writeScopedHistory(user.uid, mergedCvs);
+      writeScopedApps(user.uid, mergedApps);
+      setHistory(mergedCvs);
+      setApplications(mergedApps);
+
+      if (
+        effectiveToken &&
+        (mergedCvs.length > (ws?.cvs?.length || 0) ||
+          mergedApps.length > (ws?.applications?.length || 0))
+      ) {
+        syncWorkspaceDataRequest(effectiveToken, {
+          cvs: mergedCvs,
+          applications: mergedApps,
+          locality: user.locality || localLocality || "Côte d'Ivoire",
+        }).catch(() => {});
+      }
+    };
+
     // Bridge Supabase Auth sessions
     const syncSupabaseSession = async (accessToken: string) => {
       try {
+        if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return;
         const bridged = await bridgeSupabaseSessionRequest({
           accessToken,
           locality: userLocality,
         });
-        setCurrentUser(bridged.user);
-        setActiveApiBearerToken(bridged.token);
-        setOtpBearerToken(bridged.token);
-        const ws = await fetchWorkspaceDataRequest(bridged.token).catch(() => null);
-        if (ws?.cvs?.length) setHistory(ws.cvs);
-        if (ws?.applications?.length) setApplications(ws.applications);
+        await activateAccountWorkspace(bridged.user, bridged.token);
       } catch (err) {
         console.warn('Supabase session bridge warning:', err);
       }
@@ -617,23 +797,33 @@ export default function App() {
     if (isSupabaseConfigured()) {
       getActiveSupabaseSession().then((sbSession) => {
         if (sbSession?.access_token) {
-          syncSupabaseSession(sbSession.access_token);
+          void syncSupabaseSession(sbSession.access_token);
         }
       });
     }
 
     const unsubscribeSupabase = subscribeSupabaseAuth((sbSession) => {
       if (sbSession?.access_token) {
-        syncSupabaseSession(sbSession.access_token);
+        void syncSupabaseSession(sbSession.access_token);
       }
     });
 
+    const explicitlyLoggedOut = (() => {
+      try {
+        return localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1';
+      } catch {
+        return false;
+      }
+    })();
+
     // Restore persistent session (HttpOnly cookie OR stored signed session token) across browser/iframe restarts
     let savedToken: string | null = null;
-    try {
-      savedToken = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
-    } catch {
-      savedToken = null;
+    if (!explicitlyLoggedOut) {
+      try {
+        savedToken = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+      } catch {
+        savedToken = null;
+      }
     }
     if (savedToken) {
       setActiveApiBearerToken(savedToken);
@@ -699,55 +889,26 @@ export default function App() {
     }
     window.addEventListener('evolys:navigate', onCustomNav);
 
+    if (explicitlyLoggedOut) {
+      setAuthChecking(false);
+      return () => {
+        unsubscribeSupabase();
+        window.clearInterval(statsIntervalId);
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+          navigator.serviceWorker.removeEventListener('message', onSwMessage);
+        }
+        window.removeEventListener('evolys:navigate', onCustomNav);
+      };
+    }
+
     getMeRequest(savedToken)
       .then(async (res) => {
         if (res?.user) {
-          setCurrentUser(res.user);
           const effectiveToken = res.token || savedToken;
-          if (res.token) {
-            setActiveApiBearerToken(res.token);
-            setOtpBearerToken(res.token);
-            try {
-              localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, res.token);
-            } catch {
-              // Ignore storage quota errors
-            }
-          }
           if (res.accountVaultToken) {
             saveAccountVaultTokens([res.user.email, res.user.phone], res.accountVaultToken);
           }
-          try {
-            localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(res.user));
-          } catch {
-            // Ignore storage quota errors
-          }
-          if (res.user.locality) setUserLocality(res.user.locality);
-          if (res.user.targetRole && !targetRole) setTargetRole(res.user.targetRole);
-          const ws = await fetchWorkspaceDataRequest(effectiveToken).catch(() => null);
-          const fbUser = auth.currentUser;
-          const [cloudCvs, cloudApps] = fbUser
-            ? await Promise.all([
-                listCvsFromFirestore(fbUser.uid).catch(() => []),
-                listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-              ])
-            : [[], []];
-          const mergedCvs = mergeCloudCvs(ws?.cvs || [], mergeCloudCvs(cloudCvs, history));
-          const mergedApps = mergeApplicationsMonotonic(
-            mergeCloudApplications(ws?.applications || [], cloudApps),
-            applications
-          );
-          if (mergedCvs.length > 0) setHistory(mergedCvs);
-          if (mergedApps.length > 0) setApplications(mergedApps);
-          if (
-            mergedCvs.length > (ws?.cvs?.length || 0) ||
-            mergedApps.length > (ws?.applications?.length || 0)
-          ) {
-            syncWorkspaceDataRequest(effectiveToken, {
-              cvs: mergedCvs,
-              applications: mergedApps,
-              locality: res.user.locality || userLocality,
-            }).catch(() => {});
-          }
+          await activateAccountWorkspace(res.user, effectiveToken);
         }
       })
       .catch(async (err) => {
@@ -759,6 +920,7 @@ export default function App() {
               ? err.message
               : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
           );
+          hydratedUidRef.current = null;
           try {
             localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
             localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
@@ -768,6 +930,8 @@ export default function App() {
           setCurrentUser(null);
           setActiveApiBearerToken(null);
           setOtpBearerToken(null);
+          setHistory([]);
+          setApplications([]);
           return;
         }
 
@@ -787,10 +951,15 @@ export default function App() {
               let cachedUser: UserAccountProfile | undefined;
               try {
                 const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-                cachedUser = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
+                const parsedCached = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
+                if (parsedCached && isMatchingFirebaseUser(fbUser, parsedCached)) {
+                  cachedUser = parsedCached;
+                }
               } catch {
                 cachedUser = undefined;
               }
+              const scopedFallbackCvs = readScopedHistory(cachedUser?.uid || fbUser.uid);
+              const scopedFallbackApps = readScopedApps(cachedUser?.uid || fbUser.uid);
               const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
                 ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
                 listCvsFromFirestore(fbUser.uid).catch(() => []),
@@ -801,32 +970,21 @@ export default function App() {
                 idToken,
                 identifier: profile?.email || fbUser.email || undefined,
                 profile,
-                cvs: mergeCloudCvs(cloudCvs, history),
-                applications: mergeCloudApplications(cloudApps, applications),
+                cvs: mergeCloudCvs(cloudCvs, scopedFallbackCvs),
+                applications: mergeCloudApplications(cloudApps, scopedFallbackApps),
                 academy: cloudAcademy,
               });
               if (restored?.user) {
-                setCurrentUser(restored.user);
-                setActiveApiBearerToken(restored.token);
-                setOtpBearerToken(restored.token);
                 if (restored.accountVaultToken) {
                   saveAccountVaultTokens(
                     [restored.user.email, restored.user.phone],
                     restored.accountVaultToken
                   );
                 }
-                try {
-                  localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, restored.token);
-                  localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(restored.user));
-                } catch {
-                  // Ignore storage error
-                }
-                if (restored.user.locality) setUserLocality(restored.user.locality);
-                if (restored.user.targetRole && !targetRole) setTargetRole(restored.user.targetRole);
-                if (cloudCvs.length > 0) setHistory((prev) => mergeCloudCvs(cloudCvs, prev));
-                if (cloudApps.length > 0) {
-                  setApplications((prev) => mergeApplicationsMonotonic(prev, cloudApps));
-                }
+                await activateAccountWorkspace(restored.user, restored.token, {
+                  cvs: cloudCvs,
+                  apps: cloudApps,
+                });
                 return;
               }
             } catch {
@@ -840,33 +998,15 @@ export default function App() {
             try {
               const restored = await vaultRestoreSessionRequest({
                 accountVaultToken: vt,
-                cvs: history,
-                applications,
-                locality: userLocality,
               });
               if (restored?.user) {
-                setCurrentUser(restored.user);
-                setActiveApiBearerToken(restored.token);
-                setOtpBearerToken(restored.token);
                 if (restored.accountVaultToken) {
                   saveAccountVaultTokens(
                     [restored.user.email, restored.user.phone],
                     restored.accountVaultToken
                   );
                 }
-                try {
-                  localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, restored.token);
-                  localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(restored.user));
-                } catch {
-                  // Ignore storage error
-                }
-                if (restored.user.locality) setUserLocality(restored.user.locality);
-                if (restored.user.targetRole && !targetRole) setTargetRole(restored.user.targetRole);
-                const ws = await fetchWorkspaceDataRequest(restored.token).catch(() => null);
-                if (ws?.cvs?.length) setHistory((prev) => mergeCloudCvs(ws.cvs, prev));
-                if (ws?.applications?.length) {
-                  setApplications((prev) => mergeApplicationsMonotonic(prev, ws.applications));
-                }
+                await activateAccountWorkspace(restored.user, restored.token);
                 return;
               }
             } catch (vErr) {
@@ -882,6 +1022,7 @@ export default function App() {
 
         // Only drop cached session if server explicitly rejected all tokens (401/403), NEVER on network/5xx offline errors
         if (status === 401 || status === 403) {
+          hydratedUidRef.current = null;
           try {
             localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
             localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
@@ -891,6 +1032,8 @@ export default function App() {
           setCurrentUser(null);
           setActiveApiBearerToken(null);
           setOtpBearerToken(null);
+          setHistory([]);
+          setApplications([]);
         }
       })
       .finally(() => {
@@ -994,22 +1137,31 @@ export default function App() {
     }
   }, [authChecking, currentUser?.uid, nativeDeepLinkTick]);
 
-  // Sync workspace to server + Firestore whenever history/apps/locality change (debounced to keep UI snappy)
+  // Sync workspace to server + matching Firestore whenever THIS user's history/apps/locality change
   useEffect(() => {
-    if (!currentUser || (currentUser.authMethod !== 'email_otp' && currentUser.authMethod !== 'password')) {
+    if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) {
       return;
     }
+    const targetUid = currentUser.uid;
     const timer = window.setTimeout(() => {
-      syncWorkspaceDataRequest(otpBearerToken, {
-        cvs: history,
-        applications,
-        locality: userLocality,
-      }).catch(() => {});
+      if (hydratedUidRef.current !== targetUid) return;
+      if (otpBearerToken) {
+        syncWorkspaceDataRequest(otpBearerToken, {
+          cvs: history,
+          applications,
+          locality: userLocality,
+        }).catch(() => {});
+      }
 
       const fbUser = auth.currentUser;
-      if (fbUser && (history.length > 0 || applications.length > 0)) {
+      if (
+        fbUser &&
+        isMatchingFirebaseUser(fbUser, currentUser) &&
+        (history.length > 0 || applications.length > 0)
+      ) {
         ensureFirestoreUserProfile(fbUser, currentUser, userLocality)
           .then(async () => {
+            if (hydratedUidRef.current !== targetUid) return;
             for (const cvItem of history.slice(0, 6)) {
               await saveCvToFirestore(fbUser.uid, cvItem).catch(() => {});
             }
@@ -1375,36 +1527,93 @@ export default function App() {
     token: string,
     isNewAccount = false
   ) => {
+    const switchingAccount = hydratedUidRef.current !== user.uid;
+
     setAccountStatusNotice(null);
     setActiveApiBearerToken(token);
-    setCurrentUser(user);
     setOtpBearerToken(token);
+
     try {
+      localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
       if (token) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
       localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
     } catch {
       // Ignore storage error
     }
-    if (user.locality) setUserLocality(user.locality);
-    if (user.targetRole && !targetRole) setTargetRole(user.targetRole);
+
+    if (auth.currentUser && !isMatchingFirebaseUser(auth.currentUser, user)) {
+      void firebaseSignOut().catch(() => {});
+    }
+
+    if (switchingAccount) {
+      setCurrentAnalysis(null);
+      setCurrentRecreated(null);
+      setCurrentSessionId(null);
+      setCvMismatchNotice(null);
+      setAnalyzeError(null);
+      setAnalyzeNeedsBusiness(false);
+      setPaymentReturnNotice(null);
+      setNotifications([]);
+      setUnreadCount(0);
+      deletedAppIdsRef.current.clear();
+      deletedNotifIdsRef.current.clear();
+      setActiveView('import');
+    }
+
+    const localCvs = readScopedHistory(user.uid);
+    const localApps = readScopedApps(user.uid);
+    const localRole = readScopedRole(user.uid);
+    const localLocality = readScopedLocality(user.uid);
+    seenNotifIdsRef.current = readScopedSeenNotifIds(user.uid);
+
+    hydratedUidRef.current = user.uid;
+    setCurrentUser(user);
+    setHistory(localCvs);
+    setApplications(localApps);
+    setTargetRole(user.targetRole || localRole || '');
+    setUserLocality(user.locality || localLocality || "Côte d'Ivoire");
+
     setAuthModalOpen(false);
     const seenKey = `evolys_onboarding_seen_${user.uid}`;
     if (isNewAccount || !localStorage.getItem(seenKey)) {
       setOnboardingOpen(true);
     }
+
     fetchWorkspaceDataRequest(token)
       .then(async (ws) => {
+        if (hydratedUidRef.current !== user.uid) return;
         const fbUser = auth.currentUser;
-        const [cloudCvs, cloudApps] = fbUser
-          ? await Promise.all([
-              listCvsFromFirestore(fbUser.uid).catch(() => []),
-              listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-            ])
-          : [[], []];
-        const mergedCvs = mergeCloudCvs(ws?.cvs || [], cloudCvs);
-        const mergedApps = mergeCloudApplications(ws?.applications || [], cloudApps);
-        if (mergedCvs.length > 0) setHistory(mergedCvs);
-        if (mergedApps.length > 0) setApplications(mergedApps);
+        const [cloudCvs, cloudApps] =
+          fbUser && isMatchingFirebaseUser(fbUser, user)
+            ? await Promise.all([
+                listCvsFromFirestore(fbUser.uid).catch(() => []),
+                listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+              ])
+            : [[], []];
+        if (hydratedUidRef.current !== user.uid) return;
+
+        const mergedCvs = mergeCloudCvs(ws?.cvs || [], mergeCloudCvs(cloudCvs, localCvs));
+        const mergedApps = mergeApplicationsMonotonic(
+          mergeCloudApplications(ws?.applications || [], cloudApps),
+          localApps
+        );
+
+        writeScopedHistory(user.uid, mergedCvs);
+        writeScopedApps(user.uid, mergedApps);
+        setHistory(mergedCvs);
+        setApplications(mergedApps);
+
+        if (
+          token &&
+          (mergedCvs.length > (ws?.cvs?.length || 0) ||
+            mergedApps.length > (ws?.applications?.length || 0))
+        ) {
+          syncWorkspaceDataRequest(token, {
+            cvs: mergedCvs,
+            applications: mergedApps,
+            locality: user.locality || localLocality || "Côte d'Ivoire",
+          }).catch(() => {});
+        }
       })
       .catch(() => {});
   };
@@ -1428,7 +1637,7 @@ export default function App() {
       }
     }
     const fbUser = auth.currentUser;
-    if (fbUser) {
+    if (fbUser && isMatchingFirebaseUser(fbUser, updatedUser)) {
       ensureFirestoreUserProfile(fbUser, updatedUser, updatedUser.locality || userLocality)
         .then(() =>
           updateFirestoreUserProfileDetails(fbUser.uid, {
@@ -1447,6 +1656,13 @@ export default function App() {
     stripeCustomerId?: string
   ) => {
     if (!currentUser) return;
+    const nextUser: UserAccountProfile = {
+      ...currentUser,
+      plan,
+      subscriptionStatus: 'active',
+      accountStatus: plan === 'business' || plan === 'premium' ? 'active' : currentUser.accountStatus,
+      stripeCustomerId: stripeCustomerId || currentUser.stripeCustomerId,
+    };
     setCurrentUser((prev) => {
       if (!prev) return prev;
       const next: UserAccountProfile = {
@@ -1465,28 +1681,52 @@ export default function App() {
     });
     setAnalyzeNeedsBusiness(false);
     const fbUser = auth.currentUser;
-    if (fbUser) {
-      ensureFirestoreUserProfile(fbUser, currentUser, userLocality)
+    if (fbUser && isMatchingFirebaseUser(fbUser, nextUser)) {
+      ensureFirestoreUserProfile(fbUser, nextUser, userLocality)
         .then(() => updateFirestoreUserPlan(fbUser.uid, plan, 'active', stripeCustomerId))
         .catch(() => {});
     }
   };
 
   const handleLogout = async () => {
-    await logoutAccountRequest().catch(() => {});
-    await firebaseSignOut().catch(() => {});
-    await signOutSupabase().catch(() => {});
+    hydratedUidRef.current = null;
     try {
+      localStorage.setItem(STORAGE_EXPLICIT_LOGOUT_KEY, '1');
       localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
       localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
     } catch {
       // Ignore storage error
     }
+
     setActiveApiBearerToken(null);
     setCurrentUser(null);
     setGmailAccessToken(null);
     setOtpBearerToken(null);
     setAuthModalOpen(false);
+    setProfileModalOpen(false);
+    setHistory([]);
+    setApplications([]);
+    setCurrentAnalysis(null);
+    setCurrentRecreated(null);
+    setCurrentSessionId(null);
+    setTargetRole('');
+    setUserLocality("Côte d'Ivoire");
+    setNotifications([]);
+    setUnreadCount(0);
+    setCvMismatchNotice(null);
+    setAnalyzeError(null);
+    setAnalyzeNeedsBusiness(false);
+    setPaymentReturnNotice(null);
+    setActiveView('import');
+    deletedAppIdsRef.current.clear();
+    deletedNotifIdsRef.current.clear();
+    seenNotifIdsRef.current = new Set();
+
+    await Promise.allSettled([
+      logoutAccountRequest(),
+      firebaseSignOut(),
+      signOutSupabase(),
+    ]);
   };
 
   const saveSessionToHistory = (analysis: CvAnalysisResult, recreated?: RecreatedCvResult) => {
@@ -1894,8 +2134,17 @@ export default function App() {
   const handleClearLocalData = () => {
     setHistory([]);
     setApplications([]);
-    localStorage.removeItem(STORAGE_HISTORY_KEY);
-    localStorage.removeItem(STORAGE_APPS_KEY);
+    setCurrentAnalysis(null);
+    setCurrentRecreated(null);
+    setCurrentSessionId(null);
+    if (currentUser?.uid) {
+      try {
+        localStorage.removeItem(`${STORAGE_HISTORY_PREFIX}${currentUser.uid}`);
+        localStorage.removeItem(`${STORAGE_APPS_PREFIX}${currentUser.uid}`);
+      } catch {
+        // Ignore storage error
+      }
+    }
   };
 
   const cvTextForTools = buildCvTextForTools(currentAnalysis, currentRecreated);
@@ -2701,6 +2950,7 @@ export default function App() {
               <>
                 {activeView === 'import' && (
                   <ImportLanding
+                    key={`import-${currentUser.uid}`}
                     language={language}
                     targetRole={targetRole}
                     onTargetRoleChange={setTargetRole}
@@ -2722,6 +2972,7 @@ export default function App() {
 
                 {activeView === 'analysis' && currentAnalysis && (
                   <AnalysisDashboard
+                    key={`analysis-${currentUser.uid}`}
                     analysis={currentAnalysis}
                     targetRole={targetRole}
                     onUpdateTargetRole={setTargetRole}
@@ -2738,6 +2989,7 @@ export default function App() {
 
                 {activeView === 'recreate' && currentAnalysis && (
                   <CvRecreatorStudio
+                    key={`recreate-${currentUser.uid}`}
                     analysis={currentAnalysis}
                     recreatedResult={currentRecreated}
                     onRecreatedSaved={handleRecreatedSaved}
@@ -2752,6 +3004,7 @@ export default function App() {
 
                 {activeView === 'tools' && currentAnalysis && (
                   <OfferAndToolsStudio
+                    key={`tools-${currentUser.uid}`}
                     analysis={currentAnalysis}
                     activeStructuredCv={activeStructuredCv || currentAnalysis.structuredCv}
                     cvTextForTools={cvTextForTools}
@@ -2797,6 +3050,7 @@ export default function App() {
 
                 {activeView === 'academy' && (
                   <SkillAcademyView
+                    key={`academy-${currentUser.uid}`}
                     language={language}
                     bearerToken={otpBearerToken}
                     analysis={currentAnalysis}
@@ -2813,6 +3067,7 @@ export default function App() {
 
                 {activeView === 'business' && (
                   <BusinessWorkspaceView
+                    key={`business-${currentUser.uid}`}
                     language={language}
                     currentUser={currentUser}
                     bearerToken={otpBearerToken}
@@ -2837,6 +3092,7 @@ export default function App() {
 
             {activeView === 'applications' && (
               <ApplicationsTracker
+                key={`apps-${currentUser.uid}`}
                 applications={applications}
                 onAddApplication={handleAddApplication}
                 onUpdateStatus={handleUpdateApplicationStatus}
@@ -2850,6 +3106,7 @@ export default function App() {
 
             {activeView === 'missions' && (
               <PromoTasksHub
+                key={`missions-${currentUser.uid}`}
                 language={language}
                 bearerToken={otpBearerToken}
                 currentUser={currentUser}
@@ -2865,6 +3122,7 @@ export default function App() {
 
             {activeView === 'boutique' && (
               <BoutiqueView
+                key={`boutique-${currentUser.uid}`}
                 language={language}
                 bearerToken={otpBearerToken}
                 pendingCheckoutSessionId={pendingBoutiqueSessionId}
@@ -2878,6 +3136,7 @@ export default function App() {
 
             {activeView === 'settings' && (
               <SettingsView
+                key={`settings-${currentUser.uid}`}
                 language={language}
                 onLanguageChange={setLanguage}
                 themeMode={themeMode}
@@ -2904,6 +3163,7 @@ export default function App() {
 
             {activeView === 'admin' && currentUser.isAdmin && (
               <AdminDashboard
+                key={`admin-${currentUser.uid}`}
                 language={language}
                 bearerToken={otpBearerToken}
                 currentUser={currentUser}
@@ -3103,6 +3363,7 @@ export default function App() {
 
       {currentUser && (
         <ProfileEditorModal
+          key={`profile-${currentUser.uid}`}
           isOpen={profileModalOpen}
           language={language}
           currentUser={currentUser}
@@ -3115,6 +3376,7 @@ export default function App() {
 
       {/* Account, Trial & Payment Modal */}
       <AuthBillingModal
+        key={`auth-${currentUser?.uid || 'guest'}`}
         isOpen={authModalOpen}
         initialTab={authModalTab}
         initialPlanChoice={authBillingPlanChoice}

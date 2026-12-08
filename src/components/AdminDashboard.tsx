@@ -48,8 +48,10 @@ import {
   BoutiqueProductImageKey,
   CompanyContact,
   ContactUserInteraction,
+  NotificationCategory,
   RelayApplicationRecord,
   RelayApplicationStatus,
+  SmartNotification,
   UserAccountProfile,
 } from '../types';
 import {
@@ -57,6 +59,7 @@ import {
   adminAddCompanyContactRequest,
   adminCloudExportStoreRequest,
   adminCloudRestoreStoreRequest,
+  adminCreateNotificationRequest,
   adminDeleteBoutiqueProductRequest,
   adminDeleteMailConfigRequest,
   adminDeleteUserPermanentlyRequest,
@@ -116,6 +119,7 @@ type AdminSectionTab =
   | 'applications'
   | 'users'
   | 'contacts'
+  | 'notifications'
   | 'moderation'
   | 'newsletter'
   | 'missions'
@@ -131,11 +135,12 @@ function formatCountdown(scheduledSendAt: string, nowMs: number): string {
   return `${mins} min ${String(secs).padStart(2, '0')} s`;
 }
 
-const ADMIN_OVERVIEW_CACHE_KEY = 'evolys_admin_overview_cache_v1';
+const ADMIN_OVERVIEW_CACHE_PREFIX = 'evolys_admin_overview_cache_v2_';
 
-function readCachedAdminOverview(): AdminOverviewPayload | null {
+function readCachedAdminOverview(uid?: string): AdminOverviewPayload | null {
+  if (!uid) return null;
   try {
-    const raw = localStorage.getItem(ADMIN_OVERVIEW_CACHE_KEY);
+    const raw = localStorage.getItem(`${ADMIN_OVERVIEW_CACHE_PREFIX}${uid}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as AdminOverviewPayload;
     if (!parsed || !Array.isArray(parsed.users) || !Array.isArray(parsed.relayApplications)) {
@@ -147,9 +152,10 @@ function readCachedAdminOverview(): AdminOverviewPayload | null {
   }
 }
 
-function writeCachedAdminOverview(ov: AdminOverviewPayload): void {
+function writeCachedAdminOverview(uid: string | undefined, ov: AdminOverviewPayload): void {
+  if (!uid) return;
   try {
-    localStorage.setItem(ADMIN_OVERVIEW_CACHE_KEY, JSON.stringify(ov));
+    localStorage.setItem(`${ADMIN_OVERVIEW_CACHE_PREFIX}${uid}`, JSON.stringify(ov));
   } catch {
     // Ignore storage quota issues
   }
@@ -452,6 +458,9 @@ function mergeAdminOverviews(
   const mergedNewsletters = mergeById(base.newsletters, incoming.newsletters).sort((a, b) =>
     String(b.sentAt || '').localeCompare(String(a.sentAt || ''))
   );
+  const mergedAdminNotifications = mergeById(base.adminNotifications, incoming.adminNotifications).sort(
+    (a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+  );
   const mergedIncidents = mergeById(base.abuseIncidents, incoming.abuseIncidents).sort((a, b) =>
     String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
   );
@@ -471,6 +480,7 @@ function mergeAdminOverviews(
     relayApplications: mergedRelays,
     companyContacts: mergedContacts,
     newsletters: mergedNewsletters,
+    adminNotifications: mergedAdminNotifications,
     abuseIncidents: mergedIncidents,
     promoTasks: mergedPromo,
     boutiqueProducts:
@@ -482,19 +492,22 @@ function mergeAdminOverviews(
     academyCommunityCourses: mergedCommunity,
     adminMailConfig:
       incoming.adminMailConfig?.configured ? incoming.adminMailConfig : base.adminMailConfig || incoming.adminMailConfig,
-    stats: recomputeAdminStats(
-      { ...base.stats, ...incoming.stats },
-      {
-        users: mergedUsers,
-        relayApplications: mergedRelays,
-        companyContacts: mergedContacts,
-        abuseIncidents: mergedIncidents,
-        promoTasks: mergedPromo,
-        boutiqueOrders: mergedOrders,
-        academyDocuments: mergedDocs,
-        academyCommunityCourses: mergedCommunity,
-      }
-    ),
+    stats: {
+      ...recomputeAdminStats(
+        { ...base.stats, ...incoming.stats },
+        {
+          users: mergedUsers,
+          relayApplications: mergedRelays,
+          companyContacts: mergedContacts,
+          abuseIncidents: mergedIncidents,
+          promoTasks: mergedPromo,
+          boutiqueOrders: mergedOrders,
+          academyDocuments: mergedDocs,
+          academyCommunityCourses: mergedCommunity,
+        }
+      ),
+      adminNotificationsCount: mergedAdminNotifications.length,
+    },
   };
 }
 
@@ -509,9 +522,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const isEn = language === 'en';
   const [section, setSection] = useState<AdminSectionTab>('applications');
-  const [overview, setOverview] = useState<AdminOverviewPayload | null>(() => readCachedAdminOverview());
+  const [overview, setOverview] = useState<AdminOverviewPayload | null>(() =>
+    readCachedAdminOverview(currentUser.uid)
+  );
   const overviewRef = React.useRef<AdminOverviewPayload | null>(overview);
-  const [loading, setLoading] = useState(() => !readCachedAdminOverview());
+  const [loading, setLoading] = useState(() => !readCachedAdminOverview(currentUser.uid));
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -539,6 +554,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [userNlSendEmail, setUserNlSendEmail] = useState(true);
   const [userNlDrafting, setUserNlDrafting] = useState(false);
   const [userNlSending, setUserNlSending] = useState(false);
+
+  // Admin custom notification creator state
+  const [notifTargetMode, setNotifTargetMode] = useState<'all' | 'subscribed' | 'trial' | 'expired' | 'single'>('all');
+  const [notifTargetUid, setNotifTargetUid] = useState('');
+  const [notifCategory, setNotifCategory] = useState<NotificationCategory>('coach');
+  const [notifActionView, setNotifActionView] = useState<NonNullable<SmartNotification['actionView']>>('tools');
+  const [notifTitle, setNotifTitle] = useState('');
+  const [notifBody, setNotifBody] = useState('');
+  const [notifSendEmail, setNotifSendEmail] = useState(false);
+  const [notifDrafting, setNotifDrafting] = useState(false);
+  const [notifSending, setNotifSending] = useState(false);
 
   // Newsletter companies state
   const [selectedCompanyEmails, setSelectedCompanyEmails] = useState<string[]>([]);
@@ -620,7 +646,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const commitMergedOverview = (next: AdminOverviewPayload) => {
     overviewRef.current = next;
     setOverview(next);
-    writeCachedAdminOverview(next);
+    writeCachedAdminOverview(currentUser.uid, next);
     try {
       localStorage.setItem(
         'evolys_public_stats_cache_v1',
@@ -1463,6 +1489,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleDraftCustomNotificationAi = async () => {
+    setNotifDrafting(true);
+    setError(null);
+    try {
+      const draft = await adminDraftNewsletterAiRequest(bearerToken, {
+        audience: 'users',
+        topic: notifTitle.trim() || 'Alerte courte EVOLYS (offre, formation ou rappel profil)',
+      });
+      setNotifTitle(draft.subject.slice(0, 120));
+      setNotifBody(draft.body.slice(0, 500));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur génération brouillon IA.');
+    } finally {
+      setNotifDrafting(false);
+    }
+  };
+
+  const handleSendCustomNotification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!notifTitle.trim() || !notifBody.trim()) return;
+    if (notifTargetMode === 'single' && !notifTargetUid) {
+      setError('Veuillez choisir un utilisateur destinataire.');
+      return;
+    }
+    setNotifSending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminCreateNotificationRequest(bearerToken, {
+        title: notifTitle.trim(),
+        body: notifBody.trim(),
+        category: notifCategory,
+        actionView: notifActionView,
+        targetMode: notifTargetMode,
+        targetUid: notifTargetMode === 'single' ? notifTargetUid : undefined,
+        alsoSendEmail: notifSendEmail,
+      });
+      setNotice(
+        `Notification envoyée instantanément à ${res.pushedCount} utilisateur(s)${
+          res.emailSentCount > 0 ? ` + ${res.emailSentCount} e-mail(s)` : ''
+        }.`
+      );
+      setNotifTitle('');
+      setNotifBody('');
+      onRefreshNotifications?.();
+      await loadOverview(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de la création de la notification.');
+    } finally {
+      setNotifSending(false);
+    }
+  };
+
   const handleManualCloudBackup = async () => {
     if (!auth.currentUser) {
       setError('Connectez-vous avec votre compte Google/Firebase Admin pour synchroniser le coffre cloud.');
@@ -1784,6 +1863,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   icon: Building2,
                   count:
                     overview?.stats.companyContactsCount ?? overview?.companyContacts?.length ?? 0,
+                  alert: false,
+                },
+                {
+                  id: 'notifications' as const,
+                  label: isEn ? 'Notifications' : 'Notifications',
+                  icon: Bell,
+                  count:
+                    overview?.stats.adminNotificationsCount ??
+                    overview?.adminNotifications?.length ??
+                    0,
                   alert: false,
                 },
                 {
@@ -3332,6 +3421,225 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               })}
             </div>
           )}
+        </div>
+      )}
+
+      {/* SECTION: ADMIN CUSTOM NOTIFICATION CREATOR */}
+      {overview && section === 'notifications' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleSendCustomNotification}
+            className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+                  <Bell className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                    Créer une notification EVOLYS
+                  </h2>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Envoi instantané dans la cloche, notification push navigateur et e-mail optionnel
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={notifDrafting}
+                onClick={() => void handleDraftCustomNotificationAi()}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer shrink-0"
+              >
+                {notifDrafting ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <PenLine className="w-3.5 h-3.5" />
+                )}
+                Rédiger IA
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Destinataires
+              </label>
+              <div className="flex flex-wrap gap-1.5 p-1 bg-[var(--bg-elevated)] rounded-xl">
+                {(
+                  [
+                    { id: 'all', label: `Tous (${overview.users.length})` },
+                    { id: 'subscribed', label: 'Abonnés' },
+                    { id: 'trial', label: 'Essai 3j' },
+                    { id: 'expired', label: 'Expirés' },
+                    { id: 'single', label: 'Un utilisateur' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setNotifTargetMode(m.id)}
+                    className={`min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                      notifTargetMode === m.id
+                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {notifTargetMode === 'single' && (
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Choisir le membre cible
+                </label>
+                <select
+                  required
+                  value={notifTargetUid}
+                  onChange={(e) => setNotifTargetUid(e.target.value)}
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                >
+                  <option value="">-- Sélectionner un utilisateur --</option>
+                  {overview.users.map((u) => (
+                    <option key={u.uid} value={u.uid}>
+                      {u.firstName} {u.lastName} ({u.email || u.phone || u.uid})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Catégorie
+                </label>
+                <select
+                  value={notifCategory}
+                  onChange={(e) => setNotifCategory(e.target.value as NotificationCategory)}
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                >
+                  <option value="coach">Annonce / Conseil EVOLYS</option>
+                  <option value="job_alert">Nouvelles offres d’emploi</option>
+                  <option value="academy">Formation / Cours</option>
+                  <option value="promo_reward">Offre / Bonus / Abonnement</option>
+                  <option value="application">Suivi candidatures</option>
+                  <option value="interview">Entretien</option>
+                  <option value="boutique">Boutique</option>
+                  <option value="warning">Alerte importante</option>
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Page ouverte au clic
+                </label>
+                <select
+                  value={notifActionView}
+                  onChange={(e) =>
+                    setNotifActionView(e.target.value as NonNullable<SmartNotification['actionView']>)
+                  }
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                >
+                  <option value="tools">Offres d’emploi & Outils</option>
+                  <option value="applications">Tableau de bord Candidatures</option>
+                  <option value="academy">Formation / Skill Academy</option>
+                  <option value="missions">Missions Promo</option>
+                  <option value="boutique">Boutique</option>
+                  <option value="recreate">Créer / Éditer mon CV</option>
+                  <option value="settings">Abonnement & Paramètres</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Titre de la notification *
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={140}
+                value={notifTitle}
+                onChange={(e) => setNotifTitle(e.target.value)}
+                placeholder="Ex : Nouvelles offres locales ajoutées à Abidjan !"
+                className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                Message *
+              </label>
+              <textarea
+                rows={4}
+                required
+                maxLength={600}
+                value={notifBody}
+                onChange={(e) => setNotifBody(e.target.value)}
+                placeholder="Rédigez votre message clair et actionnable pour les candidats..."
+                className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl leading-relaxed"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={notifSendEmail}
+                onChange={(e) => setNotifSendEmail(e.target.checked)}
+                className="rounded accent-[var(--accent)]"
+              />
+              Envoyer aussi une copie par e-mail aux destinataires (via le serveur mail configuré)
+            </label>
+
+            <button
+              type="submit"
+              disabled={notifSending}
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+            >
+              {notifSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+              Envoyer la notification maintenant
+            </button>
+          </form>
+
+          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                Notifications admin envoyées ({(overview.adminNotifications || []).length})
+              </h3>
+            </div>
+            {(overview.adminNotifications || []).length === 0 ? (
+              <div className="p-6 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-center text-xs text-[var(--text-secondary)]">
+                Aucune notification personnalisée créée pour le moment. Utilisez le formulaire à gauche pour notifier instantanément vos utilisateurs.
+              </div>
+            ) : (
+              <div className="space-y-2.5 max-h-[520px] overflow-y-auto pr-1">
+                {(overview.adminNotifications || []).map((item) => (
+                  <div
+                    key={item.id}
+                    className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-xs font-bold text-[var(--text-primary)]">{item.title}</p>
+                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
+                        {item.recipientCount} dest.{item.emailSentCount > 0 ? ` · ${item.emailSentCount} mail` : ''}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line">{item.body}</p>
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] text-[var(--text-tertiary)] pt-0.5">
+                      <span>Cible : {item.targetLabel || item.targetMode}</span>
+                      <span>·</span>
+                      <span>Catégorie : {item.category}</span>
+                      <span>·</span>
+                      <span>{new Date(item.createdAt).toLocaleString('fr-FR')}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
