@@ -35,7 +35,7 @@ import {
   ResponsiveContainer,
   Tooltip,
 } from 'recharts';
-import { AppLanguage, CvAnalysisResult } from '../types';
+import { AppLanguage, CandidateApplication, CvAnalysisResult } from '../types';
 import { createAtsShareLinkRequest } from '../utils/api';
 import { CollapsibleSection } from './CollapsibleSection';
 import { ScoreGauge } from './ScoreGauge';
@@ -59,6 +59,8 @@ interface AnalysisDashboardProps {
   onOpenTool: (tool: WorkspaceToolTarget) => void;
   language: AppLanguage;
   isReanalyzing: boolean;
+  applications?: CandidateApplication[];
+  onOpenApplications?: () => void;
 }
 
 function normalizeForMatch(value: string): string {
@@ -337,6 +339,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
   onOpenTool,
   language,
   isReanalyzing,
+  applications = [],
+  onOpenApplications,
 }) => {
   const [showAllFormatChecks, setShowAllFormatChecks] = useState(false);
   const [showPassedContent, setShowPassedContent] = useState(false);
@@ -636,6 +640,44 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
           </button>
         </div>
       </div>
+
+      {(() => {
+        const appliedCount = applications.filter((a) => a.status !== 'a_envoyer').length;
+        const retainedCount = applications.filter(
+          (a) =>
+            a.status === 'retenu' ||
+            a.status === 'entretien' ||
+            a.status === 'offre' ||
+            a.recruiterFeedback?.decision === 'yes' ||
+            a.relayStatus === 'interview_invited'
+        ).length;
+        return (
+          <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <Briefcase className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+              <span className="font-bold text-[var(--text-primary)]">
+                {isEn ? 'Applications Dashboard:' : 'Tableau de bord candidatures :'}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold">
+                {appliedCount} {isEn ? 'Applied' : appliedCount > 1 ? 'offres postulées' : 'offre postulée'}
+              </span>
+              <span className="px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                {retainedCount} {isEn ? 'Shortlisted' : retainedCount > 1 ? 'offres retenues' : 'offre retenue'}
+              </span>
+            </div>
+            {onOpenApplications && (
+              <button
+                type="button"
+                onClick={onOpenApplications}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+              >
+                {isEn ? 'Open Tracker' : 'Ouvrir le suivi'}
+                <ArrowRight className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {shareError && (
         <div

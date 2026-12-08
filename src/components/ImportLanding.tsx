@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Briefcase,
   CheckCircle2,
   ChevronRight,
   FileText,
@@ -14,7 +15,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { AppLanguage, SavedCvHistoryItem, UserAccountProfile } from '../types';
+import { AppLanguage, CandidateApplication, SavedCvHistoryItem, UserAccountProfile } from '../types';
 import { SAMPLE_CVS } from '../data/sampleCv';
 import {
   connectLinkedInViaOAuthPopup,
@@ -59,6 +60,8 @@ interface ImportLandingProps {
   redeemedLinkedInProfile?: LinkedInProfilePayload | null;
   isBusinessUpgradeRequired?: boolean;
   onOpenBusinessUpgrade?: () => void;
+  applications?: CandidateApplication[];
+  onOpenApplications?: () => void;
 }
 
 export const ImportLanding: React.FC<ImportLandingProps> = ({
@@ -76,6 +79,8 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   redeemedLinkedInProfile,
   isBusinessUpgradeRequired,
   onOpenBusinessUpgrade,
+  applications = [],
+  onOpenApplications,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const liUrlInputRef = useRef<HTMLInputElement | null>(null);
@@ -1370,8 +1375,106 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
           </div>
         </section>
 
-        {/* Secondary Column: Collapsible How it works & Recent Sessions */}
+        {/* Secondary Column: Applications Dashboard, How it works & Recent Sessions */}
         <aside className="lg:col-span-5 space-y-5">
+          {(() => {
+            const appliedList = applications.filter((a) => a.status !== 'a_envoyer');
+            const retainedList = applications.filter(
+              (a) =>
+                a.status === 'retenu' ||
+                a.status === 'entretien' ||
+                a.status === 'offre' ||
+                a.recruiterFeedback?.decision === 'yes' ||
+                a.relayStatus === 'interview_invited'
+            );
+            const recentHighlight = [...retainedList, ...appliedList.filter((a) => !retainedList.includes(a))].slice(0, 3);
+            return (
+              <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Briefcase className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                    <h2 className="text-sm font-bold text-[var(--text-primary)]">
+                      {isEn ? 'My Applications Dashboard' : 'Tableau de bord candidatures'}
+                    </h2>
+                  </div>
+                  {onOpenApplications && (
+                    <button
+                      type="button"
+                      onClick={onOpenApplications}
+                      className="text-xs font-bold text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Open' : 'Ouvrir'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/25">
+                    <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                      {isEn ? 'Applied Offers' : 'Offres postulées'}
+                    </p>
+                    <p className="text-xl font-bold font-mono-tabular text-[var(--accent-text)] mt-0.5">
+                      {appliedList.length}
+                    </p>
+                  </div>
+                  <div className="p-3 rounded-2xl bg-emerald-500/12 border border-emerald-500/30">
+                    <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                      {isEn ? 'Shortlisted' : 'Offres retenues'}
+                    </p>
+                    <p className="text-xl font-bold font-mono-tabular text-emerald-700 dark:text-emerald-300 mt-0.5">
+                      {retainedList.length}
+                    </p>
+                  </div>
+                </div>
+
+                {recentHighlight.length > 0 && (
+                  <div className="divide-y divide-[var(--border-hairline)]">
+                    {recentHighlight.map((app) => {
+                      const retained = retainedList.includes(app);
+                      return (
+                        <div key={app.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-[var(--text-primary)] truncate">
+                              {app.jobTitle}
+                            </p>
+                            <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                              {app.company} · {app.appliedDate}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-[10px] font-bold px-2 py-0.5 rounded shrink-0 ${
+                              retained
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            }`}
+                          >
+                            {retained
+                              ? isEn
+                                ? 'Shortlisted'
+                                : 'Retenue'
+                              : isEn
+                                ? 'Applied'
+                                : 'Postulée'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {onOpenApplications && (
+                  <button
+                    type="button"
+                    onClick={onOpenApplications}
+                    className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl cursor-pointer"
+                  >
+                    {isEn ? 'Track Applied & Shortlisted Offers' : 'Suivre mes offres postulées & retenues'}
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
           <CollapsibleSection
             title={isEn ? 'How it works' : 'Comment ça marche'}
             metaText="3 étapes"

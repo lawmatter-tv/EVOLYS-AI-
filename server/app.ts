@@ -388,6 +388,7 @@ interface ServerUserRecord {
   trackedCvIdentities?: TrackedCvIdentity[];
   trialStartedAt: string;
   trialEndsAt: string;
+  promoAccessEndsAt?: string;
   stripeCustomerId?: string;
   paystackReference?: string;
   photoDataUrl?: string;
@@ -1063,6 +1064,7 @@ interface EncryptedAccountVaultPayload {
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
   trialStartedAt: string;
   trialEndsAt: string;
+  promoAccessEndsAt?: string;
   stripeCustomerId?: string;
   paystackReference?: string;
   createdAt: string;
@@ -1087,6 +1089,7 @@ function encryptAccountVault(user: ServerUserRecord): string {
     subscriptionStatus: user.subscriptionStatus,
     trialStartedAt: user.trialStartedAt,
     trialEndsAt: user.trialEndsAt,
+    promoAccessEndsAt: user.promoAccessEndsAt,
     stripeCustomerId: user.stripeCustomerId,
     paystackReference: user.paystackReference,
     createdAt: user.createdAt,
@@ -1376,12 +1379,92 @@ function isAdminEmail(email?: string): boolean {
   return Boolean(clean && ADMIN_EMAILS.has(clean));
 }
 
-function isBusinessPlanUser(user?: Pick<ServerUserRecord, 'plan' | 'subscriptionStatus' | 'email' | 'identifierKey'>): boolean {
+function evaluateSubscriptionAccess(
+  user?: Pick<
+    ServerUserRecord,
+    | 'email'
+    | 'identifierKey'
+    | 'plan'
+    | 'subscriptionStatus'
+    | 'trialEndsAt'
+    | 'promoAccessEndsAt'
+    | 'paystackReference'
+    | 'stripeCustomerId'
+  > | null
+): {
+  allowed: boolean;
+  expired: boolean;
+  isAdmin: boolean;
+  effectiveStatus: ServerUserRecord['subscriptionStatus'];
+} {
+  if (!user) {
+    return { allowed: false, expired: false, isAdmin: false, effectiveStatus: 'expired' };
+  }
+  const admin = isAdminEmail(user.email) || isAdminEmail(user.identifierKey);
+  if (admin) {
+    return { allowed: true, expired: false, isAdmin: true, effectiveStatus: 'active' };
+  }
+  if (user.subscriptionStatus === 'expired' || user.subscriptionStatus === 'canceled') {
+    return {
+      allowed: false,
+      expired: true,
+      isAdmin: false,
+      effectiveStatus: user.subscriptionStatus,
+    };
+  }
+  const nowMs = Date.now();
+  const trialEndMs = Date.parse(String(user.trialEndsAt || ''));
+  const promoEndMs = Date.parse(String(user.promoAccessEndsAt || ''));
+  const hasPaidRef = Boolean(
+    (user.paystackReference && user.paystackReference.trim()) ||
+      (user.stripeCustomerId && user.stripeCustomerId.trim())
+  );
+  const isOnTrial = user.plan === 'trial' || user.subscriptionStatus === 'trialing';
+  if (isOnTrial && Number.isFinite(trialEndMs) && trialEndMs > 0 && nowMs >= trialEndMs) {
+    return { allowed: false, expired: true, isAdmin: false, effectiveStatus: 'expired' };
+  }
+  if (!hasPaidRef && Number.isFinite(promoEndMs) && promoEndMs > 0 && nowMs >= promoEndMs) {
+    return { allowed: false, expired: true, isAdmin: false, effectiveStatus: 'expired' };
+  }
+  return {
+    allowed: true,
+    expired: false,
+    isAdmin: false,
+    effectiveStatus: user.subscriptionStatus || 'trialing',
+  };
+}
+
+function syncUserSubscriptionExpiration(store: StoreShape, user?: ServerUserRecord | null): boolean {
+  if (!user) return false;
+  const access = evaluateSubscriptionAccess(user);
+  if (access.expired && !access.isAdmin && user.subscriptionStatus !== 'expired' && user.subscriptionStatus !== 'canceled') {
+    user.subscriptionStatus = 'expired';
+    store.users[user.uid] = user;
+    return true;
+  }
+  return false;
+}
+
+function isBusinessPlanUser(
+  user?: Pick<
+    ServerUserRecord,
+    | 'plan'
+    | 'subscriptionStatus'
+    | 'email'
+    | 'identifierKey'
+    | 'trialEndsAt'
+    | 'promoAccessEndsAt'
+    | 'paystackReference'
+    | 'stripeCustomerId'
+  >
+): boolean {
   if (!user) return false;
   if (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)) return true;
+  const access = evaluateSubscriptionAccess(user);
+  if (!access.allowed) return false;
   return (
     (user.plan === 'business' || user.plan === 'premium') &&
-    (user.subscriptionStatus === 'active' || user.subscriptionStatus === 'trialing')
+    (access.effectiveStatus === 'active' || access.effectiveStatus === 'trialing')
   );
 }
 
@@ -1405,7 +1488,7 @@ function isIdentifierBanned(store: StoreShape, ...identifiers: (string | undefin
 }
 
 function sanitizeUserResponse(user: ServerUserRecord) {
-  const isAdmin = isAdminEmail(user.email) || isAdminEmail(user.identifierKey);
+  const access = evaluateSubscriptionAccess(user);
   return {
     uid: user.uid,
     firstName: user.firstName,
@@ -1415,11 +1498,11 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     authMethod: 'password' as const,
     locality: user.locality,
     plan: user.plan,
-    subscriptionStatus: user.subscriptionStatus,
+    subscriptionStatus: access.isAdmin ? user.subscriptionStatus : access.effectiveStatus,
     trialStartedAt: user.trialStartedAt,
     trialEndsAt: user.trialEndsAt,
     stripeCustomerId: user.stripeCustomerId,
-    isAdmin,
+    isAdmin: access.isAdmin,
     photoDataUrl: user.photoDataUrl || '',
     targetRole: user.targetRole || '',
     headline: user.headline || '',
@@ -1553,6 +1636,7 @@ function rehydrateUserFromVerifiedToken(
       existing?.trialEndsAt ||
       p.trialEndsAt ||
       new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+    promoAccessEndsAt: existing?.promoAccessEndsAt,
     stripeCustomerId: existing?.stripeCustomerId || p.stripeCustomerId,
     photoDataUrl: existing?.photoDataUrl || p.photoDataUrl,
     targetRole: existing?.targetRole || p.targetRole,
@@ -1561,6 +1645,7 @@ function rehydrateUserFromVerifiedToken(
     accountStatus: existing?.accountStatus || p.accountStatus || 'active',
     createdAt: existing?.createdAt || nowIso,
   };
+  syncUserSubscriptionExpiration(store, restored);
   store.users[restored.uid] = restored;
   if (!store.workspaces[restored.uid]) {
     store.workspaces[restored.uid] = { cvs: [], applications: [] };
@@ -1596,6 +1681,9 @@ function resolveOptionalAuthUid(req: AuthenticatedRequest): string | undefined {
       isIdentifierBanned(store, user.identifierKey, user.email, user.phone)
     ) {
       return undefined;
+    }
+    if (syncUserSubscriptionExpiration(store, user)) {
+      writeStore(store);
     }
     req.authUid = decoded.uid;
     req.authProfile = sanitizeUserResponse(user);
@@ -1661,9 +1749,64 @@ function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextF
     user = rehydrateUserFromVerifiedToken(store, decoded) || undefined;
   }
 
+  if (user && syncUserSubscriptionExpiration(store, user)) {
+    writeStore(store);
+    emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
+  }
+
   req.authUid = decoded.uid;
   req.authProfile = user ? sanitizeUserResponse(user) : decoded.profile;
   next();
+}
+
+function requireActiveSubscription(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  requireBearerAuth(req, res, () => {
+    const store = readStore();
+    const user = req.authUid ? store.users[req.authUid] : undefined;
+    if (user) {
+      if (syncUserSubscriptionExpiration(store, user)) {
+        writeStore(store);
+        emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
+      }
+      const access = evaluateSubscriptionAccess(user);
+      if (!access.allowed) {
+        res.status(402).json({
+          error:
+            'Votre essai gratuit de 3 jours est terminé. Activez votre forfait Personnel (0,99 $/mois) ou Business (2,99 $/mois) pour continuer sur EVOLYS.',
+          code: 'SUBSCRIPTION_REQUIRED',
+          subscriptionStatus: access.effectiveStatus,
+          trialEndsAt: user.trialEndsAt,
+        });
+        return;
+      }
+      next();
+      return;
+    }
+
+    if (req.authProfile) {
+      const p = req.authProfile;
+      if (!isAdminEmail(p.email)) {
+        const endMs = Date.parse(String(p.trialEndsAt || ''));
+        const isTrial = p.plan === 'trial' || p.subscriptionStatus === 'trialing';
+        if (
+          p.subscriptionStatus === 'expired' ||
+          p.subscriptionStatus === 'canceled' ||
+          (isTrial && Number.isFinite(endMs) && endMs > 0 && Date.now() >= endMs)
+        ) {
+          res.status(402).json({
+            error:
+              'Votre essai gratuit de 3 jours est terminé. Activez votre forfait Personnel (0,99 $/mois) ou Business (2,99 $/mois) pour continuer sur EVOLYS.',
+            code: 'SUBSCRIPTION_REQUIRED',
+            subscriptionStatus: 'expired',
+            trialEndsAt: p.trialEndsAt,
+          });
+          return;
+        }
+      }
+    }
+
+    next();
+  });
 }
 
 function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -3815,10 +3958,12 @@ export function createApiApp() {
                   : decrypted.subscriptionStatus,
               trialStartedAt: user?.trialStartedAt || decrypted.trialStartedAt,
               trialEndsAt: user?.trialEndsAt || decrypted.trialEndsAt,
+              promoAccessEndsAt: user?.promoAccessEndsAt || decrypted.promoAccessEndsAt,
               stripeCustomerId: user?.stripeCustomerId || decrypted.stripeCustomerId,
               paystackReference: user?.paystackReference || decrypted.paystackReference,
               createdAt: user?.createdAt || decrypted.createdAt,
             };
+            syncUserSubscriptionExpiration(store, restored);
             store.users[restored.uid] = restored;
             if (!store.workspaces[restored.uid]) {
               store.workspaces[restored.uid] = { cvs: [], applications: [] };
@@ -3852,10 +3997,17 @@ export function createApiApp() {
         return;
       }
 
+      let userDirty = false;
       if (!user.verified) {
         user.verified = true;
         delete user.otpCode;
         delete user.otpExpiresAt;
+        userDirty = true;
+      }
+      if (syncUserSubscriptionExpiration(store, user)) {
+        userDirty = true;
+      }
+      if (userDirty) {
         writeStore(store);
       }
 
@@ -3987,6 +4139,7 @@ export function createApiApp() {
         createdAt: existing?.createdAt || now.toISOString(),
       };
 
+      syncUserSubscriptionExpiration(store, restoredUser);
       store.users[uid] = restoredUser;
 
       const currentWs = store.workspaces[uid] || { cvs: [], applications: [] };
@@ -4321,6 +4474,7 @@ export function createApiApp() {
         trialEndsAt: trialEnds.toISOString(),
         createdAt: now.toISOString(),
       };
+      syncUserSubscriptionExpiration(store, userRecord);
       store.users[uid] = userRecord;
       if (!store.workspaces[uid]) {
         store.workspaces[uid] = { cvs: [], applications: [] };
@@ -4410,6 +4564,7 @@ export function createApiApp() {
         userRecord.photoDataUrl = verified.picture;
       }
       const isBrandNewUser = !existing;
+      syncUserSubscriptionExpiration(store, userRecord);
       store.users[uid] = userRecord;
       if (!store.workspaces[uid]) {
         store.workspaces[uid] = { cvs: [], applications: [] };
@@ -4587,6 +4742,8 @@ export function createApiApp() {
         store.workspaces[uid] = { cvs: [], applications: [] };
         emitWelcomeNotificationOnce(store, user);
         writeStore(store);
+      } else if (syncUserSubscriptionExpiration(store, user)) {
+        writeStore(store);
       }
 
       const token = signAuthToken(user);
@@ -4651,10 +4808,12 @@ export function createApiApp() {
             : decrypted.subscriptionStatus,
         trialStartedAt: existing?.trialStartedAt || decrypted.trialStartedAt,
         trialEndsAt: existing?.trialEndsAt || decrypted.trialEndsAt,
+        promoAccessEndsAt: existing?.promoAccessEndsAt || decrypted.promoAccessEndsAt,
         stripeCustomerId: existing?.stripeCustomerId || decrypted.stripeCustomerId,
         paystackReference: existing?.paystackReference || decrypted.paystackReference,
         createdAt: existing?.createdAt || decrypted.createdAt,
       };
+      syncUserSubscriptionExpiration(store, restored);
       store.users[uid] = restored;
 
       const curWs = store.workspaces[uid] || { cvs: [], applications: [] };
@@ -4684,6 +4843,10 @@ export function createApiApp() {
     const store = readStore();
     const user = store.users[req.authUid!];
     if (user) {
+      if (syncUserSubscriptionExpiration(store, user)) {
+        writeStore(store);
+        emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
+      }
       const freshToken = signAuthToken(user);
       setSessionCookie(req, res, freshToken);
       res.json({
@@ -4724,7 +4887,7 @@ export function createApiApp() {
     const existingWs = store.workspaces[uid] || { cvs: [], applications: [] };
 
     const appRank = (s: unknown): number =>
-      s === 'offre' ? 4 : s === 'entretien' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
+      s === 'offre' ? 5 : s === 'entretien' ? 4 : s === 'retenu' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
     const relayRank = (s: unknown): number =>
       s === 'interview_invited' ? 3 : s === 'declined' ? 2 : s === 'sent_to_company' ? 1 : 0;
 
@@ -5219,6 +5382,7 @@ export function createApiApp() {
       if (targetUid && store.users[targetUid]) {
         store.users[targetUid].plan = finalPlan;
         store.users[targetUid].subscriptionStatus = 'active';
+        delete store.users[targetUid].promoAccessEndsAt;
         if (store.users[targetUid].accountStatus === 'warned' && finalPlan === 'business') {
           store.users[targetUid].accountStatus = 'active';
           store.users[targetUid].lastWarningMessage = '';
@@ -5376,6 +5540,7 @@ export function createApiApp() {
           if (targetUid && store.users[targetUid]) {
             store.users[targetUid].plan = plan;
             store.users[targetUid].subscriptionStatus = 'active';
+            delete store.users[targetUid].promoAccessEndsAt;
             if (store.users[targetUid].accountStatus === 'warned' && plan === 'business') {
               store.users[targetUid].accountStatus = 'active';
               store.users[targetUid].lastWarningMessage = '';
@@ -5402,7 +5567,7 @@ export function createApiApp() {
   });
 
   // --- 1. Analyze CV (Open-Source LLM Chain + Zero-Quota Deterministic NLP Fallback) ---
-  app.post('/api/cv/analyze', async (req: Request, res: Response) => {
+  app.post('/api/cv/analyze', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         fileName = 'CV_importe.pdf',
@@ -5520,7 +5685,7 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
   });
 
   // --- 1B. Create Full ATS CV From Scratch (Text / Guided Form / Q&A) ---
-  app.post('/api/cv/create-from-scratch', async (req: Request, res: Response) => {
+  app.post('/api/cv/create-from-scratch', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         mode = 'form',
@@ -5604,7 +5769,7 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
   });
 
   // --- 2. Recreate / Improve Entire CV in One Gesture ---
-  app.post('/api/cv/recreate', async (req: Request, res: Response) => {
+  app.post('/api/cv/recreate', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         extractedText,
@@ -5671,7 +5836,7 @@ CV original :\n"""\n${extractedText || JSON.stringify(structuredCv)}\n"""`;
   });
 
   // --- 2B. Tailor / Re-adapt Entire CV to a Selected or External Job Offer ---
-  app.post('/api/cv/tailor-to-offer', async (req: Request, res: Response) => {
+  app.post('/api/cv/tailor-to-offer', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         extractedText,
@@ -5750,7 +5915,7 @@ Retourne UNIQUEMENT un objet JSON :
   });
 
   // --- 3. Compare CV to a Job Offer ---
-  app.post('/api/cv/compare-offer', async (req: Request, res: Response) => {
+  app.post('/api/cv/compare-offer', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         cvText = '',
@@ -5809,7 +5974,7 @@ Retourne UNIQUEMENT un objet JSON :
   });
 
   // --- 4. Company Compatibility (5 Giants) ---
-  app.post('/api/cv/company-compatibility', async (req: Request, res: Response) => {
+  app.post('/api/cv/company-compatibility', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         cvText = '',
@@ -5855,7 +6020,7 @@ Retourne UNIQUEMENT un objet JSON :
   });
 
   // --- 5. Tailored Cover Letter ---
-  app.post('/api/cv/cover-letter', async (req: Request, res: Response) => {
+  app.post('/api/cv/cover-letter', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         cvText = '',
@@ -5922,7 +6087,7 @@ ${jobOfferText ? `Offre:\n"""\n${jobOfferText}\n"""\n` : ''}CV:\n"""\n${effectiv
   });
 
   // --- 6. Personalized Interview Prep + STAR Breakdown ---
-  app.post('/api/cv/interview-prep', async (req: Request, res: Response) => {
+  app.post('/api/cv/interview-prep', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         cvText = '',
@@ -5975,7 +6140,7 @@ Retourne UNIQUEMENT un objet JSON :
   });
 
   // --- 7. Localized Live Job Feed Prioritizing CV Profile & Discovered Local Portals (>= 50 offers) ---
-  app.post('/api/jobs/search', async (req: Request, res: Response) => {
+  app.post('/api/jobs/search', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const {
         query = 'emploi',
@@ -6082,7 +6247,7 @@ Retourne UNIQUEMENT un objet JSON :
   });
 
   // --- 8. Parse External Job Posting URL ---
-  app.post('/api/jobs/parse-url', async (req: Request, res: Response) => {
+  app.post('/api/jobs/parse-url', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { url, language = 'fr' } = req.body || {};
       if (!url || typeof url !== 'string') {
@@ -6248,7 +6413,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
   });
 
   // --- 9. LinkedIn Profile Import (Zero-Config URL/Search + Optional OAuth 2.0) ---
-  app.post('/api/linkedin/import-url', async (req: Request, res: Response) => {
+  app.post('/api/linkedin/import-url', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { profileUrl = '', language = 'fr' } = req.body || {};
       if (!profileUrl || typeof profileUrl !== 'string') {
@@ -6267,7 +6432,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
   });
 
   // --- TEMPORARY PUBLIC ATS SHARE LINKS (7-day signed snapshot, zero sensitive PII) ---
-  app.post('/api/share/ats', (req: Request, res: Response) => {
+  app.post('/api/share/ats', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
     try {
       const body = req.body || {};
       const formatScore = Number(body.formatScore);
@@ -6864,7 +7029,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
     }
   });
 
-  app.post('/api/notifications/ai-tip', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/notifications/ai-tip', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const uid = req.authUid!;
@@ -6904,7 +7069,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   });
 
   // --- CANDIDATE EASY APPLY (LINKEDIN-STYLE IN-APP APPLICATION TO EVOLYS RELAY) ---
-  app.post('/api/applications/easy-apply', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/applications/easy-apply', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const uid = req.authUid!;
@@ -7173,6 +7338,15 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     try {
       await processDueQueuedApplications(resolveAppOrigin(req));
       const store = readStore();
+      let anyExpiredChanged = false;
+      for (const u of Object.values(store.users)) {
+        if (syncUserSubscriptionExpiration(store, u)) {
+          anyExpiredChanged = true;
+        }
+      }
+      if (anyExpiredChanged) {
+        writeStore(store);
+      }
       const users = Object.values(store.users)
         .map((u) => {
           const ws = store.workspaces[u.uid] || { cvs: [], applications: [] };
@@ -7869,6 +8043,15 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       ) {
         user.subscriptionStatus = subscriptionStatus;
       }
+      if (user.subscriptionStatus === 'active' && (user.plan === 'standard' || user.plan === 'business' || user.plan === 'premium')) {
+        delete user.promoAccessEndsAt;
+      }
+      if (user.plan === 'trial' && user.subscriptionStatus === 'trialing') {
+        const endMs = Date.parse(String(user.trialEndsAt || ''));
+        if (!Number.isFinite(endMs) || endMs <= Date.now()) {
+          user.trialEndsAt = new Date(Date.now() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString();
+        }
+      }
       if (accountStatus === 'active' || accountStatus === 'warned' || accountStatus === 'suspended') {
         user.accountStatus = accountStatus;
         if (accountStatus === 'active') {
@@ -8039,7 +8222,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   });
 
   // --- BUSINESS WORKSPACE ENDPOINTS ($2.99/mo Multi-Client Agency Portal) ---
-  app.get('/api/business/clients', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/business/clients', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const user = store.users[req.authUid!];
@@ -8059,7 +8242,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     }
   });
 
-  app.post('/api/business/clients', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/business/clients', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const user = store.users[req.authUid!];
@@ -8132,7 +8315,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     }
   });
 
-  app.delete('/api/business/clients/:id', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/business/clients/:id', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const user = store.users[req.authUid!];
@@ -9080,6 +9263,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             const baseMs = Math.max(Date.now(), new Date(user.trialEndsAt).getTime() || Date.now());
             const extendedEndsAt = new Date(baseMs + rewardDays * 24 * 60 * 60 * 1000).toISOString();
             user.trialEndsAt = extendedEndsAt;
+            user.promoAccessEndsAt = extendedEndsAt;
             if (user.plan === 'trial' || user.subscriptionStatus === 'expired' || user.subscriptionStatus === 'canceled') {
               user.plan = 'standard';
               user.subscriptionStatus = 'active';
@@ -9285,7 +9469,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/documents', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/documents', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const uid = req.authUid!;
@@ -9516,7 +9700,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/community/:communityId/enroll', (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/community/:communityId/enroll', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const communityId = String(req.params.communityId || '').trim();
@@ -9593,7 +9777,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/media-refresh', async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/media-refresh', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const topic = String(req.body?.topic || '').trim().slice(0, 140);
       const courseId = String(req.body?.courseId || '').trim();
@@ -9635,7 +9819,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/generate', async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/generate', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const uid = resolveOptionalAuthUid(req);

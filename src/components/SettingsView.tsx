@@ -29,6 +29,7 @@ import { AppLanguage, AppThemeMode, UserAccountProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { requestBrowserNotificationPermission } from '../utils/notifications';
 import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
+import { isUserSubscriptionExpired } from '../utils/api';
 import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
 
 interface SettingsViewProps {
@@ -107,17 +108,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const planLabel = currentUser
-    ? currentUser.plan === 'business' || currentUser.plan === 'premium'
+    ? isUserSubscriptionExpired(currentUser)
       ? isEn
-        ? 'EVOLYS Business ($2.99/mo)'
-        : 'Compte Business (2,99 $/mois)'
-      : currentUser.plan === 'standard'
+        ? '3-Day Trial Expired (Subscribe to continue)'
+        : 'Essai gratuit expiré (Abonnement requis)'
+      : currentUser.plan === 'business' || currentUser.plan === 'premium'
         ? isEn
-          ? 'EVOLYS Personal ($0.99/mo)'
-          : 'Forfait Personnel (0,99 $/mois)'
-        : isEn
-          ? '3-Day Free Trial'
-          : 'Essai gratuit 3 jours'
+          ? 'EVOLYS Business ($2.99/mo)'
+          : 'Compte Business (2,99 $/mois)'
+        : currentUser.plan === 'standard'
+          ? isEn
+            ? 'EVOLYS Personal ($0.99/mo)'
+            : 'Forfait Personnel (0,99 $/mois)'
+          : isEn
+            ? '3-Day Free Trial'
+            : 'Essai gratuit 3 jours'
     : isEn
       ? 'Guest (Sign in to save)'
       : 'Invité (Connectez-vous pour sauvegarder)';

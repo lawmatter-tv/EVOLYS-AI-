@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Briefcase, CalendarPlus, Clock, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
+import { Briefcase, CalendarPlus, CheckCircle2, Clock, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
 import { ApplicationStatus, AppLanguage, CandidateApplication } from '../types';
 import { sanitizeHttpUrl } from '../utils/api';
 import { downloadInterviewIcs } from '../utils/notifications';
@@ -26,7 +26,7 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
   language,
 }) => {
   const isEn = language === 'en';
-  const [filterStatus, setFilterStatus] = useState<'all' | ApplicationStatus>('all');
+  const [filterStatus, setFilterStatus] = useState<'all' | 'postulees' | 'retenues' | ApplicationStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [showAddForm, setShowAddForm] = useState(false);
 
@@ -38,18 +38,31 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
   const statusLabels: Record<ApplicationStatus, string> = isEn
     ? {
         a_envoyer: 'To Send',
-        envoye: 'Sent',
+        envoye: 'Applied / Sent',
+        retenu: 'Shortlisted',
         entretien: 'Interview',
         offre: 'Offer',
         refus: 'Declined',
       }
     : {
         a_envoyer: 'À envoyer',
-        envoye: 'Envoyé',
+        envoye: 'Postulé / Envoyé',
+        retenu: 'Retenu(e)',
         entretien: 'Entretien',
-        offre: 'Offre',
+        offre: 'Offre reçue',
         refus: 'Refus',
       };
+
+  const isAppliedOffer = (app: CandidateApplication) => app.status !== 'a_envoyer';
+  const isRetainedOffer = (app: CandidateApplication) =>
+    app.status === 'retenu' ||
+    app.status === 'entretien' ||
+    app.status === 'offre' ||
+    app.recruiterFeedback?.decision === 'yes' ||
+    app.relayStatus === 'interview_invited';
+
+  const appliedCount = applications.filter(isAppliedOffer).length;
+  const retainedCount = applications.filter(isRetainedOffer).length;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,7 +82,14 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
   };
 
   const filtered = applications.filter((item) => {
-    const matchesStatus = filterStatus === 'all' || item.status === filterStatus;
+    const matchesStatus =
+      filterStatus === 'all'
+        ? true
+        : filterStatus === 'postulees'
+          ? isAppliedOffer(item)
+          : filterStatus === 'retenues'
+            ? isRetainedOffer(item)
+            : item.status === filterStatus;
     const q = searchQuery.toLowerCase().trim();
     const matchesQuery =
       !q ||
@@ -99,6 +119,69 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
         >
           <Plus className="w-4 h-4" />
           {isEn ? 'Add Application' : 'Ajouter une candidature'}
+        </button>
+      </div>
+
+      {/* Summary KPI Cards: Applied vs Retained Offers */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+        <button
+          type="button"
+          onClick={() => setFilterStatus('postulees')}
+          className={`text-left p-4 rounded-2xl border-2 border-b-4 transition-all cursor-pointer ${
+            filterStatus === 'postulees'
+              ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
+              : 'bg-[var(--bg-surface)] border-[var(--border-strong)] hover:border-[var(--accent)]/60'
+          }`}
+        >
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            {isEn ? 'Applied Offers' : 'Offres postulées'}
+          </p>
+          <p className="text-2xl font-bold font-mono-tabular text-[var(--accent-text)] mt-1">
+            {appliedCount}
+          </p>
+          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+            {isEn ? 'Applications submitted via link or pack' : 'Candidatures envoyées via annonce ou dossier'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilterStatus('retenues')}
+          className={`text-left p-4 rounded-2xl border-2 border-b-4 transition-all cursor-pointer ${
+            filterStatus === 'retenues'
+              ? 'bg-emerald-500/15 border-emerald-500'
+              : 'bg-[var(--bg-surface)] border-[var(--border-strong)] hover:border-emerald-500/60'
+          }`}
+        >
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            {isEn ? 'Shortlisted / Retained' : 'Offres retenues'}
+          </p>
+          <p className="text-2xl font-bold font-mono-tabular text-emerald-700 dark:text-emerald-300 mt-1">
+            {retainedCount}
+          </p>
+          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+            {isEn ? 'Shortlisted, interviews & job offers' : 'Candidatures retenues, entretiens ou offres'}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setFilterStatus('all')}
+          className={`text-left p-4 rounded-2xl border-2 border-b-4 transition-all cursor-pointer ${
+            filterStatus === 'all'
+              ? 'bg-[var(--bg-elevated)] border-[var(--accent)]'
+              : 'bg-[var(--bg-surface)] border-[var(--border-strong)] hover:border-[var(--accent)]/60'
+          }`}
+        >
+          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+            {isEn ? 'All Tracked' : 'Toutes les offres'}
+          </p>
+          <p className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)] mt-1">
+            {applications.length}
+          </p>
+          <p className="text-[11px] text-[var(--text-secondary)] mt-0.5">
+            {isEn ? 'Total records in your workspace' : 'Total des candidatures suivies'}
+          </p>
         </button>
       </div>
 
@@ -167,7 +250,19 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
       {/* Filters & Search */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl w-fit">
-          {(['all', 'a_envoyer', 'envoye', 'entretien', 'offre', 'refus'] as const).map((st) => (
+          {(
+            [
+              'all',
+              'postulees',
+              'retenues',
+              'a_envoyer',
+              'envoye',
+              'retenu',
+              'entretien',
+              'offre',
+              'refus',
+            ] as const
+          ).map((st) => (
             <button
               key={st}
               type="button"
@@ -178,7 +273,19 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                   : 'font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
-              {st === 'all' ? (isEn ? 'All' : 'Toutes') : statusLabels[st]}
+              {st === 'all'
+                ? isEn
+                  ? 'All'
+                  : 'Toutes'
+                : st === 'postulees'
+                  ? isEn
+                    ? `Applied (${appliedCount})`
+                    : `Postulées (${appliedCount})`
+                  : st === 'retenues'
+                    ? isEn
+                      ? `Shortlisted (${retainedCount})`
+                      : `Retenues (${retainedCount})`
+                    : statusLabels[st]}
             </button>
           ))}
         </div>
@@ -245,31 +352,46 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       <Trash2 className="w-4 h-4" />
                     </button>
                   </div>
-                  {(app.relayStatus || app.status === 'envoye') && (() => {
+                  {(app.relayStatus || app.status === 'envoye' || isRetainedOffer(app)) && (() => {
+                    const retained = isRetainedOffer(app);
                     const isSent =
                       app.relayStatus === 'sent_to_company' ||
                       (app.relayStatus === 'queued_10m' && app.status === 'envoye') ||
                       app.status === 'envoye';
                     return (
                       <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                          <Clock className="w-3 h-3" />
-                          {app.relayStatus === 'interview_invited'
-                            ? isEn
-                              ? 'Interview Requested'
-                              : 'Entretien demandé'
-                            : app.relayStatus === 'declined'
+                        {retained ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                            <CheckCircle2 className="w-3 h-3" />
+                            {isEn ? 'Retained / Shortlisted' : 'Candidature retenue'}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                            <Clock className="w-3 h-3" />
+                            {app.relayStatus === 'declined'
                               ? isEn
                                 ? 'Company Response'
                                 : 'Réponse reçue'
                               : isSent
                                 ? isEn
-                                  ? 'Sent Directly by EVOLYS'
-                                  : 'Envoyée directement par EVOLYS'
+                                  ? 'Applied'
+                                  : 'Offre postulée'
                                 : isEn
-                                  ? '3-PDF Dossier Ready (HR email / SMTP required)'
-                                  : 'Dossier 3 PDF prêt (e-mail RH ou SMTP requis)'}
-                        </span>
+                                  ? 'Draft Saved'
+                                  : 'Brouillon'}
+                          </span>
+                        )}
+                        {sanitizeHttpUrl(app.jobUrl) && (
+                          <a
+                            href={sanitizeHttpUrl(app.jobUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold bg-[var(--bg-grouped)] text-[var(--accent-text)] border border-[var(--border-hairline)] hover:underline"
+                          >
+                            {isEn ? 'Offer link' : 'Lien de l’offre'}
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
                       {app.recruiterFeedback?.decision === 'yes' && (
                         <button
                           type="button"
@@ -315,23 +437,35 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                      {isEn ? 'Status' : 'Statut'}
-                    </span>
-                    <select
-                      value={app.status}
-                      onChange={(e) =>
-                        onUpdateStatus(app.id, e.target.value as ApplicationStatus)
-                      }
-                      className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
-                    >
-                      {Object.entries(statusLabels).map(([val, label]) => (
-                        <option key={val} value={val}>
-                          {label}
-                        </option>
-                      ))}
-                    </select>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    {app.status === 'envoye' && (
+                      <button
+                        type="button"
+                        onClick={() => onUpdateStatus(app.id, 'retenu')}
+                        className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        {isEn ? 'Mark Shortlisted' : 'Marquer retenu'}
+                      </button>
+                    )}
+                    <div className="flex items-center gap-2 ml-auto">
+                      <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        {isEn ? 'Status' : 'Statut'}
+                      </span>
+                      <select
+                        value={app.status}
+                        onChange={(e) =>
+                          onUpdateStatus(app.id, e.target.value as ApplicationStatus)
+                        }
+                        className="min-h-[38px] px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                      >
+                        {Object.entries(statusLabels).map(([val, label]) => (
+                          <option key={val} value={val}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -362,25 +496,39 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                       </td>
                       <td className="py-3.5 px-4 text-[var(--text-secondary)] max-w-sm">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <p className="text-[var(--text-primary)] font-semibold">{app.jobTitle}</p>
-                          {(app.relayStatus || app.status === 'envoye') && (() => {
+                          {sanitizeHttpUrl(app.jobUrl) ? (
+                            <a
+                              href={sanitizeHttpUrl(app.jobUrl)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[var(--text-primary)] font-semibold hover:text-[var(--accent-text)] hover:underline"
+                            >
+                              <span>{app.jobTitle}</span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <p className="text-[var(--text-primary)] font-semibold">{app.jobTitle}</p>
+                          )}
+                          {isRetainedOffer(app) ? (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                              {isEn ? 'Shortlisted' : 'Retenu(e)'}
+                            </span>
+                          ) : (app.relayStatus || app.status === 'envoye') && (() => {
                             const isSent =
                               app.relayStatus === 'sent_to_company' ||
                               (app.relayStatus === 'queued_10m' && app.status === 'envoye') ||
                               app.status === 'envoye';
                             return (
                               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
-                                {app.relayStatus === 'interview_invited'
-                                  ? 'Entretien'
-                                  : app.relayStatus === 'declined'
-                                    ? 'Réponse'
-                                    : isSent
-                                      ? isEn
-                                        ? 'Sent Directly'
-                                        : 'Envoyée directement'
-                                      : isEn
-                                        ? '3-PDF Ready'
-                                        : 'Dossier 3 PDF prêt'}
+                                {app.relayStatus === 'declined'
+                                  ? 'Réponse'
+                                  : isSent
+                                    ? isEn
+                                      ? 'Applied'
+                                      : 'Postulée'
+                                    : isEn
+                                      ? 'Draft'
+                                      : 'Brouillon'}
                               </span>
                             );
                           })()}
@@ -436,19 +584,30 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
                         {app.atsScoreSnapshot > 0 ? `${app.atsScoreSnapshot}` : '—'}
                       </td>
                       <td className="py-3.5 px-4">
-                        <select
-                          value={app.status}
-                          onChange={(e) =>
-                            onUpdateStatus(app.id, e.target.value as ApplicationStatus)
-                          }
-                          className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
-                        >
-                          {Object.entries(statusLabels).map(([val, label]) => (
-                            <option key={val} value={val}>
-                              {label}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={app.status}
+                            onChange={(e) =>
+                              onUpdateStatus(app.id, e.target.value as ApplicationStatus)
+                            }
+                            className="min-h-[36px] px-2.5 py-1 text-xs font-semibold bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                          >
+                            {Object.entries(statusLabels).map(([val, label]) => (
+                              <option key={val} value={val}>
+                                {label}
+                              </option>
+                            ))}
+                          </select>
+                          {app.status === 'envoye' && (
+                            <button
+                              type="button"
+                              onClick={() => onUpdateStatus(app.id, 'retenu')}
+                              className="min-h-[36px] px-2.5 py-1 text-[11px] font-bold rounded-xl bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 hover:opacity-85 whitespace-nowrap cursor-pointer"
+                            >
+                              {isEn ? 'Retain' : 'Retenu'}
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <button

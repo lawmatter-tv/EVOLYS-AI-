@@ -115,7 +115,7 @@ service cloud.firestore {
         && data.company is string && data.company.size() >= 1 && data.company.size() <= 160
         && data.jobTitle is string && data.jobTitle.size() >= 1 && data.jobTitle.size() <= 200
         && (!('recipientEmail' in data) || (data.recipientEmail is string && data.recipientEmail.size() <= 200))
-        && data.status in ['a_envoyer', 'envoye', 'entretien', 'offre', 'refus']
+        && data.status in ['a_envoyer', 'envoye', 'retenu', 'entretien', 'offre', 'refus']
         && data.appliedDate is string && data.appliedDate.size() <= 40
         && data.atsScoreSnapshot is int && data.atsScoreSnapshot >= 0 && data.atsScoreSnapshot <= 100
         && data.notes is string && data.notes.size() <= 1000

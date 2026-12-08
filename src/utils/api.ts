@@ -99,6 +99,20 @@ export async function openExternalUrl(url: string): Promise<void> {
   window.location.assign(safeUrl);
 }
 
+export function isUserSubscriptionExpired(user?: UserAccountProfile | null): boolean {
+  if (!user || user.isAdmin) return false;
+  if (user.subscriptionStatus === 'expired' || user.subscriptionStatus === 'canceled') {
+    return true;
+  }
+  if (user.plan === 'trial' || user.subscriptionStatus === 'trialing') {
+    const endMs = Date.parse(String(user.trialEndsAt || ''));
+    if (Number.isFinite(endMs) && endMs > 0 && Date.now() >= endMs) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function sanitizeHttpUrl(raw?: string | null): string | undefined {
   const val = String(raw || '').trim();
   if (!val) return undefined;
@@ -198,6 +212,12 @@ async function requestJson<T>(
       err.data = data;
       err.status = res.status;
       err.code = typeof data.code === 'string' ? data.code : undefined;
+      if (
+        (res.status === 402 || err.code === 'SUBSCRIPTION_REQUIRED') &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(new CustomEvent('evolys:subscription-required', { detail: data }));
+      }
       throw err;
     }
 

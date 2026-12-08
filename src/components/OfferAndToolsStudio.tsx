@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import {
   AppLanguage,
+  ApplicationStatus,
   CandidateApplication,
   CompanyCompatibilityResult,
   CoverLetterResult,
@@ -89,7 +90,10 @@ interface OfferAndToolsStudioProps {
   onConnectGmail: () => Promise<void>;
   onApplyTailoredCv: (res: RecreatedCvResult) => void;
   onBackToAnalysis: () => void;
+  applications?: CandidateApplication[];
   onSaveApplication: (app: Omit<CandidateApplication, 'id'>) => void;
+  onUpdateApplicationStatus?: (id: string, status: ApplicationStatus) => void;
+  onOpenApplications?: () => void;
   bearerToken?: string | null;
   onEasyApplySuccess?: (
     app: CandidateApplication,
@@ -118,7 +122,10 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
   onConnectGmail,
   onApplyTailoredCv,
   onBackToAnalysis,
+  applications = [],
   onSaveApplication,
+  onUpdateApplicationStatus,
+  onOpenApplications,
   bearerToken,
   onEasyApplySuccess,
   onOpenBusinessUpgrade,
@@ -930,6 +937,102 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
     setEasyApplyJob(null);
   };
 
+  const getJobRedirectUrl = (job: JobListingItem): string => {
+    const direct = sanitizeHttpUrl(job.url);
+    if (direct) return direct;
+    const q = `${job.title} ${job.company} ${job.location || userLocality} emploi`;
+    return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+  };
+
+  const normalizeOfferText = (value?: string) =>
+    (value || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const findExistingAppForJob = (job: JobListingItem): CandidateApplication | undefined => {
+    const cleanUrl = sanitizeHttpUrl(job.url);
+    const normTitle = normalizeOfferText(job.title);
+    const normCompany = normalizeOfferText(job.company);
+    return applications.find((app) => {
+      if (cleanUrl && sanitizeHttpUrl(app.jobUrl) === cleanUrl) return true;
+      return (
+        normTitle.length > 0 &&
+        normCompany.length > 0 &&
+        normalizeOfferText(app.jobTitle) === normTitle &&
+        normalizeOfferText(app.company) === normCompany
+      );
+    });
+  };
+
+  const handleDirectRedirectApply = (job: JobListingItem) => {
+    const redirectUrl = getJobRedirectUrl(job);
+    const existing = findExistingAppForJob(job);
+    const resolvedName =
+      resolvedStructuredCv.fullName || analysis.fileName || (isEn ? 'Candidate' : 'Candidat');
+
+    trackOfferInteraction('applied', {
+      company: job.company,
+      title: job.title,
+      email: job.contactEmail,
+      phone: job.contactPhone,
+      contactInfo: job.contactInfo,
+      url: redirectUrl,
+      location: job.location,
+      source: job.source,
+    });
+
+    if (existing) {
+      if (existing.status === 'a_envoyer' && onUpdateApplicationStatus) {
+        onUpdateApplicationStatus(existing.id, 'envoye');
+      }
+      setEasyApplyNotice(
+        isEn
+          ? `Offer "${job.title}" (${job.company}) opened and tracked in your Applied Offers dashboard.`
+          : `Offre « ${job.title} » (${job.company}) ouverte et suivie dans votre tableau de bord.`
+      );
+      return;
+    }
+
+    const savedApp: Omit<CandidateApplication, 'id'> = {
+      candidateName: resolvedName,
+      company: job.company || (isEn ? 'Target Company' : 'Entreprise ciblée'),
+      jobTitle: job.title || targetRole || (isEn ? 'Target Position' : 'Poste visé'),
+      recipientEmail: job.contactEmail || undefined,
+      jobUrl: redirectUrl,
+      status: 'envoye',
+      appliedDate: new Date().toISOString().slice(0, 10),
+      atsScoreSnapshot: analysis.formatScore,
+      notes: isEn
+        ? `Applied via offer redirect link (${job.source || 'Listing'})`
+        : `Candidature effectuée via le lien de l’annonce (${job.source || 'Annonce'})`,
+    };
+
+    onSaveApplication(savedApp);
+    onEasyApplySuccess?.(
+      { id: `app_${Date.now()}`, ...savedApp },
+      { dispatchedImmediately: true, deliveryMode: 'listing_redirect' }
+    );
+
+    setEasyApplyNotice(
+      isEn
+        ? `Offer "${job.title}" added to your Applied Offers! Track whether you are shortlisted in your dashboard.`
+        : `Offre « ${job.title} » ajoutée à vos offres postulées ! Suivez si vous êtes retenu dans votre tableau de bord.`
+    );
+  };
+
+  const appliedOffersCount = applications.filter((a) => a.status !== 'a_envoyer').length;
+  const retainedOffersCount = applications.filter(
+    (a) =>
+      a.status === 'retenu' ||
+      a.status === 'entretien' ||
+      a.status === 'offre' ||
+      a.recruiterFeedback?.decision === 'yes' ||
+      a.relayStatus === 'interview_invited'
+  ).length;
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5 sm:space-y-6">
       {/* Functional Workspace Toolbar */}
@@ -1046,21 +1149,55 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
 
       {easyApplyNotice && (
         <div
-          className="p-4 rounded-2xl text-xs sm:text-sm font-medium border flex items-center gap-2.5"
+          className="p-4 rounded-2xl text-xs sm:text-sm font-medium border flex flex-wrap items-center justify-between gap-2.5"
           style={{
             backgroundColor: 'var(--status-ok-bg)',
             color: 'var(--status-ok)',
             borderColor: 'var(--status-ok)',
           }}
         >
-          <CheckCircle2 className="w-4 h-4 shrink-0" />
-          <span>{easyApplyNotice}</span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{easyApplyNotice}</span>
+          </div>
+          {onOpenApplications && (
+            <button
+              type="button"
+              onClick={onOpenApplications}
+              className="min-h-[34px] px-3 py-1 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-xs font-bold cursor-pointer shrink-0"
+            >
+              {isEn ? 'Open My Dashboard' : 'Voir mes candidatures'}
+            </button>
+          )}
         </div>
       )}
 
       {/* TAB 1: Localized Live Job Feed + External Offer Importer */}
       {activeTab === 'job-feed' && (
         <div className="space-y-6">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3 text-xs">
+              <span className="font-bold text-[var(--text-primary)]">
+                {isEn ? 'Applications Dashboard:' : 'Tableau de bord candidatures :'}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold">
+                {appliedOffersCount} {isEn ? 'Applied' : appliedOffersCount > 1 ? 'offres postulées' : 'offre postulée'}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold">
+                {retainedOffersCount} {isEn ? 'Shortlisted' : retainedOffersCount > 1 ? 'offres retenues' : 'offre retenue'}
+              </span>
+            </div>
+            {onOpenApplications && (
+              <button
+                type="button"
+                onClick={onOpenApplications}
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                {isEn ? 'View Applied & Shortlisted' : 'Voir mes offres postulées & retenues'}
+              </button>
+            )}
+          </div>
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
@@ -1402,6 +1539,16 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   {visibleJobs.map((job, idx) => {
                     const rowId = job.id || `job_${idx}`;
                     const isTailoringThis = tailoringJobId === rowId;
+                    const redirectUrl = getJobRedirectUrl(job);
+                    const matchedApp = findExistingAppForJob(job);
+                    const isRetained =
+                      matchedApp &&
+                      (matchedApp.status === 'retenu' ||
+                        matchedApp.status === 'entretien' ||
+                        matchedApp.status === 'offre' ||
+                        matchedApp.recruiterFeedback?.decision === 'yes' ||
+                        matchedApp.relayStatus === 'interview_invited');
+                    const isApplied = Boolean(matchedApp && matchedApp.status !== 'a_envoyer');
                     const score = Math.round(job.matchScore ?? 55);
                     const scoreBadgeClass =
                       score >= 75
@@ -1445,35 +1592,40 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 >
                                   {isEn ? `${score}% CV match` : `${score}% compatible CV`}
                                 </span>
+                                {isRetained ? (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                                    {isEn ? 'Shortlisted' : 'Retenu(e)'}
+                                  </span>
+                                ) : isApplied ? (
+                                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)] border border-[var(--accent)]/30">
+                                    {isEn ? 'Applied' : 'Postulé'}
+                                  </span>
+                                ) : null}
                                 <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                                   {job.source} {job.contractType ? `· ${job.contractType}` : ''}
                                 </span>
                               </div>
                               <h3 className="text-base font-bold text-[var(--text-primary)] mt-1.5 leading-snug">
-                                {sanitizeHttpUrl(job.url) ? (
-                                  <a
-                                    href={sanitizeHttpUrl(job.url)}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    onClick={() =>
-                                      trackOfferInteraction('viewed', {
-                                        company: job.company,
-                                        title: job.title,
-                                        email: job.contactEmail,
-                                        phone: job.contactPhone,
-                                        contactInfo: job.contactInfo,
-                                        url: job.url,
-                                        location: job.location,
-                                        source: job.source,
-                                      })
-                                    }
-                                    className="hover:text-[var(--accent-text)] hover:underline transition-colors"
-                                  >
-                                    {job.title}
-                                  </a>
-                                ) : (
-                                  job.title
-                                )}
+                                <a
+                                  href={redirectUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={() =>
+                                    trackOfferInteraction('viewed', {
+                                      company: job.company,
+                                      title: job.title,
+                                      email: job.contactEmail,
+                                      phone: job.contactPhone,
+                                      contactInfo: job.contactInfo,
+                                      url: redirectUrl,
+                                      location: job.location,
+                                      source: job.source,
+                                    })
+                                  }
+                                  className="hover:text-[var(--accent-text)] hover:underline transition-colors"
+                                >
+                                  {job.title}
+                                </a>
                               </h3>
                               <p className="text-xs text-[var(--text-secondary)] mt-0.5">
                                 {job.company} · {job.location}
@@ -1498,30 +1650,28 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                   ))}
                               </div>
                             </div>
-                            {sanitizeHttpUrl(job.url) && (
-                              <a
-                                href={sanitizeHttpUrl(job.url)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={() =>
-                                  trackOfferInteraction('viewed', {
-                                    company: job.company,
-                                    title: job.title,
-                                    email: job.contactEmail,
-                                    phone: job.contactPhone,
-                                    contactInfo: job.contactInfo,
-                                    url: job.url,
-                                    location: job.location,
-                                    source: job.source,
-                                  })
-                                }
-                                className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] inline-flex items-center gap-1 text-[11px] font-semibold hover:opacity-85 shrink-0"
-                                title={isEn ? 'Open direct job posting' : 'Ouvrir l’offre exacte'}
-                              >
-                                <span>{isEn ? 'Open offer' : 'Voir l’offre'}</span>
-                                <ExternalLink className="w-3 h-3" />
-                              </a>
-                            )}
+                            <a
+                              href={redirectUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={() =>
+                                trackOfferInteraction('viewed', {
+                                  company: job.company,
+                                  title: job.title,
+                                  email: job.contactEmail,
+                                  phone: job.contactPhone,
+                                  contactInfo: job.contactInfo,
+                                  url: redirectUrl,
+                                  location: job.location,
+                                  source: job.source,
+                                })
+                              }
+                              className="min-h-[34px] px-2.5 py-1 rounded-xl bg-[var(--bg-grouped)] text-[var(--text-primary)] border border-[var(--border-hairline)] inline-flex items-center gap-1 text-[11px] font-semibold hover:bg-[var(--bg-elevated)] shrink-0"
+                              title={isEn ? 'Read full listing' : 'Consulter l’annonce'}
+                            >
+                              <span>{isEn ? 'View' : 'Annonce'}</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
                           </div>
                           <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                             {job.summary || job.description}
@@ -1580,6 +1730,22 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                         </div>
 
                         <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap gap-2">
+                          <a
+                            href={redirectUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => handleDirectRedirectApply(job)}
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            {isApplied
+                              ? isEn
+                                ? 'Re-open Offer Link'
+                                : 'Rouvrir l’annonce (Postulé)'
+                              : isEn
+                                ? 'Apply via Offer Link'
+                                : 'Postuler sur l’annonce'}
+                          </a>
                           <button
                             type="button"
                             onClick={() =>
@@ -1587,7 +1753,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 company: job.company,
                                 jobTitle: job.title,
                                 jobLocation: job.location,
-                                jobUrl: job.url,
+                                jobUrl: redirectUrl,
                                 jobDescription: job.description || job.summary,
                                 contactEmail: job.contactEmail,
                                 contactPhone: job.contactPhone,
@@ -1595,10 +1761,10 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 matchScore: job.matchScore,
                               })
                             }
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
-                            {isEn ? 'Apply (3 PDFs Ready)' : 'Postuler (3 PDF prêts)'}
+                            {isEn ? '3 PDFs Pack' : '3 PDF prêts'}
                           </button>
                           <button
                             type="button"
@@ -1612,7 +1778,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                                 rowId
                               );
                             }}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-85 rounded-xl cursor-pointer disabled:opacity-60"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:bg-[var(--bg-elevated)] rounded-xl cursor-pointer disabled:opacity-60"
                           >
                             {isTailoringThis ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />

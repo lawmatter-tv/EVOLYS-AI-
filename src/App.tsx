@@ -28,6 +28,7 @@ import {
   fetchWorkspaceDataRequest,
   generateAiTipNotificationRequest,
   getMeRequest,
+  isUserSubscriptionExpired,
   LinkedInProfilePayload,
   logoutAccountRequest,
   markNotificationsReadRequest,
@@ -370,6 +371,9 @@ export default function App() {
   const [sharedLoading, setSharedLoading] = useState(false);
   const [sharedError, setSharedError] = useState<string | null>(null);
 
+  const [trialNowTick, setTrialNowTick] = useState(0);
+  const subscriptionExpired = isUserSubscriptionExpired(currentUser) && trialNowTick >= 0;
+
   const isEn = language === 'en';
 
   useEffect(() => {
@@ -409,6 +413,53 @@ export default function App() {
   useEffect(() => {
     setActiveApiBearerToken(otpBearerToken);
   }, [otpBearerToken]);
+
+  useEffect(() => {
+    const onSubRequired = () => {
+      setCurrentUser((prev) => {
+        if (!prev || prev.isAdmin) return prev;
+        const updated = { ...prev, subscriptionStatus: 'expired' as const };
+        try {
+          localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(updated));
+        } catch {
+          // Ignore storage error
+        }
+        return updated;
+      });
+    };
+    window.addEventListener('evolys:subscription-required', onSubRequired);
+    return () => window.removeEventListener('evolys:subscription-required', onSubRequired);
+  }, []);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.isAdmin) return;
+    if (currentUser.subscriptionStatus === 'expired' || currentUser.subscriptionStatus === 'canceled') {
+      return;
+    }
+    const endMs = Date.parse(String(currentUser.trialEndsAt || ''));
+    if (!Number.isFinite(endMs) || endMs <= 0) return;
+
+    const remaining = endMs - Date.now();
+    if (remaining <= 0) {
+      setTrialNowTick((t) => t + 1);
+      return;
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (Date.now() >= endMs) {
+        setTrialNowTick((t) => t + 1);
+      }
+    }, 30000);
+    const timeoutId =
+      remaining < 2147483647
+        ? window.setTimeout(() => setTrialNowTick((t) => t + 1), remaining + 250)
+        : null;
+
+    return () => {
+      window.clearInterval(intervalId);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    };
+  }, [currentUser?.uid, currentUser?.trialEndsAt, currentUser?.subscriptionStatus, currentUser?.isAdmin]);
 
   useEffect(() => {
     const handleOutsideClick = (event: PointerEvent) => {
@@ -979,7 +1030,17 @@ export default function App() {
   };
 
   const appStatusRank = (s?: ApplicationStatus): number =>
-    s === 'offre' ? 4 : s === 'entretien' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
+    s === 'offre'
+      ? 5
+      : s === 'entretien'
+        ? 4
+        : s === 'retenu'
+          ? 3
+          : s === 'refus'
+            ? 2
+            : s === 'envoye'
+              ? 1
+              : 0;
 
   const relayStatusRank = (s?: string): number =>
     s === 'interview_invited' ? 3 : s === 'declined' ? 2 : s === 'sent_to_company' ? 1 : 0;
@@ -2254,19 +2315,31 @@ export default function App() {
                         : 'standard'
                     )
                   }
-                  className="hidden sm:inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className={`hidden sm:inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold border-2 border-b-4 active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                    subscriptionExpired
+                      ? 'text-[var(--status-err)] bg-[var(--status-err-bg)] border-[var(--status-err)]'
+                      : 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 hover:border-[var(--accent)]'
+                  }`}
                 >
-                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                  {subscriptionExpired ? (
+                    <Lock className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
+                  )}
                   <span className="hidden lg:inline">
-                    {currentUser.plan === 'business' || currentUser.plan === 'premium'
-                      ? 'Business'
-                      : currentUser.plan === 'standard'
-                        ? isEn
-                          ? 'Personal'
-                          : 'Personnel'
-                        : isEn
-                          ? '3d Trial'
-                          : 'Essai 3j'}
+                    {subscriptionExpired
+                      ? isEn
+                        ? 'Trial expired'
+                        : 'Essai expiré'
+                      : currentUser.plan === 'business' || currentUser.plan === 'premium'
+                        ? 'Business'
+                        : currentUser.plan === 'standard'
+                          ? isEn
+                            ? 'Personal'
+                            : 'Personnel'
+                          : isEn
+                            ? '3d Trial'
+                            : 'Essai 3j'}
                   </span>
                 </button>
 
@@ -2525,93 +2598,241 @@ export default function App() {
               </div>
             )}
 
-            {activeView === 'import' && (
-              <ImportLanding
-                language={language}
-                targetRole={targetRole}
-                onTargetRoleChange={setTargetRole}
-                isAnalyzing={isAnalyzing}
-                error={analyzeError}
-                onAnalyzeFile={handleAnalyzeFile}
-                onAnalyzeText={handleAnalyzeText}
-                onCreateCvFromScratch={handleCreateCvFromScratch}
-                history={history}
-                onSelectHistory={handleSelectHistory}
-                currentUser={currentUser}
-                redeemedLinkedInProfile={linkedInRedirectProfile}
-                isBusinessUpgradeRequired={analyzeNeedsBusiness}
-                onOpenBusinessUpgrade={() => openBillingForPlan('business')}
-              />
+            {subscriptionExpired && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+                <div
+                  role="alert"
+                  className="p-4 rounded-2xl border-2 border-b-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
+                  style={{
+                    backgroundColor: 'var(--status-err-bg)',
+                    color: 'var(--status-err)',
+                    borderColor: 'var(--status-err)',
+                  }}
+                >
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div>
+                      <p className="font-bold">
+                        {isEn
+                          ? 'Your 3-day free trial has expired'
+                          : 'Votre essai gratuit de 3 jours est terminé'}
+                      </p>
+                      <p className="text-xs opacity-90 mt-0.5">
+                        {isEn
+                          ? 'Your CVs and applied/shortlisted offers remain safely saved. Activate Personal ($0.99/mo) or Business ($2.99/mo) to continue.'
+                          : 'Vos CV et vos offres postulées/retenues restent enregistrés. Activez le forfait Personnel (0,99 $/mois) ou Business (2,99 $/mois) pour continuer.'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {activeView !== 'applications' && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveView('applications')}
+                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] border-2 border-[var(--border-strong)] font-bold text-xs cursor-pointer"
+                      >
+                        {isEn ? 'My Applications' : 'Mes candidatures'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => openBillingForPlan('standard')}
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] text-white font-bold text-xs cursor-pointer"
+                    >
+                      {isEn ? 'Activate Plan' : 'Activer mon abonnement'}
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
 
-            {activeView === 'analysis' && currentAnalysis && (
-              <AnalysisDashboard
-                analysis={currentAnalysis}
-                targetRole={targetRole}
-                onUpdateTargetRole={setTargetRole}
-                onReanalyzeWithRole={handleReanalyzeWithRole}
-                onInsertKeywordToCv={handleInsertKeywordToCv}
-                onReplaceCv={() => setActiveView('import')}
-                onOpenTool={handleOpenTool}
-                language={language}
-                isReanalyzing={isAnalyzing}
-              />
-            )}
+            {subscriptionExpired &&
+            !['applications', 'missions', 'settings', 'boutique', 'admin'].includes(activeView) ? (
+              <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
+                <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-err)]">
+                      {isEn ? 'Subscription Required' : 'Abonnement requis'}
+                    </p>
+                    <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+                      {isEn
+                        ? 'Your 3-day free trial has ended'
+                        : 'Votre période d’essai gratuit de 3 jours est terminée'}
+                    </h1>
+                    <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
+                      {isEn
+                        ? 'Choose a plan below via Paystack (Card or Mobile Money) or complete a Promo Mission to unlock 1 free month.'
+                        : 'Choisissez votre forfait ci-dessous via Paystack (Carte ou Mobile Money) ou complétez une Mission EVOLYS pour gagner +1 mois gratuit.'}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('applications')}
+                      className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {isEn ? 'Applied & Shortlisted' : 'Offres postulées & retenues'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('missions')}
+                      className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
+                    >
+                      {isEn ? '+1 Free Month Mission' : '+1 mois gratuit (Missions)'}
+                    </button>
+                  </div>
+                </div>
 
-            {activeView === 'recreate' && currentAnalysis && (
-              <CvRecreatorStudio
-                analysis={currentAnalysis}
-                recreatedResult={currentRecreated}
-                onRecreatedSaved={handleRecreatedSaved}
-                targetRole={targetRole}
-                language={language}
-                initialTab={recreateTab}
-                onBackToAnalysis={() => setActiveView('analysis')}
-                redeemedLinkedInProfile={linkedInRedirectProfile}
-                onOpenBusinessUpgrade={() => openBillingForPlan('business')}
-              />
-            )}
+                <AuthBillingModal
+                  isOpen
+                  embedded
+                  initialTab="billing"
+                  initialPlanChoice={authBillingPlanChoice}
+                  language={language}
+                  currentUser={currentUser}
+                  defaultLocality={userLocality}
+                  onClose={() => {}}
+                  onOtpLoginSuccess={handleOtpLoginSuccess}
+                  onPlanActivated={handlePlanActivated}
+                  onLogout={handleLogout}
+                />
+              </div>
+            ) : (
+              <>
+                {activeView === 'import' && (
+                  <ImportLanding
+                    language={language}
+                    targetRole={targetRole}
+                    onTargetRoleChange={setTargetRole}
+                    isAnalyzing={isAnalyzing}
+                    error={analyzeError}
+                    onAnalyzeFile={handleAnalyzeFile}
+                    onAnalyzeText={handleAnalyzeText}
+                    onCreateCvFromScratch={handleCreateCvFromScratch}
+                    history={history}
+                    onSelectHistory={handleSelectHistory}
+                    currentUser={currentUser}
+                    redeemedLinkedInProfile={linkedInRedirectProfile}
+                    isBusinessUpgradeRequired={analyzeNeedsBusiness}
+                    onOpenBusinessUpgrade={() => openBillingForPlan('business')}
+                    applications={applications}
+                    onOpenApplications={() => setActiveView('applications')}
+                  />
+                )}
 
-            {activeView === 'tools' && currentAnalysis && (
-              <OfferAndToolsStudio
-                analysis={currentAnalysis}
-                activeStructuredCv={activeStructuredCv || currentAnalysis.structuredCv}
-                cvTextForTools={cvTextForTools}
-                targetRole={targetRole}
-                userLocality={userLocality}
-                onUserLocalityChange={setUserLocality}
-                language={language}
-                initialTab={offerToolTab}
-                gmailAccessToken={gmailAccessToken}
-                connectedEmail={currentUser?.email}
-                onConnectGmail={handleConnectGmail}
-                onApplyTailoredCv={handleApplyTailoredCv}
-                onBackToAnalysis={() => setActiveView('analysis')}
-                onSaveApplication={handleAddApplication}
-                bearerToken={otpBearerToken}
-                onEasyApplySuccess={(createdApp, meta) => {
-                  setApplications((prev) => mergeApplicationsMonotonic(prev, [createdApp]));
-                  const notif = meta?.notification;
-                  if (notif?.id) {
-                    deletedNotifIdsRef.current.delete(notif.id);
-                    setNotifications((prev) => {
-                      const next = [notif, ...prev.filter((n) => n.id !== notif.id)];
-                      setUnreadCount(next.filter((n) => !n.read).length);
-                      return next;
-                    });
-                    if (!seenNotifIdsRef.current.has(notif.id)) {
-                      seenNotifIdsRef.current.add(notif.id);
-                      persistSeenNotifIds();
-                      void showBrowserPushNotification(notif.title, notif.body, {
-                        tag: `evolys-notif-${notif.id}`,
-                        actionView: notif.actionView || 'applications',
-                      });
+                {activeView === 'analysis' && currentAnalysis && (
+                  <AnalysisDashboard
+                    analysis={currentAnalysis}
+                    targetRole={targetRole}
+                    onUpdateTargetRole={setTargetRole}
+                    onReanalyzeWithRole={handleReanalyzeWithRole}
+                    onInsertKeywordToCv={handleInsertKeywordToCv}
+                    onReplaceCv={() => setActiveView('import')}
+                    onOpenTool={handleOpenTool}
+                    language={language}
+                    isReanalyzing={isAnalyzing}
+                    applications={applications}
+                    onOpenApplications={() => setActiveView('applications')}
+                  />
+                )}
+
+                {activeView === 'recreate' && currentAnalysis && (
+                  <CvRecreatorStudio
+                    analysis={currentAnalysis}
+                    recreatedResult={currentRecreated}
+                    onRecreatedSaved={handleRecreatedSaved}
+                    targetRole={targetRole}
+                    language={language}
+                    initialTab={recreateTab}
+                    onBackToAnalysis={() => setActiveView('analysis')}
+                    redeemedLinkedInProfile={linkedInRedirectProfile}
+                    onOpenBusinessUpgrade={() => openBillingForPlan('business')}
+                  />
+                )}
+
+                {activeView === 'tools' && currentAnalysis && (
+                  <OfferAndToolsStudio
+                    analysis={currentAnalysis}
+                    activeStructuredCv={activeStructuredCv || currentAnalysis.structuredCv}
+                    cvTextForTools={cvTextForTools}
+                    targetRole={targetRole}
+                    userLocality={userLocality}
+                    onUserLocalityChange={setUserLocality}
+                    language={language}
+                    initialTab={offerToolTab}
+                    gmailAccessToken={gmailAccessToken}
+                    connectedEmail={currentUser?.email}
+                    onConnectGmail={handleConnectGmail}
+                    onApplyTailoredCv={handleApplyTailoredCv}
+                    onBackToAnalysis={() => setActiveView('analysis')}
+                    applications={applications}
+                    onSaveApplication={handleAddApplication}
+                    onUpdateApplicationStatus={handleUpdateApplicationStatus}
+                    onOpenApplications={() => setActiveView('applications')}
+                    bearerToken={otpBearerToken}
+                    onEasyApplySuccess={(createdApp, meta) => {
+                      setApplications((prev) => mergeApplicationsMonotonic(prev, [createdApp]));
+                      const notif = meta?.notification;
+                      if (notif?.id) {
+                        deletedNotifIdsRef.current.delete(notif.id);
+                        setNotifications((prev) => {
+                          const next = [notif, ...prev.filter((n) => n.id !== notif.id)];
+                          setUnreadCount(next.filter((n) => !n.read).length);
+                          return next;
+                        });
+                        if (!seenNotifIdsRef.current.has(notif.id)) {
+                          seenNotifIdsRef.current.add(notif.id);
+                          persistSeenNotifIds();
+                          void showBrowserPushNotification(notif.title, notif.body, {
+                            tag: `evolys-notif-${notif.id}`,
+                            actionView: notif.actionView || 'applications',
+                          });
+                        }
+                      }
+                      void refreshNotifications(false);
+                    }}
+                    onOpenBusinessUpgrade={() => openBillingForPlan('business')}
+                  />
+                )}
+
+                {activeView === 'academy' && (
+                  <SkillAcademyView
+                    language={language}
+                    bearerToken={otpBearerToken}
+                    analysis={currentAnalysis}
+                    targetRole={targetRole}
+                    learnerName={
+                      `${currentUser.firstName} ${currentUser.lastName}`.trim() ||
+                      currentAnalysis?.structuredCv.fullName ||
+                      ''
                     }
-                  }
-                  void refreshNotifications(false);
-                }}
-                onOpenBusinessUpgrade={() => openBillingForPlan('business')}
-              />
+                    userId={currentUser.uid}
+                    isAdmin={Boolean(currentUser.isAdmin)}
+                  />
+                )}
+
+                {activeView === 'business' && (
+                  <BusinessWorkspaceView
+                    language={language}
+                    currentUser={currentUser}
+                    bearerToken={otpBearerToken}
+                    currentActiveCv={activeStructuredCv || null}
+                    currentActiveAtsScore={currentAnalysis?.formatScore}
+                    onOpenBusinessBilling={() => openBillingForPlan('business')}
+                    onLoadClientIntoStudio={(client: BusinessClientRecord) => {
+                      const textFromClient =
+                        (client.extractedText || '').trim().length >= 20
+                          ? client.extractedText!.trim()
+                          : formatStructuredCvAsText(client.cvData);
+                      if (client.targetRole) setTargetRole(client.targetRole);
+                      void handleAnalyzeText(
+                        textFromClient,
+                        `${(client.clientName || 'Client').replace(/\s+/g, '_')}_CV.txt`
+                      );
+                    }}
+                  />
+                )}
+              </>
             )}
 
             {activeView === 'applications' && (
@@ -2624,22 +2845,6 @@ export default function App() {
                 defaultJobTitle={targetRole}
                 defaultAtsScore={currentAnalysis?.formatScore || 0}
                 language={language}
-              />
-            )}
-
-            {activeView === 'academy' && (
-              <SkillAcademyView
-                language={language}
-                bearerToken={otpBearerToken}
-                analysis={currentAnalysis}
-                targetRole={targetRole}
-                learnerName={
-                  `${currentUser.firstName} ${currentUser.lastName}`.trim() ||
-                  currentAnalysis?.structuredCv.fullName ||
-                  ''
-                }
-                userId={currentUser.uid}
-                isAdmin={Boolean(currentUser.isAdmin)}
               />
             )}
 
@@ -2667,28 +2872,6 @@ export default function App() {
                 onClearPendingSession={() => {
                   setPendingBoutiqueSessionId(null);
                   setPendingBoutiqueTxId(null);
-                }}
-              />
-            )}
-
-            {activeView === 'business' && (
-              <BusinessWorkspaceView
-                language={language}
-                currentUser={currentUser}
-                bearerToken={otpBearerToken}
-                currentActiveCv={activeStructuredCv || null}
-                currentActiveAtsScore={currentAnalysis?.formatScore}
-                onOpenBusinessBilling={() => openBillingForPlan('business')}
-                onLoadClientIntoStudio={(client: BusinessClientRecord) => {
-                  const textFromClient =
-                    (client.extractedText || '').trim().length >= 20
-                      ? client.extractedText!.trim()
-                      : formatStructuredCvAsText(client.cvData);
-                  if (client.targetRole) setTargetRole(client.targetRole);
-                  void handleAnalyzeText(
-                    textFromClient,
-                    `${(client.clientName || 'Client').replace(/\s+/g, '_')}_CV.txt`
-                  );
                 }}
               />
             )}

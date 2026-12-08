@@ -22,6 +22,7 @@ import {
   fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
   getBillingProviderStatusRequest,
+  isUserSubscriptionExpired,
   loginAccountRequest,
   readAccountVaultToken,
   readAllAccountVaultTokens,
@@ -247,6 +248,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   if (!isOpen && !embedded) return null;
 
+  const trialExpired = isUserSubscriptionExpired(currentUser);
   const daysRemaining = currentUser
     ? Math.max(
         0,
@@ -675,18 +677,22 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     <p className="text-xs text-[var(--text-secondary)]">
                       {isEn ? 'Active Plan' : 'Formule active'}
                     </p>
-                    <p className="text-sm font-bold text-[var(--accent-text)] mt-1">
-                      {currentUser.plan === 'business' || currentUser.plan === 'premium'
+                    <p className={`text-sm font-bold mt-1 ${trialExpired ? 'text-[var(--status-err)]' : 'text-[var(--accent-text)]'}`}>
+                      {trialExpired
                         ? isEn
-                          ? 'EVOLYS Business ($2.99/mo)'
-                          : 'Compte Business (2,99 $/mois)'
-                        : currentUser.plan === 'standard'
+                          ? '3-Day Trial Expired — Subscription Required'
+                          : 'Essai gratuit expiré — Abonnement requis'
+                        : currentUser.plan === 'business' || currentUser.plan === 'premium'
                           ? isEn
-                            ? 'EVOLYS Personal ($0.99/mo)'
-                            : 'Forfait Personnel (0,99 $/mois)'
-                          : isEn
-                            ? `3-Day Free Trial (${daysRemaining}d left)`
-                            : `Essai gratuit 3 jours (${daysRemaining}j restants)`}
+                            ? 'EVOLYS Business ($2.99/mo)'
+                            : 'Compte Business (2,99 $/mois)'
+                          : currentUser.plan === 'standard'
+                            ? isEn
+                              ? 'EVOLYS Personal ($0.99/mo)'
+                              : 'Forfait Personnel (0,99 $/mois)'
+                            : isEn
+                              ? `3-Day Free Trial (${daysRemaining}d left)`
+                              : `Essai gratuit 3 jours (${daysRemaining}j restants)`}
                     </p>
                   </div>
                   <div className="p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl">
@@ -1021,9 +1027,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         ? isEn
                           ? 'Current status: Personal Plan ($0.99/mo)'
                           : 'Statut actuel : Forfait Personnel actif (0,99 $/mois)'
-                        : isEn
-                          ? `Current status: Free Trial (${daysRemaining}d left)`
-                          : `Statut actuel : Essai gratuit (${daysRemaining} jours restants)`
+                        : trialExpired
+                          ? isEn
+                            ? 'Current status: 3-day free trial expired — Activate a plan to continue'
+                            : 'Statut actuel : Essai gratuit de 3 jours expiré — Activez un forfait pour continuer'
+                          : isEn
+                            ? `Current status: Free Trial (${daysRemaining}d left)`
+                            : `Statut actuel : Essai gratuit (${daysRemaining} jours restants)`
                     : isEn
                       ? '3-day trial included, then $0.99/mo Personal or $2.99/mo Business.'
                       : 'Essai 3 jours inclus, puis 0,99 $/mois Personnel ou 2,99 $/mois Business.'}

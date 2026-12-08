@@ -225,7 +225,7 @@ export interface ParsedExternalOfferResult {
   contactInfo?: string;
 }
 
-export type ApplicationStatus = 'a_envoyer' | 'envoye' | 'entretien' | 'offre' | 'refus';
+export type ApplicationStatus = 'a_envoyer' | 'envoye' | 'retenu' | 'entretien' | 'offre' | 'refus';
 
 export type RelayApplicationStatus =
   | 'queued_10m'
