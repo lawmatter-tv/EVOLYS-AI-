@@ -54,12 +54,19 @@ const resolvedDbId =
   (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
   'ai-studio-evolyscvstudio-e13bd49e-82e5-41bd-b60d-b1ce89be232b';
 
+const isBrowserEnv = typeof window !== 'undefined';
+
 export const db = initializeFirestore(
   app,
-  {
-    experimentalAutoDetectLongPolling: true,
-    ignoreUndefinedProperties: true,
-  },
+  isBrowserEnv
+    ? {
+        experimentalForceLongPolling: true,
+        experimentalLongPollingOptions: { timeoutSeconds: 20 },
+        ignoreUndefinedProperties: true,
+      }
+    : {
+        ignoreUndefinedProperties: true,
+      },
   resolvedDbId
 );
 export const auth = getAuth(app);
@@ -67,13 +74,23 @@ export const auth = getAuth(app);
 export const FIREBASE_CONSOLE_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
-// Validate connection to Firestore on startup without false offline errors
+// Validate connection to Firestore on startup without WebChannel streaming stalls
 async function testConnection() {
+  if (!isBrowserEnv) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
+    if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+      await (auth as { authStateReady: () => Promise<void> }).authStateReady();
+    }
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
+    const code = (error as { code?: string })?.code || '';
+    const msg = error instanceof Error ? error.message : String(error || '');
+    if (
+      code === 'unavailable' ||
+      code === 'deadline-exceeded' ||
+      msg.includes('the client is offline')
+    ) {
       console.warn('[EVOLYS Firestore] Backend unreachable right now; operating with local cache fallback.');
     }
   }
