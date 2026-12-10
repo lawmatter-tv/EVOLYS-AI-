@@ -9,6 +9,9 @@ import {
   AdminMailProvider,
   AdminOverviewPayload,
   AppLanguage,
+  ApplicationDraftRecord,
+  AutoApplyPreferences,
+  AutoDraftsPayload,
   BoutiqueOrder,
   BoutiqueProduct,
   BusinessClientRecord,
@@ -130,7 +133,7 @@ export function sanitizeHttpUrl(raw?: string | null): string | undefined {
 async function requestJson<T>(
   url: string,
   options: {
-    method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
     body?: unknown;
     bearerToken?: string | null;
     timeoutMs?: number;
@@ -1062,9 +1065,13 @@ export function deleteApplicationRelayRequest(
 
 // --- Admin Console API ---
 export function fetchAdminOverviewRequest(
-  bearerToken: string | null | undefined
+  bearerToken: string | null | undefined,
+  forceAudit = false
 ): Promise<AdminOverviewPayload> {
-  return requestJson('/api/admin/overview', { method: 'GET', bearerToken });
+  return requestJson(`/api/admin/overview${forceAudit ? '?audit=1' : ''}`, {
+    method: 'GET',
+    bearerToken,
+  });
 }
 
 export function adminUpdateUserPlanRequest(
@@ -1793,3 +1800,97 @@ export function fetchPublicStatsRequest(): Promise<{
 }> {
   return requestJson('/api/public/stats', { method: 'GET', timeoutMs: 8000 });
 }
+
+// --- Auto-Apply Drafts ("Candidatures Automatiques - Brouillons à valider") ---
+export function fetchAutoDraftsRequest(
+  bearerToken?: string | null
+): Promise<AutoDraftsPayload> {
+  return requestJson('/api/drafts', { method: 'GET', bearerToken });
+}
+
+export function updateAutoApplyPreferencesRequest(
+  bearerToken: string | null | undefined,
+  payload: Partial<AutoApplyPreferences>
+): Promise<{ ok: boolean } & AutoDraftsPayload> {
+  return requestJson('/api/drafts/preferences', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function generateAutoDraftsNowRequest(
+  bearerToken: string | null | undefined,
+  payload?: Partial<AutoApplyPreferences>
+): Promise<
+  { ok: boolean; matchesCreated: number; draftsCreated: number; evaluatedCount: number } & AutoDraftsPayload
+> {
+  return requestJson('/api/drafts/generate', {
+    body: payload || {},
+    bearerToken,
+    timeoutMs: JOB_SEARCH_TIMEOUT_MS,
+  });
+}
+
+export function updateAutoDraftContentRequest(
+  bearerToken: string | null | undefined,
+  draftId: string,
+  payload: {
+    coverLetter?: string;
+    coverLetterSubject?: string;
+    adaptedCv?: Partial<StructuredCvData>;
+  }
+): Promise<{ ok: boolean; draft: ApplicationDraftRecord } & AutoDraftsPayload> {
+  return requestJson(`/api/drafts/${encodeURIComponent(draftId)}`, {
+    method: 'PATCH',
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function approveAutoDraftRequest(
+  bearerToken: string | null | undefined,
+  draftId: string
+): Promise<
+  {
+    ok: boolean;
+    draft: ApplicationDraftRecord;
+    createdCvCopy?: SavedCvHistoryItem;
+    createdApplication?: CandidateApplication;
+  } & AutoDraftsPayload
+> {
+  return requestJson(`/api/drafts/${encodeURIComponent(draftId)}/approve`, {
+    method: 'POST',
+    body: {},
+    bearerToken,
+  });
+}
+
+export function rejectAutoDraftRequest(
+  bearerToken: string | null | undefined,
+  draftId: string
+): Promise<{ ok: boolean; draft: ApplicationDraftRecord } & AutoDraftsPayload> {
+  return requestJson(`/api/drafts/${encodeURIComponent(draftId)}/reject`, {
+    method: 'POST',
+    body: {},
+    bearerToken,
+  });
+}
+
+export function triggerDailyAutoApplyCronRequest(
+  bearerToken: string | null | undefined,
+  force = true
+): Promise<{
+  ok: boolean;
+  runDate: string;
+  usersProcessed: number;
+  totalMatchesCreated: number;
+  totalDraftsCreated: number;
+}> {
+  return requestJson(`/api/cron/daily-auto-apply${force ? '?force=1' : ''}`, {
+    method: 'POST',
+    body: { force },
+    bearerToken,
+    timeoutMs: JOB_SEARCH_TIMEOUT_MS,
+  });
+}
+

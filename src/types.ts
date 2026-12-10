@@ -388,6 +388,7 @@ export interface SmartNotification {
     | 'recreate'
     | 'tools'
     | 'applications'
+    | 'drafts'
     | 'business'
     | 'academy'
     | 'missions'
@@ -518,6 +519,8 @@ export interface AdminUserOverview {
   cvCount: number;
   applicationsCount: number;
   isAdmin: boolean;
+  authSource?: string;
+  lastSeenAt?: string;
 }
 
 export type PromoTaskType = 'promo_video' | 'promo_poster' | 'social_share';
@@ -805,4 +808,91 @@ export interface AdminOverviewPayload {
   academyDocuments?: AcademySourceDocument[];
   academyCommunityCourses?: CommunityAcademyCourse[];
   adminMailConfig?: AdminMailConfigStatus;
+  auditInfo?: {
+    totalRegisteredExact: number;
+    serverUsersCount: number;
+    supabaseAuthUsersCount: number;
+    cloudStoreDriver: 'supabase' | 'kv' | 'disk_only';
+    isEphemeralVercelTmp: boolean;
+    lastHydratedAt?: string;
+    lastFlushedAt?: string;
+    lastAutoApplyCronDate?: string;
+    autoApplyDraftsCount?: number;
+  };
 }
+
+export type AutoApplyContractType = 'CDI' | 'CDD' | 'Stage' | 'Alternance';
+
+export interface AutoApplyPreferences {
+  enabled: boolean;
+  city: string;
+  contractTypes: AutoApplyContractType[];
+  sector: string;
+  targetRole: string;
+  updatedAt?: string;
+}
+
+export interface JobMatchRecord {
+  id: string;
+  userUid: string;
+  title: string;
+  company: string;
+  location: string;
+  contractType: string;
+  sector?: string;
+  summary: string;
+  offerUrl: string;
+  source?: string;
+  matchScore: number;
+  matchReasons: string[];
+  matchedSkills: string[];
+  missingSkills: string[];
+  runDate: string;
+  createdAt: string;
+}
+
+export type ApplicationDraftStatus = 'pending' | 'approved' | 'rejected';
+
+export interface ApplicationDraftRecord {
+  id: string;
+  userUid: string;
+  offreId: string;
+  cvVersionId: string;
+  cvVersionTitle: string;
+  originalCvId?: string;
+  offerTitle: string;
+  companyName: string;
+  offerLocation: string;
+  contractType: string;
+  offerUrl: string;
+  offerSummary: string;
+  score: number;
+  matchReasons: string[];
+  status: ApplicationDraftStatus;
+  adaptedCv: StructuredCvData;
+  adaptedCvText: string;
+  coverLetterSubject: string;
+  coverLetter: string;
+  atsKeywordsAdded: string[];
+  aiTransparencyLabel: string;
+  aiEngine?: string;
+  runDate: string;
+  generatedAt: string;
+  validatedAt?: string;
+  rejectedAt?: string;
+  updatedAt: string;
+}
+
+export interface AutoDraftsPayload {
+  preferences: AutoApplyPreferences;
+  jobMatches: JobMatchRecord[];
+  drafts: ApplicationDraftRecord[];
+  lastRunDate?: string;
+  counts: {
+    pending: number;
+    approved: number;
+    rejected: number;
+    total: number;
+  };
+}
+

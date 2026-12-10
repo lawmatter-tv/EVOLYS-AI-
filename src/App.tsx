@@ -37,6 +37,7 @@ import {
   resolveApiUrl,
   saveAccountVaultTokens,
   setActiveApiBearerToken,
+  fetchAutoDraftsRequest,
   SharedAtsReport,
   syncWorkspaceDataRequest,
   updateProfileRequest,
@@ -87,10 +88,12 @@ import { RecruiterFeedbackView } from './components/RecruiterFeedbackView';
 import { SkillAcademyView } from './components/SkillAcademyView';
 import { PromoTasksHub } from './components/PromoTasksHub';
 import { BoutiqueView } from './components/BoutiqueView';
+import { AutoDraftsView } from './components/AutoDraftsView';
 import { EvolysEmblem } from './components/EvolysEmblem';
 import {
   AlertTriangle,
   Bell,
+  Bot,
   Briefcase,
   Building2,
   CheckCircle2,
@@ -122,6 +125,7 @@ type MainView =
   | 'recreate'
   | 'tools'
   | 'applications'
+  | 'drafts'
   | 'academy'
   | 'missions'
   | 'boutique'
@@ -390,6 +394,7 @@ export default function App() {
 
   const [notifications, setNotifications] = useState<SmartNotification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [pendingDraftsCount, setPendingDraftsCount] = useState(0);
   const seenNotifIdsRef = useRef<Set<string>>(
     readScopedSeenNotifIds(initialCachedUser?.uid)
   );
@@ -861,6 +866,7 @@ export default function App() {
         'recreate',
         'tools',
         'applications',
+        'drafts',
         'academy',
         'missions',
         'boutique',
@@ -1418,6 +1424,12 @@ export default function App() {
             .catch(() => {});
           setAdminRefreshTick((t) => t + 1);
         });
+        es.addEventListener('drafts_update', () => {
+          void fetchAutoDraftsRequest(otpBearerToken)
+            .then((res) => setPendingDraftsCount(res?.counts?.pending || 0))
+            .catch(() => {});
+          void refreshNotifications(true);
+        });
         const adminLiveEvents = [
           'admin_new_application',
           'admin_relay_update',
@@ -1483,8 +1495,12 @@ export default function App() {
     };
 
     void connectSse();
+    void fetchAutoDraftsRequest(otpBearerToken)
+      .then((res) => setPendingDraftsCount(res?.counts?.pending || 0))
+      .catch(() => {});
 
     let lastBgPollAt = 0;
+    let lastDraftsPollAt = Date.now();
     const syncLiveNow = () => {
       const now = Date.now();
       const isHidden = typeof document !== 'undefined' && document.hidden;
@@ -1499,6 +1515,12 @@ export default function App() {
           }
         })
         .catch(() => {});
+      if (!isHidden && now - lastDraftsPollAt >= 60000) {
+        lastDraftsPollAt = now;
+        void fetchAutoDraftsRequest(otpBearerToken)
+          .then((res) => setPendingDraftsCount(res?.counts?.pending || 0))
+          .catch(() => {});
+      }
     };
 
     const pollTimer = setInterval(syncLiveNow, 10000);
@@ -2314,6 +2336,28 @@ export default function App() {
                 )}
               </button>
 
+              {/* Pillar 2b: Brouillons IA à valider */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  setActiveView('drafts');
+                }}
+                className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'drafts'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
+                    : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                }`}
+              >
+                <Bot className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <span>{isEn ? 'AI Drafts' : 'Brouillons IA'}</span>
+                {pendingDraftsCount > 0 && (
+                  <span className="font-mono-tabular text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[var(--accent)] text-white">
+                    {pendingDraftsCount}
+                  </span>
+                )}
+              </button>
+
               {/* Pillar 3: Me former en pratique */}
               <button
                 type="button"
@@ -3104,6 +3148,35 @@ export default function App() {
               />
             )}
 
+            {activeView === 'drafts' && (
+              <AutoDraftsView
+                key={`drafts-${currentUser.uid}`}
+                bearerToken={otpBearerToken}
+                language={language}
+                defaultCity={userLocality}
+                defaultTargetRole={targetRole}
+                hasOriginalCv={Boolean(currentAnalysis || history.length > 0)}
+                onOpenImportCv={() => setActiveView('import')}
+                onDraftApproved={({ createdCvCopy, createdApplication }) => {
+                  if (createdCvCopy) {
+                    setHistory((prev) => [
+                      createdCvCopy,
+                      ...prev.filter((item) => item.id !== createdCvCopy.id),
+                    ]);
+                  }
+                  if (createdApplication) {
+                    setApplications((prev) =>
+                      mergeApplicationsMonotonic(prev, [createdApplication])
+                    );
+                  }
+                  void fetchAutoDraftsRequest(otpBearerToken)
+                    .then((res) => setPendingDraftsCount(res?.counts?.pending || 0))
+                    .catch(() => {});
+                  void refreshNotifications(true);
+                }}
+              />
+            )}
+
             {activeView === 'missions' && (
               <PromoTasksHub
                 key={`missions-${currentUser.uid}`}
@@ -3288,6 +3361,12 @@ export default function App() {
                     label: isEn ? 'Local Job Feed & Cover Letter' : 'Offres locales & Lettre de motivation',
                     icon: SlidersHorizontal,
                     run: () => openCvDependentView('tools', { offerTab: 'job-feed' }),
+                  },
+                  {
+                    id: 'drafts' as const,
+                    label: isEn ? 'Auto-Apply AI Drafts (6:00 AM)' : 'Mes Brouillons IA (6h00 · à valider)',
+                    icon: Bot,
+                    run: () => setActiveView('drafts'),
                   },
                   {
                     id: 'missions' as const,

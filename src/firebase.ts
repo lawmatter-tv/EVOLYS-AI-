@@ -884,6 +884,18 @@ export function canRunAdminFirestoreRealtime(): boolean {
   return Boolean(u && u.emailVerified && isAdminEmailClient(u.email));
 }
 
+export async function connectAdminGoogleSync(): Promise<User | null> {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  isSigningIn = true;
+  try {
+    const res = await signInWithPopup(auth, provider);
+    return res.user;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
 export async function syncAdminCloudBackupToFirestore(params: {
   payloadJson: string;
   usersCount: number;

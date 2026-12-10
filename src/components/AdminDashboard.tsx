@@ -81,11 +81,13 @@ import {
   fetchAdminOverviewRequest,
   generateAcademyCourseRequest,
   sanitizeHttpUrl,
+  triggerDailyAutoApplyCronRequest,
   uploadAcademyDocumentRequest,
 } from '../utils/api';
 import {
   auth,
   canRunAdminFirestoreRealtime,
+  connectAdminGoogleSync,
   deleteFirestoreUserByAdmin,
   listAllFirestoreUsersForAdmin,
   loadAdminCloudBackupFromFirestore,
@@ -363,15 +365,28 @@ function mergeAdminOverviews(
     };
   }
 
-  // Merge Users monotonically
+  // Merge Users monotonically with clean UID / email / phone deduplication
   const userMap = new Map<string, AdminUserOverview>();
+  const findExistingKey = (u: AdminUserOverview): string | undefined => {
+    if (userMap.has(u.uid)) return u.uid;
+    const cleanEmail = String(u.email || '').trim().toLowerCase();
+    const cleanPhone = String(u.phone || '').replace(/\D+/g, '');
+    for (const [k, existing] of userMap.entries()) {
+      const exEmail = String(existing.email || '').trim().toLowerCase();
+      const exPhone = String(existing.phone || '').replace(/\D+/g, '');
+      if (cleanEmail && exEmail && cleanEmail === exEmail) return k;
+      if (cleanPhone.length >= 8 && exPhone.length >= 8 && cleanPhone === exPhone) return k;
+    }
+    return undefined;
+  };
   for (const u of base.users) {
     if (!guards.deletedUserIds.has(u.uid) && !isAutomatedTestUserAccount(u)) userMap.set(u.uid, u);
   }
   for (const u of incoming.users) {
     if (guards.deletedUserIds.has(u.uid) || isAutomatedTestUserAccount(u)) continue;
-    const prev = userMap.get(u.uid);
-    if (!prev) {
+    const matchKey = findExistingKey(u);
+    const prev = matchKey ? userMap.get(matchKey) : undefined;
+    if (!prev || !matchKey) {
       userMap.set(u.uid, u);
     } else {
       const nextPlan =
@@ -380,9 +395,10 @@ function mergeAdminOverviews(
         (SUB_PRIORITY[u.subscriptionStatus] ?? 0) >= (SUB_PRIORITY[prev.subscriptionStatus] ?? 0)
           ? u.subscriptionStatus
           : prev.subscriptionStatus;
-      userMap.set(u.uid, {
+      userMap.set(matchKey, {
         ...prev,
         ...u,
+        uid: matchKey,
         firstName: u.firstName || prev.firstName,
         lastName: u.lastName || prev.lastName,
         email: u.email || prev.email,
@@ -391,6 +407,8 @@ function mergeAdminOverviews(
         locality: u.locality || prev.locality,
         targetRole: u.targetRole || prev.targetRole,
         headline: u.headline || prev.headline,
+        authSource: u.authSource || prev.authSource,
+        lastSeenAt: u.lastSeenAt || prev.lastSeenAt,
         plan: nextPlan,
         subscriptionStatus: nextSub,
         cvCount: Math.max(prev.cvCount || 0, u.cvCount || 0),
@@ -718,11 +736,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const loadOverview = async (silent = false) => {
+  const [runningAudit, setRunningAudit] = useState(false);
+  const [runningBatchCron, setRunningBatchCron] = useState(false);
+
+  const loadOverview = async (silent = false, forceAudit = false) => {
     if (!silent && !overviewRef.current) setLoading(true);
     if (!silent) setError(null);
+    if (forceAudit) setRunningAudit(true);
     try {
-      const data = await fetchAdminOverviewRequest(bearerToken);
+      const data = await fetchAdminOverviewRequest(bearerToken, forceAudit);
       const merged = mergeAdminOverviews(overviewRef.current, data, {
         deletedUserIds: deletedUserIdsRef.current,
         deletedRelayIds: deletedRelayIdsRef.current,
@@ -818,6 +840,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       }
     } finally {
       if (!silent) setLoading(false);
+      if (forceAudit) setRunningAudit(false);
+    }
+  };
+
+  const handleConnectGoogleAdminAudit = async () => {
+    setError(null);
+    setRunningAudit(true);
+    try {
+      const u = await connectAdminGoogleSync();
+      if (u) {
+        cloudRestoreDoneRef.current = false;
+        await loadOverview(false, true);
+        setNotice(`Cloud Firebase synchronisé avec ${u.email || 'votre compte Admin'}.`);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Impossible de connecter le compte Google Admin.'
+      );
+    } finally {
+      setRunningAudit(false);
+    }
+  };
+
+  const handleRunDailyBatchNow = async () => {
+    setRunningBatchCron(true);
+    setError(null);
+    try {
+      const res = await triggerDailyAutoApplyCronRequest(bearerToken, true);
+      setNotice(
+        `Batch 6h00 exécuté : ${res.usersProcessed} utilisateur(s) analysé(s), ${res.totalDraftsCreated} brouillon(s) généré(s).`
+      );
+      await loadOverview(true, false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Erreur lors du lancement du batch 6h00.'
+      );
+    } finally {
+      setRunningBatchCron(false);
     }
   };
 
@@ -2713,9 +2773,80 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* SECTION 2: MES UTILISATEURS */}
+      {/* SECTION 2: MES UTILISATEURS & AUDIT INSCRITS */}
       {overview && section === 'users' && (
         <div className="space-y-4">
+          {/* Exact Registration Audit Diagnostic Card */}
+          <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-4 sm:p-5 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                  Audit exact des comptes inscrits
+                </p>
+                <p className="text-sm font-bold text-[var(--text-primary)]">
+                  {overview.auditInfo?.totalRegisteredExact ?? overview.stats.totalUsers} compte(s) inscrit(s) répertorié(s) (en ligne et hors-ligne)
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
+                  Serveur : {overview.auditInfo?.serverUsersCount ?? overview.stats.totalUsers}
+                  {typeof overview.auditInfo?.supabaseAuthUsersCount === 'number'
+                    ? ` · Supabase Auth : ${overview.auditInfo.supabaseAuthUsersCount}`
+                    : ''}
+                  {` · Stockage cloud : ${
+                    overview.auditInfo?.cloudStoreDriver === 'supabase'
+                      ? 'Supabase PostgreSQL'
+                      : overview.auditInfo?.cloudStoreDriver === 'kv'
+                        ? 'Vercel KV / Redis'
+                        : 'Disque local /tmp'
+                  }`}
+                  {overview.auditInfo?.lastAutoApplyCronDate
+                    ? ` · Dernier cron 6h00 : ${overview.auditInfo.lastAutoApplyCronDate}`
+                    : ''}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {!canRunAdminFirestoreRealtime() && (
+                  <button
+                    type="button"
+                    disabled={runningAudit}
+                    onClick={() => void handleConnectGoogleAdminAudit()}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>Synchroniser Google Cloud</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={runningAudit}
+                  onClick={() => void loadOverview(false, true)}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${runningAudit ? 'animate-spin' : ''}`} />
+                  <span>{runningAudit ? 'Audit en cours...' : 'Actualiser l’audit'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={runningBatchCron}
+                  onClick={() => void handleRunDailyBatchNow()}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {runningBatchCron ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Clock className="w-3.5 h-3.5" />
+                  )}
+                  <span>Exécuter batch 6h00</span>
+                </button>
+              </div>
+            </div>
+
+            {overview.auditInfo?.isEphemeralVercelTmp && (
+              <div className="rounded-xl bg-[var(--status-warn-bg)] border border-amber-500/30 p-3 text-xs text-[var(--text-primary)]">
+                <strong>Alerte persistance Vercel :</strong> Aucune base cloud serveur n’est encore connectée (disque <code>/tmp</code> éphémère sur Vercel). Ajoutez <code>SUPABASE_SERVICE_ROLE_KEY</code> (ou <code>KV_REST_API_URL</code> + <code>KV_REST_API_TOKEN</code>) dans vos variables Vercel et exécutez la migration SQL <code>supabase/migrations/20261210_auto_apply_and_audit.sql</code> pour conserver 100 % des inscrits entre chaque mise à jour.
+              </div>
+            )}
+          </div>
+
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
               {(
@@ -2830,6 +2961,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)] pt-0.5">
                         {u.cvCount} CV · {u.applicationsCount} candidature(s) ·{' '}
                         {u.distinctCvProfilesCount || 0} profil(s) CV détectés
+                      </p>
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        Inscrit le {new Date(u.createdAt).toLocaleDateString('fr-FR')}
+                        {u.authSource ? ` (${u.authSource})` : ''}
+                        {u.lastSeenAt
+                          ? ` · Dernière activité : ${new Date(u.lastSeenAt).toLocaleDateString('fr-FR')}`
+                          : ' · Hors-ligne / Inactif'}
                       </p>
                     </div>
                   </div>

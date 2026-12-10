@@ -8000,5 +8000,459 @@ Retourne UNIQUEMENT : { "email": string, "phone": string, "sourceNote": string }
   };
 }
 
+// ============================================================================
+// DAILY AUTO-APPLY AI AGENT (OPEN-SOURCE AI + ATS TAILORING, HUMAN-IN-THE-LOOP)
+// ============================================================================
+
+export interface AutoApplyAgentInput {
+  userUid: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone: string;
+  city: string;
+  sector?: string;
+  contractTypes: Array<'CDI' | 'CDD' | 'Stage' | 'Alternance'>;
+  targetRole: string;
+  originalCvId?: string;
+  cvText: string;
+  structuredCv?: StructuredCvData;
+  runDate?: string;
+  alreadyDraftedOfferUrls?: string[];
+  prefetchedJobs?: Array<Partial<GroundedJobRecord> & { title: string; company: string; url: string }>;
+}
+
+export interface AutoApplyAgentMatchOutput {
+  id: string;
+  userUid: string;
+  title: string;
+  company: string;
+  location: string;
+  contractType: string;
+  sector?: string;
+  summary: string;
+  offerUrl: string;
+  source?: string;
+  matchScore: number;
+  matchReasons: string[];
+  matchedSkills: string[];
+  missingSkills: string[];
+  runDate: string;
+  createdAt: string;
+}
+
+export interface AutoApplyAgentDraftOutput {
+  id: string;
+  userUid: string;
+  offreId: string;
+  cvVersionId: string;
+  cvVersionTitle: string;
+  originalCvId?: string;
+  offerTitle: string;
+  companyName: string;
+  offerLocation: string;
+  contractType: string;
+  offerUrl: string;
+  offerSummary: string;
+  score: number;
+  matchReasons: string[];
+  status: 'pending';
+  adaptedCv: StructuredCvData;
+  adaptedCvText: string;
+  coverLetterSubject: string;
+  coverLetter: string;
+  atsKeywordsAdded: string[];
+  aiTransparencyLabel: string;
+  aiEngine: string;
+  runDate: string;
+  generatedAt: string;
+  updatedAt: string;
+}
+
+function normalizeTextToken(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+}
+
+export async function generateAutoApplicationDraftsAgent(
+  input: AutoApplyAgentInput
+): Promise<{
+  matches: AutoApplyAgentMatchOutput[];
+  drafts: AutoApplyAgentDraftOutput[];
+  evaluatedCount: number;
+}> {
+  const nowIso = new Date().toISOString();
+  const runDate = input.runDate || nowIso.slice(0, 10);
+
+  // Clone original CV deeply so it is NEVER mutated under any circumstance
+  const baseCv: StructuredCvData = input.structuredCv
+    ? (JSON.parse(JSON.stringify(input.structuredCv)) as StructuredCvData)
+    : parseCvLocally(input.cvText || '', input.targetRole);
+
+  if (!baseCv.fullName) {
+    baseCv.fullName = `${input.firstName} ${input.lastName}`.trim() || 'Candidat EVOLYS';
+  }
+  if (!baseCv.email && input.email) baseCv.email = input.email;
+  if (!baseCv.phone && input.phone) baseCv.phone = input.phone;
+  if (!baseCv.location && input.city) baseCv.location = input.city;
+
+  const baseCvText = input.cvText?.trim() || formatStructuredCvTextServer(baseCv);
+  const effectiveRole =
+    input.targetRole?.trim() ||
+    baseCv.headline?.trim() ||
+    baseCv.experiences?.[0]?.role?.trim() ||
+    (baseCv.skills?.slice(0, 2).join(' ') || 'Professionnel');
+
+  const queryParts = [
+    effectiveRole,
+    input.sector?.trim() || '',
+    input.contractTypes.length > 0 && input.contractTypes.length <= 2
+      ? input.contractTypes.join(' ')
+      : '',
+  ].filter(Boolean);
+  const searchQuery = queryParts.join(' ').trim() || 'emploi';
+
+  const profileContext: JobSearchProfileContext = {
+    targetRole: effectiveRole,
+    cvHeadline: baseCv.headline,
+    summary: baseCv.summary,
+    skills: baseCv.skills || [],
+    languages: baseCv.languages || [],
+    certifications: baseCv.certifications || [],
+    experiences: (baseCv.experiences || []).map((e) => ({
+      role: e.role,
+      company: e.company,
+      period: e.period,
+    })),
+    education: (baseCv.education || []).map((e) => ({
+      degree: e.degree,
+      school: e.school,
+    })),
+  };
+
+  let candidateOffers: Array<Partial<GroundedJobRecord>> = [];
+  if (Array.isArray(input.prefetchedJobs) && input.prefetchedJobs.length > 0) {
+    candidateOffers = input.prefetchedJobs;
+  } else {
+    const pipeline = await searchLocalizedJobsPipeline({
+      query: searchQuery,
+      locality: input.city || baseCv.location || "Côte d'Ivoire",
+      lang: 'fr',
+      profileContext,
+    });
+    candidateOffers = pipeline.jobs || [];
+  }
+
+  const alreadyUrls = new Set(
+    (input.alreadyDraftedOfferUrls || []).map((u) => canonicalJobUrlKey(String(u || '')))
+  );
+
+  const terms = buildProfileMatchTerms(searchQuery, profileContext);
+  const normWantedContracts = (input.contractTypes || []).map(normalizeTextToken).filter(Boolean);
+  const normSector = normalizeTextToken(input.sector || '');
+  const normCity = normalizeTextToken(input.city || '');
+
+  const scoredCandidates: Array<{
+    job: Partial<GroundedJobRecord>;
+    offerUrl: string;
+    score: number;
+    reasons: string[];
+    matchedSkills: string[];
+    missingSkills: string[];
+    contractType: string;
+  }> = [];
+
+  for (const job of candidateOffers) {
+    const offerUrl = String(job.url || '').trim();
+    const title = String(job.title || '').trim();
+    const company = String(job.company || '').trim();
+    if (!title || !company || !offerUrl) continue;
+    if (alreadyUrls.has(canonicalJobUrlKey(offerUrl))) continue;
+
+    const offerText = [
+      title,
+      company,
+      String(job.contractType || ''),
+      String(job.targetProfile || ''),
+      String(job.summary || ''),
+      String(job.description || ''),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const baseMatch =
+      typeof job.matchScore === 'number' && job.matchScore > 0 && !input.prefetchedJobs
+        ? {
+            matchScore: job.matchScore,
+            matchReasons: Array.isArray(job.matchReasons) ? job.matchReasons : [],
+          }
+        : computeProfileMatchScore({
+            title,
+            summary: String(job.summary || ''),
+            description: String(job.description || job.summary || ''),
+            url: offerUrl,
+            scope: job.scope === 'international' ? 'international' : 'local',
+            hasContact: Boolean(job.contactEmail || job.contactPhone),
+            deadlineStatus: job.deadlineStatus === 'urgent' ? 'urgent' : 'open',
+            terms,
+            lang: 'fr',
+          });
+
+    const compare = compareOfferLocally(
+      baseCvText,
+      offerText,
+      title,
+      company,
+      'fr',
+      baseCv
+    );
+    const matchedKeywords = Array.isArray(compare.matchedKeywords)
+      ? compare.matchedKeywords.map(String)
+      : [];
+    const missingKeywords = Array.isArray(compare.missingKeywords)
+      ? compare.missingKeywords.map(String)
+      : [];
+    const atsOverlapScore = Number(compare.matchScore || 50);
+
+    // Contract & sector & city alignment bonus
+    const contractRaw = String(job.contractType || '').trim();
+    const normOfferContract = normalizeTextToken(`${contractRaw} ${title} ${job.summary || ''}`);
+    const contractMatched =
+      normWantedContracts.length === 0 ||
+      normWantedContracts.some((c) => normOfferContract.includes(c));
+    const sectorMatched = !normSector || normalizeTextToken(offerText).includes(normSector);
+    const cityMatched =
+      !normCity ||
+      normCity
+        .split(/[\s,/-]+/)
+        .filter((t) => t.length >= 3)
+        .some((tok) => normalizeTextToken(`${job.location || ''} ${offerText}`).includes(tok));
+
+    let compositeScore = Math.round(baseMatch.matchScore * 0.62 + atsOverlapScore * 0.38);
+    if (contractMatched && normWantedContracts.length > 0) compositeScore += 4;
+    if (!contractMatched && contractRaw && normWantedContracts.length > 0) compositeScore -= 14;
+    if (sectorMatched && normSector) compositeScore += 3;
+    if (cityMatched) compositeScore += 2;
+    compositeScore = Math.max(15, Math.min(98, compositeScore));
+
+    // Strict rule: if score < 70%, NEVER propose
+    if (compositeScore < 70) continue;
+
+    const reasons = Array.from(
+      new Set([
+        ...(baseMatch.matchReasons || []),
+        ...(matchedKeywords.length > 0
+          ? [`Mots-clés ATS alignés : ${matchedKeywords.slice(0, 3).join(', ')}`]
+          : []),
+        ...(contractMatched && contractRaw ? [`Contrat compatible (${contractRaw})`] : []),
+      ])
+    ).slice(0, 4);
+
+    scoredCandidates.push({
+      job,
+      offerUrl,
+      score: compositeScore,
+      reasons,
+      matchedSkills: matchedKeywords.slice(0, 8),
+      missingSkills: missingKeywords.slice(0, 6),
+      contractType: contractRaw || (input.contractTypes[0] || 'CDI'),
+    });
+  }
+
+  // Keep strictly the top 3 to 5 best matches (never > 5 to avoid noise)
+  const topCandidates = scoredCandidates
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
+
+  const matches: AutoApplyAgentMatchOutput[] = [];
+  const drafts: AutoApplyAgentDraftOutput[] = [];
+
+  for (let i = 0; i < topCandidates.length; i += 1) {
+    const item = topCandidates[i];
+    const offerTitle = String(item.job.title || 'Poste ciblé').trim().slice(0, 120);
+    const companyName = String(item.job.company || 'Entreprise recruteuse').trim().slice(0, 100);
+    const offerLocation = String(item.job.location || input.city || "Côte d'Ivoire").trim();
+    const offerSummary = String(
+      item.job.summary || item.job.description || `${offerTitle} chez ${companyName}`
+    )
+      .trim()
+      .slice(0, 600);
+    const offerFullText = `${offerTitle}\nEntreprise : ${companyName}\nLieu : ${offerLocation}\nContrat : ${item.contractType}\n${String(
+      item.job.description || offerSummary
+    ).slice(0, 1800)}`;
+
+    const offreId = `jm_${runDate.replace(/-/g, '')}_${i + 1}_${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    const draftId = `drf_${runDate.replace(/-/g, '')}_${i + 1}_${Math.random()
+      .toString(36)
+      .slice(2, 8)}`;
+    const cvVersionId = `cv_v_${draftId}`;
+    const cvVersionTitle = `CV - ${offerTitle} - ${companyName}`.slice(0, 160);
+
+    matches.push({
+      id: offreId,
+      userUid: input.userUid,
+      title: offerTitle,
+      company: companyName,
+      location: offerLocation,
+      contractType: item.contractType,
+      sector: input.sector || undefined,
+      summary: offerSummary,
+      offerUrl: item.offerUrl,
+      source: item.job.source ? String(item.job.source) : undefined,
+      matchScore: item.score,
+      matchReasons: item.reasons,
+      matchedSkills: item.matchedSkills,
+      missingSkills: item.missingSkills,
+      runDate,
+      createdAt: nowIso,
+    });
+
+    // Fresh isolated copy for tailoring — never share object references with original CV
+    const clonedCv: StructuredCvData = JSON.parse(JSON.stringify(baseCv)) as StructuredCvData;
+    const localTailored = recreateCvLocally({
+      extractedText: baseCvText,
+      structuredCv: clonedCv,
+      targetRole: offerTitle,
+      jobOfferText: offerFullText,
+      company: companyName,
+      jobTitle: offerTitle,
+      lang: 'fr',
+    });
+    const localCvObj = (localTailored.cv || clonedCv) as StructuredCvData;
+    const localLetter = coverLetterLocally({
+      cvText: baseCvText,
+      structuredCv: localCvObj,
+      jobOfferText: offerFullText,
+      companyName,
+      jobTitle: offerTitle,
+      tone: 'Professionnelle & directe',
+      lang: 'fr',
+    });
+
+    let adaptedCv: StructuredCvData = JSON.parse(JSON.stringify(localCvObj)) as StructuredCvData;
+    let coverLetterSubject = String(
+      localLetter.subject || `Candidature au poste de ${offerTitle} — ${companyName}`
+    );
+    let coverLetter = String(localLetter.fullText || '');
+    let atsKeywordsAdded: string[] = item.matchedSkills.slice(0, 6);
+    let aiEngine = 'evolys-ats-nlp';
+
+    try {
+      const systemPrompt = `Tu es l'agent IA Carrière d'EVOLYS (modèles open-source). Tu prépares un BROUILLON DE CANDIDATURE ciblé en français sans JAMAIS inventer d'expérience, de diplôme ni d'outil non présent dans le parcours réel du candidat.
+Règles strictes :
+1. Adapte uniquement l'accroche (headline/summary), l'ordre des compétences réelles et les verbes d'action avec les mots-clés ATS pertinents de l'offre.
+2. Rédige un brouillon de lettre/message de motivation naturel, concis et percutant en français (3 paragraphes + formule de politesse).
+3. Réponds UNIQUEMENT en JSON valide :
+{
+  "adaptedHeadline": string,
+  "adaptedSummary": string,
+  "prioritizedSkills": string[],
+  "atsKeywordsAdded": string[],
+  "coverLetterSubject": string,
+  "coverLetterBody": string
+}`;
+      const userPrompt = `CANDIDAT RÉEL :
+Nom : ${baseCv.fullName}
+Titre actuel : ${baseCv.headline}
+Résumé : ${baseCv.summary}
+Compétences : ${(baseCv.skills || []).join(', ')}
+Expériences : ${(baseCv.experiences || [])
+        .slice(0, 4)
+        .map((e) => `${e.role} chez ${e.company} (${e.period}) — ${(e.bullets || []).slice(0, 2).join('; ')}`)
+        .join(' | ')}
+
+OFFRE CIBLÉE (${item.score}% compatible) :
+Poste : ${offerTitle}
+Société : ${companyName}
+Lieu : ${offerLocation}
+Contrat : ${item.contractType}
+Détails : ${offerSummary}`;
+
+      const aiResp = await withTimeout(
+        runResilientJsonAi({ systemPrompt, userPrompt }),
+        8500,
+        'Auto-apply open-source draft generation'
+      );
+
+      if (aiResp && aiResp.data) {
+        aiEngine = aiResp.engine || 'open-source-ai';
+        const d = aiResp.data;
+        if (typeof d.adaptedHeadline === 'string' && d.adaptedHeadline.trim()) {
+          adaptedCv.headline = d.adaptedHeadline.trim().slice(0, 140);
+        }
+        if (typeof d.adaptedSummary === 'string' && d.adaptedSummary.trim()) {
+          adaptedCv.summary = d.adaptedSummary.trim().slice(0, 900);
+        }
+        if (Array.isArray(d.prioritizedSkills) && d.prioritizedSkills.length > 0) {
+          const existingSet = new Set((baseCv.skills || []).map((s) => s.toLowerCase()));
+          const mergedSkills = d.prioritizedSkills
+            .map(String)
+            .map((s) => s.trim())
+            .filter((s) => s && (existingSet.has(s.toLowerCase()) || offerFullText.toLowerCase().includes(s.toLowerCase())));
+          if (mergedSkills.length > 0) {
+            const remainder = (adaptedCv.skills || []).filter(
+              (s) => !mergedSkills.some((m) => m.toLowerCase() === s.toLowerCase())
+            );
+            adaptedCv.skills = [...mergedSkills, ...remainder].slice(0, 18);
+          }
+        }
+        if (Array.isArray(d.atsKeywordsAdded) && d.atsKeywordsAdded.length > 0) {
+          atsKeywordsAdded = d.atsKeywordsAdded.map(String).filter(Boolean).slice(0, 8);
+        }
+        if (typeof d.coverLetterSubject === 'string' && d.coverLetterSubject.trim()) {
+          coverLetterSubject = d.coverLetterSubject.trim().slice(0, 180);
+        }
+        if (typeof d.coverLetterBody === 'string' && d.coverLetterBody.trim().length >= 80) {
+          coverLetter = d.coverLetterBody.trim().slice(0, 3500);
+        }
+      }
+    } catch {
+      // Deterministic EVOLYS ATS engine fallback is already populated
+    }
+
+    const adaptedCvText = formatStructuredCvTextServer(adaptedCv);
+
+    drafts.push({
+      id: draftId,
+      userUid: input.userUid,
+      offreId,
+      cvVersionId,
+      cvVersionTitle,
+      originalCvId: input.originalCvId,
+      offerTitle,
+      companyName,
+      offerLocation,
+      contractType: item.contractType,
+      offerUrl: item.offerUrl,
+      offerSummary,
+      score: item.score,
+      matchReasons: item.reasons,
+      status: 'pending',
+      adaptedCv,
+      adaptedCvText,
+      coverLetterSubject,
+      coverLetter,
+      atsKeywordsAdded,
+      aiTransparencyLabel: 'Brouillon généré par IA à 6h00 - à valider par vous',
+      aiEngine,
+      runDate,
+      generatedAt: nowIso,
+      updatedAt: nowIso,
+    });
+  }
+
+  return {
+    matches,
+    drafts,
+    evaluatedCount: candidateOffers.length,
+  };
+}
+
+
 
 

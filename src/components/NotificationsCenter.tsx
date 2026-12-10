@@ -29,6 +29,7 @@ interface NotificationsCenterProps {
       | 'recreate'
       | 'tools'
       | 'applications'
+      | 'drafts'
       | 'academy'
       | 'missions'
       | 'boutique'

@@ -47,5 +47,11 @@
       "source": "/((?!api/|assets/|.*\\..*).*)",
       "destination": "/index.html"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/cron/daily-auto-apply",
+      "schedule": "0 6 * * *"
+    }
   ]
 }
