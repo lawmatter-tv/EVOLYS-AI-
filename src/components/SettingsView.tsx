@@ -31,6 +31,7 @@ import { requestBrowserNotificationPermission } from '../utils/notifications';
 import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
 import { isUserSubscriptionExpired } from '../utils/api';
 import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
+import { GmailAppConnectCard } from './GmailAppConnectCard';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -42,6 +43,8 @@ interface SettingsViewProps {
   userLocality: string;
   onUserLocalityChange: (loc: string) => void;
   currentUser: UserAccountProfile | null;
+  bearerToken?: string | null;
+  onProfileUpdated?: (user: UserAccountProfile) => void;
   gmailConnected: boolean;
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
   onOpenProfileModal?: () => void;
@@ -66,6 +69,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   userLocality,
   onUserLocalityChange,
   currentUser,
+  bearerToken,
+  onProfileUpdated,
   gmailConnected,
   onOpenAccountModal,
   onOpenProfileModal,
@@ -373,29 +378,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div className="p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4">
-          <div>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {isEn ? 'Gmail Application Sending' : 'Envoi direct Gmail'}
-            </p>
-            <p className="text-sm font-semibold text-[var(--text-primary)] mt-0.5">
-              {gmailConnected
-                ? isEn
-                  ? 'Connected in session'
-                  : 'Connecté pour cette session'
-                : isEn
-                  ? 'Not connected'
-                  : 'Non connecté'}
-            </p>
+        {currentUser && (
+          <div className="p-4 sm:px-6">
+            <GmailAppConnectCard
+              compact
+              bearerToken={bearerToken}
+              defaultEmail={
+                currentUser.gmailAppEmail ||
+                (currentUser.email.endsWith('@gmail.com') ? currentUser.email : '')
+              }
+              onStatusChange={(_conn, _em, updated) => {
+                if (updated) onProfileUpdated?.(updated);
+              }}
+            />
           </div>
-          <button
-            type="button"
-            onClick={() => onOpenAccountModal('account')}
-            className="text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
-          >
-            {gmailConnected ? (isEn ? 'Active' : 'Actif') : isEn ? 'Connect' : 'Connecter'}
-          </button>
-        </div>
+        )}
 
         <div className="p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4">
           <div>

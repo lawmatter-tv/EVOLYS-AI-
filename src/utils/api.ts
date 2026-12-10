@@ -1755,6 +1755,22 @@ export function confirmBoutiqueOrderRequest(
   });
 }
 
+export function fetchBoutiqueProductAccessRequest(
+  bearerToken: string | null | undefined,
+  productId: string
+): Promise<{
+  ok: boolean;
+  unlocked: boolean;
+  product: BoutiqueProduct;
+  deliveryContent: string;
+  deliveryUrl?: string;
+}> {
+  return requestJson(`/api/boutique/products/${encodeURIComponent(productId)}/access`, {
+    method: 'GET',
+    bearerToken,
+  });
+}
+
 export function adminAddBoutiqueProductRequest(
   bearerToken: string | null | undefined,
   payload: {
@@ -1767,6 +1783,9 @@ export function adminAddBoutiqueProductRequest(
     imageKey: BoutiqueProduct['imageKey'];
     features?: string[];
     badge?: string;
+    freeAccessWithoutSubscription?: boolean;
+    deliveryContent?: string;
+    deliveryUrl?: string;
   }
 ): Promise<{ ok: boolean; product: BoutiqueProduct; products: BoutiqueProduct[] }> {
   return requestJson('/api/admin/boutique/products', {
@@ -1893,4 +1912,66 @@ export function triggerDailyAutoApplyCronRequest(
     timeoutMs: JOB_SEARCH_TIMEOUT_MS,
   });
 }
+
+export function autoTickDraftsScheduleRequest(
+  bearerToken: string | null | undefined,
+  timezone?: string
+): Promise<{ ok: boolean; triggered: boolean } & AutoDraftsPayload> {
+  return requestJson('/api/drafts/auto-tick', {
+    method: 'POST',
+    body: { timezone },
+    bearerToken,
+    timeoutMs: JOB_SEARCH_TIMEOUT_MS,
+  });
+}
+
+export function fetchUserGmailConfigRequest(
+  bearerToken?: string | null
+): Promise<{ connected: boolean; gmailEmail: string; lastTestedAt?: string }> {
+  return requestJson('/api/user/gmail-config', { method: 'GET', bearerToken });
+}
+
+export function saveUserGmailConfigRequest(
+  bearerToken: string | null | undefined,
+  payload: { gmailEmail: string; appPassword: string }
+): Promise<{
+  ok: boolean;
+  connected: boolean;
+  gmailEmail: string;
+  lastTestedAt: string;
+  user: UserAccountProfile;
+}> {
+  return requestJson('/api/user/gmail-config', {
+    method: 'POST',
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function disconnectUserGmailConfigRequest(
+  bearerToken?: string | null
+): Promise<{ ok: boolean; connected: boolean; gmailEmail: string }> {
+  return requestJson('/api/user/gmail-config', {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
+export function pushDraftToUserGmailRequest(
+  bearerToken: string | null | undefined,
+  draftId: string,
+  toEmail?: string
+): Promise<{
+  ok: boolean;
+  folderUsed: string;
+  gmailEmail: string;
+  draft: ApplicationDraftRecord;
+} & AutoDraftsPayload> {
+  return requestJson(`/api/drafts/${encodeURIComponent(draftId)}/push-gmail-draft`, {
+    method: 'POST',
+    body: { toEmail },
+    bearerToken,
+  });
+}
+
 

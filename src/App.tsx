@@ -37,6 +37,7 @@ import {
   resolveApiUrl,
   saveAccountVaultTokens,
   setActiveApiBearerToken,
+  autoTickDraftsScheduleRequest,
   fetchAutoDraftsRequest,
   SharedAtsReport,
   syncWorkspaceDataRequest,
@@ -93,7 +94,6 @@ import { EvolysEmblem } from './components/EvolysEmblem';
 import {
   AlertTriangle,
   Bell,
-  Bot,
   Briefcase,
   Building2,
   CheckCircle2,
@@ -1495,9 +1495,20 @@ export default function App() {
     };
 
     void connectSse();
-    void fetchAutoDraftsRequest(otpBearerToken)
+    const browserTimezone = (() => {
+      try {
+        return Intl.DateTimeFormat().resolvedOptions().timeZone;
+      } catch {
+        return undefined;
+      }
+    })();
+    void autoTickDraftsScheduleRequest(otpBearerToken, browserTimezone)
       .then((res) => setPendingDraftsCount(res?.counts?.pending || 0))
-      .catch(() => {});
+      .catch(() => {
+        void fetchAutoDraftsRequest(otpBearerToken)
+          .then((res) => setPendingDraftsCount(res?.counts?.pending || 0))
+          .catch(() => {});
+      });
 
     let lastBgPollAt = 0;
     let lastDraftsPollAt = Date.now();
@@ -2349,7 +2360,7 @@ export default function App() {
                     : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
                 }`}
               >
-                <Bot className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <FileCheck2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                 <span>{isEn ? 'AI Drafts' : 'Brouillons IA'}</span>
                 {pendingDraftsCount > 0 && (
                   <span className="font-mono-tabular text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[var(--accent)] text-white">
@@ -2918,6 +2929,16 @@ export default function App() {
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {activeView !== 'boutique' && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveView('boutique')}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] border-2 border-[var(--border-strong)] font-bold text-xs cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                        <span>{isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}</span>
+                      </button>
+                    )}
                     {activeView !== 'applications' && (
                       <button
                         type="button"
@@ -2959,6 +2980,14 @@ export default function App() {
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setActiveView('boutique')}
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+                      <span>{isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => setActiveView('applications')}
@@ -3198,6 +3227,7 @@ export default function App() {
                 key={`boutique-${currentUser.uid}`}
                 language={language}
                 bearerToken={otpBearerToken}
+                isSubscriptionExpired={subscriptionExpired}
                 pendingCheckoutSessionId={pendingBoutiqueSessionId}
                 pendingTransactionId={pendingBoutiqueTxId}
                 onClearPendingSession={() => {
@@ -3219,7 +3249,9 @@ export default function App() {
                 userLocality={userLocality}
                 onUserLocalityChange={setUserLocality}
                 currentUser={currentUser}
-                gmailConnected={Boolean(gmailAccessToken)}
+                bearerToken={otpBearerToken}
+                gmailConnected={Boolean(gmailAccessToken || currentUser.gmailAppConnected)}
+                onProfileUpdated={(updated) => handleProfileUpdated(updated)}
                 onOpenAccountModal={(tab) => openAccountModal(tab)}
                 onOpenProfileModal={() => setProfileModalOpen(true)}
                 onOpenBusiness={() => setActiveView('business')}
@@ -3364,8 +3396,8 @@ export default function App() {
                   },
                   {
                     id: 'drafts' as const,
-                    label: isEn ? 'Auto-Apply AI Drafts (6:00 AM)' : 'Mes Brouillons IA (6h00 · à valider)',
-                    icon: Bot,
+                    label: isEn ? 'Auto-Apply AI Drafts (to review)' : 'Mes Brouillons IA (à valider)',
+                    icon: FileCheck2,
                     run: () => setActiveView('drafts'),
                   },
                   {

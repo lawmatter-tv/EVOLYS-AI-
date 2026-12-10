@@ -638,6 +638,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [prodPriceXof, setProdPriceXof] = useState('2500');
   const [prodPriceUsd, setProdPriceUsd] = useState('4.00');
   const [prodImageKey, setProdImageKey] = useState<BoutiqueProductImageKey>('cv_pack');
+  const [prodFreeAccess, setProdFreeAccess] = useState(false);
+  const [prodDeliveryContent, setProdDeliveryContent] = useState('');
+  const [prodDeliveryUrl, setProdDeliveryUrl] = useState('');
   const [addingProduct, setAddingProduct] = useState(false);
   const [deletingProdId, setDeletingProdId] = useState<string | null>(null);
 
@@ -869,12 +872,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await triggerDailyAutoApplyCronRequest(bearerToken, true);
       setNotice(
-        `Batch 6h00 exécuté : ${res.usersProcessed} utilisateur(s) analysé(s), ${res.totalDraftsCreated} brouillon(s) généré(s).`
+        `Batch IA exécuté : ${res.usersProcessed} utilisateur(s) analysé(s), ${res.totalDraftsCreated} brouillon(s) généré(s).`
       );
       await loadOverview(true, false);
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Erreur lors du lancement du batch 6h00.'
+        err instanceof Error ? err.message : 'Erreur lors du lancement du batch IA.'
       );
     } finally {
       setRunningBatchCron(false);
@@ -2791,15 +2794,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {typeof overview.auditInfo?.supabaseAuthUsersCount === 'number'
                     ? ` · Supabase Auth : ${overview.auditInfo.supabaseAuthUsersCount}`
                     : ''}
-                  {` · Stockage cloud : ${
+                  {` · Synchronisation Cloud : ${
                     overview.auditInfo?.cloudStoreDriver === 'supabase'
                       ? 'Supabase PostgreSQL'
                       : overview.auditInfo?.cloudStoreDriver === 'kv'
                         ? 'Vercel KV / Redis'
-                        : 'Disque local /tmp'
+                        : canRunAdminFirestoreRealtime()
+                          ? 'Firebase Cloud actif'
+                          : 'Automatique (session + Firebase)'
                   }`}
                   {overview.auditInfo?.lastAutoApplyCronDate
-                    ? ` · Dernier cron 6h00 : ${overview.auditInfo.lastAutoApplyCronDate}`
+                    ? ` · Dernier batch auto : ${overview.auditInfo.lastAutoApplyCronDate}`
                     : ''}
                 </p>
               </div>
@@ -2835,14 +2840,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ) : (
                     <Clock className="w-3.5 h-3.5" />
                   )}
-                  <span>Exécuter batch 6h00</span>
+                  <span>Exécuter le batch IA</span>
                 </button>
               </div>
             </div>
 
-            {overview.auditInfo?.isEphemeralVercelTmp && (
-              <div className="rounded-xl bg-[var(--status-warn-bg)] border border-amber-500/30 p-3 text-xs text-[var(--text-primary)]">
-                <strong>Alerte persistance Vercel :</strong> Aucune base cloud serveur n’est encore connectée (disque <code>/tmp</code> éphémère sur Vercel). Ajoutez <code>SUPABASE_SERVICE_ROLE_KEY</code> (ou <code>KV_REST_API_URL</code> + <code>KV_REST_API_TOKEN</code>) dans vos variables Vercel et exécutez la migration SQL <code>supabase/migrations/20261210_auto_apply_and_audit.sql</code> pour conserver 100 % des inscrits entre chaque mise à jour.
+            {overview.auditInfo?.isEphemeralVercelTmp && !canRunAdminFirestoreRealtime() && (
+              <div className="rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--text-primary)]">
+                <span>
+                  <strong>Sauvegarde automatique intégrée :</strong> EVOLYS synchronise vos inscrits et brouillons automatiquement via Firebase Cloud sans aucune configuration Vercel manuelle. Cliquez sur Synchroniser Google Cloud une seule fois pour activer la restauration temps réel sur cet appareil.
+                </span>
               </div>
             )}
           </div>
@@ -4342,16 +4349,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               setAddingProduct(true);
               setError(null);
               try {
+                const parsedXof = Number.isFinite(Number(prodPriceXof))
+                  ? Math.max(0, Number(prodPriceXof))
+                  : 0;
+                const parsedUsd = Number.isFinite(Number(prodPriceUsd))
+                  ? Math.max(0, Number(prodPriceUsd))
+                  : 0;
                 await adminAddBoutiqueProductRequest(bearerToken, {
                   title: prodTitle.trim(),
                   description: prodDesc.trim() || 'Ressource carrière EVOLYS',
                   category: prodCategory,
-                  priceXof: Number(prodPriceXof) || 2500,
-                  priceUsd: Number(prodPriceUsd) || 4,
+                  priceXof: parsedXof,
+                  priceUsd: parsedUsd,
                   imageKey: prodImageKey,
+                  freeAccessWithoutSubscription: prodFreeAccess || parsedXof === 0,
+                  deliveryContent: prodDeliveryContent.trim() || undefined,
+                  deliveryUrl: prodDeliveryUrl.trim() || undefined,
                 });
                 setProdTitle('');
                 setProdDesc('');
+                setProdDeliveryContent('');
+                setProdDeliveryUrl('');
+                setProdFreeAccess(false);
                 setNotice('Produit ajouté au catalogue Boutique EVOLYS.');
                 await loadOverview(true);
               } catch (err) {
@@ -4404,27 +4423,50 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Prix XOF</label>
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Prix XOF (0 = gratuit)</label>
                 <input
                   type="number"
-                  min={100}
+                  min={0}
                   value={prodPriceXof}
                   onChange={(e) => setProdPriceXof(e.target.value)}
                   className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Prix USD</label>
+                <label className="block text-[11px] text-[var(--text-secondary)] mb-1">Prix USD (0 = gratuit)</label>
                 <input
                   type="number"
                   step="0.01"
-                  min={0.5}
+                  min={0}
                   value={prodPriceUsd}
                   onChange={(e) => setProdPriceUsd(e.target.value)}
                   className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
                 />
               </div>
             </div>
+            <label className="flex items-center gap-2 text-xs text-[var(--text-primary)] font-semibold cursor-pointer">
+              <input
+                type="checkbox"
+                checked={prodFreeAccess}
+                onChange={(e) => setProdFreeAccess(e.target.checked)}
+                className="rounded border-[var(--border-strong)]"
+              />
+              <span>Accessible sans abonnement (même après essai gratuit)</span>
+            </label>
+            <textarea
+              rows={3}
+              value={prodDeliveryContent}
+              onChange={(e) => setProdDeliveryContent(e.target.value)}
+              placeholder="Contenu livré / instructions d’accès (affiché lorsque l’utilisateur ouvre le produit)..."
+              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            />
+            <input
+              type="url"
+              value={prodDeliveryUrl}
+              onChange={(e) => setProdDeliveryUrl(e.target.value)}
+              placeholder="Lien de téléchargement ou réservation https://... (optionnel)"
+              className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+            />
             <button
               type="submit"
               disabled={addingProduct}
@@ -4446,7 +4488,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     <div>
                       <p className="font-bold text-[var(--text-primary)]">{prod.title}</p>
                       <p className="text-[var(--text-secondary)] font-mono-tabular">
-                        {prod.priceXof.toLocaleString('fr-FR')} FCFA (${prod.priceUsd.toFixed(2)}) · {prod.category}
+                        {prod.priceXof === 0
+                          ? 'Gratuit'
+                          : `${prod.priceXof.toLocaleString('fr-FR')} FCFA ($${prod.priceUsd.toFixed(2)})`}
+                        {` · ${prod.category}`}
+                        {(prod.freeAccessWithoutSubscription || prod.priceXof === 0) && ' · Accès libre sans abo'}
                       </p>
                     </div>
                     <button

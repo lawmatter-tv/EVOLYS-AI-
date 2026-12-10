@@ -362,6 +362,8 @@ export interface UserAccountProfile {
   abuseRiskScore?: number;
   lastWarningMessage?: string;
   distinctCvProfilesCount?: number;
+  gmailAppConnected?: boolean;
+  gmailAppEmail?: string;
 }
 
 export type NotificationCategory =
@@ -728,6 +730,9 @@ export interface BoutiqueProduct {
   imageUrl?: string;
   imageKey: BoutiqueProductImageKey;
   active?: boolean;
+  freeAccessWithoutSubscription?: boolean;
+  deliveryContent?: string;
+  deliveryUrl?: string;
 }
 
 export interface BoutiqueOrderItem {
@@ -829,6 +834,9 @@ export interface AutoApplyPreferences {
   contractTypes: AutoApplyContractType[];
   sector: string;
   targetRole: string;
+  scheduleTime?: string;
+  timezone?: string;
+  frequency?: 'daily' | 'weekdays';
   updatedAt?: string;
 }
 
@@ -880,6 +888,8 @@ export interface ApplicationDraftRecord {
   generatedAt: string;
   validatedAt?: string;
   rejectedAt?: string;
+  gmailDraftCreatedAt?: string;
+  gmailDraftEmail?: string;
   updatedAt: string;
 }
 

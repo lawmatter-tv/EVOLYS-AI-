@@ -10,20 +10,24 @@ import {
 import {
   approveAutoDraftRequest,
   fetchAutoDraftsRequest,
+  fetchUserGmailConfigRequest,
   generateAutoDraftsNowRequest,
+  pushDraftToUserGmailRequest,
   rejectAutoDraftRequest,
   updateAutoApplyPreferencesRequest,
   updateAutoDraftContentRequest,
 } from '../utils/api';
+import { GmailAppConnectCard } from './GmailAppConnectCard';
 import {
-  Bot,
   Briefcase,
   CheckCircle2,
   Clock,
   ExternalLink,
   Eye,
+  FileCheck2,
   FileText,
   Loader2,
+  Mail,
   MapPin,
   PencilLine,
   RefreshCw,
@@ -76,6 +80,14 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
+  const browserTz = useMemo(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    } catch {
+      return 'UTC';
+    }
+  }, []);
+
   const [drafts, setDrafts] = useState<ApplicationDraftRecord[]>([]);
   const [lastRunDate, setLastRunDate] = useState<string | undefined>(undefined);
   const [counts, setCounts] = useState({ pending: 0, approved: 0, rejected: 0, total: 0 });
@@ -85,8 +97,15 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
     contractTypes: ['CDI', 'Stage'],
     sector: '',
     targetRole: defaultTargetRole || '',
+    scheduleTime: '06:00',
+    timezone: browserTz,
+    frequency: 'daily',
   });
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [gmailOpen, setGmailOpen] = useState(false);
+  const [gmailConnected, setGmailConnected] = useState(false);
+  const [gmailConnectedEmail, setGmailConnectedEmail] = useState('');
+  const [pushingGmailId, setPushingGmailId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
 
   // Preview / Edit Drawer State
@@ -132,7 +151,21 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
   useEffect(() => {
     void loadDrafts();
-  }, [loadDrafts]);
+    if (bearerToken) {
+      fetchUserGmailConfigRequest(bearerToken)
+        .then((g) => {
+          setGmailConnected(Boolean(g.connected));
+          setGmailConnectedEmail(g.gmailEmail || '');
+        })
+        .catch(() => {});
+    }
+  }, [loadDrafts, bearerToken]);
+
+  const scheduleDisplay = useMemo(() => {
+    const raw = prefs.scheduleTime || '06:00';
+    const [hh, mm] = raw.split(':');
+    return `${Number(hh || 6)}h${mm || '00'}`;
+  }, [prefs.scheduleTime]);
 
   const filteredDrafts = useMemo(() => {
     if (statusFilter === 'all') return drafts;
@@ -157,12 +190,15 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
     setErrorMsg(null);
     setStatusBanner(null);
     try {
-      const res = await updateAutoApplyPreferencesRequest(bearerToken, prefs);
+      const res = await updateAutoApplyPreferencesRequest(bearerToken, {
+        ...prefs,
+        timezone: prefs.timezone && prefs.timezone !== 'UTC' ? prefs.timezone : browserTz,
+      });
       applyPayload(res);
       setStatusBanner(
         isEn
-          ? 'Daily 6:00 AM matching preferences saved.'
-          : 'Critères de veille quotidienne à 6h00 enregistrés.'
+          ? `Daily matching schedule (${scheduleDisplay}) and preferences saved.`
+          : `Horaires (${scheduleDisplay}) et critères d’automatisation enregistrés.`
       );
       setPrefsOpen(false);
     } catch (err) {
@@ -280,6 +316,35 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
     }
   };
 
+  const handlePushToGmail = async (draft: ApplicationDraftRecord) => {
+    if (!gmailConnected) {
+      setGmailOpen(true);
+      setStatusBanner(
+        'Connectez d’abord votre Gmail avec votre clé d’application Google ci-dessus.'
+      );
+      return;
+    }
+    setPushingGmailId(draft.id);
+    setErrorMsg(null);
+    setStatusBanner(null);
+    try {
+      const res = await pushDraftToUserGmailRequest(bearerToken, draft.id);
+      applyPayload(res);
+      if (inspectDraft?.id === draft.id) {
+        setInspectDraft(res.draft);
+      }
+      setStatusBanner(
+        `Brouillon créé directement dans votre Gmail (${res.gmailEmail} · dossier ${res.folderUsed}) avec votre CV adapté en pièce jointe !`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Impossible de déposer le brouillon dans Gmail.'
+      );
+    } finally {
+      setPushingGmailId(null);
+    }
+  };
+
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-5">
       {/* Header + Human-in-the-loop Guarantee */}
@@ -287,16 +352,16 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-              <Bot className="w-4 h-4 shrink-0" />
-              <span>Agent IA Carrière EVOLYS</span>
+              <FileCheck2 className="w-4 h-4 shrink-0" />
+              <span>Préparation Carrière EVOLYS</span>
               <span className="text-[var(--text-tertiary)]">·</span>
-              <span>Passage quotidien à 6h00</span>
+              <span>Passage programmé à {scheduleDisplay}</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
               {isEn ? 'My Application Drafts' : 'Mes Brouillons de Candidatures'}
             </h1>
             <p className="text-xs sm:text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
-              Chaque matin à 6h00, l’IA sélectionne les 3 à 5 meilleures offres (score &ge; 70%) et prépare une copie dédiée de votre CV + lettre de motivation.{' '}
+              À votre horaire configuré ({scheduleDisplay}), l’IA sélectionne les 3 à 5 meilleures offres (score &ge; 70%) et prépare une copie dédiée de votre CV + lettre de motivation.{' '}
               <strong className="text-[var(--text-primary)]">
                 Aucun envoi automatique sans votre validation.
               </strong>
@@ -306,11 +371,23 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
+              onClick={() => setGmailOpen((v) => !v)}
+              className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border-2 border-b-4 text-xs font-bold active:border-b-2 active:translate-y-[1px] cursor-pointer ${
+                gmailConnected
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent-text)]'
+                  : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+            >
+              <Mail className="w-4 h-4 text-[var(--accent-text)]" />
+              <span>{gmailConnected ? 'Gmail connecté' : 'Connecter Gmail'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setPrefsOpen((v) => !v)}
               className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:border-b-2 active:translate-y-[1px] cursor-pointer"
             >
               <SlidersHorizontal className="w-4 h-4 text-[var(--accent-text)]" />
-              <span>Critères 6h00</span>
+              <span>Horaires ({scheduleDisplay})</span>
             </button>
             <button
               type="button"
@@ -349,9 +426,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
             </p>
           </div>
           <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3 py-2">
-            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">Dernier batch 6h00</p>
+            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">Horaire choisi</p>
             <p className="text-xs sm:text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
-              {lastRunDate || 'Prêt'}
+              {prefs.enabled ? `${scheduleDisplay}` : 'Pause'}
+              {lastRunDate ? ` · ${lastRunDate}` : ''}
             </p>
           </div>
         </div>
@@ -371,12 +449,12 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
           </div>
         )}
 
-        {/* Collapsible Preferences Form */}
+        {/* Collapsible Preferences & Custom Schedule Form */}
         {prefsOpen && (
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
+          <div className="rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] p-4 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider">
-                Paramètres de recherche quotidienne (6h00)
+                Horaires & critères de préparation automatique
               </p>
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
                 <input
@@ -385,8 +463,78 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                   onChange={(e) => setPrefs((p) => ({ ...p, enabled: e.target.checked }))}
                   className="w-4 h-4 accent-[var(--accent)]"
                 />
-                <span>Veille active à 6h00</span>
+                <span>Automatisation active ({scheduleDisplay})</span>
               </label>
+            </div>
+
+            {/* Custom Schedule Time & Frequency */}
+            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-3.5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Heure souhaitée de préparation
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="time"
+                      value={prefs.scheduleTime || '06:00'}
+                      onChange={(e) =>
+                        setPrefs((p) => ({
+                          ...p,
+                          scheduleTime: e.target.value || '06:00',
+                          timezone: browserTz,
+                        }))
+                      }
+                      className="min-h-[40px] px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-mono-tabular font-bold text-[var(--text-primary)]"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      {['06:00', '08:00', '12:00', '18:00', '20:00'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() =>
+                            setPrefs((p) => ({ ...p, scheduleTime: preset, timezone: browserTz }))
+                          }
+                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold font-mono-tabular cursor-pointer ${
+                            (prefs.scheduleTime || '06:00') === preset
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
+                              : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {preset.replace(':', 'h')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                    Fréquence & fuseau horaire ({prefs.timezone || browserTz})
+                  </label>
+                  <div className="flex flex-wrap gap-2">
+                    {[
+                      { id: 'daily' as const, label: 'Tous les jours (7j/7)' },
+                      { id: 'weekdays' as const, label: 'Jours ouvrés (Lun–Ven)' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() =>
+                          setPrefs((p) => ({ ...p, frequency: opt.id, timezone: browserTz }))
+                        }
+                        className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                          (prefs.frequency || 'daily') === opt.id
+                            ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
+                            : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -474,6 +622,16 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
         )}
       </div>
 
+      {gmailOpen && (
+        <GmailAppConnectCard
+          bearerToken={bearerToken}
+          onStatusChange={(conn, email) => {
+            setGmailConnected(conn);
+            setGmailConnectedEmail(email);
+          }}
+        />
+      )}
+
       {errorMsg && (
         <div className="rounded-2xl bg-[var(--status-err)]/10 border-2 border-[var(--status-err)]/40 px-4 py-3 text-xs font-semibold text-[var(--status-err)]">
           {errorMsg}
@@ -528,7 +686,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
               : 'Aucun brouillon dans cette catégorie'}
           </h2>
           <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-            L’agent IA s’exécute automatiquement chaque jour à 6h00 (offres &ge; 70% de correspondance, 3 à 5 max). Vous pouvez aussi lancer une préparation immédiate.
+            La préparation automatique s’exécute selon votre horaire ({scheduleDisplay}) sur les offres &ge; 70% de correspondance (3 à 5 max). Vous pouvez aussi lancer une préparation immédiate.
           </p>
           <button
             type="button"
@@ -536,7 +694,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
             disabled={runningAgent}
             className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
           >
-            {runningAgent ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bot className="w-4 h-4" />}
+            {runningAgent ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileCheck2 className="w-4 h-4" />}
             <span>Préparer mes brouillons maintenant</span>
           </button>
         </div>
@@ -653,6 +811,23 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                     >
                       <PencilLine className="w-4 h-4 text-[var(--accent-text)]" />
                       <span>Modifier</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={pushingGmailId === draft.id}
+                      onClick={() => void handlePushToGmail(draft)}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
+                    >
+                      {pushingGmailId === draft.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
+                      ) : (
+                        <Mail className="w-4 h-4 text-[var(--accent-text)]" />
+                      )}
+                      <span>
+                        {draft.gmailDraftCreatedAt
+                          ? 'Brouillon Gmail prêt'
+                          : 'Mettre dans Gmail'}
+                      </span>
                     </button>
                   </div>
 

@@ -40,6 +40,14 @@ import {
   summarizeAcademyDocumentAi,
 } from './aiEngine.js';
 import {
+  appendDraftToGmailImap,
+  buildDraftMimeBuffer,
+  decryptGmailAppSecret,
+  encryptGmailAppSecret,
+  normalizeGoogleAppPassword,
+  verifyUserGmailAppCredentials,
+} from './gmailUserBridge.js';
+import {
   APPLICATION_SENDER_EMAIL,
   buildAnimatedRadarDossierHtml,
   buildCoverLetterPdfBuffer,
@@ -417,6 +425,13 @@ interface ServerUserRecord {
   welcomeNotified?: boolean;
   authSource?: string;
   lastSeenAt?: string;
+  gmailIntegration?: {
+    email: string;
+    appPasswordEncrypted: string;
+    connectedAt: string;
+    lastTestedAt?: string;
+    verified: boolean;
+  };
   createdAt: string;
 }
 
@@ -606,6 +621,9 @@ interface BoutiqueProductServer {
   badge?: string;
   deliveryType: 'instant_download' | 'session_booking';
   active: boolean;
+  freeAccessWithoutSubscription?: boolean;
+  deliveryContent?: string;
+  deliveryUrl?: string;
 }
 
 interface BoutiqueOrderItemServer {
@@ -638,6 +656,9 @@ interface AutoApplyPreferencesServer {
   contractTypes: Array<'CDI' | 'CDD' | 'Stage' | 'Alternance'>;
   sector: string;
   targetRole: string;
+  scheduleTime?: string;
+  timezone?: string;
+  frequency?: 'daily' | 'weekdays';
   updatedAt: string;
 }
 
@@ -647,6 +668,8 @@ interface ApplicationDraftRecordServer extends Omit<AutoApplyAgentDraftOutput, '
   status: 'pending' | 'approved' | 'rejected';
   validatedAt?: string;
   rejectedAt?: string;
+  gmailDraftCreatedAt?: string;
+  gmailDraftEmail?: string;
 }
 
 interface StoreShape {
@@ -2093,6 +2116,8 @@ function sanitizeUserResponse(user: ServerUserRecord) {
       : 0,
     authSource: user.authSource || (user.passwordHash ? 'password' : 'oauth'),
     lastSeenAt: user.lastSeenAt,
+    gmailAppConnected: Boolean(user.gmailIntegration?.verified && user.gmailIntegration?.email),
+    gmailAppEmail: user.gmailIntegration?.email || undefined,
   };
 }
 
@@ -8401,6 +8426,22 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           if (!store.adminMailConfig && snapshot.adminMailConfig) {
             store.adminMailConfig = snapshot.adminMailConfig;
           }
+          for (const [muid, list] of Object.entries(snapshot.jobMatches || {})) {
+            if (!store.jobMatches) store.jobMatches = {};
+            const cur = store.jobMatches[muid] || [];
+            const ids = new Set(cur.map((m) => m.id));
+            store.jobMatches[muid] = [...cur, ...(list || []).filter((m) => m?.id && !ids.has(m.id))].slice(0, 60);
+          }
+          for (const [duid, list] of Object.entries(snapshot.applicationDrafts || {})) {
+            if (!store.applicationDrafts) store.applicationDrafts = {};
+            const cur = store.applicationDrafts[duid] || [];
+            const ids = new Set(cur.map((d) => d.id));
+            store.applicationDrafts[duid] = [...cur, ...(list || []).filter((d) => d?.id && !ids.has(d.id))].slice(0, 80);
+          }
+          for (const [puid, pref] of Object.entries(snapshot.autoApplyPreferences || {})) {
+            if (!store.autoApplyPreferences) store.autoApplyPreferences = {};
+            if (!store.autoApplyPreferences[puid]) store.autoApplyPreferences[puid] = pref;
+          }
         }
       }
 
@@ -10962,6 +11003,66 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
+  app.get('/api/boutique/products/:id/access', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const pid = String(req.params.id || '').trim();
+      const product = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).find(
+        (p) => p.id === pid && p.active !== false
+      );
+      if (!product) {
+        res.status(404).json({ error: 'Produit introuvable dans la Boutique EVOLYS.' });
+        return;
+      }
+
+      const paidOrder = (store.boutiqueOrders || []).find(
+        (o) =>
+          o.ownerUid === uid &&
+          (o.status === 'paid' || o.status === 'fulfilled') &&
+          o.items.some((item) => item.productId === pid)
+      );
+      const isFreeOpen = Boolean(product.freeAccessWithoutSubscription || product.priceXof === 0);
+      const user = store.users[uid];
+      const isAdmin = Boolean(user && (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)));
+      const hasAccess = isFreeOpen || Boolean(paidOrder) || isAdmin;
+
+      if (!hasAccess) {
+        res.status(403).json({
+          error: 'Achetez ce produit spécifique pour y accéder (aucun abonnement mensuel requis).',
+          unlocked: false,
+        });
+        return;
+      }
+
+      const defaultContent = [
+        `EVOLYS BOUTIQUE — ${product.title}`,
+        product.subtitle ? `Sous-titre : ${product.subtitle}` : '',
+        '',
+        product.description,
+        '',
+        'Points inclus :',
+        ...(product.features || []).map((f, idx) => `${idx + 1}. ${f}`),
+        '',
+        product.deliveryType === 'session_booking'
+          ? 'Réservation Coaching 1-à-1 : Écrivez à evolys.support@icloud.com avec votre numéro de commande pour fixer votre créneau.'
+          : 'Ressource numérique EVOLYS prête à utiliser pour vos candidatures et votre profil professionnel.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      res.json({
+        ok: true,
+        unlocked: true,
+        product,
+        deliveryContent: product.deliveryContent || defaultContent,
+        deliveryUrl: product.deliveryUrl || undefined,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   app.post('/api/boutique/checkout', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
@@ -11193,7 +11294,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/admin/boutique/products', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/boutique/products', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const b = req.body || {};
@@ -11204,8 +11305,24 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         b.category === 'coaching' || b.category === 'linkedin' || b.category === 'bundle'
           ? b.category
           : 'cv_pack';
-      const priceUsd = Math.max(0.5, Number(b.priceUsd || 4.99));
-      const priceXof = Math.max(300, Math.round(Number(b.priceXof || priceUsd * 600)));
+      const rawXof = Number(b.priceXof);
+      const isExplicitZero = b.priceXof !== undefined && Number.isFinite(rawXof) && rawXof === 0;
+      const freeAccessWithoutSubscription = Boolean(b.freeAccessWithoutSubscription) || isExplicitZero;
+      const priceUsd = isExplicitZero ? 0 : Math.max(0.5, Number(b.priceUsd || 4.99));
+      const priceXof = isExplicitZero ? 0 : Math.max(100, Math.round(Number(b.priceXof || priceUsd * 600)));
+      const deliveryContent = b.deliveryContent ? String(b.deliveryContent).trim().slice(0, 6000) : undefined;
+      const rawDeliveryUrl = b.deliveryUrl ? String(b.deliveryUrl).trim() : '';
+      let deliveryUrl: string | undefined;
+      if (rawDeliveryUrl) {
+        try {
+          const parsedUrl = new URL(rawDeliveryUrl);
+          if (parsedUrl.protocol === 'https:' || parsedUrl.protocol === 'http:') {
+            deliveryUrl = parsedUrl.toString();
+          }
+        } catch {
+          deliveryUrl = undefined;
+        }
+      }
       const imageKey: BoutiqueProductServer['imageKey'] =
         b.imageKey === 'interview_coaching' || b.imageKey === 'linkedin_kit' || b.imageKey === 'career_bundle'
           ? b.imageKey
@@ -11235,13 +11352,17 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         features: Array.isArray(b.features)
           ? b.features.map((f: unknown) => String(f).trim()).filter(Boolean).slice(0, 6)
           : ['Accompagnement personnalisé EVOLYS'],
-        badge: b.badge ? String(b.badge).trim().slice(0, 40) : undefined,
+        badge: b.badge ? String(b.badge).trim().slice(0, 40) : freeAccessWithoutSubscription ? 'Accès libre' : undefined,
         deliveryType: category === 'coaching' || category === 'bundle' ? 'session_booking' : 'instant_download',
         active: true,
+        freeAccessWithoutSubscription,
+        deliveryContent,
+        deliveryUrl,
       };
 
       store.boutiqueProducts = [product, ...(store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS])];
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_boutique_update', { productId: product.id });
       res.json({ ok: true, product, products: store.boutiqueProducts });
     } catch (err) {
@@ -11270,6 +11391,78 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
   const ALLOWED_AUTO_CONTRACTS = new Set(['CDI', 'CDD', 'Stage', 'Alternance']);
 
+  const sanitizeScheduleTime = (raw: unknown): string => {
+    const val = String(raw || '').trim();
+    return /^([01]\d|2[0-3]):([0-5]\d)$/.test(val) ? val : '06:00';
+  };
+
+  const sanitizeTimeZone = (raw: unknown): string => {
+    const tz = String(raw || '').trim();
+    if (!tz || tz.length > 80) return 'UTC';
+    try {
+      Intl.DateTimeFormat('fr-FR', { timeZone: tz });
+      return tz;
+    } catch {
+      return 'UTC';
+    }
+  };
+
+  const getLocalClockParts = (timeZone: string, now = new Date()) => {
+    const tz = sanitizeTimeZone(timeZone);
+    try {
+      const dateStr = new Intl.DateTimeFormat('en-CA', {
+        timeZone: tz,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(now);
+      const timeStr = new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz,
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      })
+        .format(now)
+        .replace(/^24:/, '00:');
+      const wd = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        weekday: 'short',
+      }).format(now);
+      return {
+        dateKey: dateStr,
+        hhmm: timeStr,
+        isWeekend: wd === 'Sat' || wd === 'Sun',
+      };
+    } catch {
+      return {
+        dateKey: now.toISOString().slice(0, 10),
+        hhmm: now.toISOString().slice(11, 16),
+        isWeekend: now.getUTCDay() === 0 || now.getUTCDay() === 6,
+      };
+    }
+  };
+
+  const isUserScheduleDueNow = (
+    prefs: AutoApplyPreferencesServer,
+    existingDrafts: ApplicationDraftRecordServer[],
+    now = new Date()
+  ): { due: boolean; dateKey: string } => {
+    if (!prefs.enabled) return { due: false, dateKey: now.toISOString().slice(0, 10) };
+    const clock = getLocalClockParts(prefs.timezone || 'UTC', now);
+    if (prefs.frequency === 'weekdays' && clock.isWeekend) {
+      return { due: false, dateKey: clock.dateKey };
+    }
+    const alreadyRanToday = existingDrafts.some((d) => d.runDate === clock.dateKey);
+    if (alreadyRanToday) {
+      return { due: false, dateKey: clock.dateKey };
+    }
+    const targetHHMM = sanitizeScheduleTime(prefs.scheduleTime);
+    return {
+      due: clock.hhmm >= targetHHMM,
+      dateKey: clock.dateKey,
+    };
+  };
+
   const normalizeAutoApplyPreferences = (
     store: StoreShape,
     uid: string
@@ -11288,6 +11481,9 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           : ['CDI', 'Stage'],
       sector: existing?.sector || '',
       targetRole: existing?.targetRole || user?.targetRole || user?.headline || cvTargetRole || '',
+      scheduleTime: sanitizeScheduleTime(existing?.scheduleTime || '06:00'),
+      timezone: sanitizeTimeZone(existing?.timezone || 'UTC'),
+      frequency: existing?.frequency === 'weekdays' ? 'weekdays' : 'daily',
       updatedAt: existing?.updatedAt || new Date().toISOString(),
     };
   };
@@ -11406,6 +11602,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         `Candidat : ${user.firstName} ${user.lastName}\nPoste recherché : ${effectiveRole}\nVille : ${prefs.city}`,
       structuredCv: cvInfo.structuredCv,
       runDate: options?.runDate,
+      scheduleTime: prefs.scheduleTime || '06:00',
       alreadyDraftedOfferUrls: alreadyUrls,
       prefetchedJobs: options?.prefetchedJobs,
     });
@@ -11476,6 +11673,9 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         contractTypes: nextContracts.length > 0 ? nextContracts : ['CDI', 'Stage'],
         sector: typeof b.sector === 'string' ? b.sector.trim().slice(0, 120) : cur.sector,
         targetRole: typeof b.targetRole === 'string' ? b.targetRole.trim().slice(0, 140) : cur.targetRole,
+        scheduleTime: b.scheduleTime ? sanitizeScheduleTime(b.scheduleTime) : cur.scheduleTime || '06:00',
+        timezone: b.timezone ? sanitizeTimeZone(b.timezone) : cur.timezone || 'UTC',
+        frequency: b.frequency === 'weekdays' ? 'weekdays' : b.frequency === 'daily' ? 'daily' : cur.frequency || 'daily',
         updatedAt: new Date().toISOString(),
       };
 
@@ -11493,6 +11693,37 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
+  app.post('/api/drafts/auto-tick', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const store = readStore();
+      const uid = req.authUid!;
+      const cur = normalizeAutoApplyPreferences(store, uid);
+      if (req.body?.timezone && !cur.timezone) {
+        cur.timezone = sanitizeTimeZone(req.body.timezone);
+        if (!store.autoApplyPreferences) store.autoApplyPreferences = {};
+        store.autoApplyPreferences[uid] = cur;
+      }
+      const existingDrafts = store.applicationDrafts?.[uid] || [];
+      const check = isUserScheduleDueNow(cur, existingDrafts);
+      if (!check.due) {
+        res.json({ ok: true, triggered: false, ...buildDraftsPayload(store, uid) });
+        return;
+      }
+      const result = await runAutoApplyForUser(store, uid, { runDate: check.dateKey });
+      writeStore(store);
+      await flushStoreToCloud(store);
+      res.json({
+        ok: true,
+        triggered: true,
+        ...result,
+        ...buildDraftsPayload(store, uid),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   app.post('/api/drafts/generate', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       await ensureStoreHydrated();
@@ -11500,7 +11731,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       const uid = req.authUid!;
       const b = req.body || {};
 
-      if (b.city || b.sector || b.targetRole || Array.isArray(b.contractTypes)) {
+      if (b.city || b.sector || b.targetRole || b.scheduleTime || b.timezone || b.frequency || Array.isArray(b.contractTypes)) {
         const cur = normalizeAutoApplyPreferences(store, uid);
         const nextContracts = Array.isArray(b.contractTypes)
           ? b.contractTypes
@@ -11516,6 +11747,9 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           sector: typeof b.sector === 'string' ? b.sector.trim().slice(0, 120) : cur.sector,
           targetRole: typeof b.targetRole === 'string' ? b.targetRole.trim().slice(0, 140) : cur.targetRole,
           contractTypes: nextContracts.length > 0 ? nextContracts : cur.contractTypes,
+          scheduleTime: b.scheduleTime ? sanitizeScheduleTime(b.scheduleTime) : cur.scheduleTime || '06:00',
+          timezone: b.timezone ? sanitizeTimeZone(b.timezone) : cur.timezone || 'UTC',
+          frequency: b.frequency === 'weekdays' ? 'weekdays' : b.frequency === 'daily' ? 'daily' : cur.frequency || 'daily',
           updatedAt: new Date().toISOString(),
         };
       }
@@ -11702,6 +11936,180 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
+  // --- USER GOOGLE APP PASSWORD GMAIL BRIDGE (NO OAUTH CONSOLE SETUP NEEDED) ---
+  app.get('/api/user/gmail-config', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const store = readStore();
+      const user = req.authUid ? store.users[req.authUid] : undefined;
+      res.json({
+        connected: Boolean(user?.gmailIntegration?.verified && user?.gmailIntegration?.email),
+        gmailEmail: user?.gmailIntegration?.email || '',
+        lastTestedAt: user?.gmailIntegration?.lastTestedAt || '',
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/user/gmail-config', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      if (!user) {
+        res.status(401).json({ error: 'Authentification requise.' });
+        return;
+      }
+
+      const gmailEmail = String(req.body?.gmailEmail || user.email || '').trim().toLowerCase().slice(0, 200);
+      const appPassword = normalizeGoogleAppPassword(String(req.body?.appPassword || ''));
+      const skipLiveVerify =
+        process.env.NODE_ENV !== 'production' &&
+        process.env.VERCEL !== '1' &&
+        Boolean(req.body?.skipLiveVerifyForTest);
+
+      if (!isValidEmailAddress(gmailEmail)) {
+        res.status(400).json({ error: 'Veuillez saisir une adresse Gmail valide (ex: prenom.nom@gmail.com).' });
+        return;
+      }
+      if (appPassword.length < 12) {
+        res.status(400).json({
+          error: 'Votre clé d’application Google doit contenir 16 caractères (sans les espaces).',
+        });
+        return;
+      }
+
+      if (!skipLiveVerify) {
+        await verifyUserGmailAppCredentials({ gmailEmail, appPassword });
+      }
+
+      const nowIso = new Date().toISOString();
+      user.gmailIntegration = {
+        email: gmailEmail,
+        appPasswordEncrypted: encryptGmailAppSecret(appPassword, SESSION_SECRET),
+        connectedAt: nowIso,
+        lastTestedAt: nowIso,
+        verified: true,
+      };
+      store.users[uid] = user;
+      writeStore(store);
+      await flushStoreToCloud(store);
+
+      res.json({
+        ok: true,
+        connected: true,
+        gmailEmail,
+        lastTestedAt: nowIso,
+        user: sanitizeUserResponse(user),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/user/gmail-config', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      if (user) {
+        delete user.gmailIntegration;
+        store.users[uid] = user;
+        writeStore(store);
+        await flushStoreToCloud(store);
+      }
+      res.json({ ok: true, connected: false, gmailEmail: '' });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/drafts/:id/push-gmail-draft', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      if (!user) {
+        res.status(401).json({ error: 'Authentification requise.' });
+        return;
+      }
+      const list = store.applicationDrafts?.[uid] || [];
+      const draft = list.find((d) => d.id === String(req.params.id || '').trim() && d.userUid === uid);
+      if (!draft) {
+        res.status(404).json({ error: 'Brouillon introuvable.' });
+        return;
+      }
+      if (!user.gmailIntegration?.verified || !user.gmailIntegration?.appPasswordEncrypted) {
+        res.status(400).json({
+          error: 'Connectez d’abord votre Gmail avec votre clé d’application Google (16 lettres).',
+        });
+        return;
+      }
+
+      let rawPass = '';
+      for (const sec of ACCEPTED_SESSION_SECRETS) {
+        rawPass = decryptGmailAppSecret(user.gmailIntegration.appPasswordEncrypted, sec);
+        if (rawPass) break;
+      }
+      if (!rawPass) {
+        res.status(400).json({
+          error: 'Votre clé Gmail doit être reconnectée pour des raisons de sécurité.',
+        });
+        return;
+      }
+
+      const toEmailRaw = String(req.body?.toEmail || '').trim();
+      const toEmail = toEmailRaw && isValidEmailAddress(toEmailRaw) ? toEmailRaw : undefined;
+      const cvPdfBuf = buildCvPdfBuffer(
+        draft.adaptedCv,
+        req.body?.language === 'en' ? 'en' : 'fr'
+      );
+      const safeFileBase = draft.cvVersionTitle.replace(/[^a-zA-Z0-9À-ÿ _-]+/g, '-').slice(0, 80);
+
+      const rawMime = await buildDraftMimeBuffer({
+        fromEmail: user.gmailIntegration.email,
+        fromName: `${user.firstName} ${user.lastName}`.trim() || draft.adaptedCv.fullName,
+        toEmail,
+        subject: draft.coverLetterSubject || `Candidature — ${draft.offerTitle} — ${draft.companyName}`,
+        bodyText: `${draft.coverLetter}\n\n---\nLien de l'annonce : ${draft.offerUrl}\nPréparé par EVOLYS (${draft.aiTransparencyLabel})`,
+        attachments: [
+          {
+            filename: `${safeFileBase}.pdf`,
+            content: cvPdfBuf,
+            contentType: 'application/pdf',
+          },
+        ],
+      });
+
+      const imapRes = await appendDraftToGmailImap({
+        gmailEmail: user.gmailIntegration.email,
+        appPassword: rawPass,
+        rawMime,
+      });
+
+      const nowIso = new Date().toISOString();
+      draft.gmailDraftCreatedAt = nowIso;
+      draft.gmailDraftEmail = user.gmailIntegration.email;
+      draft.updatedAt = nowIso;
+      writeStore(store);
+      await flushStoreToCloud(store);
+
+      res.json({
+        ok: true,
+        folderUsed: imapRes.folderUsed,
+        gmailEmail: user.gmailIntegration.email,
+        draft,
+        ...buildDraftsPayload(store, uid),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   const handleDailyAutoApplyCron = async (req: Request, res: Response) => {
     try {
       const cronSecret = (process.env.CRON_SECRET || '').trim();
@@ -11816,28 +12224,30 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }, 25000);
 
     setInterval(() => {
-      const now = new Date();
-      if (now.getHours() === 6 && now.getMinutes() < 10) {
+      void (async () => {
         const store = readStore();
-        const todayKey = now.toISOString().slice(0, 10);
-        if (store.lastAutoApplyCronDate !== todayKey) {
-          store.lastAutoApplyCronDate = todayKey;
-          writeStore(store);
-          void (async () => {
+        let ranAny = false;
+        const now = new Date();
+        for (const uid of Object.keys(store.users)) {
+          const u = store.users[uid];
+          if (!u || isAutomatedTestUserRecord(u)) continue;
+          if (u.accountStatus === 'deleted' || u.accountStatus === 'suspended') continue;
+          const prefs = normalizeAutoApplyPreferences(store, uid);
+          const existingDrafts = store.applicationDrafts?.[uid] || [];
+          const check = isUserScheduleDueNow(prefs, existingDrafts, now);
+          if (!check.due) continue;
+          if (!ranAny) {
             await ensureStoreHydrated();
-            for (const uid of Object.keys(store.users)) {
-              const u = store.users[uid];
-              if (!u || isAutomatedTestUserRecord(u)) continue;
-              if (u.accountStatus === 'deleted' || u.accountStatus === 'suspended') continue;
-              const prefs = normalizeAutoApplyPreferences(store, uid);
-              if (!prefs.enabled) continue;
-              await runAutoApplyForUser(store, uid, { runDate: todayKey }).catch(() => null);
-            }
-            writeStore(store);
-            await flushStoreToCloud(store);
-          })();
+          }
+          await runAutoApplyForUser(store, uid, { runDate: check.dateKey }).catch(() => null);
+          ranAny = true;
         }
-      }
+        if (ranAny) {
+          store.lastAutoApplyCronDate = now.toISOString().slice(0, 10);
+          writeStore(store);
+          await flushStoreToCloud(store);
+        }
+      })();
     }, 60 * 1000);
   }
 

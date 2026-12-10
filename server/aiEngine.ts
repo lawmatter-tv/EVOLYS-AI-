@@ -8018,6 +8018,7 @@ export interface AutoApplyAgentInput {
   cvText: string;
   structuredCv?: StructuredCvData;
   runDate?: string;
+  scheduleTime?: string;
   alreadyDraftedOfferUrls?: string[];
   prefetchedJobs?: Array<Partial<GroundedJobRecord> & { title: string; company: string; url: string }>;
 }
@@ -8417,6 +8418,12 @@ Détails : ${offerSummary}`;
 
     const adaptedCvText = formatStructuredCvTextServer(adaptedCv);
 
+    const rawSchedule = /^([01]\d|2[0-3]):([0-5]\d)$/.test(String(input.scheduleTime || '').trim())
+      ? String(input.scheduleTime).trim()
+      : '06:00';
+    const [shHour, shMin] = rawSchedule.split(':');
+    const scheduleLabel = `${Number(shHour)}h${shMin}`;
+
     drafts.push({
       id: draftId,
       userUid: input.userUid,
@@ -8438,7 +8445,7 @@ Détails : ${offerSummary}`;
       coverLetterSubject,
       coverLetter,
       atsKeywordsAdded,
-      aiTransparencyLabel: 'Brouillon généré par IA à 6h00 - à valider par vous',
+      aiTransparencyLabel: `Brouillon généré par IA à ${scheduleLabel} - à valider par vous`,
       aiEngine,
       runDate,
       generatedAt: nowIso,

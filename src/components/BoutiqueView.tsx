@@ -2,12 +2,18 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
+  Copy,
+  Download,
   ExternalLink,
+  Eye,
+  KeyRound,
   Loader2,
+  Lock,
   Minus,
   Plus,
   ShoppingBag,
   Trash2,
+  Unlock,
   X,
   XCircle,
 } from 'lucide-react';
@@ -20,6 +26,7 @@ import {
   checkoutBoutiqueCartRequest,
   confirmBoutiqueOrderRequest,
   fetchBoutiqueOrdersRequest,
+  fetchBoutiqueProductAccessRequest,
   fetchBoutiqueProductsRequest,
   sanitizeHttpUrl,
 } from '../utils/api';
@@ -35,6 +42,7 @@ const PRODUCT_IMAGES: Record<BoutiqueProduct['imageKey'], string> = {
 interface BoutiqueViewProps {
   language: AppLanguage;
   bearerToken: string | null;
+  isSubscriptionExpired?: boolean;
   pendingCheckoutSessionId?: string | null;
   pendingTransactionId?: string | null;
   onClearPendingSession?: () => void;
@@ -43,6 +51,7 @@ interface BoutiqueViewProps {
 export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
   language,
   bearerToken,
+  isSubscriptionExpired = false,
   pendingCheckoutSessionId,
   pendingTransactionId,
   onClearPendingSession,
@@ -55,6 +64,14 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
   const [cartOpen, setCartOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [checkingOut, setCheckingOut] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState<BoutiqueProduct | null>(null);
+  const [accessLoading, setAccessLoading] = useState(false);
+  const [unlockedPayload, setUnlockedPayload] = useState<{
+    deliveryContent: string;
+    deliveryUrl?: string;
+  } | null>(null);
+  const [accessLockedReason, setAccessLockedReason] = useState<string | null>(null);
+  const [copiedContent, setCopiedContent] = useState(false);
   const [sandboxSession, setSandboxSession] = useState<{
     sessionId: string;
     totalXof: number;
@@ -115,6 +132,58 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
     () => products.filter((p) => categoryFilter === 'all' || p.category === categoryFilter),
     [products, categoryFilter]
   );
+
+  const paidProductIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ord of orders) {
+      if (ord.status === 'paid' || ord.status === 'fulfilled') {
+        for (const item of ord.items || []) {
+          if (item.productId) ids.add(item.productId);
+        }
+      }
+    }
+    return ids;
+  }, [orders]);
+
+  const isProductUnlocked = (prod: BoutiqueProduct) =>
+    Boolean(prod.freeAccessWithoutSubscription || prod.priceXof === 0 || paidProductIds.has(prod.id));
+
+  const openProductModal = async (prod: BoutiqueProduct) => {
+    setSelectedProduct(prod);
+    setUnlockedPayload(null);
+    setAccessLockedReason(null);
+    setCopiedContent(false);
+    setAccessLoading(true);
+    try {
+      const res = await fetchBoutiqueProductAccessRequest(bearerToken, prod.id);
+      setUnlockedPayload({
+        deliveryContent: res.deliveryContent,
+        deliveryUrl: res.deliveryUrl,
+      });
+    } catch (err) {
+      setAccessLockedReason(
+        err instanceof Error
+          ? err.message
+          : 'Commandez ce produit spécifique pour débloquer son contenu complet.'
+      );
+    } finally {
+      setAccessLoading(false);
+    }
+  };
+
+  const handleDownloadDeliveryTxt = (prod: BoutiqueProduct, content: string) => {
+    const blob = new Blob([`${prod.title}\n${'='.repeat(prod.title.length)}\n\n${content}`], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${prod.title.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'evolys-produit'}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   const cartEntries = useMemo(() => {
     return Object.entries(cart)
@@ -249,6 +318,24 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
         </button>
       </div>
 
+      {isSubscriptionExpired && (
+        <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 flex items-start gap-3 text-xs sm:text-sm text-[var(--text-primary)]">
+          <Unlock className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+          <div>
+            <p className="font-bold">
+              {isEn
+                ? 'Free trial ended — EVOLYS Boutique remains open without a subscription'
+                : 'Essai terminé : la Boutique EVOLYS et vos produits spécifiques restent accessibles sans abonnement.'}
+            </p>
+            <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+              {isEn
+                ? 'Browse freely, unlock free specific resources directly, or purchase individual items anytime.'
+                : 'Consultez le catalogue librement, accédez immédiatement aux produits spécifiques ou achetez un article à l’unité.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -331,6 +418,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           {filteredProducts.map((prod) => {
             const imgSrc = PRODUCT_IMAGES[prod.imageKey] || prod.imageUrl;
             const inCartQty = cart[prod.id] || 0;
+            const unlocked = isProductUnlocked(prod);
             return (
               <article
                 key={prod.id}
@@ -350,6 +438,21 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                         <Briefcase className="w-8 h-8 text-[var(--accent-text)]" />
                         <span className="text-xs font-semibold">{prod.title}</span>
                       </div>
+                    )}
+                    {unlocked && (
+                      <span
+                        className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-[var(--status-ok)]"
+                        style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }}
+                      >
+                        <Unlock className="w-3 h-3" />
+                        {prod.freeAccessWithoutSubscription || prod.priceXof === 0
+                          ? isEn
+                            ? 'Open Access'
+                            : 'Accès libre'
+                          : isEn
+                            ? 'Purchased'
+                            : 'Débloqué'}
+                      </span>
                     )}
                   </div>
 
@@ -383,30 +486,56 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                   </div>
                 </div>
 
-                <div className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
+                <div className="px-5 pb-5 pt-3 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2.5">
                   <div>
                     <p className="text-base font-bold font-mono-tabular text-[var(--text-primary)]">
-                      {prod.priceXof.toLocaleString('fr-FR')} FCFA
+                      {prod.priceXof === 0
+                        ? isEn
+                          ? 'Free'
+                          : 'Gratuit'
+                        : `${prod.priceXof.toLocaleString('fr-FR')} FCFA`}
                     </p>
                     <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
-                      {prod.priceUsd.toFixed(2)} $ USD
+                      {prod.priceXof === 0
+                        ? isEn
+                          ? 'No subscription needed'
+                          : 'Sans abonnement'
+                        : `${prod.priceUsd.toFixed(2)} $ USD`}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => addToCart(prod.id)}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    {inCartQty > 0
-                      ? isEn
-                        ? `Add (${inCartQty})`
-                        : `Ajouter (${inCartQty})`
-                      : isEn
-                        ? 'Add to Cart'
-                        : 'Ajouter'}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void openProductModal(prod)}
+                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer whitespace-nowrap"
+                    >
+                      {unlocked ? <Unlock className="w-3.5 h-3.5 text-[var(--accent-text)]" /> : <Eye className="w-3.5 h-3.5" />}
+                      {unlocked
+                        ? isEn
+                          ? 'Open Product'
+                          : 'Accéder'
+                        : isEn
+                          ? 'Details'
+                          : 'Détails'}
+                    </button>
+                    {!unlocked && (
+                      <button
+                        type="button"
+                        onClick={() => addToCart(prod.id)}
+                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {inCartQty > 0
+                          ? isEn
+                            ? `Add (${inCartQty})`
+                            : `Ajouter (${inCartQty})`
+                          : isEn
+                            ? 'Buy'
+                            : 'Acheter'}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
             );
@@ -581,6 +710,137 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                   )}
                   {isEn ? 'Pay with Paystack' : 'Payer avec Paystack'}
                 </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Product Detail & Specific Product Access Modal */}
+      {selectedProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
+              <div>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                  {selectedProduct.deliveryType === 'session_booking'
+                    ? 'Coaching 1-à-1 EVOLYS'
+                    : 'Produit spécifique EVOLYS'}
+                </p>
+                <h2 className="text-lg font-bold text-[var(--text-primary)] mt-0.5">
+                  {selectedProduct.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedProduct(null)}
+                className="p-2 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[var(--text-secondary)] leading-relaxed">
+              {selectedProduct.description}
+            </p>
+
+            {selectedProduct.features.length > 0 && (
+              <ul className="space-y-1.5">
+                {selectedProduct.features.map((feat, idx) => (
+                  <li key={idx} className="text-xs text-[var(--text-primary)] flex items-start gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                    <span>{feat}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {accessLoading ? (
+              <div className="py-6 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
+                <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
+                <span>Vérification de votre accès produit...</span>
+              </div>
+            ) : unlockedPayload ? (
+              <div className="space-y-3 p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--accent)]/40">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--status-ok)]">
+                    <KeyRound className="w-3.5 h-3.5" />
+                    Produit débloqué (accessible sans abonnement)
+                  </span>
+                </div>
+                <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-3 max-h-60 overflow-y-auto font-sans">
+                  {unlockedPayload.deliveryContent}
+                </pre>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard
+                        ?.writeText(unlockedPayload.deliveryContent)
+                        .then(() => setCopiedContent(true))
+                        .catch(() => {});
+                    }}
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiedContent ? 'Copié' : 'Copier le contenu'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleDownloadDeliveryTxt(selectedProduct, unlockedPayload.deliveryContent)
+                    }
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Télécharger (.txt)
+                  </button>
+                  {(() => {
+                    const safeUrl = sanitizeHttpUrl(unlockedPayload.deliveryUrl);
+                    if (!safeUrl) return null;
+                    return (
+                      <a
+                        href={safeUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-xs font-bold text-[var(--accent-text)]"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Ouvrir la ressource
+                      </a>
+                    );
+                  })()}
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-3">
+                <div className="flex items-start gap-2 text-xs text-[var(--text-secondary)]">
+                  <Lock className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                  <span>
+                    {accessLockedReason ||
+                      'Cet article spécifique est disponible à l’achat individuel même sans abonnement actif.'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
+                    {selectedProduct.priceXof.toLocaleString('fr-FR')} FCFA ({selectedProduct.priceUsd.toFixed(2)} $)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addToCart(selectedProduct.id);
+                      setSelectedProduct(null);
+                    }}
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] rounded-xl cursor-pointer"
+                  >
+                    <ShoppingBag className="w-3.5 h-3.5" />
+                    Acheter ce produit
+                  </button>
+                </div>
               </div>
             )}
           </div>
