@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppLanguage } from '../types';
 
@@ -7,102 +7,148 @@ interface LogoSplashScreenProps {
   onFinish: () => void;
 }
 
+const SPLASH_VIDEO_SRC =
+  '/assets/aistudio/Animation_de_logo_EVOLYS_a64e44ea_t0.3-5_b612d571.mp4';
+const SPLASH_FALLBACK_LOGO_SRC = '/assets/aistudio/image_74900d68.png';
+const SPLASH_STORAGE_KEY = 'evolys_splash_shown';
+
 export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
   language,
   onFinish,
 }) => {
   const [visible, setVisible] = useState<boolean>(() => {
     try {
-      return sessionStorage.getItem('evolys_splash_shown') !== '1';
+      return sessionStorage.getItem(SPLASH_STORAGE_KEY) !== '1';
     } catch {
       return true;
     }
   });
+  const [prefersReducedMotion] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  });
+  const [useStaticFallback, setUseStaticFallback] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  });
   const [imgError, setImgError] = useState(false);
-  const isEn = language === 'en';
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onFinishRef = useRef(onFinish);
+  onFinishRef.current = onFinish;
+  const dismissedRef = useRef(false);
+
+  const dismiss = useCallback((immediate = false) => {
+    if (dismissedRef.current) return;
+    dismissedRef.current = true;
+    setVisible(false);
+    window.setTimeout(() => {
+      onFinishRef.current();
+    }, immediate ? 80 : 280);
+  }, []);
 
   useEffect(() => {
     if (!visible) {
-      onFinish();
+      onFinishRef.current();
       return;
     }
+
     try {
-      sessionStorage.setItem('evolys_splash_shown', '1');
+      sessionStorage.setItem(SPLASH_STORAGE_KEY, '1');
     } catch {
       // Ignore storage availability errors
     }
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const duration = prefersReduced ? 180 : 420;
 
-    const timer = setTimeout(() => {
-      setVisible(false);
-      setTimeout(onFinish, prefersReduced ? 60 : 180);
-    }, duration);
+    if (prefersReducedMotion) {
+      const reducedTimer = window.setTimeout(() => dismiss(true), 280);
+      return () => window.clearTimeout(reducedTimer);
+    }
 
-    return () => clearTimeout(timer);
-  }, [visible, onFinish]);
+    // Safety ceiling so splash never blocks the app if a device suspends video playback
+    const safetyTimer = window.setTimeout(() => dismiss(false), 6200);
 
-  if (!visible) return null;
+    const video = videoRef.current;
+    if (video) {
+      video.muted = true;
+      video.defaultMuted = true;
+      video.playsInline = true;
+      const playPromise = video.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          setUseStaticFallback(true);
+        });
+      }
+    }
+
+    return () => window.clearTimeout(safetyTimer);
+  }, [visible, prefersReducedMotion, dismiss]);
+
+  useEffect(() => {
+    if (!visible || !useStaticFallback || prefersReducedMotion) return;
+    const fallbackTimer = window.setTimeout(() => dismiss(false), 900);
+    return () => window.clearTimeout(fallbackTimer);
+  }, [visible, useStaticFallback, prefersReducedMotion, dismiss]);
+
+  const isEn = language === 'en';
 
   return (
     <AnimatePresence>
       {visible && (
         <motion.div
+          key="evolys-splash-overlay"
           initial={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          onClick={() => {
-            setVisible(false);
-            setTimeout(onFinish, 100);
-          }}
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 select-none cursor-pointer"
-          style={{ backgroundImage: 'var(--bg-ambient-mesh)' }}
+          transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
+          onClick={() => dismiss(false)}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none cursor-pointer evolys-splash-backdrop"
           aria-label="EVOLYS"
         >
-          <div className="relative flex flex-col items-center gap-5">
+          {!useStaticFallback ? (
+            <div className="relative w-full max-w-4xl px-2 sm:px-6 flex items-center justify-center">
+              <video
+                ref={videoRef}
+                src={SPLASH_VIDEO_SRC}
+                autoPlay
+                muted
+                playsInline
+                preload="auto"
+                onEnded={() => dismiss(false)}
+                onError={() => setUseStaticFallback(true)}
+                className="w-full h-auto max-h-[82dvh] object-contain pointer-events-none evolys-splash-video-mask"
+              />
+            </div>
+          ) : (
             <motion.div
-              initial={{ scale: 0.84, opacity: 0, y: 10 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex items-center justify-center px-8 py-6 rounded-[24px] tg-group"
+              initial={{ scale: 0.92, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
+              className="flex flex-col items-center justify-center px-6"
             >
               {!imgError ? (
                 <img
-                  src="/assets/aistudio/image_74900d68.png"
+                  src={SPLASH_FALLBACK_LOGO_SRC}
                   alt="EVOLYS"
                   onError={() => setImgError(true)}
-                  className="h-11 sm:h-14 w-auto object-contain dark:brightness-125"
+                  className="h-12 sm:h-16 w-auto object-contain"
                 />
               ) : (
-                <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--accent-text)]">
+                <span className="font-display text-4xl font-extrabold tracking-tight text-[#007AFF]">
                   EVOLYS
                 </span>
               )}
             </motion.div>
+          )}
 
-            <motion.div
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.25, duration: 0.45 }}
-              className="flex flex-col items-center gap-2.5 text-center"
-            >
-              <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-[var(--accent-text)]">
-                {isEn
-                  ? 'Training · Employability · AI Studio'
-                  : 'Formation · Employabilité · Studio IA'}
-              </p>
-              <div className="w-40 h-1 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
-                <motion.div
-                  initial={{ x: '-100%' }}
-                  animate={{ x: '0%' }}
-                  transition={{ duration: 1.05, ease: [0.22, 1, 0.36, 1] }}
-                  className="h-full w-full bg-[var(--accent)] rounded-full"
-                />
-              </div>
-            </motion.div>
-          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              dismiss(false);
+            }}
+            className="fixed bottom-6 right-5 sm:bottom-8 sm:right-8 min-h-[44px] px-4 py-2 rounded-full bg-white/80 hover:bg-white text-slate-700 text-xs font-semibold border border-slate-900/10 shadow-sm backdrop-blur-md transition-colors cursor-pointer"
+          >
+            {isEn ? 'Skip' : 'Passer'}
+          </button>
         </motion.div>
       )}
     </AnimatePresence>

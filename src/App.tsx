@@ -92,6 +92,7 @@ import { PromoTasksHub } from './components/PromoTasksHub';
 import { BoutiqueView } from './components/BoutiqueView';
 import { AutoDraftsView } from './components/AutoDraftsView';
 import { EvolysEmblem } from './components/EvolysEmblem';
+import { LogoSplashScreen } from './components/LogoSplashScreen';
 import {
   AlertTriangle,
   Bell,
@@ -388,6 +389,13 @@ export default function App() {
   const [accountStatusNotice, setAccountStatusNotice] = useState<string | null>(null);
   const [paymentReturnNotice, setPaymentReturnNotice] = useState<string | null>(null);
   const [logoLoadError, setLogoLoadError] = useState(false);
+  const [showSplash, setShowSplash] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('evolys_splash_shown') !== '1';
+    } catch {
+      return true;
+    }
+  });
 
   const [recruiterFeedbackToken, setRecruiterFeedbackToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
@@ -2256,6 +2264,12 @@ export default function App() {
         currentUser ? 'pb-24 md:pb-0' : ''
       }`}
     >
+      {showSplash && (
+        <LogoSplashScreen
+          language={language}
+          onFinish={() => setShowSplash(false)}
+        />
+      )}
       {/* Subtle Telegram Blue Ambient Light Layer */}
       <div
         aria-hidden="true"

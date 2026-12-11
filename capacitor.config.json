@@ -14,11 +14,11 @@
     ]
   },
   "android": {
-    "backgroundColor": "#0a4d30",
+    "backgroundColor": "#ffffff",
     "allowMixedContent": false
   },
   "ios": {
-    "backgroundColor": "#0a4d30",
+    "backgroundColor": "#ffffff",
     "contentInset": "automatic"
   }
 }

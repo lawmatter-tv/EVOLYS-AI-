@@ -360,6 +360,15 @@
   padding-bottom: max(0.35rem, env(safe-area-inset-bottom));
 }
 
+.evolys-splash-backdrop {
+  background: radial-gradient(circle at 50% 48%, #f4f4f5 0%, #eaeaea 50%, #dedede 100%);
+}
+
+.evolys-splash-video-mask {
+  -webkit-mask-image: radial-gradient(ellipse 94% 90% at 50% 50%, #000 76%, transparent 100%);
+  mask-image: radial-gradient(ellipse 94% 90% at 50% 50%, #000 76%, transparent 100%);
+}
+
 @media print {
   header,
   nav,
