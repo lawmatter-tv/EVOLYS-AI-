@@ -13,7 +13,6 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
 }) => {
   const isRetry = mood === 'retry';
   const fill = isRetry ? 'var(--status-err)' : 'var(--accent)';
-  const depth = isRetry ? '#991b1b' : 'var(--accent-depth)';
 
   return (
     <div
@@ -28,25 +27,17 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
       >
-        {/* Tactile EVOLYS bottom depth crescent */}
-        <circle cx="32" cy="35" r="27" fill={depth} />
-        {/* Official EVOLYS circular emerald mark */}
-        <circle cx="32" cy="31" r="27" fill={fill} />
-        {/* Crisp 4-pointed white concave star cutout from EVOLYS emblem */}
+        <defs>
+          <linearGradient id="evolysTgOrb" x1="12" y1="8" x2="54" y2="58" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor={isRetry ? '#FF6961' : '#38AEFF'} />
+            <stop offset="100%" stopColor={isRetry ? '#D70015' : fill} />
+          </linearGradient>
+        </defs>
+        <circle cx="32" cy="32" r="28" fill="url(#evolysTgOrb)" />
         <path
-          d="M32 10C33.8 24.5 39.5 29.2 53 31C39.5 32.8 33.8 37.5 32 52C30.2 37.5 24.5 32.8 11 31C24.5 29.2 30.2 24.5 32 10Z"
+          d="M32 12C33.8 25.5 39 30.2 52 32C39 33.8 33.8 38.5 32 52C30.2 38.5 25 33.8 12 32C25 30.2 30.2 25.5 32 12Z"
           fill="#FFFFFF"
         />
-        {mood === 'happy' && (
-          <circle
-            cx="52"
-            cy="12"
-            r="6"
-            fill="#F59E0B"
-            stroke="#FFFFFF"
-            strokeWidth="2"
-          />
-        )}
       </svg>
     </div>
   );

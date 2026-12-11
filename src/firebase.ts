@@ -227,6 +227,30 @@ export async function consumeFirebaseRedirectResult(): Promise<{
   }
 }
 
+export async function signInWithGoogleAccount(): Promise<{ user: User }> {
+  const provider = new GoogleAuthProvider();
+  provider.addScope('email');
+  provider.addScope('profile');
+  provider.setCustomParameters({ prompt: 'select_account' });
+
+  isSigningIn = true;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    return { user: result.user };
+  } catch (err) {
+    const code = (err as { code?: string })?.code || '';
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, provider);
+    }
+    throw err;
+  } finally {
+    isSigningIn = false;
+  }
+}
+
 export async function connectGmailComposeAccount(): Promise<{
   user: User;
   gmailAccessToken: string | null;

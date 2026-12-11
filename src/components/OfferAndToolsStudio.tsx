@@ -1198,7 +1198,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               </button>
             )}
           </div>
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 space-y-5">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
@@ -1295,14 +1295,14 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               className="!p-3.5 !rounded-2xl !bg-[var(--bg-grouped)]"
             >
               <div className="pt-2 space-y-3">
-                <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
+                <div className="flex items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full w-fit">
                   <button
                     type="button"
                     onClick={() => setExternalImportMode('url')}
-                    className={`min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-lg cursor-pointer transition-colors ${
+                    className={`min-h-[32px] px-3.5 py-1 text-[11px] font-semibold rounded-full cursor-pointer transition-colors ${
                       externalImportMode === 'url'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {isEn ? 'By URL Link' : 'Par lien URL'}
@@ -1310,10 +1310,10 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                   <button
                     type="button"
                     onClick={() => setExternalImportMode('text')}
-                    className={`min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-lg cursor-pointer transition-colors ${
+                    className={`min-h-[32px] px-3.5 py-1 text-[11px] font-semibold rounded-full cursor-pointer transition-colors ${
                       externalImportMode === 'text'
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {isEn ? 'Paste Offer Text' : 'Coller le texte'}
@@ -1862,7 +1862,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleRunOfferCompare}
-            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4"
+            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4"
           >
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               {isEn ? 'Compare & Adapt CV to an Offer' : 'Comparer & Réadapter le CV à une offre'}
@@ -1989,7 +1989,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
             </button>
           </form>
 
-          <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6">
+          <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6">
             {!matchResult ? (
               <div className="py-16 text-center space-y-2">
                 <Target className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
@@ -2093,7 +2093,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {/* TAB 3: 5 Giants */}
       {activeTab === 'companies' && (
         <div className="space-y-6">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
             <div className="flex-1">
               <label className="block text-xs font-semibold text-[var(--text-primary)] mb-1.5">
                 {isEn
@@ -2194,7 +2194,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {/* TAB 4: Tailored Cover Letter & Direct Gmail Application Send */}
       {activeTab === 'cover-letter' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          <div className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4">
+          <div className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4">
             <h2 className="text-base font-bold text-[var(--text-primary)]">
               {isEn ? 'Tailored Cover Letter' : 'Lettre de motivation sur mesure'}
             </h2>
@@ -2232,16 +2232,16 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                 <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                   {isEn ? 'Tone' : 'Ton de rédaction'}
                 </label>
-                <div className="grid grid-cols-3 gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
+                <div className="grid grid-cols-3 gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full">
                   {(['professionnel', 'dynamique', 'sobre'] as const).map((t) => (
                     <button
                       key={t}
                       type="button"
                       onClick={() => setLetterTone(t)}
-                      className={`min-h-[36px] py-1.5 text-xs font-semibold rounded-lg capitalize cursor-pointer ${
+                      className={`min-h-[36px] py-1.5 text-xs font-semibold rounded-full capitalize transition-colors cursor-pointer ${
                         letterTone === t
-                          ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)]'
+                          ? 'bg-[var(--accent)] text-white shadow-xs'
+                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                       }`}
                     >
                       {t}
@@ -2286,7 +2286,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           </div>
 
           <div className="lg:col-span-7 space-y-5">
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4">
               {!coverLetter && !editedLetterText ? (
                 <div className="py-12 text-center space-y-2">
                   <Briefcase className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
@@ -2364,10 +2364,10 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
             </div>
 
             {/* Direct Gmail Application Sender */}
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+                  <div className="w-9 h-9 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
                     <Mail className="w-4 h-4" />
                   </div>
                   <div>
@@ -2474,7 +2474,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
       {/* TAB 5: Personalized Interview Prep + STAR Method Responses */}
       {activeTab === 'interview' && (
         <div className="space-y-6">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div>
                 <h2 className="text-base font-bold text-[var(--text-primary)]">
@@ -2652,7 +2652,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4 shadow-2xl">
+          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] p-6 space-y-4 shadow-2xl">
             <h3 className="text-base font-bold text-[var(--text-primary)]">
               {isEn ? 'Confirm Sending via Gmail' : 'Confirmer l’envoi via Gmail'}
             </h3>
@@ -2712,7 +2712,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-w-xl w-full max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4 shadow-2xl">
+          <div className="max-w-xl w-full max-h-[92vh] overflow-y-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] p-5 sm:p-6 space-y-4 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">

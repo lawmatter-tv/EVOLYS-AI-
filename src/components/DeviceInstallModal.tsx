@@ -235,17 +235,17 @@ Categories=Office;Utility;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
     >
-      <div className="w-full max-w-lg bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl shadow-2xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto">
+      <div className="w-full max-w-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[24px] shadow-2xl p-5 sm:p-6 space-y-5 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <img
               src="/pwa-192x192.png"
               alt="EVOLYS"
-              className="w-11 h-11 rounded-2xl border-2 border-[var(--border-strong)] object-contain bg-white shrink-0"
+              className="w-11 h-11 rounded-[12px] border border-[var(--border-hairline)] object-contain bg-white shrink-0"
             />
             <div>
               <h3 className="text-base font-bold text-[var(--text-primary)]">
@@ -262,7 +262,7 @@ Categories=Office;Utility;
             type="button"
             onClick={onClose}
             aria-label="Fermer"
-            className="min-w-[38px] min-h-[38px] rounded-xl border-2 border-[var(--border-strong)] flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
+            className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--bg-grouped)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -288,15 +288,15 @@ Categories=Office;Utility;
                   setSelectedOs(item.id);
                   setStatusFeedback(null);
                 }}
-                className={`min-h-[56px] p-3 rounded-2xl border-2 border-b-4 text-left transition-all cursor-pointer active:border-b-2 active:translate-y-[1px] flex items-center gap-2.5 ${
+                className={`min-h-[54px] p-3 rounded-[16px] border text-left transition-all cursor-pointer active:scale-[0.985] flex items-center gap-2.5 ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)]/50'
+                    ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
                 <div className="min-w-0">
-                  <p className="text-xs font-bold leading-tight">
+                  <p className="text-xs font-semibold leading-tight">
                     {item.label}
                     {detectedOs === item.id && (
                       <span className="ml-1 text-[10px] font-semibold opacity-80">•</span>
@@ -312,10 +312,10 @@ Categories=Office;Utility;
         </div>
 
         {/* OS-Specific Guide */}
-        <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2.5 text-xs text-[var(--text-primary)]">
+        <div className="p-4 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2.5 text-xs text-[var(--text-primary)]">
           {selectedOs === 'ios' && (
             <>
-              <p className="font-bold flex items-center gap-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
                 <Share className="w-4 h-4 text-[var(--accent-text)]" />
                 {isEn ? 'Apple iOS (iPhone / iPad)' : 'Apple iOS (iPhone / iPad)'}
               </p>
@@ -328,7 +328,7 @@ Categories=Office;Utility;
           )}
           {selectedOs === 'android' && (
             <>
-              <p className="font-bold flex items-center gap-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
                 <Smartphone className="w-4 h-4 text-[var(--accent-text)]" />
                 Android (WebAPK Chrome)
               </p>
@@ -345,7 +345,7 @@ Categories=Office;Utility;
           )}
           {selectedOs === 'mac' && (
             <>
-              <p className="font-bold flex items-center gap-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
                 <Laptop className="w-4 h-4 text-[var(--accent-text)]" />
                 Mac (macOS)
               </p>
@@ -358,7 +358,7 @@ Categories=Office;Utility;
           )}
           {selectedOs === 'windows' && (
             <>
-              <p className="font-bold flex items-center gap-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
                 <Monitor className="w-4 h-4 text-[var(--accent-text)]" />
                 Windows (10 / 11)
               </p>
@@ -371,7 +371,7 @@ Categories=Office;Utility;
           )}
           {selectedOs === 'linux' && (
             <>
-              <p className="font-bold flex items-center gap-1.5">
+              <p className="font-semibold flex items-center gap-1.5">
                 <Terminal className="w-4 h-4 text-[var(--accent-text)]" />
                 Linux (Ubuntu / Fedora / Debian)
               </p>
@@ -385,7 +385,7 @@ Categories=Office;Utility;
         </div>
 
         {statusFeedback && (
-          <div className="p-3 rounded-xl bg-[var(--status-ok-bg)] text-[var(--status-ok)] text-xs font-medium flex items-start gap-2">
+          <div className="p-3 rounded-[14px] bg-[var(--status-ok-bg)] text-[var(--status-ok)] text-xs font-medium flex items-start gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{statusFeedback}</span>
           </div>
@@ -396,7 +396,7 @@ Categories=Office;Utility;
             <button
               type="button"
               onClick={handleInstallAction}
-              className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <Download className="w-4 h-4 shrink-0" />
               {selectedOs === 'android'
@@ -425,7 +425,7 @@ Categories=Office;Utility;
             <button
               type="button"
               onClick={onApplyUpdate}
-              className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] border border-[var(--accent)]/25 active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               {isEn ? 'Update Now' : 'Mettre à jour'}
@@ -435,7 +435,7 @@ Categories=Office;Utility;
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2.5 text-xs font-bold text-[var(--text-secondary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+            className="min-h-[42px] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
           >
             {isEn ? 'Close' : 'Fermer'}
           </button>
@@ -490,7 +490,7 @@ export const StartupInstallPromptBanner: React.FC<StartupInstallPromptBannerProp
 
   if (hasUpdateAvailable) {
     return (
-      <div className="mb-4 p-3.5 sm:px-5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 p-3.5 sm:px-5 rounded-[18px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <RefreshCw className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
           <p className="text-xs font-semibold text-[var(--text-primary)]">
@@ -502,7 +502,7 @@ export const StartupInstallPromptBanner: React.FC<StartupInstallPromptBannerProp
         <button
           type="button"
           onClick={onApplyUpdate}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-bold hover:bg-[var(--accent-hover)] cursor-pointer shrink-0"
+          className="min-h-[36px] px-4 py-1.5 rounded-full bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)] cursor-pointer shrink-0"
         >
           {isEn ? 'Apply Update' : 'Actualiser EVOLYS'}
         </button>
@@ -515,15 +515,15 @@ export const StartupInstallPromptBanner: React.FC<StartupInstallPromptBannerProp
   const osLabel = OS_ITEMS.find((o) => o.id === detectedOs)?.label || 'Mobile / PC';
 
   return (
-    <div className="mb-4 p-3.5 sm:px-5 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] flex flex-wrap items-center justify-between gap-3">
+    <div className="mb-4 p-3.5 sm:px-5 rounded-[18px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] flex flex-wrap items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
         <img
           src="/pwa-192x192.png"
           alt="EVOLYS"
-          className="w-9 h-9 rounded-xl border-2 border-[var(--border-strong)] object-contain bg-white shrink-0"
+          className="w-9 h-9 rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white shrink-0"
         />
         <div className="min-w-0">
-          <p className="text-xs font-bold text-[var(--text-primary)]">
+          <p className="text-xs font-semibold text-[var(--text-primary)]">
             {isEn
               ? `Install EVOLYS App (${osLabel})`
               : `Installez l’application EVOLYS (${osLabel})`}
@@ -540,7 +540,7 @@ export const StartupInstallPromptBanner: React.FC<StartupInstallPromptBannerProp
         <button
           type="button"
           onClick={onOpenInstallModal}
-          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-bold hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer"
+          className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--accent)] text-white text-xs font-semibold hover:bg-[var(--accent-hover)] active:scale-[0.985] transition-all cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           {isEn ? 'Install' : 'Installer'}
@@ -549,7 +549,7 @@ export const StartupInstallPromptBanner: React.FC<StartupInstallPromptBannerProp
           type="button"
           onClick={handleDismiss}
           aria-label="Ignorer"
-          className="min-w-[38px] min-h-[38px] rounded-xl border-2 border-[var(--border-strong)] flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
+          className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>

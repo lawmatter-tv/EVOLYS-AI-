@@ -117,7 +117,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
     return (
       <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
         <div
-          className="p-6 rounded-3xl border space-y-2"
+          className="p-6 rounded-[22px] border space-y-2"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
@@ -138,7 +138,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
         <button
           type="button"
           onClick={onExitToApp}
-          className="min-h-[42px] px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+          className="min-h-[40px] px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
         >
           Découvrir EVOLYS
         </button>
@@ -149,13 +149,13 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
       {/* Header Banner */}
-      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-7 space-y-3">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] shadow-[var(--shadow-soft)] p-5 sm:p-7 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <ShieldCheck className="w-4 h-4" />
             Portail Recruteur EVOLYS · Support : {supportEmail}
           </div>
-          <span className="text-xs font-mono-tabular px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold">
+          <span className="text-xs font-mono-tabular px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold">
             ATS {appData.atsScore}/100 · Match {appData.matchScore}%
           </span>
         </div>
@@ -173,8 +173,8 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
       {/* 3-File Dossier Preview */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Piece 1: CV */}
-        <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] shadow-[var(--shadow-soft)] p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <UserCheck className="w-4 h-4" />
             1. CV Structuré
           </div>
@@ -214,8 +214,8 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
         </section>
 
         {/* Piece 2: Cover Letter */}
-        <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] shadow-[var(--shadow-soft)] p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <FileText className="w-4 h-4" />
             2. Lettre de motivation
           </div>
@@ -225,8 +225,8 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
         </section>
 
         {/* Piece 3: AI Stats & Analysis Dossier */}
-        <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] shadow-[var(--shadow-soft)] p-5 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <Award className="w-4 h-4" />
             3. Fiche d’analyse & stats IA
           </div>
@@ -257,7 +257,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
 
       {/* Interactive Recruiter Decision Form */}
       {submittedResult ? (
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 sm:p-8 space-y-4">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] shadow-[var(--shadow-soft)] p-6 sm:p-8 space-y-4">
           <div className="flex items-center gap-2.5 text-[var(--status-ok)]">
             <CheckCircle2 className="w-6 h-6 shrink-0" />
             <h2 className="text-lg font-bold text-[var(--text-primary)]">
@@ -267,14 +267,14 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
           <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
             Notre assistant IA a généré et envoyé automatiquement au candidat (et à l’administrateur EVOLYS) le message ci-dessous :
           </p>
-          <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-line leading-relaxed">
+          <div className="p-4 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-line leading-relaxed">
             {submittedResult.aiCandidateMessage}
           </div>
         </div>
       ) : (
         <form
           onSubmit={handleSubmit}
-          className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-8 space-y-5"
+          className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] shadow-[var(--shadow-soft)] p-5 sm:p-8 space-y-5"
         >
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-[var(--text-primary)]">
@@ -289,10 +289,10 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
             <button
               type="button"
               onClick={() => setDecision('yes')}
-              className={`min-h-[56px] p-4 rounded-2xl border-2 border-b-4 text-left flex items-center gap-3 active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all ${
+              className={`min-h-[56px] p-4 rounded-[18px] border text-left flex items-center gap-3 active:scale-[0.985] cursor-pointer transition-all ${
                 decision === 'yes'
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--accent-text)]'
-                  : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)]/60'
+                  ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--accent-text)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
               }`}
             >
               <CheckCircle2 className="w-5 h-5 shrink-0" />
@@ -305,10 +305,10 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
             <button
               type="button"
               onClick={() => setDecision('no')}
-              className={`min-h-[56px] p-4 rounded-2xl border-2 border-b-4 text-left flex items-center gap-3 active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all ${
+              className={`min-h-[56px] p-4 rounded-[18px] border text-left flex items-center gap-3 active:scale-[0.985] cursor-pointer transition-all ${
                 decision === 'no'
-                  ? 'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]'
-                  : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--status-err)]/60'
+                  ? 'border-[var(--status-err)] ring-1 ring-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--status-err)]/50'
               }`}
             >
               <XCircle className="w-5 h-5 shrink-0" />
@@ -320,7 +320,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
           </div>
 
           {decision === 'no' && (
-            <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-3">
+            <div className="p-4 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-3">
               <label className="block text-xs font-semibold text-[var(--text-primary)]">
                 Motif ou conseil rapide pour le candidat (optionnel)
               </label>
@@ -329,13 +329,13 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                 value={refusalReason}
                 onChange={(e) => setRefusalReason(e.target.value)}
                 placeholder="Ex : Expérience insuffisante sur le volet comptabilité OHADA, ou poste déjà pourvu..."
-                className="w-full p-3 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
             </div>
           )}
 
           {decision === 'yes' && (
-            <div className="p-4 sm:p-5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-4">
+            <div className="p-4 sm:p-5 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
@@ -346,7 +346,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                     value={recruiterName}
                     onChange={(e) => setRecruiterName(e.target.value)}
                     placeholder="Ex : Mme Traoré, RH"
-                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                   />
                 </div>
                 <div>
@@ -359,7 +359,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                     required
                     value={interviewDate}
                     onChange={(e) => setInterviewDate(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                   />
                 </div>
                 <div>
@@ -372,7 +372,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                     required
                     value={interviewTime}
                     onChange={(e) => setInterviewTime(e.target.value)}
-                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                   />
                 </div>
               </div>
@@ -385,10 +385,10 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setInterviewMode('online')}
-                    className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl border-2 border-b-4 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer ${
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full border active:scale-[0.985] transition-all cursor-pointer ${
                       interviewMode === 'online'
                         ? 'bg-[var(--accent-soft)]/50 border-[var(--accent)] text-[var(--accent-text)]'
-                        : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)]/60'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                     }`}
                   >
                     <Globe className="w-3.5 h-3.5" />
@@ -397,10 +397,10 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setInterviewMode('in_person')}
-                    className={`min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl border-2 border-b-4 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer ${
+                    className={`min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full border active:scale-[0.985] transition-all cursor-pointer ${
                       interviewMode === 'in_person'
                         ? 'bg-[var(--accent-soft)]/50 border-[var(--accent)] text-[var(--accent-text)]'
-                        : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-secondary)] hover:border-[var(--accent)]/60'
+                        : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                     }`}
                   >
                     <MapPin className="w-3.5 h-3.5" />
@@ -419,7 +419,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                     value={interviewLink}
                     onChange={(e) => setInterviewLink(e.target.value)}
                     placeholder="https://meet.google.com/..."
-                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                   />
                 </div>
               ) : (
@@ -434,7 +434,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                       value={interviewLocation}
                       onChange={(e) => setInterviewLocation(e.target.value)}
                       placeholder="Ex : ACI 2000, Immeuble X, 2e étage, Bamako"
-                      className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                      className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                     />
                   </div>
                   <div>
@@ -446,7 +446,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                       value={interviewLink}
                       onChange={(e) => setInterviewLink(e.target.value)}
                       placeholder="https://maps.google.com/?q=..."
-                      className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                      className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                     />
                   </div>
                 </div>
@@ -461,7 +461,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                   value={highlights}
                   onChange={(e) => setHighlights(e.target.value)}
                   placeholder="Ex : Expérience terrain solide et adéquation avec nos outils..."
-                  className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                  className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                 />
               </div>
 
@@ -475,7 +475,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                     value={companyNotes}
                     onChange={(e) => setCompanyNotes(e.target.value)}
                     placeholder="Ex : Apporter copie des diplômes ou portfolio..."
-                    className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                    className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                   />
                 </div>
                 <div>
@@ -487,7 +487,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
                     value={candidateQuestions}
                     onChange={(e) => setCandidateQuestions(e.target.value)}
                     placeholder="Ex : Quelle est votre disponibilité et prétention salariale ?"
-                    className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                    className="w-full p-2.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[10px]"
                   />
                 </div>
               </div>
@@ -495,7 +495,7 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
           )}
 
           {error && (
-            <p className="text-xs font-medium p-3 rounded-xl" style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}>
+            <p className="text-xs font-medium p-3 rounded-[12px]" style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}>
               {error}
             </p>
           )}
@@ -504,14 +504,14 @@ export const RecruiterFeedbackView: React.FC<RecruiterFeedbackViewProps> = ({
             <button
               type="button"
               onClick={onExitToApp}
-              className="min-h-[42px] px-4 py-2 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] px-4 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               Retour à EVOLYS
             </button>
             <button
               type="submit"
               disabled={!decision || submitting}
-              className="min-h-[44px] inline-flex items-center gap-2 px-6 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-50"
+              className="min-h-[42px] inline-flex items-center gap-2 px-6 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer disabled:opacity-50"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               Envoyer la réponse via EVOLYS IA

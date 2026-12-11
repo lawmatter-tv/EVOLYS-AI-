@@ -54,6 +54,7 @@ import {
 } from './lib/supabaseAuth';
 import {
   auth,
+  consumeFirebaseRedirectResult,
   ensureFirestoreUserProfile,
   firebaseSignOut,
   getAcademyStateFromFirestore,
@@ -98,6 +99,7 @@ import {
   Building2,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   CreditCard,
   FileCheck2,
   FilePlus2,
@@ -487,6 +489,10 @@ export default function App() {
     localStorage.setItem(STORAGE_THEME_KEY, themeMode);
     document.documentElement.setAttribute('data-theme', themeMode);
     document.documentElement.style.colorScheme = themeMode === 'light' ? 'light' : 'dark';
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', themeMode === 'dark' ? '#000000' : '#f2f2f7');
+    }
   }, [themeMode]);
 
   useEffect(() => {
@@ -895,158 +901,206 @@ export default function App() {
     }
     window.addEventListener('evolys:navigate', onCustomNav);
 
-    if (explicitlyLoggedOut) {
-      setAuthChecking(false);
-      return () => {
-        unsubscribeSupabase();
-        window.clearInterval(statsIntervalId);
-        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
-          navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    let unmounted = false;
+    void (async () => {
+      try {
+        const redirectRes = await consumeFirebaseRedirectResult().catch(() => null);
+        if (unmounted) return;
+        if (redirectRes?.gmailAccessToken) {
+          setGmailAccessToken(redirectRes.gmailAccessToken);
         }
-        window.removeEventListener('evolys:navigate', onCustomNav);
-      };
-    }
-
-    getMeRequest(savedToken)
-      .then(async (res) => {
-        if (res?.user) {
-          const effectiveToken = res.token || savedToken;
-          if (res.accountVaultToken) {
-            saveAccountVaultTokens([res.user.email, res.user.phone], res.accountVaultToken);
-          }
-          await activateAccountWorkspace(res.user, effectiveToken);
-        }
-      })
-      .catch(async (err) => {
-        const status = (err as { status?: number })?.status;
-        const code = (err as { code?: string })?.code;
-        if (code === 'ACCOUNT_BANNED') {
-          setAccountStatusNotice(
-            err instanceof Error
-              ? err.message
-              : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
-          );
-          hydratedUidRef.current = null;
+        if (redirectRes?.user) {
           try {
-            localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-            localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
+            localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
           } catch {
             // Ignore storage error
           }
-          setCurrentUser(null);
-          setActiveApiBearerToken(null);
-          setOtpBearerToken(null);
-          setHistory([]);
-          setApplications([]);
+          try {
+            const idToken = await redirectRes.user.getIdToken();
+            const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
+              ensureFirestoreUserProfile(
+                redirectRes.user,
+                { authMethod: 'google', locality: userLocality },
+                userLocality
+              ).catch(() => undefined),
+              listCvsFromFirestore(redirectRes.user.uid).catch(() => []),
+              listApplicationsFromFirestore(redirectRes.user.uid).catch(() => []),
+              getAcademyStateFromFirestore(redirectRes.user.uid).catch(() => null),
+            ]);
+            const restored = await cloudRestoreSessionRequest({
+              idToken,
+              identifier: profile?.email || redirectRes.user.email || undefined,
+              profile,
+              cvs: cloudCvs,
+              applications: cloudApps,
+              academy: cloudAcademy,
+            });
+            if (!unmounted && restored?.user) {
+              if (restored.accountVaultToken) {
+                saveAccountVaultTokens(
+                  [restored.user.email, restored.user.phone],
+                  restored.accountVaultToken
+                );
+              }
+              await activateAccountWorkspace(restored.user, restored.token, {
+                cvs: cloudCvs,
+                apps: cloudApps,
+              });
+              return;
+            }
+          } catch (redirectErr) {
+            console.warn('[EVOLYS Redirect Session Restore]', redirectErr);
+          }
+        }
+
+        if (explicitlyLoggedOut) {
           return;
         }
 
-        // Attempt seamless cloud recovery if Firebase session OR encrypted local Vault token exists
-        if (status === 401 || status === 403 || status === 404 || !savedToken) {
-          try {
-            if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
-              await (auth as { authStateReady: () => Promise<void> }).authStateReady();
+        try {
+          const res = await getMeRequest(savedToken);
+          if (!unmounted && res?.user) {
+            const effectiveToken = res.token || savedToken;
+            if (res.accountVaultToken) {
+              saveAccountVaultTokens([res.user.email, res.user.phone], res.accountVaultToken);
             }
-          } catch {
-            // Ignore authStateReady error
+            await activateAccountWorkspace(res.user, effectiveToken);
           }
-          const fbUser = auth.currentUser;
-          if (fbUser) {
+        } catch (err) {
+          if (unmounted) return;
+          const status = (err as { status?: number })?.status;
+          const code = (err as { code?: string })?.code;
+          if (code === 'ACCOUNT_BANNED') {
+            setAccountStatusNotice(
+              err instanceof Error
+                ? err.message
+                : 'Votre compte a été supprimé définitivement suite à un usage commercial non autorisé.'
+            );
+            hydratedUidRef.current = null;
             try {
-              const idToken = await fbUser.getIdToken();
-              let cachedUser: UserAccountProfile | undefined;
-              try {
-                const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-                const parsedCached = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
-                if (parsedCached && isMatchingFirebaseUser(fbUser, parsedCached)) {
-                  cachedUser = parsedCached;
-                }
-              } catch {
-                cachedUser = undefined;
-              }
-              const scopedFallbackCvs = readScopedHistory(cachedUser?.uid || fbUser.uid);
-              const scopedFallbackApps = readScopedApps(cachedUser?.uid || fbUser.uid);
-              const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
-                ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
-                listCvsFromFirestore(fbUser.uid).catch(() => []),
-                listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-                getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
-              ]);
-              const restored = await cloudRestoreSessionRequest({
-                idToken,
-                identifier: profile?.email || fbUser.email || undefined,
-                profile,
-                cvs: mergeCloudCvs(cloudCvs, scopedFallbackCvs),
-                applications: mergeCloudApplications(cloudApps, scopedFallbackApps),
-                academy: cloudAcademy,
-              });
-              if (restored?.user) {
-                if (restored.accountVaultToken) {
-                  saveAccountVaultTokens(
-                    [restored.user.email, restored.user.phone],
-                    restored.accountVaultToken
-                  );
-                }
-                await activateAccountWorkspace(restored.user, restored.token, {
-                  cvs: cloudCvs,
-                  apps: cloudApps,
-                });
-                return;
+              localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+              localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
+            } catch {
+              // Ignore storage error
+            }
+            setCurrentUser(null);
+            setActiveApiBearerToken(null);
+            setOtpBearerToken(null);
+            setHistory([]);
+            setApplications([]);
+            return;
+          }
+
+          // Attempt seamless cloud recovery if Firebase session OR encrypted local Vault token exists
+          if (status === 401 || status === 403 || status === 404 || !savedToken) {
+            try {
+              if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+                await (auth as { authStateReady: () => Promise<void> }).authStateReady();
               }
             } catch {
-              // Fall through to Vault token recovery
+              // Ignore authStateReady error
             }
-          }
-
-          // Try local encrypted Account Vault token(s) so deployments never log users out
-          const vaultTokens = readAllAccountVaultTokens();
-          for (const vt of vaultTokens) {
-            try {
-              const restored = await vaultRestoreSessionRequest({
-                accountVaultToken: vt,
-              });
-              if (restored?.user) {
-                if (restored.accountVaultToken) {
-                  saveAccountVaultTokens(
-                    [restored.user.email, restored.user.phone],
-                    restored.accountVaultToken
-                  );
+            const fbUser = auth.currentUser;
+            if (fbUser) {
+              try {
+                const idToken = await fbUser.getIdToken();
+                let cachedUser: UserAccountProfile | undefined;
+                try {
+                  const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
+                  const parsedCached = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
+                  if (parsedCached && isMatchingFirebaseUser(fbUser, parsedCached)) {
+                    cachedUser = parsedCached;
+                  }
+                } catch {
+                  cachedUser = undefined;
                 }
-                await activateAccountWorkspace(restored.user, restored.token);
-                return;
+                const scopedFallbackCvs = readScopedHistory(cachedUser?.uid || fbUser.uid);
+                const scopedFallbackApps = readScopedApps(cachedUser?.uid || fbUser.uid);
+                const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
+                  ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
+                  listCvsFromFirestore(fbUser.uid).catch(() => []),
+                  listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+                  getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
+                ]);
+                const restored = await cloudRestoreSessionRequest({
+                  idToken,
+                  identifier: profile?.email || fbUser.email || undefined,
+                  profile,
+                  cvs: mergeCloudCvs(cloudCvs, scopedFallbackCvs),
+                  applications: mergeCloudApplications(cloudApps, scopedFallbackApps),
+                  academy: cloudAcademy,
+                });
+                if (!unmounted && restored?.user) {
+                  if (restored.accountVaultToken) {
+                    saveAccountVaultTokens(
+                      [restored.user.email, restored.user.phone],
+                      restored.accountVaultToken
+                    );
+                  }
+                  await activateAccountWorkspace(restored.user, restored.token, {
+                    cvs: cloudCvs,
+                    apps: cloudApps,
+                  });
+                  return;
+                }
+              } catch {
+                // Fall through to Vault token recovery
               }
-            } catch (vErr) {
-              if ((vErr as { code?: string })?.code === 'ACCOUNT_BANNED') {
-                setAccountStatusNotice(
-                  vErr instanceof Error ? vErr.message : 'Ce compte a été suspendu.'
-                );
-                break;
+            }
+
+            // Try local encrypted Account Vault token(s) so deployments never log users out
+            const vaultTokens = readAllAccountVaultTokens();
+            for (const vt of vaultTokens) {
+              try {
+                const restored = await vaultRestoreSessionRequest({
+                  accountVaultToken: vt,
+                });
+                if (!unmounted && restored?.user) {
+                  if (restored.accountVaultToken) {
+                    saveAccountVaultTokens(
+                      [restored.user.email, restored.user.phone],
+                      restored.accountVaultToken
+                    );
+                  }
+                  await activateAccountWorkspace(restored.user, restored.token);
+                  return;
+                }
+              } catch (vErr) {
+                if ((vErr as { code?: string })?.code === 'ACCOUNT_BANNED') {
+                  setAccountStatusNotice(
+                    vErr instanceof Error ? vErr.message : 'Ce compte a été suspendu.'
+                  );
+                  break;
+                }
               }
             }
           }
-        }
 
-        // Only drop cached session if server explicitly rejected all tokens (401/403), NEVER on network/5xx offline errors
-        if (status === 401 || status === 403) {
-          hydratedUidRef.current = null;
-          try {
-            localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-            localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
-          } catch {
-            // Ignore storage error
+          // Only drop cached session if server explicitly rejected all tokens (401/403), NEVER on network/5xx offline errors
+          if (status === 401 || status === 403) {
+            hydratedUidRef.current = null;
+            try {
+              localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+              localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
+            } catch {
+              // Ignore storage error
+            }
+            setCurrentUser(null);
+            setActiveApiBearerToken(null);
+            setOtpBearerToken(null);
+            setHistory([]);
+            setApplications([]);
           }
-          setCurrentUser(null);
-          setActiveApiBearerToken(null);
-          setOtpBearerToken(null);
-          setHistory([]);
-          setApplications([]);
         }
-      })
-      .finally(() => {
-        setAuthChecking(false);
-      });
+      } finally {
+        if (!unmounted) {
+          setAuthChecking(false);
+        }
+      }
+    })();
 
     return () => {
+      unmounted = true;
       unsubscribeSupabase();
       window.clearInterval(statsIntervalId);
       if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
@@ -2202,9 +2256,9 @@ export default function App() {
         currentUser ? 'pb-24 md:pb-0' : ''
       }`}
     >
-      {/* Executive SaaS 3-Zone Header / Mobile App Top Bar */}
-      <header className="sticky top-0 z-30 w-full border-b-2 border-[var(--border-strong)] bg-[var(--bg-surface)]">
-        <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 sm:h-16 flex items-center justify-between gap-1.5 sm:gap-3">
+      {/* Telegram-inspired Frosted Glass Top Bar */}
+      <header className="sticky top-0 z-30 w-full tg-glass border-b border-[var(--border-hairline)]">
+        <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: EVOLYS Brand Mark */}
           <button
             type="button"
@@ -2216,28 +2270,28 @@ export default function App() {
               }
               setActiveView(currentAnalysis ? 'analysis' : 'import');
             }}
-            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-lg"
+            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
           >
             {!logoLoadError ? (
               <img
                 src="/assets/aistudio/image_74900d68.png"
                 alt="EVOLYS"
                 onError={() => setLogoLoadError(true)}
-                className="h-5 sm:h-7 w-auto object-contain dark:brightness-0 dark:invert"
+                className="h-5 sm:h-6 w-auto object-contain dark:brightness-0 dark:invert"
               />
             ) : (
-              <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--accent-text)]">
+              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--accent-text)]">
                 EVOLYS
               </span>
             )}
           </button>
 
-          {/* Zone 2: Focused 3-Pillar Navigation + Discreet Secondary Menu (tablet & desktop >=768px) */}
+          {/* Zone 2: Clean Desktop Navigation */}
           {currentUser && (
             <nav
               ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
-              className="hidden md:flex items-center gap-1 lg:gap-1.5 text-xs lg:text-sm font-medium text-[var(--text-secondary)] min-w-0"
+              className="hidden md:flex items-center gap-1 text-[13px] font-medium text-[var(--text-secondary)] min-w-0"
             >
               {/* Pillar 1: Optimiser mon CV / Candidater */}
               <div className="relative">
@@ -2245,33 +2299,33 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
                   aria-expanded={openNavDropdown === 'cv'}
-                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'import' ||
                     activeView === 'analysis' ||
                     activeView === 'recreate' ||
                     activeView === 'tools'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                      : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                   }`}
                 >
-                  <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                  <Gauge className="w-3.5 h-3.5 shrink-0" />
                   <span className="xl:hidden">{isEn ? 'CV & Apply' : 'CV & Offres'}</span>
                   <span className="hidden xl:inline">
                     {isEn ? 'Optimize CV & Apply' : 'Optimiser & Candidater'}
                   </span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                  <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
                 </button>
                 {openNavDropdown === 'cv' && (
-                  <div className="absolute left-0 mt-2 w-64 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
+                  <div className="absolute left-0 mt-2 w-64 rounded-2xl tg-glass border border-[var(--border-hairline)] shadow-[0_16px_44px_rgba(0,0,0,0.22)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
                     <button
                       type="button"
                       onClick={() => {
                         openCvDependentView('analysis');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <Gauge className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <Gauge className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'ATS Audit & Score' : 'Analyse ATS & Diagnostic'}
                     </button>
                     <button
@@ -2280,9 +2334,9 @@ export default function App() {
                         openCvDependentView('recreate', { recreateTab: 'recreate' });
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <FileCheck2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <FileCheck2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Recreate CV & Export PDF' : 'Recréer CV & Export PDF'}
                     </button>
                     <button
@@ -2291,9 +2345,9 @@ export default function App() {
                         openCvDependentView('tools', { offerTab: 'job-feed' });
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <SlidersHorizontal className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Local Job Feed & Easy Apply' : 'Offres locales & Postuler 1-clic'}
                     </button>
                     <button
@@ -2302,9 +2356,9 @@ export default function App() {
                         openCvDependentView('tools', { offerTab: 'interview' });
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <Briefcase className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Cover Letter & Interview Prep' : 'Lettre, Gmail & Entretien'}
                     </button>
                     <button
@@ -2313,9 +2367,9 @@ export default function App() {
                         setActiveView('import');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <FilePlus2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <FilePlus2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Import New CV' : 'Importer un nouveau CV'}
                     </button>
                   </div>
@@ -2329,19 +2383,19 @@ export default function App() {
                   setOpenNavDropdown(null);
                   setActiveView('applications');
                 }}
-                className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'applications'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                    : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <Briefcase className="w-3.5 h-3.5 shrink-0" />
                 <span className="xl:hidden">{isEn ? 'Results' : 'Résultats'}</span>
                 <span className="hidden xl:inline">
                   {isEn ? 'Track Results' : 'Suivi résultats'}
                 </span>
                 {applications.length > 0 && (
-                  <span className="font-mono-tabular text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                  <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
                     {applications.length}
                   </span>
                 )}
@@ -2354,16 +2408,16 @@ export default function App() {
                   setOpenNavDropdown(null);
                   setActiveView('drafts');
                 }}
-                className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'drafts'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                    : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <FileCheck2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
                 <span>{isEn ? 'AI Drafts' : 'Brouillons IA'}</span>
                 {pendingDraftsCount > 0 && (
-                  <span className="font-mono-tabular text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-[var(--accent)] text-white">
+                  <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
                     {pendingDraftsCount}
                   </span>
                 )}
@@ -2376,13 +2430,13 @@ export default function App() {
                   setOpenNavDropdown(null);
                   setActiveView('academy');
                 }}
-                className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 lg:gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'academy'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                    : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <GraduationCap className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                <GraduationCap className="w-3.5 h-3.5 shrink-0" />
                 <span>{isEn ? 'Training' : 'Formation'}</span>
               </button>
 
@@ -2392,21 +2446,21 @@ export default function App() {
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'more' ? null : 'more'))}
                   aria-expanded={openNavDropdown === 'more'}
-                  className={`min-h-[36px] lg:min-h-[38px] inline-flex items-center gap-1 px-2 lg:px-2.5 py-1.5 rounded-xl border-2 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'business' ||
                     activeView === 'boutique' ||
                     activeView === 'missions' ||
                     activeView === 'settings' ||
                     activeView === 'admin'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 border-b-4 font-bold'
-                      : 'border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                      : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                   }`}
                 >
-                  <MoreHorizontal className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                  <MoreHorizontal className="w-4 h-4 shrink-0" />
                   <span className="hidden lg:inline">{isEn ? 'More' : 'Plus'}</span>
                 </button>
                 {openNavDropdown === 'more' && (
-                  <div className="absolute right-0 mt-2 w-60 rounded-2xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] shadow-xl p-1.5 z-50 space-y-0.5">
+                  <div className="absolute right-0 mt-2 w-60 rounded-2xl tg-glass border border-[var(--border-hairline)] shadow-[0_16px_44px_rgba(0,0,0,0.22)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
                     <button
                       type="button"
                       onClick={() => {
@@ -2417,9 +2471,9 @@ export default function App() {
                         );
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <CreditCard className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <CreditCard className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement'}
                     </button>
                     <button
@@ -2428,9 +2482,9 @@ export default function App() {
                         setActiveView('business');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Building2 className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <Building2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Business Workspace' : 'Espace Business (2,99 $)'}
                     </button>
                     <button
@@ -2439,9 +2493,9 @@ export default function App() {
                         setActiveView('boutique');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <ShoppingBag className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
                     </button>
                     <button
@@ -2450,9 +2504,9 @@ export default function App() {
                         setActiveView('missions');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Gift className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                      <Gift className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                       {isEn ? 'Promo Missions (+1 Free Mo.)' : 'Missions (+1 mois gratuit)'}
                     </button>
                     <button
@@ -2461,10 +2515,10 @@ export default function App() {
                         setActiveView('settings');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Settings className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Settings, Sounds & Reset' : 'Réglages, Sons & Compte'}
+                      <Settings className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Settings, Sounds & Reset' : 'Paramètres & Compte'}
                     </button>
                     {currentUser.isAdmin && (
                       <button
@@ -2473,9 +2527,9 @@ export default function App() {
                           setActiveView('admin');
                           setOpenNavDropdown(null);
                         }}
-                        className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--accent-text)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                        className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--accent-text)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                       >
-                        <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+                        <ShieldCheck className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                         Console Admin EVOLYS
                       </button>
                     )}
@@ -2485,8 +2539,8 @@ export default function App() {
             </nav>
           )}
 
-          {/* Zone 3: Registered Users Counter (Online & Offline) + Language + Theme Mode + Account + Primary Action */}
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          {/* Zone 3: Glass Controls + Profile + Primary Action */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {publicStats.registeredUsersCount > 0 && (
               <span
                 title={
@@ -2494,7 +2548,7 @@ export default function App() {
                     ? `${publicStats.registeredUsersCount} registered EVOLYS members`
                     : `${publicStats.registeredUsersCount} utilisateurs inscrits sur EVOLYS`
                 }
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold font-mono-tabular text-[var(--text-secondary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-lg whitespace-nowrap"
+                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold font-mono-tabular text-[var(--text-secondary)] tg-glass-pill rounded-full whitespace-nowrap"
               >
                 <Users className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
                 <span>
@@ -2506,7 +2560,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setLanguage(isEn ? 'fr' : 'en')}
-                className="min-h-[36px] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl cursor-pointer transition-all"
+                className="min-h-[34px] px-3 py-1 text-[11px] font-semibold text-[var(--text-primary)] tg-glass-pill hover:bg-[var(--bg-elevated)] active:scale-[0.97] rounded-full cursor-pointer transition-all"
               >
                 {isEn ? 'FR' : 'EN'}
               </button>
@@ -2515,7 +2569,7 @@ export default function App() {
             <div
               role="group"
               aria-label={isEn ? 'Theme appearance' : 'Thème d’affichage'}
-              className="flex items-center gap-0.5 p-0.5 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl shrink-0"
+              className="flex items-center gap-0.5 p-0.5 tg-glass-pill rounded-full shrink-0"
             >
               {(
                 [
@@ -2533,9 +2587,9 @@ export default function App() {
                     title={m.label}
                     aria-label={m.label}
                     aria-pressed={active}
-                    className={`min-h-[28px] min-w-[28px] sm:min-h-[30px] sm:min-w-[30px] inline-flex items-center justify-center gap-1 px-1.5 sm:px-2 py-1 text-[11px] font-bold rounded-lg transition-all whitespace-nowrap cursor-pointer ${
+                    className={`min-h-[28px] min-w-[28px] inline-flex items-center justify-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-full transition-all whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] border border-b-2 border-[var(--border-strong)]'
+                        ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
                         : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
@@ -2594,16 +2648,16 @@ export default function App() {
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
                   title={isEn ? 'Edit Profile & Photo' : 'Modifier mon profil & photo'}
-                  className="min-h-[36px] sm:min-h-[38px] inline-flex items-center gap-1.5 p-1 sm:pl-1.5 sm:pr-2.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[34px] inline-flex items-center gap-1.5 p-1 sm:pr-2.5 text-xs font-semibold text-[var(--text-primary)] tg-glass-pill hover:bg-[var(--bg-elevated)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {currentUser.photoDataUrl ? (
                     <img
                       src={currentUser.photoDataUrl}
                       alt={currentUser.firstName}
-                      className="w-6 h-6 rounded-md object-cover shrink-0"
+                      className="w-6 h-6 rounded-full object-cover shrink-0"
                     />
                   ) : (
-                    <span className="w-6 h-6 rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)] text-[10px] font-bold flex items-center justify-center shrink-0">
+                    <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-white text-[10px] font-bold flex items-center justify-center shrink-0">
                       {`${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.toUpperCase() || 'EV'}
                     </span>
                   )}
@@ -2619,10 +2673,10 @@ export default function App() {
                         : 'standard'
                     )
                   }
-                  className={`hidden sm:inline-flex min-h-[36px] sm:min-h-[38px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold border-2 border-b-4 active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tg-glass-pill active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     subscriptionExpired
-                      ? 'text-[var(--status-err)] bg-[var(--status-err-bg)] border-[var(--status-err)]'
-                      : 'text-[var(--accent-text)] bg-[var(--accent-soft)] border-[var(--accent)]/40 hover:border-[var(--accent)]'
+                      ? 'text-[var(--status-err)]'
+                      : 'text-[var(--accent-text)]'
                   }`}
                 >
                   {subscriptionExpired ? (
@@ -2652,7 +2706,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setActiveView('import')}
-                  className="min-h-[36px] sm:min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
                   <span className="sm:hidden">CV</span>
@@ -2679,18 +2733,18 @@ export default function App() {
         ) : sharedLoading || sharedError || sharedReport ? (
           sharedLoading ? (
             <div className="max-w-3xl mx-auto px-4 py-16 text-center space-y-3">
-              <p className="text-sm font-semibold text-[var(--text-secondary)]">
+              <p className="text-sm font-medium text-[var(--text-secondary)]">
                 {isEn ? 'Loading shared ATS report...' : 'Chargement du rapport ATS partagé...'}
               </p>
             </div>
           ) : sharedError ? (
             <div className="max-w-xl mx-auto px-4 py-16 text-center space-y-4">
               <div
-                className="p-5 rounded-2xl border-2 border-b-4 text-sm font-medium"
+                className="p-5 rounded-2xl border text-sm font-medium"
                 style={{
                   backgroundColor: 'var(--status-err-bg)',
                   color: 'var(--status-err)',
-                  borderColor: 'var(--status-err)',
+                  borderColor: 'var(--border-hairline)',
                 }}
               >
                 {sharedError}
@@ -2702,7 +2756,7 @@ export default function App() {
                   window.history.replaceState({}, document.title, window.location.pathname);
                   setActiveView('import');
                 }}
-                className="min-h-[42px] px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                className="min-h-[42px] px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.98] rounded-xl transition-all cursor-pointer"
               >
                 {isEn ? 'Analyze my CV' : 'Analyser mon CV'}
               </button>
@@ -2789,7 +2843,7 @@ export default function App() {
           <>
             {notifPermission === 'default' && !notifPromptDismissed && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
-                <div className="p-3 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="p-3.5 tg-group flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
                     <Bell className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                     {isEn
@@ -2803,9 +2857,9 @@ export default function App() {
                         const perm = await requestBrowserNotificationPermission();
                         setNotifPermission(perm);
                       }}
-                      className="min-h-[32px] px-3 py-1 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-bold cursor-pointer whitespace-nowrap"
+                      className="min-h-[32px] px-3 py-1 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold cursor-pointer whitespace-nowrap"
                     >
-                      {isEn ? 'Enable Alerts' : 'Activer les alertes'}
+                      {isEn ? 'Enable Alerts' : 'Activer'}
                     </button>
                     <button
                       type="button"
@@ -2817,7 +2871,7 @@ export default function App() {
                           // Ignore storage error
                         }
                       }}
-                      className="px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer font-semibold"
+                      className="px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer font-medium"
                     >
                       {isEn ? 'Later' : 'Plus tard'}
                     </button>
@@ -2829,11 +2883,11 @@ export default function App() {
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
                   role="alert"
-                  className="p-3.5 rounded-2xl border-2 border-b-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: 'var(--status-warn-bg)',
                     color: 'var(--status-warn)',
-                    borderColor: 'var(--status-warn)',
+                    borderColor: 'var(--border-hairline)',
                   }}
                 >
                   <span className="inline-flex items-center gap-2 font-semibold">
@@ -2843,7 +2897,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => openBillingForPlan('business')}
-                    className="min-h-[34px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] text-white font-bold cursor-pointer whitespace-nowrap transition-all"
+                    className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.98] text-white font-semibold cursor-pointer whitespace-nowrap transition-all"
                   >
                     {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $)'}
                   </button>
@@ -2854,14 +2908,14 @@ export default function App() {
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
                   role="status"
-                  className="p-3.5 rounded-2xl border-2 border-b-4 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  className="p-3.5 rounded-2xl border flex flex-wrap items-center justify-between gap-2 text-xs"
                   style={{
                     backgroundColor: 'var(--status-ok-bg)',
                     color: 'var(--status-ok)',
-                    borderColor: 'var(--status-ok)',
+                    borderColor: 'var(--border-hairline)',
                   }}
                 >
-                  <span className="inline-flex items-center gap-2 font-bold">
+                  <span className="inline-flex items-center gap-2 font-semibold">
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
                     {paymentReturnNotice}
                   </span>
@@ -2877,7 +2931,7 @@ export default function App() {
             )}
             {cvMismatchNotice && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
-                <div className="p-3.5 rounded-2xl bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="p-3.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
                     <Lock className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
                     {cvMismatchNotice}
@@ -2906,17 +2960,17 @@ export default function App() {
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
                   role="alert"
-                  className="p-4 rounded-2xl border-2 border-b-4 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
+                  className="p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
                   style={{
                     backgroundColor: 'var(--status-err-bg)',
                     color: 'var(--status-err)',
-                    borderColor: 'var(--status-err)',
+                    borderColor: 'var(--border-hairline)',
                   }}
                 >
                   <div className="flex items-start gap-2.5 min-w-0">
                     <Lock className="w-4 h-4 shrink-0 mt-0.5" />
                     <div>
-                      <p className="font-bold">
+                      <p className="font-semibold">
                         {isEn
                           ? 'Your 3-day free trial has expired'
                           : 'Votre essai gratuit de 3 jours est terminé'}
@@ -2933,7 +2987,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setActiveView('boutique')}
-                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] border-2 border-[var(--border-strong)] font-bold text-xs cursor-pointer"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] font-semibold text-xs cursor-pointer"
                       >
                         <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                         <span>{isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}</span>
@@ -2943,7 +2997,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => setActiveView('applications')}
-                        className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] text-[var(--text-primary)] border-2 border-[var(--border-strong)] font-bold text-xs cursor-pointer"
+                        className="min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] font-semibold text-xs cursor-pointer"
                       >
                         {isEn ? 'My Applications' : 'Mes candidatures'}
                       </button>
@@ -2951,7 +3005,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => openBillingForPlan('standard')}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] text-white font-bold text-xs cursor-pointer"
+                      className="min-h-[34px] px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-xs cursor-pointer"
                     >
                       {isEn ? 'Activate Plan' : 'Activer mon abonnement'}
                     </button>
@@ -2963,9 +3017,9 @@ export default function App() {
             {subscriptionExpired &&
             !['applications', 'missions', 'settings', 'boutique', 'admin'].includes(activeView) ? (
               <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
-                <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="tg-group p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="space-y-1">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[var(--status-err)]">
+                    <p className="text-xs font-semibold text-[var(--status-err)]">
                       {isEn ? 'Subscription Required' : 'Abonnement requis'}
                     </p>
                     <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
@@ -2983,7 +3037,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setActiveView('boutique')}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                     >
                       <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                       <span>{isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}</span>
@@ -2991,14 +3045,14 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setActiveView('applications')}
-                      className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                     >
                       {isEn ? 'Applied & Shortlisted' : 'Offres postulées & retenues'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setActiveView('missions')}
-                      className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
+                      className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
                     >
                       {isEn ? '+1 Free Month Mission' : '+1 mois gratuit (Missions)'}
                     </button>
@@ -3282,18 +3336,19 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile App Bottom Tab Bar (<768px) */}
+      {/* Mobile Floating Liquid Glass Pill Dock (<768px) */}
       {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
         <>
           <nav
             aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-            className="md:hidden fixed bottom-0 left-0 right-0 z-40 w-full border-t-2 border-[var(--border-strong)] bg-[var(--bg-surface)] px-1.5 pt-1 safe-bottom-nav flex items-stretch justify-around shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+            className="md:hidden fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md tg-dock rounded-full px-1.5 py-1 flex items-center justify-around safe-bottom-nav"
           >
             {[
               {
                 id: 'analysis',
-                label: isEn ? 'CV & Apply' : 'CV & Offres',
+                label: isEn ? 'CV' : 'CV & Offres',
                 icon: Gauge,
+                badge: 0,
                 active:
                   activeView === 'analysis' ||
                   activeView === 'import' ||
@@ -3312,6 +3367,7 @@ export default function App() {
                 id: 'applications',
                 label: isEn ? 'Results' : 'Résultats',
                 icon: Briefcase,
+                badge: applications.length,
                 active: activeView === 'applications',
                 onClick: () => {
                   setMobileDrawerOpen(false);
@@ -3322,6 +3378,7 @@ export default function App() {
                 id: 'academy',
                 label: isEn ? 'Training' : 'Formation',
                 icon: GraduationCap,
+                badge: 0,
                 active: activeView === 'academy',
                 onClick: () => {
                   setMobileDrawerOpen(false);
@@ -3330,10 +3387,12 @@ export default function App() {
               },
               {
                 id: 'menu',
-                label: isEn ? 'More' : 'Plus ▾',
+                label: isEn ? 'Menu' : 'Menu',
                 icon: Menu,
+                badge: pendingDraftsCount,
                 active:
                   mobileDrawerOpen ||
+                  activeView === 'drafts' ||
                   activeView === 'missions' ||
                   activeView === 'boutique' ||
                   activeView === 'business' ||
@@ -3348,12 +3407,21 @@ export default function App() {
                   key={tab.id}
                   type="button"
                   onClick={tab.onClick}
-                  className={`flex-1 min-w-0 min-h-[50px] flex flex-col items-center justify-center gap-0.5 px-1 py-1 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap cursor-pointer select-none ${
-                    tab.active ? 'text-[var(--accent-text)]' : 'text-[var(--text-secondary)]'
+                  className={`relative flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-full text-[10px] font-semibold transition-all whitespace-nowrap cursor-pointer select-none ${
+                    tab.active
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate max-w-full">{tab.label}</span>
+                  <div className="relative">
+                    <Icon className="w-[19px] h-[19px] shrink-0" />
+                    {tab.badge > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--accent)] text-white text-[9px] font-bold font-mono-tabular flex items-center justify-center leading-none">
+                        {tab.badge > 99 ? '99+' : tab.badge}
+                      </span>
+                    )}
+                  </div>
+                  <span className="truncate max-w-full tracking-tight">{tab.label}</span>
                 </button>
               );
             })}
@@ -3362,110 +3430,163 @@ export default function App() {
           {mobileDrawerOpen && (
             <div
               onClick={() => setMobileDrawerOpen(false)}
-              className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/55"
+              className="md:hidden fixed inset-0 z-50 flex flex-col justify-end bg-black/50 backdrop-blur-xs"
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="bg-[var(--bg-surface)] border-t-2 border-[var(--border-strong)] rounded-t-3xl p-5 pb-8 space-y-2 shadow-2xl max-h-[85dvh] overflow-y-auto safe-bottom-nav"
+                className="bg-[var(--bg-canvas)] border-t border-[var(--border-hairline)] rounded-t-[28px] px-4 pt-3 pb-8 space-y-4 shadow-2xl max-h-[86dvh] overflow-y-auto safe-bottom-nav animate-evolys-enter"
               >
-                <div className="flex items-center justify-between pb-2 border-b-2 border-[var(--border-hairline)]">
-                  <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
-                    {isEn ? 'Tools & Settings' : 'Outils & Réglages EVOLYS'}
+                <div className="w-10 h-1 rounded-full bg-[var(--text-tertiary)]/35 mx-auto" />
+                <div className="flex items-center justify-between px-1">
+                  <p className="text-base font-bold text-[var(--text-primary)]">
+                    {isEn ? 'EVOLYS Menu' : 'Menu EVOLYS'}
                   </p>
                   <button
                     type="button"
                     onClick={() => setMobileDrawerOpen(false)}
-                    className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center p-1.5 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
+                    className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] inline-flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                {[
-                  {
-                    id: 'recreate' as const,
-                    label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
-                    icon: FileCheck2,
-                    run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
-                  },
-                  {
-                    id: 'tools' as const,
-                    label: isEn ? 'Local Job Feed & Cover Letter' : 'Offres locales & Lettre de motivation',
-                    icon: SlidersHorizontal,
-                    run: () => openCvDependentView('tools', { offerTab: 'job-feed' }),
-                  },
-                  {
-                    id: 'drafts' as const,
-                    label: isEn ? 'Auto-Apply AI Drafts (to review)' : 'Mes Brouillons IA (à valider)',
-                    icon: FileCheck2,
-                    run: () => setActiveView('drafts'),
-                  },
-                  {
-                    id: 'missions' as const,
-                    label: isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)',
-                    icon: Gift,
-                    run: () => setActiveView('missions'),
-                  },
-                  {
-                    id: 'boutique' as const,
-                    label: isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS',
-                    icon: ShoppingBag,
-                    run: () => setActiveView('boutique'),
-                  },
-                  {
-                    id: 'business' as const,
-                    label: isEn ? 'Business Agency ($2.99/mo)' : 'Compte Business (2,99 $/mois)',
-                    icon: Building2,
-                    run: () => setActiveView('business'),
-                  },
-                  {
-                    id: 'billing' as const,
-                    label: isEn ? 'Plans & Subscription (Paystack)' : 'Forfaits & Abonnement (Paystack)',
-                    icon: UserCheck,
-                    run: () =>
-                      openBillingForPlan(
-                        currentUser.plan === 'business' || currentUser.plan === 'premium'
-                          ? 'business'
-                          : 'standard'
-                      ),
-                  },
-                  {
-                    id: 'settings' as const,
-                    label: isEn ? 'Settings, Sounds & Reset' : 'Réglages, Sons & Préférences',
-                    icon: Settings,
-                    run: () => setActiveView('settings'),
-                  },
-                  ...(currentUser.isAdmin
-                    ? [
-                        {
-                          id: 'admin' as const,
-                          label: 'Console Administrateur EVOLYS',
-                          icon: ShieldCheck,
-                          run: () => setActiveView('admin'),
-                        },
-                      ]
-                    : []),
-                ].map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => {
-                        item.run();
-                        setMobileDrawerOpen(false);
-                      }}
-                      className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-2xl border-2 border-b-4 text-xs font-bold text-left transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer ${
-                        activeView === item.id
-                          ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
-                          : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <Icon className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                      <span>{item.label}</span>
-                    </button>
-                  );
-                })}
+                {/* Group 1: Outils CV & IA */}
+                <div className="tg-group overflow-hidden divide-y divide-[var(--border-hairline)]">
+                  {[
+                    {
+                      id: 'recreate' as const,
+                      label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
+                      icon: FileCheck2,
+                      color: '#007AFF',
+                      run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
+                    },
+                    {
+                      id: 'tools' as const,
+                      label: isEn ? 'Local Job Feed & Cover Letter' : 'Offres locales & Lettre',
+                      icon: SlidersHorizontal,
+                      color: '#34C759',
+                      run: () => openCvDependentView('tools', { offerTab: 'job-feed' }),
+                    },
+                    {
+                      id: 'drafts' as const,
+                      label: isEn ? 'Auto-Apply AI Drafts' : 'Mes Brouillons IA',
+                      icon: FileCheck2,
+                      color: '#5856D6',
+                      badge: pendingDraftsCount > 0 ? String(pendingDraftsCount) : undefined,
+                      run: () => setActiveView('drafts'),
+                    },
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          item.run();
+                          setMobileDrawerOpen(false);
+                        }}
+                        className="tg-row-btn"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="tg-icon-tile" style={{ backgroundColor: item.color }}>
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            {item.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {'badge' in item && item.badge && (
+                            <span className="px-2 py-0.5 rounded-full bg-[var(--accent)] text-white text-[11px] font-bold font-mono-tabular">
+                              {item.badge}
+                            </span>
+                          )}
+                          <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Group 2: Services, Forfaits & Réglages */}
+                <div className="tg-group overflow-hidden divide-y divide-[var(--border-hairline)]">
+                  {[
+                    {
+                      id: 'missions' as const,
+                      label: isEn ? 'Promo Missions (+1 Free Month)' : 'Missions (+1 mois gratuit)',
+                      icon: Gift,
+                      color: '#FF9500',
+                      run: () => setActiveView('missions'),
+                    },
+                    {
+                      id: 'boutique' as const,
+                      label: isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS',
+                      icon: ShoppingBag,
+                      color: '#32ADE6',
+                      run: () => setActiveView('boutique'),
+                    },
+                    {
+                      id: 'business' as const,
+                      label: isEn ? 'Business Agency ($2.99/mo)' : 'Espace Business (2,99 $)',
+                      icon: Building2,
+                      color: '#AF52DE',
+                      run: () => setActiveView('business'),
+                    },
+                    {
+                      id: 'billing' as const,
+                      label: isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement',
+                      icon: UserCheck,
+                      color: '#FF2D55',
+                      run: () =>
+                        openBillingForPlan(
+                          currentUser.plan === 'business' || currentUser.plan === 'premium'
+                            ? 'business'
+                            : 'standard'
+                        ),
+                    },
+                    {
+                      id: 'settings' as const,
+                      label: isEn ? 'Settings & Account' : 'Paramètres & Compte',
+                      icon: Settings,
+                      color: '#8E8E93',
+                      run: () => setActiveView('settings'),
+                    },
+                    ...(currentUser.isAdmin
+                      ? [
+                          {
+                            id: 'admin' as const,
+                            label: 'Console Admin EVOLYS',
+                            icon: ShieldCheck,
+                            color: '#1C1C1E',
+                            run: () => setActiveView('admin'),
+                          },
+                        ]
+                      : []),
+                  ].map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          item.run();
+                          setMobileDrawerOpen(false);
+                        }}
+                        className="tg-row-btn"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="tg-icon-tile" style={{ backgroundColor: item.color }}>
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                            {item.label}
+                          </span>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           )}

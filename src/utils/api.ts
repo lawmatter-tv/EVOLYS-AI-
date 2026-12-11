@@ -1383,6 +1383,7 @@ export function adminCloudRestoreStoreRequest(
   payload: {
     payloadJson?: string;
     firestoreUsers?: UserAccountProfile[];
+    cachedUsers?: Array<UserAccountProfile | import('../types').AdminUserOverview>;
     liveContacts?: import('../types').CompanyContact[];
     liveRelays?: import('../types').RelayApplicationRecord[];
   }

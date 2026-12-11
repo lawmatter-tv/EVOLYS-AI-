@@ -407,10 +407,10 @@ const DrawSketchBoard: React.FC<{
           : 'Scène 3 · En pratique';
 
   return (
-    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
+    <div className="rounded-[20px] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] bg-[var(--bg-grouped)] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             {isEn ? 'Animated Cartoon Illustration' : 'Dessin animé explicatif du cours'}
           </p>
           <p className="text-xs font-bold text-[var(--text-primary)] truncate">
@@ -423,7 +423,7 @@ const DrawSketchBoard: React.FC<{
             playTapSound();
             setReplaySeed((s) => s + 1);
           }}
-          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+          className="min-h-[32px] px-3 py-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap hover:border-[var(--accent)]"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>{isEn ? 'Replay animation' : 'Rejouer le dessin animé'}</span>
@@ -433,7 +433,7 @@ const DrawSketchBoard: React.FC<{
       {/* Animated Cartoon Scene Canvas */}
       <div
         key={`${replaySeed}-${activeScene}`}
-        className="rounded-xl border-2 border-[var(--border-strong)] overflow-hidden shadow-inner"
+        className="rounded-[16px] border border-[var(--border-hairline)] overflow-hidden shadow-inner"
         style={{ background: coachBg }}
       >
         <svg viewBox="0 0 440 205" className="w-full h-48 sm:h-52" aria-label={diagram.title}>
@@ -534,10 +534,10 @@ const DrawSketchBoard: React.FC<{
               playTapSound();
               setActiveScene(idx);
             }}
-            className={`min-h-[34px] px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-colors ${
+            className={`min-h-[34px] px-3 py-1.5 rounded-full border text-[11px] font-semibold cursor-pointer transition-colors ${
               activeScene === idx
                 ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {isEn ? `Scene ${idx + 1}` : `Scène ${idx + 1}`}
@@ -612,10 +612,10 @@ const WebEducationalMediaDeck: React.FC<{
   );
 
   return (
-    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-3">
+    <div className="rounded-[20px] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] bg-[var(--bg-grouped)] p-4 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0">
-          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             {mode === 'articles'
               ? isEn
                 ? 'Open-License Educational Articles'
@@ -638,7 +638,7 @@ const WebEducationalMediaDeck: React.FC<{
           type="button"
           disabled={loadingFresh}
           onClick={() => void handleRefreshMedia()}
-          className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[11px] font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+          className="min-h-[32px] px-3 py-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[11px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap hover:border-[var(--accent)]"
         >
           {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
           <span>
@@ -658,7 +658,7 @@ const WebEducationalMediaDeck: React.FC<{
       )}
 
       {filteredItems.length === 0 ? (
-        <div className="p-4 rounded-xl border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-center space-y-2.5">
+        <div className="p-4 rounded-[16px] border border-dashed border-[var(--border-strong)] bg-[var(--bg-surface)] text-center space-y-2.5">
           <Globe className="w-6 h-6 mx-auto text-[var(--accent-text)]" />
           <p className="text-xs text-[var(--text-secondary)]">
             {mode === 'articles'
@@ -674,7 +674,7 @@ const WebEducationalMediaDeck: React.FC<{
               type="button"
               disabled={loadingFresh}
               onClick={() => void handleRefreshMedia()}
-              className="min-h-[36px] px-4 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[36px] px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
               {loadingFresh ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
               <span>
@@ -691,7 +691,7 @@ const WebEducationalMediaDeck: React.FC<{
               <button
                 type="button"
                 onClick={() => void openExternalUrl(wikiTopicSearchUrl)}
-                className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-grouped)] text-xs font-bold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3.5 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--accent)]"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>{isEn ? 'Search Wikipedia' : 'Rechercher sur Wikipédia'}</span>
@@ -701,7 +701,7 @@ const WebEducationalMediaDeck: React.FC<{
               <button
                 type="button"
                 onClick={() => void openExternalUrl(commonsTopicSearchUrl)}
-                className="min-h-[36px] px-3 py-1.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-grouped)] text-xs font-bold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[36px] px-3.5 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--accent-text)] inline-flex items-center gap-1.5 cursor-pointer hover:border-[var(--accent)]"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>Wikimedia Commons</span>
@@ -726,7 +726,7 @@ const WebEducationalMediaDeck: React.FC<{
               return (
                 <div
                   key={item.id || idx}
-                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] overflow-hidden flex flex-col justify-between"
+                  className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden flex flex-col justify-between"
                 >
                   <div className="aspect-video w-full bg-[var(--bg-grouped)] overflow-hidden flex items-center justify-center relative">
                     <img
@@ -749,7 +749,7 @@ const WebEducationalMediaDeck: React.FC<{
                           : 'Image libre de droit'}{' '}
                       · {item.sourceName || 'Wikimedia Commons'}
                     </p>
-                    <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
+                    <p className="text-xs font-bold text-[var(--text-primary)] line-clamp-2">
                       {item.title}
                     </p>
                     {item.caption && (
@@ -775,11 +775,11 @@ const WebEducationalMediaDeck: React.FC<{
             return (
               <div
                 key={item.id || idx}
-                className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-3.5 flex flex-col justify-between gap-2.5"
+                className="rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3.5 flex flex-col justify-between gap-2.5"
               >
                 <div className="space-y-1.5">
                   {imgSrc && !isImgBroken && (
-                    <div className="h-28 w-full rounded-lg overflow-hidden bg-[var(--bg-grouped)] mb-1">
+                    <div className="h-28 w-full rounded-[12px] overflow-hidden bg-[var(--bg-grouped)] mb-1">
                       <img
                         src={imgSrc}
                         alt={item.title}
@@ -793,7 +793,7 @@ const WebEducationalMediaDeck: React.FC<{
                   <p className="text-[11px] font-bold text-[var(--accent-text)]">
                     {isEn ? 'Open-License Article' : 'Article libre de droit'} · {item.sourceName || 'Wikipédia CC BY-SA'}
                   </p>
-                  <p className="text-xs font-extrabold text-[var(--text-primary)] line-clamp-2">
+                  <p className="text-xs font-bold text-[var(--text-primary)] line-clamp-2">
                     {item.title}
                   </p>
                   {item.caption && (
@@ -806,7 +806,7 @@ const WebEducationalMediaDeck: React.FC<{
                   <button
                     type="button"
                     onClick={() => void openExternalUrl(safeUrl)}
-                    className="self-start min-h-[30px] px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-bold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer"
+                    className="self-start min-h-[30px] px-3 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-semibold inline-flex items-center gap-1.5 hover:opacity-85 cursor-pointer"
                   >
                     <ExternalLink className="w-3 h-3" />
                     <span>{isEn ? 'Read free article' : 'Lire l’article libre'}</span>
@@ -897,7 +897,7 @@ const LessonIllustrationDeck: React.FC<{
 
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label={isEn ? 'Educational Illustrations' : 'Illustrations pédagogiques'}>
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full" role="tablist" aria-label={isEn ? 'Educational Illustrations' : 'Illustrations pédagogiques'}>
         {tabs.map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -911,10 +911,10 @@ const LessonIllustrationDeck: React.FC<{
                 playTapSound();
                 setActiveTab(tab.id);
               }}
-              className={`min-h-[34px] px-3 py-1.5 rounded-xl border text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] px-3.5 py-1.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                 active
-                  ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                  : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  ? 'bg-[var(--accent)] text-white shadow-xs'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               <Icon className="w-3.5 h-3.5" />
@@ -2079,13 +2079,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             type="button"
             onClick={closeLessonArena}
             aria-label={isEn ? 'Exit lesson' : 'Quitter la leçon'}
-            className="w-10 h-10 rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
+            className="w-10 h-10 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] hover:text-[var(--text-primary)] transition-colors cursor-pointer shrink-0"
           >
-            <X className="w-6 h-6" />
+            <X className="w-5 h-5" />
           </button>
 
           <div
-            className="flex-1 h-4 rounded-full bg-[var(--bg-elevated)] overflow-hidden relative"
+            className="flex-1 h-2.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden relative"
             role="progressbar"
             aria-valuenow={arenaProgressPct}
             aria-valuemin={0}
@@ -2094,27 +2094,25 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             <div
               className="h-full rounded-full bg-[var(--accent)] transition-all duration-150 relative"
               style={{ width: `${arenaProgressPct}%` }}
-            >
-              <div className="absolute inset-x-2 top-1 h-1 rounded-full bg-white/30" />
-            </div>
+            />
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={handleToggleMute}
               aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
-              className="w-9 h-9 rounded-xl border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="w-9 h-9 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-[var(--accent-text)]" />}
             </button>
 
             <div
-              className="flex items-center gap-1.5 font-bold text-rose-500 font-mono-tabular"
+              className="flex items-center gap-1.5 font-bold text-rose-500 font-mono-tabular px-2.5 py-1 rounded-full bg-rose-500/10"
               title={isEn ? 'Remaining hearts this session' : 'Cœurs restants sur cette session'}
             >
-              <Heart className="w-6 h-6 fill-rose-500 text-rose-500" />
-              <span className="text-base">{hearts}</span>
+              <Heart className="w-4 h-4 fill-rose-500 text-rose-500" />
+              <span className="text-sm">{hearts}</span>
             </div>
           </div>
         </header>
@@ -2134,7 +2132,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 {teachIndex === 0 && activeCourse && (
-                  <div className="h-32 sm:h-40 w-full rounded-2xl overflow-hidden border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] relative">
+                  <div className="h-32 sm:h-40 w-full rounded-[18px] overflow-hidden border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] bg-[var(--bg-grouped)] relative">
                     <img
                       src={resolveCourseCoverUrl(activeCourse)}
                       alt={activeCourse.skillTopic}
@@ -2153,7 +2151,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
                 <div className="flex items-start gap-3 sm:gap-4">
                   <EvolysEmblem mood="guide" size={50} />
-                  <div className="relative flex-1 px-4 py-3.5 rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] text-sm text-[var(--text-primary)] leading-relaxed">
+                  <div className="relative flex-1 px-4 py-3.5 rounded-[20px] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] bg-[var(--bg-grouped)] text-sm text-[var(--text-primary)] leading-relaxed">
                     <p className="font-bold mb-1 text-[var(--text-primary)]">{currentTeachCard.title}</p>
                     <p className="text-xs sm:text-sm text-[var(--text-secondary)] whitespace-pre-line">
                       {currentTeachCard.body}
@@ -2176,7 +2174,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 />
 
                 {currentTeachCard.revealAnswer && (
-                  <div className="p-4 rounded-2xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] space-y-3">
+                  <div className="p-4 rounded-[20px] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] bg-[var(--bg-surface)] space-y-3">
                     <div className="space-y-1">
                       <p className="text-xs font-semibold text-[var(--text-secondary)]">
                         {isEn ? 'Coach Reflection Cue' : 'Réflexe à vérifier'}
@@ -2193,12 +2191,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           playRevealSound();
                           setRevealedSteps((p) => ({ ...p, [currentTeachCard.id]: true }));
                         }}
-                        className="min-h-[40px] px-4 py-2 rounded-xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold active:border-b-2 cursor-pointer transition-all duration-150"
+                        className="min-h-[40px] px-4 py-2 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] hover:bg-[var(--accent)]/20 text-[var(--accent-text)] text-xs font-semibold active:scale-[0.985] cursor-pointer transition-all duration-150"
                       >
                         {isEn ? 'Reveal Coach Solution' : 'Révéler la réponse du coach'}
                       </button>
                     ) : (
-                      <div className="p-3.5 rounded-xl border-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold leading-relaxed">
+                      <div className="p-3.5 rounded-[16px] border border-[var(--accent)]/50 bg-[var(--accent-soft)] text-[var(--text-primary)] text-xs sm:text-sm font-semibold leading-relaxed">
                         {currentTeachCard.revealAnswer}
                       </div>
                     )}
@@ -2236,7 +2234,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     mood={quizStatus === 'correct' ? 'happy' : quizStatus === 'wrong' ? 'retry' : 'guide'}
                     size={46}
                   />
-                  <div className="px-4 py-2.5 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs sm:text-sm text-[var(--text-secondary)]">
+                  <div className="px-4 py-2.5 rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs sm:text-sm text-[var(--text-secondary)]">
                     {quizStatus === 'none'
                       ? isOrderQuestion
                         ? isEn
@@ -2261,8 +2259,8 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
                 {/* INTERACTIVE MODE 1: FILL IN THE BLANK */}
                 {isFillBlankQuestion && currentQuestion.snippet && (
-                  <div className="rounded-2xl border-2 border-[var(--accent)]/45 bg-[var(--bg-grouped)] p-4 sm:p-5 space-y-2">
-                    <span className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--accent-text)] block">
+                  <div className="rounded-[18px] border border-[var(--accent)]/40 bg-[var(--bg-grouped)] shadow-[var(--shadow-soft)] p-4 sm:p-5 space-y-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--accent-text)] block">
                       {isEn ? 'Live Completion Workbench' : 'Zone à compléter'}
                     </span>
                     <pre className="font-mono-tabular text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-wrap leading-relaxed">
@@ -2271,7 +2269,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           <span>{part}</span>
                           {idx < arr.length - 1 && (
                             <span
-                              className={`inline-flex items-center px-2.5 py-0.5 mx-1 rounded-lg border-2 font-extrabold transition-colors ${
+                              className={`inline-flex items-center px-2.5 py-0.5 mx-1 rounded-[10px] border font-bold transition-colors ${
                                 selectedOption === undefined
                                   ? 'border-dashed border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)]'
                                   : quizStatus === 'correct'
@@ -2295,7 +2293,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 {/* INTERACTIVE MODE 2: SEQUENCE / ORDER BUILDER */}
                 {isOrderQuestion ? (
                   <div className="space-y-4">
-                    <div className="rounded-2xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] p-4 space-y-2.5">
+                    <div className="rounded-[18px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] shadow-[var(--shadow-soft)] p-4 space-y-2.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
                           {isEn ? 'Your Sequence Order' : 'Ta séquence ordonnée'} ({selectedOrderSteps.length}/{targetOrderItems.length})
@@ -2335,15 +2333,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   playTapSound();
                                   setSelectedOrderSteps((prev) => prev.filter((_, i) => i !== sIdx));
                                 }}
-                                className={`w-full p-3 rounded-xl border-2 text-left flex items-center gap-3 text-xs sm:text-sm font-semibold transition-all ${
+                                className={`w-full p-3 rounded-[16px] border text-left flex items-center gap-3 text-xs sm:text-sm font-semibold transition-all ${
                                   isExactSlot
-                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]'
+                                    ? 'border-[var(--status-ok)] ring-1 ring-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]'
                                     : isWrongSlot
-                                      ? 'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]'
-                                      : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] cursor-pointer hover:opacity-85'
+                                      ? 'border-[var(--status-err)] ring-1 ring-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]'
+                                      : 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)] cursor-pointer hover:opacity-90'
                                 }`}
                               >
-                                <span className="w-6 h-6 rounded-md bg-[var(--accent)] text-white text-xs font-extrabold flex items-center justify-center shrink-0 font-mono-tabular">
+                                <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-white text-xs font-bold flex items-center justify-center shrink-0 font-mono-tabular">
                                   {sIdx + 1}
                                 </span>
                                 <span className="flex-1 leading-snug">{stepText}</span>
@@ -2370,16 +2368,16 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               playTapSound();
                               setSelectedOrderSteps((prev) => [...prev, stepText]);
                             }}
-                            className={`w-full min-h-[50px] p-3.5 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all duration-150 ${
+                            className={`w-full min-h-[50px] p-3.5 rounded-[16px] border text-left flex items-center justify-between gap-3 transition-all duration-150 ${
                               alreadyPlaced
                                 ? 'border-dashed border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-tertiary)] opacity-45 cursor-default'
-                                : 'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] cursor-pointer active:border-b-2'
+                                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] cursor-pointer active:scale-[0.985]'
                             }`}
                           >
                             <span className="text-xs sm:text-sm font-semibold leading-snug flex-1">
                               {stepText}
                             </span>
-                            <span className="w-7 h-7 rounded-lg border border-[var(--border-strong)] flex items-center justify-center text-xs font-bold font-mono-tabular text-[var(--text-secondary)] shrink-0">
+                            <span className="w-7 h-7 rounded-full border border-[var(--border-strong)] flex items-center justify-center text-xs font-bold font-mono-tabular text-[var(--text-secondary)] shrink-0">
                               {alreadyPlaced ? <Check className="w-3.5 h-3.5" /> : idx + 1}
                             </span>
                           </button>
@@ -2404,22 +2402,22 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       const isDisabled = quizStatus !== 'none';
 
                       let cardClasses =
-                        'border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]';
+                        'border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] text-[var(--text-primary)] hover:bg-[var(--bg-grouped)]';
                       let badgeClasses =
                         'border-[var(--border-strong)] text-[var(--text-secondary)]';
 
                       if (isSelected && quizStatus === 'none') {
                         cardClasses =
-                          'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]';
-                        badgeClasses = 'border-[var(--accent)] text-[var(--accent-text)]';
+                          'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]';
+                        badgeClasses = 'border-[var(--accent)] bg-[var(--accent)] text-white';
                       } else if (isCorrectVisual) {
                         cardClasses =
-                          'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]';
-                        badgeClasses = 'border-[var(--status-ok)] text-[var(--status-ok)]';
+                          'border-[var(--status-ok)] ring-1 ring-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)]';
+                        badgeClasses = 'border-[var(--status-ok)] bg-[var(--status-ok)] text-white';
                       } else if (isWrongVisual) {
                         cardClasses =
-                          'border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]';
-                        badgeClasses = 'border-[var(--status-err)] text-[var(--status-err)]';
+                          'border-[var(--status-err)] ring-1 ring-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)]';
+                        badgeClasses = 'border-[var(--status-err)] bg-[var(--status-err)] text-white';
                       }
 
                       return (
@@ -2433,15 +2431,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                             setSelectedOption(idx);
                           }}
                           aria-pressed={isSelected}
-                          className={`w-full min-h-[58px] p-4 rounded-2xl border-2 border-b-4 text-left flex items-center justify-between gap-3 transition-all duration-150 ${
-                            isDisabled ? 'cursor-default' : 'cursor-pointer active:border-b-2 active:translate-y-[1px]'
+                          className={`w-full min-h-[58px] p-4 rounded-[16px] border text-left flex items-center justify-between gap-3 transition-all duration-150 ${
+                            isDisabled ? 'cursor-default' : 'cursor-pointer active:scale-[0.985]'
                           } ${cardClasses}`}
                         >
                           <span className={`text-xs sm:text-sm font-semibold leading-snug flex-1 ${isFillBlankQuestion ? 'font-mono-tabular' : ''}`}>
                             {opt}
                           </span>
                           <span
-                            className={`w-7 h-7 rounded-lg border-2 flex items-center justify-center text-xs font-bold shrink-0 font-mono-tabular ${badgeClasses}`}
+                            className={`w-7 h-7 rounded-full border flex items-center justify-center text-xs font-bold shrink-0 font-mono-tabular ${badgeClasses}`}
                           >
                             {isCorrectVisual ? (
                               <Check className="w-4 h-4 stroke-[3]" />
@@ -2477,10 +2475,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 <div className="flex flex-col items-center gap-3">
-                  <div className="w-20 h-20 rounded-3xl bg-[var(--status-warn-bg)] border-2 border-b-4 border-[var(--status-warn)] flex items-center justify-center">
+                  <div className="w-20 h-20 rounded-[24px] bg-[var(--status-warn-bg)] border border-[var(--status-warn)]/40 shadow-[var(--shadow-soft)] flex items-center justify-center">
                     <Trophy className="w-10 h-10 text-[var(--status-warn)]" />
                   </div>
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[var(--text-primary)]">
+                  <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
                     {practiceQuestions
                       ? isEn
                         ? 'Revision Complete!'
@@ -2497,11 +2495,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md mx-auto">
-                  <div className="rounded-2xl bg-[var(--status-warn)] p-0.5 border-2 border-[var(--status-warn)]">
-                    <div className="py-1.5 text-center text-white font-bold text-xs uppercase tracking-wider">
+                  <div className="rounded-[20px] bg-[var(--bg-surface)] border border-[var(--status-warn)]/40 shadow-[var(--shadow-soft)] overflow-hidden">
+                    <div className="py-1.5 text-center bg-[var(--status-warn)] text-white font-semibold text-xs uppercase tracking-wider">
                       {isEn ? 'Total XP' : 'Points XP'}
                     </div>
-                    <div className="rounded-xl bg-[var(--bg-surface)] py-5 px-4 flex items-center justify-center gap-2 text-xl font-extrabold text-[var(--status-warn)] font-mono-tabular">
+                    <div className="py-5 px-4 flex items-center justify-center gap-2 text-xl font-bold text-[var(--status-warn)] font-mono-tabular">
                       <Zap className="w-6 h-6 fill-current" />
                       {completing
                         ? '...'
@@ -2513,11 +2511,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="rounded-2xl bg-[var(--accent)] p-0.5 border-2 border-[var(--accent)]">
-                    <div className="py-1.5 text-center text-white font-bold text-xs uppercase tracking-wider">
+                  <div className="rounded-[20px] bg-[var(--bg-surface)] border border-[var(--accent)]/40 shadow-[var(--shadow-soft)] overflow-hidden">
+                    <div className="py-1.5 text-center bg-[var(--accent)] text-white font-semibold text-xs uppercase tracking-wider">
                       {isEn ? 'Accuracy & Hearts' : 'Précision & Cœurs'}
                     </div>
-                    <div className="rounded-xl bg-[var(--bg-surface)] py-5 px-4 flex items-center justify-center gap-3 text-xl font-extrabold text-[var(--accent-text)] font-mono-tabular">
+                    <div className="py-5 px-4 flex items-center justify-center gap-3 text-xl font-bold text-[var(--accent-text)] font-mono-tabular">
                       <span>{accuracyPct}%</span>
                       <span className="inline-flex items-center gap-1 text-rose-500 text-base">
                         <Heart className="w-5 h-5 fill-rose-500" />
@@ -2528,7 +2526,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 {activeDayModule && !practiceQuestions && (
-                  <div className="p-4 rounded-2xl border-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-left max-w-lg mx-auto space-y-1.5">
+                  <div className="p-4 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] shadow-[var(--shadow-soft)] text-left max-w-lg mx-auto space-y-1.5">
                     <p className="text-xs font-bold text-[var(--accent-text)]">
                       {isEn ? 'Takeaway & Next Action' : 'À retenir & Action concrète'}
                     </p>
@@ -2541,13 +2539,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 {activeCourse &&
                   !practiceQuestions &&
                   activeCourse.days.every((d) => d.completed) && (
-                    <div className="p-5 rounded-2xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)]/50 max-w-lg mx-auto space-y-3 text-left">
+                    <div className="p-5 rounded-[20px] border border-[var(--accent)]/40 shadow-[var(--shadow-soft)] bg-[var(--accent-soft)]/50 max-w-lg mx-auto space-y-3 text-left">
                       <div className="flex items-start gap-3">
-                        <div className="w-10 h-10 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                        <div className="w-10 h-10 rounded-[14px] bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
                           <Award className="w-5 h-5" />
                         </div>
                         <div className="space-y-0.5">
-                          <p className="text-sm font-extrabold text-[var(--accent-text)]">
+                          <p className="text-sm font-bold text-[var(--accent-text)]">
                             {isEn
                               ? 'Course Mastered — Official EVOLYS Certificate Ready!'
                               : 'Parcours validé à 100 % — Votre certificat EVOLYS est prêt !'}
@@ -2569,14 +2567,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               ? 'Your full name on the certificate'
                               : 'Votre nom complet sur le certificat'
                           }
-                          className="w-full min-h-[40px] px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
+                          className="w-full min-h-[40px] px-3 py-1.5 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
                         />
                       )}
                       <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
                           onClick={() => handleDownloadCertificate(activeCourse)}
-                          className="flex-1 min-h-[44px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer"
+                          className="flex-1 min-h-[44px] px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.985] transition-all cursor-pointer"
                         >
                           <Download className="w-4 h-4" />
                           <span>
@@ -2590,7 +2588,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                             type="button"
                             disabled={busyPublishId === activeCourse.id}
                             onClick={() => void handlePublishCourse(activeCourse)}
-                            className="min-h-[44px] px-4 py-2 rounded-xl border-2 border-[var(--accent)] bg-[var(--bg-surface)] text-[var(--accent-text)] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--accent-soft)] whitespace-nowrap"
+                            className="min-h-[44px] px-4 py-2 rounded-full border border-[var(--accent)]/40 bg-[var(--bg-surface)] text-[var(--accent-text)] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--accent-soft)] active:scale-[0.985] transition-all whitespace-nowrap"
                           >
                             {busyPublishId === activeCourse.id ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
@@ -2613,12 +2611,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         </main>
 
         <footer
-          className={`w-full border-t-2 transition-colors shrink-0 safe-bottom-nav ${
+          className={`w-full border-t backdrop-blur-xl transition-colors shrink-0 safe-bottom-nav ${
             arenaPhase === 'quiz' && quizStatus === 'correct'
-              ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]'
+              ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/50'
               : arenaPhase === 'quiz' && quizStatus === 'wrong'
-                ? 'bg-[var(--status-err-bg)] border-[var(--status-err)]'
-                : 'bg-[var(--bg-surface)] border-[var(--border-hairline)]'
+                ? 'bg-[var(--status-err-bg)] border-[var(--status-err)]/50'
+                : 'bg-[var(--bg-surface)]/90 border-[var(--border-hairline)]'
           }`}
         >
           <div className="max-w-[1140px] mx-auto px-4 sm:px-10 py-4 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -2632,7 +2630,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         playTapSound();
                         setTeachIndex((i) => Math.max(0, i - 1));
                       }}
-                      className="min-h-[46px] px-5 py-2.5 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] active:border-b-2 inline-flex items-center gap-2 cursor-pointer"
+                      className="min-h-[44px] px-5 py-2.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs sm:text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-[0.985] transition-all inline-flex items-center gap-2 cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4" />
                       {isEn ? 'Previous' : 'Précédent'}
@@ -2654,7 +2652,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     playTapSound();
                     setArenaPhase('teaching');
                   }}
-                  className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   {isEn ? 'Review lesson cards' : 'Revoir la leçon'}
@@ -2665,7 +2663,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 <div className="flex items-start gap-3 text-[var(--status-ok)]">
                   <CheckCircle2 className="w-7 h-7 shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
-                    <p className="font-extrabold text-base sm:text-lg">
+                    <p className="font-bold text-base sm:text-lg">
                       {isEn ? 'Nicely done!' : 'Excellent !'}
                     </p>
                     <p className="text-xs sm:text-sm font-medium leading-snug">
@@ -2679,7 +2677,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 <div className="flex items-start gap-3 text-[var(--status-err)]">
                   <XCircle className="w-7 h-7 shrink-0 mt-0.5" />
                   <div className="space-y-0.5">
-                    <p className="font-extrabold text-base sm:text-lg">
+                    <p className="font-bold text-base sm:text-lg">
                       {isEn ? 'Try again!' : 'Essaie encore !'}
                     </p>
                     <p className="text-xs sm:text-sm font-medium leading-snug">
@@ -2700,7 +2698,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       ? openPracticeArena(practiceQuestions)
                       : activeDayModule && openLessonArena(activeDayModule.day)
                   }
-                  className="min-h-[46px] px-5 py-2.5 rounded-xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs sm:text-sm font-bold text-[var(--text-primary)] hover:bg-[var(--bg-grouped)] inline-flex items-center gap-2 cursor-pointer"
+                  className="min-h-[44px] px-5 py-2.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs sm:text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-[0.985] transition-all inline-flex items-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
                   {isEn ? 'Practice again' : 'Refaire'}
@@ -2721,7 +2719,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       setArenaPhase('quiz');
                     }
                   }}
-                  className="w-full sm:w-auto min-w-[160px] min-h-[48px] px-6 py-3 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all duration-150"
+                  className="w-full sm:w-auto min-w-[160px] min-h-[46px] px-6 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
                 >
                   {teachIndex + 1 < teachingCards.length
                     ? isEn
@@ -2739,14 +2737,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   type="button"
                   disabled={quizStatus === 'none' && !hasQuizAnswerReady}
                   onClick={handleQuizPrimaryAction}
-                  className={`w-full sm:w-auto min-w-[160px] min-h-[48px] px-7 py-3 rounded-xl font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 transition-all duration-150 ${
+                  className={`w-full sm:w-auto min-w-[160px] min-h-[46px] px-7 py-2.5 rounded-full font-semibold text-sm inline-flex items-center justify-center gap-2 transition-all duration-150 ${
                     quizStatus === 'wrong'
-                      ? 'bg-[var(--status-err)] hover:opacity-90 border-b-4 border-rose-900 text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
+                      ? 'bg-[var(--status-err)] hover:opacity-90 text-white active:scale-[0.985] cursor-pointer'
                       : quizStatus === 'correct'
-                        ? 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-b-4 border-[var(--accent-depth)] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
+                        ? 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white active:scale-[0.985] cursor-pointer'
                         : !hasQuizAnswerReady
-                          ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-b-4 border-slate-300 dark:border-slate-700 cursor-not-allowed'
-                          : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-b-4 border-[var(--accent-depth)] text-white active:border-b-0 active:translate-y-[2px] cursor-pointer'
+                          ? 'bg-[var(--bg-elevated)] text-[var(--text-tertiary)] cursor-not-allowed'
+                          : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white active:scale-[0.985] cursor-pointer'
                   }`}
                 >
                   {quizStatus === 'wrong'
@@ -2768,7 +2766,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   type="button"
                   disabled={completing}
                   onClick={closeLessonArena}
-                  className="w-full sm:w-auto min-w-[190px] min-h-[48px] px-7 py-3 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all duration-150"
+                  className="w-full sm:w-auto min-w-[190px] min-h-[46px] px-7 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
                 >
                   {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
                   {isEn ? 'Continue Path' : 'Continuer le parcours'}
@@ -2838,10 +2836,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   }
                   onSelectDone?.();
                 }}
-                className={`w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border-2 text-xs sm:text-sm font-extrabold flex items-center gap-3 cursor-pointer transition-all duration-150 ${
+                className={`w-full min-h-[42px] px-3.5 py-2 rounded-[14px] text-xs sm:text-sm font-semibold flex items-center gap-3 cursor-pointer transition-all duration-150 ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                    : 'border-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] hover:text-[var(--text-primary)]'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] hover:text-[var(--text-primary)]'
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -2860,7 +2858,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             setError(null);
             onSelectDone?.();
           }}
-          className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border-2 border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 active:border-b-2 cursor-pointer transition-all duration-150"
+          className="w-full min-h-[42px] px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.985] cursor-pointer transition-all duration-150"
         >
           <Plus className="w-4 h-4" />
           <span>{isEn ? 'New Competency' : 'Nouvelle compétence'}</span>
@@ -2872,7 +2870,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         <button
           type="button"
           onClick={handleToggleMute}
-          className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer hover:border-[var(--border-strong)]"
+          className="w-full min-h-[40px] px-3.5 py-2 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--text-primary)] flex items-center justify-between cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors"
         >
           <span>{isEn ? 'Sound Effects' : 'Effets sonores'}</span>
           {soundMuted ? (
@@ -2899,18 +2897,18 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             setMobileNavOpen(true);
           }}
           aria-label={isEn ? 'Open academy menu' : 'Ouvrir le menu formation'}
-          className="min-h-[40px] px-3 py-1.5 rounded-xl border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] inline-flex items-center gap-2 text-xs font-extrabold text-[var(--text-primary)] cursor-pointer"
+          className="min-h-[40px] px-3.5 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
         >
           <Menu className="w-4 h-4" />
           <span>{navItems.find((n) => n.id === section)?.label}</span>
         </button>
 
         <div className="flex items-center gap-2">
-          <div className="px-2.5 py-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-1.5 text-xs font-extrabold font-mono-tabular">
+          <div className="px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] flex items-center gap-1.5 text-xs font-semibold font-mono-tabular">
             <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
             <span>{state.streakDays}</span>
           </div>
-          <div className="px-2.5 py-1.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] flex items-center gap-1.5 text-xs font-extrabold font-mono-tabular">
+          <div className="px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] flex items-center gap-1.5 text-xs font-semibold font-mono-tabular">
             <Zap className="w-4 h-4 text-[var(--status-warn)] fill-[var(--status-warn)]" />
             <span>{state.xpTotal} XP</span>
           </div>
@@ -2921,7 +2919,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/45"
+            className="fixed inset-0 bg-black/45 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
@@ -2930,7 +2928,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               type="button"
               onClick={() => setMobileNavOpen(false)}
               aria-label={isEn ? 'Close menu' : 'Fermer le menu'}
-              className="absolute right-3 top-3 w-8 h-8 rounded-lg flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
+              className="absolute right-3 top-3 w-8 h-8 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -2941,14 +2939,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
       <div className="flex flex-col lg:flex-row gap-6 items-start">
         {/* Desktop Left Sidebar */}
-        <aside className="hidden lg:block w-60 shrink-0 sticky top-20 bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-4">
+        <aside className="hidden lg:block w-60 shrink-0 sticky top-20 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4">
           {renderSidebarContent()}
         </aside>
 
         {/* Main Content Container */}
         <div className="flex-1 min-w-0 w-full space-y-6">
           {/* Top Desktop XP & Streak Strip */}
-          <div className="hidden lg:flex items-center justify-between gap-4 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl px-5 py-3">
+          <div className="hidden lg:flex items-center justify-between gap-4 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[18px] px-5 py-3">
             <p className="text-xs font-semibold text-[var(--text-secondary)]">
               {activeCourse
                 ? `${activeCourse.skillTopic} · ${levelBadgeLabel(activeCourse.level)}`
@@ -2975,12 +2973,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           {/* ------------------------------------------------------------------ */}
           {showOnboardingScreen && (
             <div className="max-w-3xl space-y-6 animate-evolys-enter">
-              <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-8 space-y-6">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-8 space-y-6">
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex items-start gap-4">
                     <EvolysEmblem mood="guide" size={58} />
                     <div className="space-y-1">
-                      <h2 className="text-xl sm:text-2xl font-extrabold text-[var(--text-primary)] leading-tight">
+                      <h2 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] leading-tight">
                         {isEn
                           ? 'What skill do you want to master?'
                           : 'Quelle compétence veux-tu maîtriser ?'}
@@ -2996,7 +2994,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setShowCreator(false)}
-                      className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+                      className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
                     >
                       {isEn ? 'Cancel' : 'Annuler'}
                     </button>
@@ -3004,11 +3002,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 {generating ? (
-                  <div className="p-6 rounded-2xl border-2 border-[var(--accent)]/40 bg-[var(--accent-soft)] space-y-4">
+                  <div className="p-6 rounded-[20px] border border-[var(--accent)]/35 bg-[var(--accent-soft)] space-y-4">
                     <div className="flex items-center gap-3">
                       <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)] shrink-0" />
                       <div>
-                        <p className="text-sm font-extrabold text-[var(--text-primary)]">
+                        <p className="text-sm font-bold text-[var(--text-primary)]">
                           {isEn
                             ? 'Building your personalized learning path...'
                             : 'Création de ton parcours personnalisé en cours...'}
@@ -3063,19 +3061,19 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 ) : (
                   <form onSubmit={(e) => void handleGenerateCourse(e)} className="space-y-5">
                     {selectedSourceDoc && (
-                      <div className="p-3.5 rounded-2xl border-2 border-[var(--accent)] bg-[var(--accent-soft)] flex items-center justify-between gap-3">
+                      <div className="p-3.5 rounded-[16px] border border-[var(--accent)]/40 bg-[var(--accent-soft)] flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--accent-text)]">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
                             {isEn ? 'Source Document Active' : 'Basé sur le document importé'}
                           </p>
-                          <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                          <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
                             {selectedSourceDoc.title} · {selectedSourceDoc.authorName}
                           </p>
                         </div>
                         <button
                           type="button"
                           onClick={() => setSelectedSourceDoc(null)}
-                          className="text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
+                          className="text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer"
                         >
                           {isEn ? 'Remove' : 'Retirer'}
                         </button>
@@ -3096,7 +3094,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                             ? 'e.g. Excel Pivot Tables, Graphic Design, Public Speaking...'
                             : 'Ex : Excel avancé, Design graphique, Prise de parole, React...'
                         }
-                        className="w-full min-h-[48px] px-4 py-2.5 text-sm font-medium bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] rounded-2xl"
+                        className="w-full min-h-[46px] px-4 py-2.5 text-sm font-medium bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                       />
                     </div>
 
@@ -3122,9 +3120,9 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   playTapSound();
                                   setLevel(opt.id);
                                 }}
-                                className={`min-h-[42px] px-2 py-2 rounded-xl border-2 border-b-4 text-xs font-bold cursor-pointer transition-all duration-150 ${
+                                className={`min-h-[42px] px-2 py-2 rounded-[12px] border text-xs font-semibold cursor-pointer transition-all duration-150 ${
                                   selected
-                                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                    ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                                     : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                                 }`}
                               >
@@ -3149,7 +3147,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               ? 'e.g. Pass technical interview next week'
                               : 'Ex : Réussir un entretien ou automatiser mes tableaux'
                           }
-                          className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-hairline)] focus:border-[var(--accent)] rounded-xl"
+                          className="w-full min-h-[42px] px-3.5 py-2 text-xs sm:text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                         />
                       </div>
                     </div>
@@ -3179,7 +3177,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           setSection('community');
                           setShowCreator(false);
                         }}
-                        className="text-xs font-bold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
+                        className="text-xs font-semibold text-[var(--accent-text)] hover:underline inline-flex items-center gap-1.5 cursor-pointer"
                       >
                         <Upload className="w-3.5 h-3.5" />
                         <span>
@@ -3193,7 +3191,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     {error && (
                       <div
                         role="alert"
-                        className="p-3.5 rounded-2xl border-2 border-[var(--status-err)] bg-[var(--status-err-bg)] text-[var(--status-err)] text-xs sm:text-sm font-semibold flex items-center gap-2"
+                        className="p-3.5 rounded-[16px] border border-[var(--status-err)]/50 bg-[var(--status-err-bg)] text-[var(--status-err)] text-xs sm:text-sm font-semibold flex items-center gap-2"
                       >
                         <XCircle className="w-4 h-4 shrink-0" />
                         <span>{error}</span>
@@ -3202,7 +3200,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
                     <button
                       type="submit"
-                      className="w-full min-h-[50px] px-6 py-3 rounded-2xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all duration-150"
+                      className="w-full min-h-[48px] px-6 py-3 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
                     >
                       <Play className="w-4 h-4 fill-white" />
                       {isEn ? 'Generate My Course' : 'Créer mon parcours'}
@@ -3232,7 +3230,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                             generationMode: 'learn_from_cv',
                           })
                         }
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[var(--accent)]/50 bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer transition-all duration-150"
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-text)] hover:border-[var(--accent)] active:scale-[0.985] cursor-pointer transition-all duration-150"
                       >
                         {isEn ? 'AI for your CV:' : 'IA depuis ton CV :'} {rec.topic}
                       </button>
@@ -3248,7 +3246,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               generationMode: 'learn_from_cv',
                             })
                           }
-                          className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-b-4 border-[var(--accent)]/50 bg-[var(--accent-soft)] text-xs font-bold text-[var(--accent-text)] hover:border-[var(--accent)] cursor-pointer transition-all duration-150"
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-text)] hover:border-[var(--accent)] active:scale-[0.985] cursor-pointer transition-all duration-150"
                         >
                           {isEn ? 'Recommended from CV:' : 'Conseillé pour ton CV :'} {sk}
                         </button>
@@ -3271,10 +3269,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           playTapSound();
                           setSkillTopic(title);
                         }}
-                        className={`overflow-hidden rounded-2xl border-2 border-b-4 text-left flex flex-col transition-all duration-150 cursor-pointer active:border-b-2 ${
+                        className={`overflow-hidden rounded-[18px] border text-left flex flex-col transition-all duration-150 cursor-pointer active:scale-[0.985] shadow-[var(--shadow-soft)] ${
                           isSelected
-                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
+                            ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
                         }`}
                       >
                         <div className="relative h-28 w-full overflow-hidden bg-[var(--bg-grouped)]">
@@ -3285,14 +3283,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                             className="w-full h-full object-cover"
                           />
                           {isSelected && (
-                            <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center shadow">
+                            <span className="absolute top-2.5 right-2.5 w-6 h-6 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow">
                               <Check className="w-4 h-4 stroke-[3]" />
                             </span>
                           )}
                         </div>
                         <div className="p-3.5 space-y-0.5">
                           <p className="text-[11px] font-bold text-[var(--accent-text)] truncate">{cat}</p>
-                          <p className="text-xs sm:text-sm font-extrabold text-[var(--text-primary)] leading-snug">
+                          <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] leading-snug">
                             {title}
                           </p>
                         </div>
@@ -3314,9 +3312,9 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   const firstOpenInUnit = unit.days.find((d) => !d.completed) || unit.days[0];
                   return (
                     <section key={unit.unitOrder} className="space-y-6">
-                      <div className="w-full rounded-2xl bg-[var(--accent)] border-b-4 border-[var(--accent-depth)] p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="w-full rounded-[22px] bg-[var(--accent)] shadow-[var(--shadow-soft)] p-5 text-white flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                         <div className="space-y-1">
-                          <h2 className="text-lg sm:text-xl font-extrabold leading-snug">
+                          <h2 className="text-lg sm:text-xl font-bold leading-snug">
                             {unit.unitTitle}
                           </h2>
                           <p className="text-xs sm:text-sm text-white/90 leading-relaxed max-w-xl">
@@ -3327,7 +3325,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           <button
                             type="button"
                             onClick={() => openLessonArena(firstOpenInUnit.day)}
-                            className="min-h-[44px] px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 border-2 border-white/40 border-b-4 text-white text-xs font-extrabold uppercase tracking-wide inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer active:border-b-2 transition-all duration-150"
+                            className="min-h-[42px] px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer active:scale-[0.985] transition-all duration-150"
                           >
                             <BookOpen className="w-4 h-4" />
                             <span>
@@ -3374,9 +3372,9 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               style={{ transform: `translateX(${offsetPx}px)` }}
                             >
                               {isCurrent && (
-                                <div className="mb-2 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--accent)] text-[var(--accent-text)] font-extrabold text-xs uppercase tracking-wider shadow-sm relative z-10">
+                                <div className="mb-2 px-3.5 py-1 rounded-full bg-[var(--bg-surface)] border border-[var(--accent)]/40 text-[var(--accent-text)] font-semibold text-xs shadow-sm relative z-10">
                                   {isEn ? 'Start' : 'Démarrer'}
-                                  <div className="w-2.5 h-2.5 bg-[var(--bg-surface)] border-r-2 border-b-2 border-[var(--accent)] rotate-45 absolute -bottom-[7px] left-1/2 -translate-x-1/2" />
+                                  <div className="w-2.5 h-2.5 bg-[var(--bg-surface)] border-r border-b border-[var(--accent)]/40 rotate-45 absolute -bottom-[6px] left-1/2 -translate-x-1/2" />
                                 </div>
                               )}
 
@@ -3416,15 +3414,15 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   disabled={!isUnlocked}
                                   onClick={() => openLessonArena(dayItem.day)}
                                   aria-label={`${isEn ? 'Lesson' : 'Leçon'} ${dayItem.day}: ${dayItem.title}`}
-                                  className={`w-[70px] h-[70px] rounded-full flex items-center justify-center transition-all duration-150 relative ${
+                                  className={`w-[68px] h-[68px] rounded-full flex items-center justify-center transition-all duration-150 relative ${
                                     !isUnlocked
-                                      ? 'bg-[var(--bg-elevated)] border-b-[6px] border-[var(--border-strong)] text-[var(--text-tertiary)] opacity-75 cursor-not-allowed'
-                                      : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-b-[6px] border-[var(--accent-depth)] text-white cursor-pointer active:border-b-0 active:translate-y-1 shadow-md'
+                                      ? 'bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-[var(--text-tertiary)] opacity-75 cursor-not-allowed'
+                                      : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white cursor-pointer active:scale-[0.95] shadow-lg'
                                   }`}
                                 >
                                   <IconComp
                                     className={`w-7 h-7 ${
-                                      dayItem.completed || isCurrent ? 'stroke-[2.75]' : 'stroke-2'
+                                      dayItem.completed || isCurrent ? 'stroke-[2.5]' : 'stroke-2'
                                     }`}
                                   />
                                 </button>
@@ -3461,7 +3459,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               </div>
 
               <aside className="xl:col-span-4 xl:sticky xl:top-20 space-y-4">
-                <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl overflow-hidden">
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] overflow-hidden">
                   <div className="h-32 w-full overflow-hidden bg-[var(--bg-grouped)] border-b border-[var(--border-hairline)]">
                     <img
                       src={resolveCourseCoverUrl(activeCourse)}
@@ -3483,7 +3481,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       {levelBadgeLabel(activeCourse.level)}
                       {activeCourse.estimatedDuration ? ` · ${activeCourse.estimatedDuration}` : ''}
                     </p>
-                    <h2 className="text-lg font-extrabold text-[var(--text-primary)] leading-snug">
+                    <h2 className="text-lg font-bold text-[var(--text-primary)] leading-snug">
                       {activeCourse.skillTopic}
                     </h2>
                     {activeCourse.goal && (
@@ -3506,7 +3504,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         {completedCount}/{activeCourse.days.length} {isEn ? 'lessons' : 'leçons'}
                       </span>
                     </div>
-                    <div className="h-3 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                    <div className="h-2.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                       <div
                         className="h-full rounded-full bg-[var(--accent)] transition-all duration-150"
                         style={{
@@ -3520,7 +3518,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openLessonArena(nextActiveDay.day)}
-                      className="w-full min-h-[46px] px-4 py-2.5 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-extrabold text-xs uppercase tracking-wide inline-flex items-center justify-center gap-2 active:border-b-0 active:translate-y-[2px] cursor-pointer transition-all duration-150"
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-xs inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
                     >
                       <Play className="w-4 h-4 fill-white" />
                       {nextActiveDay.completed
@@ -3543,13 +3541,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                           placeholder={
                             isEn ? 'Full name on certificate' : 'Nom complet sur le certificat'
                           }
-                          className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
+                          className="w-full min-h-[38px] px-3 py-1.5 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-semibold text-[var(--text-primary)] focus:border-[var(--accent)] outline-none"
                         />
                       )}
                       <button
                         type="button"
                         onClick={() => handleDownloadCertificate(activeCourse)}
-                        className="w-full min-h-[44px] px-4 py-2 rounded-xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-white text-[var(--accent-text)] font-extrabold text-xs inline-flex items-center justify-center gap-2 active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all"
+                        className="w-full min-h-[42px] px-4 py-2 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] hover:bg-[var(--accent)] hover:text-white text-[var(--accent-text)] font-semibold text-xs inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all"
                       >
                         <Download className="w-4 h-4" />
                         <span>
@@ -3562,10 +3560,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 </div>
 
                 {Array.isArray(activeCourse.masteryChecklist) && activeCourse.masteryChecklist.length > 0 && (
-                  <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3">
                     <div className="flex items-center gap-2">
                       <Award className="w-4 h-4 text-[var(--accent-text)]" />
-                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-sm font-bold text-[var(--text-primary)]">
                         {isEn ? 'Mastery Checklist' : 'Grille de maîtrise'}
                       </h3>
                     </div>
@@ -3575,7 +3573,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         return (
                           <li key={idx} className="flex items-start gap-2.5 text-xs text-[var(--text-secondary)]">
                             <span
-                              className={`w-4 h-4 rounded flex items-center justify-center shrink-0 mt-0.5 ${
+                              className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
                                 checked
                                   ? 'bg-[var(--accent)] text-white'
                                   : 'border border-[var(--border-strong)] bg-[var(--bg-grouped)]'
@@ -3593,7 +3591,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 )}
 
-                <div className="bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-2 text-xs text-[var(--text-secondary)]">
+                <div className="bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[18px] p-4 space-y-2 text-xs text-[var(--text-secondary)]">
                   <div className="flex items-center gap-2 font-bold text-[var(--text-primary)]">
                     <HelpCircle className="w-4 h-4 text-[var(--accent-text)]" />
                     <span>{isEn ? 'Keyboard & Flow Tips' : 'Astuces d’entraînement'}</span>
@@ -3615,7 +3613,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             <div className="space-y-5 animate-evolys-enter">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-[var(--text-primary)]">
+                  <h2 className="text-xl font-bold text-[var(--text-primary)]">
                     {isEn ? 'My Competencies' : 'Mes compétences'}
                   </h2>
                   <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -3631,7 +3629,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     setSection('learn');
                     setShowCreator(true);
                   }}
-                  className="min-h-[42px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-all duration-150"
+                  className="min-h-[42px] px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 active:scale-[0.985] cursor-pointer transition-all duration-150"
                 >
                   <Plus className="w-4 h-4" />
                   <span>{isEn ? 'Add Skill' : 'Ajouter une compétence'}</span>
@@ -3639,7 +3637,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               </div>
 
               {state.courses.length === 0 ? (
-                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-8 text-center space-y-3">
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-8 text-center space-y-3">
                   <EvolysEmblem size={52} mood="guide" className="mx-auto" />
                   <p className="text-sm font-bold text-[var(--text-primary)]">
                     {isEn ? 'No saved competencies yet' : 'Aucune compétence enregistrée pour le moment'}
@@ -3650,7 +3648,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       setSection('learn');
                       setShowCreator(true);
                     }}
-                    className="min-h-[42px] px-5 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold cursor-pointer transition-all duration-150"
+                    className="min-h-[42px] px-5 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold active:scale-[0.985] cursor-pointer transition-all duration-150"
                   >
                     {isEn ? 'Start First Skill' : 'Créer mon premier parcours'}
                   </button>
@@ -3664,10 +3662,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     return (
                       <div
                         key={course.id}
-                        className={`rounded-2xl border-2 border-b-4 overflow-hidden flex flex-col justify-between transition-all duration-150 ${
+                        className={`rounded-[20px] border shadow-[var(--shadow-soft)] overflow-hidden flex flex-col justify-between transition-all duration-150 ${
                           isSelected
-                            ? 'border-[var(--accent)] bg-[var(--bg-surface)]'
-                            : 'border-[var(--border-strong)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
+                            ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--bg-surface)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)]'
                         }`}
                       >
                         <div className="h-28 w-full overflow-hidden bg-[var(--bg-grouped)] border-b border-[var(--border-hairline)]">
@@ -3702,13 +3700,13 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                       : ''}
                             </span>
                             {isSelected && (
-                              <span className="w-6 h-6 rounded-md bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
+                              <span className="w-6 h-6 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
                                 <Check className="w-4 h-4 stroke-[3]" />
                               </span>
                             )}
                           </div>
 
-                          <h3 className="text-base font-extrabold text-[var(--text-primary)] leading-snug">
+                          <h3 className="text-base font-bold text-[var(--text-primary)] leading-snug">
                             {course.skillTopic}
                           </h3>
                           <p className="text-xs text-[var(--text-secondary)] line-clamp-2">
@@ -3724,7 +3722,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               </span>
                               <span className="text-[var(--accent-text)]">{pct}%</span>
                             </div>
-                            <div className="h-2.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                            <div className="h-2 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                               <div className="h-full rounded-full bg-[var(--accent)] transition-all duration-150" style={{ width: `${pct}%` }} />
                             </div>
                           </div>
@@ -3738,7 +3736,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                 setSection('learn');
                                 setShowCreator(false);
                               }}
-                              className="flex-1 min-h-[40px] px-3 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold cursor-pointer transition-all duration-150"
+                              className="flex-1 min-h-[38px] px-3.5 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold active:scale-[0.985] cursor-pointer transition-all duration-150"
                             >
                               {isSelected
                                 ? isEn
@@ -3762,10 +3760,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                       ? 'Share with Community'
                                       : 'Partager aux autres utilisateurs'
                                 }
-                                className={`min-h-[40px] px-3 py-2 rounded-xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                                className={`min-h-[38px] px-3 py-2 rounded-full border text-xs font-semibold inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
                                   course.isPublished
-                                    ? 'border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)] cursor-default'
-                                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer'
+                                    ? 'border-[var(--status-ok)]/50 bg-[var(--status-ok-bg)] text-[var(--status-ok)] cursor-default'
+                                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)] cursor-pointer'
                                 }`}
                               >
                                 {busyPublishId === course.id ? (
@@ -3783,7 +3781,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                 title={
                                   isEn ? 'Download PDF Certificate' : 'Télécharger le certificat PDF'
                                 }
-                                className="min-h-[40px] px-3 py-2 rounded-xl border-2 border-b-4 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-extrabold inline-flex items-center gap-1.5 hover:bg-[var(--accent)] hover:text-white transition-all cursor-pointer"
+                                className="min-h-[38px] px-3 py-2 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--accent)] hover:text-white transition-all cursor-pointer"
                               >
                                 <Download className="w-3.5 h-3.5" />
                                 <span>PDF</span>
@@ -3794,7 +3792,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               disabled={deletingCourseId === course.id}
                               onClick={() => void handleDeleteCourse(course.id)}
                               aria-label={isEn ? 'Remove skill' : 'Supprimer ce parcours'}
-                              className="min-h-[40px] w-10 rounded-xl border-2 border-[var(--border-hairline)] hover:border-[var(--status-err)] hover:text-[var(--status-err)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer transition-colors"
+                              className="min-h-[38px] w-[38px] rounded-full border border-[var(--border-hairline)] hover:border-[var(--status-err)] hover:text-[var(--status-err)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer transition-colors"
                             >
                               {deletingCourseId === course.id ? (
                                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -3820,7 +3818,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
             <div className="space-y-6 animate-evolys-enter">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="text-xl font-extrabold text-[var(--text-primary)]">
+                  <h2 className="text-xl font-bold text-[var(--text-primary)]">
                     {isEn ? 'AI Sources, Documents & Community' : 'Sources IA, Documents & Entraide'}
                   </h2>
                   <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -3833,7 +3831,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   type="button"
                   disabled={loadingCommunity}
                   onClick={() => void loadSourcesAndCommunity()}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 border-[var(--border-strong)] bg-[var(--bg-surface)] text-xs font-bold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer"
+                  className="min-h-[38px] px-4 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] text-xs font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5 cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
                 >
                   {loadingCommunity ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
                   <span>{isEn ? 'Refresh' : 'Actualiser'}</span>
@@ -3841,7 +3839,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               </div>
 
               {communityNotice && (
-                <div className="p-3.5 rounded-2xl border-2 border-[var(--status-ok)] bg-[var(--status-ok-bg)] text-[var(--status-ok)] text-xs font-bold flex items-center gap-2">
+                <div className="p-3.5 rounded-[18px] border border-[var(--status-ok)]/50 bg-[var(--status-ok-bg)] text-[var(--status-ok)] text-xs font-bold flex items-center gap-2">
                   <CheckCircle2 className="w-4 h-4 shrink-0" />
                   <span>{communityNotice}</span>
                 </div>
@@ -3850,10 +3848,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               {/* 1. CV-BASED RECOMMENDATIONS (TO LEARN + TO TEACH OTHERS) */}
               {cvRecommendations && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3">
                     <div className="flex items-center gap-2">
                       <Target className="w-4 h-4 text-[var(--accent-text)]" />
-                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-sm font-bold text-[var(--text-primary)]">
                         {isEn ? 'AI Picks For Your CV' : 'Recommandé par l’IA selon votre CV'}
                       </h3>
                     </div>
@@ -3861,10 +3859,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       {cvRecommendations.forYou.map((rec) => (
                         <div
                           key={rec.id}
-                          className="p-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                          className="p-3.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                         >
                           <div className="min-w-0 space-y-0.5">
-                            <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                            <p className="text-xs font-bold text-[var(--text-primary)]">
                               {rec.topic} · {levelBadgeLabel(rec.level)}
                             </p>
                             <p className="text-[11px] text-[var(--text-secondary)]">{rec.reason}</p>
@@ -3879,7 +3877,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                 generationMode: 'learn_from_cv',
                               })
                             }
-                            className="min-h-[36px] px-3 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold shrink-0 whitespace-nowrap cursor-pointer"
+                            className="min-h-[36px] px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer active:scale-[0.985] transition-all"
                           >
                             {generating ? '...' : isEn ? 'Start' : 'Suivre'}
                           </button>
@@ -3888,10 +3886,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3">
+                  <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3">
                     <div className="flex items-center gap-2">
                       <Share2 className="w-4 h-4 text-[var(--accent-text)]" />
-                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-sm font-bold text-[var(--text-primary)]">
                         {isEn
                           ? 'Teach Others From Your CV Experience'
                           : 'Proposer une formation grâce à votre CV'}
@@ -3913,10 +3911,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         {cvRecommendations.shareFromYourCv.map((item) => (
                           <div
                             key={item.id}
-                            className="p-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                            className="p-3.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                           >
                             <div className="min-w-0 space-y-0.5">
-                              <p className="text-xs font-extrabold text-[var(--text-primary)]">
+                              <p className="text-xs font-bold text-[var(--text-primary)]">
                                 {item.topic} · {item.experienceProof}
                               </p>
                               <p className="text-[11px] text-[var(--text-secondary)]">{item.reasonToShare}</p>
@@ -3932,7 +3930,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   shareWithCommunity: Boolean(bearerToken),
                                 })
                               }
-                              className="min-h-[36px] px-3 py-1.5 rounded-xl border-2 border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-extrabold shrink-0 whitespace-nowrap cursor-pointer transition-colors"
+                              className="min-h-[36px] px-4 py-1.5 rounded-full border border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent-text)] hover:bg-[var(--accent)] hover:text-white text-xs font-semibold shrink-0 whitespace-nowrap cursor-pointer transition-colors"
                             >
                               {generating ? '...' : isEn ? 'Build & Share' : 'Créer & Partager'}
                             </button>
@@ -3948,11 +3946,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 <form
                   onSubmit={(e) => void handleUploadSourceDocument(e)}
-                  className="lg:col-span-5 bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-5 space-y-3.5"
+                  className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3.5"
                 >
                   <div className="flex items-center gap-2">
                     <Upload className="w-4 h-4 text-[var(--accent-text)]" />
-                    <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                    <h3 className="text-sm font-bold text-[var(--text-primary)]">
                       {isAdmin
                         ? isEn
                           ? 'Upload Official EVOLYS Document'
@@ -3973,7 +3971,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     value={docTitle}
                     onChange={(e) => setDocTitle(e.target.value)}
                     placeholder={isEn ? 'Document / Course title...' : 'Titre du support ou sujet...'}
-                    className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-medium"
+                    className="w-full min-h-[40px] px-3 py-2 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs font-medium"
                   />
 
                   <div className="space-y-1.5">
@@ -4009,7 +4007,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         };
                         reader.readAsDataURL(file);
                       }}
-                      className="block w-full text-xs text-[var(--text-secondary)] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[var(--accent-soft)] file:text-[var(--accent-text)] cursor-pointer"
+                      className="block w-full text-xs text-[var(--text-secondary)] file:mr-3 file:py-1.5 file:px-3.5 file:rounded-full file:border-0 file:text-xs file:font-semibold file:bg-[var(--accent-soft)] file:text-[var(--accent-text)] cursor-pointer"
                     />
                     {docSelectedFile && (
                       <p className="text-[11px] font-semibold text-[var(--accent-text)] truncate">
@@ -4027,7 +4025,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         ? 'Or paste course notes / summary / checklist here...'
                         : 'Ou collez directement vos notes, procédures ou extraits de cours ici...'
                     }
-                    className="w-full p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs leading-relaxed"
+                    className="w-full p-3 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs leading-relaxed"
                   />
 
                   {!isAdmin && (
@@ -4062,7 +4060,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   <button
                     type="submit"
                     disabled={uploadingDoc}
-                    className="w-full min-h-[42px] px-4 py-2 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                    className="w-full min-h-[42px] px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer disabled:opacity-50 transition-all"
                   >
                     {uploadingDoc ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
                     <span>
@@ -4077,11 +4075,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </button>
                 </form>
 
-                <div className="lg:col-span-7 bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
+                <div className="lg:col-span-7 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
                       <FileText className="w-4 h-4 text-[var(--accent-text)]" />
-                      <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+                      <h3 className="text-sm font-bold text-[var(--text-primary)]">
                         {isEn ? 'Available AI Source Documents' : 'Documents sources disponibles'} ({documents.length})
                       </h3>
                     </div>
@@ -4100,11 +4098,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         return (
                           <div
                             key={doc.id}
-                            className="p-3.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-grouped)] space-y-2"
+                            className="p-3.5 rounded-[16px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] space-y-2"
                           >
                             <div className="flex items-start justify-between gap-2">
                               <div className="min-w-0">
-                                <p className="text-xs font-extrabold text-[var(--text-primary)] truncate">
+                                <p className="text-xs font-bold text-[var(--text-primary)] truncate">
                                   {doc.title}
                                 </p>
                                 <p className="text-[11px] text-[var(--text-secondary)]">
@@ -4120,7 +4118,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                     await deleteAcademyDocumentRequest(bearerToken, doc.id);
                                     setDocuments((prev) => prev.filter((d) => d.id !== doc.id));
                                   }}
-                                  className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer shrink-0"
+                                  className="p-1.5 rounded-full text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer shrink-0"
                                   title={isEn ? 'Delete document' : 'Supprimer ce document'}
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -4144,7 +4142,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                     generationMode: 'from_document',
                                   })
                                 }
-                                className="min-h-[34px] px-3 py-1 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+                                className="min-h-[34px] px-3.5 py-1 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap active:scale-[0.985] transition-all"
                               >
                                 <Play className="w-3 h-3 fill-white" />
                                 <span>{isEn ? 'Build Course' : 'Générer formation'}</span>
@@ -4159,10 +4157,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               </div>
 
               {/* 3. COMMUNITY & OFFICIAL SHARED COURSE CATALOG */}
-              <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-4">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-base font-extrabold text-[var(--text-primary)]">
+                    <h3 className="text-base font-bold text-[var(--text-primary)]">
                       {isEn ? 'Community & Official Shared Paths' : 'Bibliothèque partagée & Parcours officiels'}
                     </h3>
                     <p className="text-xs text-[var(--text-secondary)]">
@@ -4171,7 +4169,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         : 'Suivez en 1 clic des parcours complets créés par l’équipe EVOLYS, des documents partagés ou d’autres membres.'}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full">
                     {(
                       [
                         { id: 'all', label: isEn ? 'All' : 'Tout' },
@@ -4184,10 +4182,10 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         key={f.id}
                         type="button"
                         onClick={() => setCommunityFilter(f.id)}
-                        className={`min-h-[32px] px-3 py-1 rounded-lg border text-[11px] font-bold cursor-pointer ${
+                        className={`min-h-[32px] px-3 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors ${
                           communityFilter === f.id
-                            ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
-                            : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-secondary)]'
+                            ? 'bg-[var(--accent)] text-white shadow-xs'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                         }`}
                       >
                         {f.label}
@@ -4221,7 +4219,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                         return (
                           <div
                             key={entry.id}
-                            className="rounded-2xl border-2 border-b-4 border-[var(--border-strong)] bg-[var(--bg-grouped)] overflow-hidden flex flex-col justify-between"
+                            className="rounded-[18px] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] bg-[var(--bg-grouped)] overflow-hidden flex flex-col justify-between"
                           >
                             <div className="h-24 w-full overflow-hidden bg-[var(--bg-surface)] border-b border-[var(--border-hairline)]">
                               <img
@@ -4249,7 +4247,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   {levelBadgeLabel(entry.level)} · {entry.enrollCount}{' '}
                                   {isEn ? 'learners' : 'inscrits'}
                                 </p>
-                                <h4 className="text-sm font-extrabold text-[var(--text-primary)] leading-snug">
+                                <h4 className="text-sm font-bold text-[var(--text-primary)] leading-snug">
                                   {entry.skillTopic}
                                 </h4>
                                 <p className="text-[11px] text-[var(--text-secondary)] line-clamp-2">
@@ -4261,7 +4259,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                   type="button"
                                   disabled={busyEnrollId === entry.id}
                                   onClick={() => void handleEnrollCommunityCourse(entry)}
-                                  className="flex-1 min-h-[38px] px-3 py-1.5 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                  className="flex-1 min-h-[38px] px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.985] cursor-pointer transition-all"
                                 >
                                   {busyEnrollId === entry.id ? (
                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4277,7 +4275,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                                       await deleteCommunityCourseRequest(bearerToken, entry.id);
                                       setCommunityCourses((prev) => prev.filter((c) => c.id !== entry.id));
                                     }}
-                                    className="min-h-[38px] w-9 rounded-xl border border-[var(--border-strong)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer"
+                                    className="min-h-[38px] w-[38px] rounded-full border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer transition-colors"
                                     title={isEn ? 'Remove from library' : 'Retirer de la bibliothèque'}
                                   >
                                     <Trash2 className="w-3.5 h-3.5" />
@@ -4300,11 +4298,11 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           {/* ------------------------------------------------------------------ */}
           {section === 'practice' && (
             <div className="max-w-2xl space-y-5 animate-evolys-enter">
-              <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 sm:p-8 space-y-5">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 sm:p-8 space-y-5">
                 <div className="flex items-start gap-4">
                   <EvolysEmblem mood="happy" size={56} />
                   <div className="space-y-1">
-                    <h2 className="text-xl font-extrabold text-[var(--text-primary)]">
+                    <h2 className="text-xl font-bold text-[var(--text-primary)]">
                       {isEn ? 'Quick Competency Drill' : 'Révision rapide & Entraînement'}
                     </h2>
                     <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
@@ -4323,7 +4321,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openPracticeArena(quickPracticePool)}
-                    className="w-full min-h-[48px] px-6 py-3 rounded-2xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-extrabold text-sm uppercase tracking-wide inline-flex items-center justify-center gap-2 cursor-pointer transition-all duration-150"
+                    className="w-full min-h-[46px] px-6 py-3 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
                   >
                     <Dumbbell className="w-4 h-4" />
                     <span>
@@ -4339,7 +4337,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                       setSection('learn');
                       setShowCreator(true);
                     }}
-                    className="min-h-[44px] px-5 py-2.5 rounded-xl border-b-4 border-[var(--accent-depth)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-extrabold cursor-pointer transition-all duration-150"
+                    className="min-h-[44px] px-5 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold active:scale-[0.985] cursor-pointer transition-all duration-150"
                   >
                     {isEn ? 'Choose a Competency' : 'Choisir une compétence'}
                   </button>
@@ -4354,34 +4352,34 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           {section === 'progress' && (
             <div className="max-w-3xl space-y-5 animate-evolys-enter">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-1">
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-1">
                   <p className="text-xs font-semibold text-[var(--text-secondary)]">
                     {isEn ? 'Total Experience' : 'XP Accumulés'}
                   </p>
-                  <p className="text-2xl font-extrabold font-mono-tabular text-[var(--status-warn)]">
+                  <p className="text-2xl font-bold font-mono-tabular text-[var(--status-warn)]">
                     {state.xpTotal} XP
                   </p>
                 </div>
-                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-1">
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-1">
                   <p className="text-xs font-semibold text-[var(--text-secondary)]">
                     {isEn ? 'Daily Streak' : 'Série active'}
                   </p>
-                  <p className="text-2xl font-extrabold font-mono-tabular text-amber-500">
+                  <p className="text-2xl font-bold font-mono-tabular text-amber-500">
                     {state.streakDays} {isEn ? 'day(s)' : 'jour(s)'}
                   </p>
                 </div>
-                <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-1">
+                <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-1">
                   <p className="text-xs font-semibold text-[var(--text-secondary)]">
                     {isEn ? 'Active Skills' : 'Parcours suivis'}
                   </p>
-                  <p className="text-2xl font-extrabold font-mono-tabular text-[var(--accent-text)]">
+                  <p className="text-2xl font-bold font-mono-tabular text-[var(--accent-text)]">
                     {state.courses.length}
                   </p>
                 </div>
               </div>
 
-              <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-hairline)] rounded-2xl p-5 space-y-3">
-                <h3 className="text-sm font-extrabold text-[var(--text-primary)]">
+              <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3">
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
                   {isEn ? 'Training Data & Reset' : 'Gestion des données Formation'}
                 </h3>
                 <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
@@ -4398,7 +4396,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setConfirmReset(true)}
-                    className="min-h-[40px] px-4 py-2 rounded-xl border-2 border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-300 text-xs font-bold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    className="min-h-[40px] px-4 py-2 rounded-full border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-300 text-xs font-semibold hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition-colors"
                   >
                     {isEn ? 'Reset Training Progress' : 'Réinitialiser ma progression'}
                   </button>
@@ -4407,14 +4405,14 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void handleResetAllProgress()}
-                      className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[var(--status-err)] text-white text-xs font-extrabold cursor-pointer"
+                      className="min-h-[38px] px-4 py-1.5 rounded-full bg-[var(--status-err)] text-white text-xs font-semibold cursor-pointer"
                     >
                       {isEn ? 'Confirm Reset' : 'Confirmer la réinitialisation'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setConfirmReset(false)}
-                      className="min-h-[38px] px-4 py-1.5 rounded-xl border border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                      className="min-h-[38px] px-4 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                     >
                       {isEn ? 'Cancel' : 'Annuler'}
                     </button>

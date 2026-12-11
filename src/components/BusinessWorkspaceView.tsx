@@ -299,8 +299,8 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
   if (!isBusiness) {
     return (
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-6">
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 sm:p-10 space-y-6">
-          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 sm:p-10 space-y-6">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <Building2 className="w-4 h-4" />
             {isEn ? 'EVOLYS Business & Agency · $2.99/mo' : 'EVOLYS Business & Agence · 2,99 $/mois'}
           </div>
@@ -347,7 +347,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             ].map((item) => (
               <div
                 key={item.title}
-                className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-1.5"
+                className="p-4 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5"
               >
                 <div className="flex items-center gap-2 text-xs font-bold text-[var(--accent-text)]">
                   <Check className="w-4 h-4 shrink-0" />
@@ -358,7 +358,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             ))}
           </div>
 
-          <div className="pt-4 flex flex-wrap items-center justify-between gap-4 border-t-2 border-[var(--border-hairline)]">
+          <div className="pt-4 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hairline)]">
             <div>
               <p className="text-lg font-extrabold font-mono-tabular text-[var(--text-primary)]">
                 2,99 $ / mois{' '}
@@ -375,7 +375,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={onOpenBusinessBilling}
-              className="min-h-[46px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[46px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $/mois)'}
@@ -389,9 +389,9 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
       {/* Business Header */}
-      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <Building2 className="w-4 h-4" />
             {isEn ? 'EVOLYS Business Agency Portal' : 'Espace Business & Agence EVOLYS'}
           </div>
@@ -410,7 +410,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={() => openNewForm(true)}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] border border-[var(--accent)]/30 hover:border-[var(--accent)] active:scale-[0.985] rounded-full transition-all cursor-pointer whitespace-nowrap"
             >
               <FileText className="w-3.5 h-3.5" />
               {isEn ? 'Save Current CV as Client' : 'Enregistrer le CV actif comme client'}
@@ -419,7 +419,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
           <button
             type="button"
             onClick={() => openNewForm(false)}
-            className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer whitespace-nowrap"
           >
             <UserPlus className="w-3.5 h-3.5" />
             {isEn ? 'New Client Dossier' : 'Nouveau dossier client'}
@@ -429,7 +429,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
 
       {/* KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-4 space-y-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             {isEn ? 'Active Client Dossiers' : 'Dossiers clients enregistrés'}
           </p>
@@ -437,7 +437,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             {clients.length}
           </p>
         </div>
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-4 space-y-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             {isEn ? 'Average Client ATS' : 'Score ATS moyen clients'}
           </p>
@@ -445,7 +445,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             {avgAts > 0 ? `${avgAts}/100` : '—'}
           </p>
         </div>
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-4 space-y-1">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
             {isEn ? 'Agency License' : 'Licence Business'}
           </p>
@@ -458,7 +458,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
       {error && (
         <div
           role="alert"
-          className="p-4 rounded-2xl border text-xs font-medium"
+          className="p-4 rounded-[16px] border text-xs font-medium"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
@@ -471,7 +471,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
 
       {notice && (
         <div
-          className="p-4 rounded-2xl border text-xs font-medium flex items-center gap-2"
+          className="p-4 rounded-[16px] border text-xs font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--status-ok-bg)',
             color: 'var(--status-ok)',
@@ -487,7 +487,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
       {formOpen && (
         <form
           onSubmit={handleSaveClient}
-          className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--accent)] rounded-3xl p-5 sm:p-6 space-y-4"
+          className="bg-[var(--bg-surface)] border border-[var(--accent)]/60 ring-1 ring-[var(--accent)]/20 shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4"
         >
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[var(--border-hairline)]">
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
@@ -502,7 +502,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
+              className="w-8 h-8 flex items-center justify-center rounded-full text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -515,42 +515,42 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
               value={clientName}
               onChange={(e) => setClientName(e.target.value)}
               placeholder={isEn ? 'Client Full Name *' : 'Nom complet du client *'}
-              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <input
               type="text"
               value={targetRole}
               onChange={(e) => setTargetRole(e.target.value)}
               placeholder={isEn ? 'Target Job Title' : 'Poste / Titre visé'}
-              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <input
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder={isEn ? 'City / Country' : 'Ville / Pays'}
-              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <input
               type="email"
               value={clientEmail}
               onChange={(e) => setClientEmail(e.target.value)}
               placeholder={isEn ? 'Client Email' : 'E-mail du client'}
-              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <input
               type="text"
               value={clientPhone}
               onChange={(e) => setClientPhone(e.target.value)}
               placeholder={isEn ? 'Client Phone' : 'Téléphone du client'}
-              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <input
               type="text"
               value={skillsText}
               onChange={(e) => setSkillsText(e.target.value)}
               placeholder={isEn ? 'Skills (comma separated)' : 'Compétences (séparées par des virgules)'}
-              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="min-h-[42px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
           </div>
 
@@ -559,7 +559,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             placeholder={isEn ? 'Professional summary...' : 'Résumé professionnel du client...'}
-            className="w-full p-3 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+            className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
           />
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -572,7 +572,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                   ? 'Experiences (format: Role | Company | Period, then bullets on next lines)'
                   : 'Expériences (ex : Poste | Entreprise | 2021-2024, puis missions à la ligne)'
               }
-              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <div className="space-y-3">
               <textarea
@@ -584,14 +584,14 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                     ? 'Education (Degree | School | Year)'
                     : 'Formations (ex : Licence | Université | 2020)'
                 }
-                className="w-full p-3 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <input
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={isEn ? 'Private agency notes...' : 'Notes privées agence (tarif, livraison...)...'}
-                className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+                className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
             </div>
           </div>
@@ -600,14 +600,14 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             <button
               type="button"
               onClick={() => setFormOpen(false)}
-              className="min-h-[42px] px-4 py-2 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               {isEn ? 'Cancel' : 'Annuler'}
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer disabled:opacity-60"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer disabled:opacity-60"
             >
               {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               {isEn ? 'Save Client Dossier' : 'Enregistrer le dossier client'}
@@ -629,19 +629,19 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                 ? 'Search client by name, role, email...'
                 : 'Rechercher un client par nom, poste, e-mail...'
             }
-            className="w-full min-h-[42px] pl-10 pr-4 py-2 text-xs bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
+            className="w-full min-h-[42px] pl-10 pr-4 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-full"
           />
         </div>
 
         {loading ? (
-          <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-10 text-center space-y-2">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-2">
             <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)] mx-auto" />
             <p className="text-xs text-[var(--text-secondary)]">
               {isEn ? 'Loading client dossiers...' : 'Chargement des dossiers clients...'}
             </p>
           </div>
         ) : filteredClients.length === 0 ? (
-          <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-10 text-center space-y-3">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-3">
             <Users className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
             <p className="text-sm font-bold text-[var(--text-primary)]">
               {isEn ? 'No client dossiers yet' : 'Aucun dossier client enregistré pour le moment'}
@@ -657,7 +657,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             {filteredClients.map((client) => (
               <article
                 key={client.id}
-                className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-2xl p-5 flex flex-col justify-between gap-4"
+                className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 flex flex-col justify-between gap-4"
               >
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
@@ -669,7 +669,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                         {client.targetRole || client.cvData.headline || 'Profil client'}
                       </p>
                     </div>
-                    <span className="text-[11px] font-mono-tabular font-bold px-2.5 py-0.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
+                    <span className="text-[11px] font-mono-tabular font-semibold px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
                       ATS {client.atsScore}/100
                     </span>
                   </div>
@@ -695,7 +695,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onLoadClientIntoStudio(client)}
-                    className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                    className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
                   >
                     <Briefcase className="w-3.5 h-3.5" />
                     {isEn ? 'Open in Studio' : 'Ouvrir & Recréer'}
@@ -711,7 +711,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                         );
                       }
                     }}
-                    className="min-h-[40px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                     PDF
@@ -719,7 +719,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openEditForm(client)}
-                    className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                    className="min-h-[38px] w-9 inline-flex items-center justify-center text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
                   >
                     <FileEdit className="w-3.5 h-3.5" />
                   </button>
@@ -727,7 +727,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                     type="button"
                     onClick={() => void handleDeleteClient(client)}
                     aria-label="Supprimer dossier"
-                    className="min-h-[40px] inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                    className="min-h-[38px] w-9 inline-flex items-center justify-center text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--status-err)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
                     style={{ color: 'var(--status-err)' }}
                   >
                     <Trash2 className="w-3.5 h-3.5" />

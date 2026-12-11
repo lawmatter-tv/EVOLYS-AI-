@@ -290,7 +290,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
       {/* Storefront Hero Header */}
-      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 max-w-2xl">
           <p className="text-xs font-semibold text-[var(--accent-text)]">
             {isEn ? 'EVOLYS Boutique · Career Packs & Coaching' : 'Boutique EVOLYS · Ressources & Coaching Carrière'}
@@ -310,7 +310,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
         <button
           type="button"
           onClick={() => setCartOpen(true)}
-          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer shrink-0 whitespace-nowrap"
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer shrink-0 whitespace-nowrap"
         >
           <ShoppingBag className="w-4 h-4" />
           <span>{isEn ? 'Cart' : 'Mon panier'}</span>
@@ -319,7 +319,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
       </div>
 
       {isSubscriptionExpired && (
-        <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 flex items-start gap-3 text-xs sm:text-sm text-[var(--text-primary)]">
+        <div className="p-4 rounded-[18px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 flex items-start gap-3 text-xs sm:text-sm text-[var(--text-primary)]">
           <Unlock className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
           <div>
             <p className="font-bold">
@@ -339,7 +339,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
       {error && (
         <div
           role="alert"
-          className="p-4 rounded-2xl border text-xs sm:text-sm font-medium flex items-center gap-2"
+          className="p-4 rounded-[16px] border text-xs sm:text-sm font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
@@ -353,7 +353,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
 
       {notice && (
         <div
-          className="p-4 rounded-2xl border text-xs sm:text-sm font-semibold flex items-center gap-2"
+          className="p-4 rounded-[16px] border text-xs sm:text-sm font-semibold flex items-center gap-2"
           style={{
             backgroundColor: 'var(--status-ok-bg)',
             color: 'var(--status-ok)',
@@ -367,7 +367,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
 
       {/* Segmented Category Filter */}
       {products.length > 0 && (
-        <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl w-fit overflow-x-auto no-scrollbar max-w-full">
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full w-fit overflow-x-auto no-scrollbar max-w-full">
           {(
             [
               { id: 'all', label: isEn ? 'All Items' : 'Tout voir' },
@@ -381,9 +381,9 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
               key={cat.id}
               type="button"
               onClick={() => setCategoryFilter(cat.id)}
-              className={`min-h-[36px] px-3.5 py-1.5 text-xs font-bold rounded-lg whitespace-nowrap cursor-pointer transition-all ${
+              className={`min-h-[36px] px-4 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-all ${
                 categoryFilter === cat.id
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] border border-b-2 border-[var(--border-strong)]'
+                  ? 'bg-[var(--accent)] text-white shadow-xs'
                   : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
@@ -400,7 +400,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           {isEn ? 'Loading Boutique...' : 'Chargement de la boutique EVOLYS...'}
         </div>
       ) : filteredProducts.length === 0 ? (
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-10 text-center space-y-2.5">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-2.5">
           <ShoppingBag className="w-9 h-9 text-[var(--accent-text)] mx-auto" />
           <h2 className="text-base font-bold text-[var(--text-primary)]">
             {isEn
@@ -414,7 +414,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {filteredProducts.map((prod) => {
             const imgSrc = PRODUCT_IMAGES[prod.imageKey] || prod.imageUrl;
             const inCartQty = cart[prod.id] || 0;
@@ -422,7 +422,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
             return (
               <article
                 key={prod.id}
-                className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl overflow-hidden flex flex-col justify-between transition-all hover:-translate-y-0.5"
+                className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] overflow-hidden flex flex-col justify-between transition-all hover:border-[var(--accent)]/40"
               >
                 <div>
                   <div className="aspect-[4/3] bg-[var(--bg-grouped)] relative overflow-hidden flex items-center justify-center">
@@ -441,7 +441,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     )}
                     {unlocked && (
                       <span
-                        className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border border-[var(--status-ok)]"
+                        className="absolute top-3 left-3 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border border-[var(--status-ok)]/30"
                         style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }}
                       >
                         <Unlock className="w-3 h-3" />
@@ -508,7 +508,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     <button
                       type="button"
                       onClick={() => void openProductModal(prod)}
-                      className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl border-2 border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer whitespace-nowrap"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-[0.985] cursor-pointer whitespace-nowrap transition-all"
                     >
                       {unlocked ? <Unlock className="w-3.5 h-3.5 text-[var(--accent-text)]" /> : <Eye className="w-3.5 h-3.5" />}
                       {unlocked
@@ -523,7 +523,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                       <button
                         type="button"
                         onClick={() => addToCart(prod.id)}
-                        className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer whitespace-nowrap"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer whitespace-nowrap"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         {inCartQty > 0
@@ -554,14 +554,14 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
             {orders.map((ord) => (
               <div
                 key={ord.id}
-                className="p-4 bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] rounded-2xl space-y-1.5 text-xs"
+                className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[16px] space-y-1.5 text-xs"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-bold text-[var(--text-primary)]">
                     Commande {ord.id}
                   </span>
                   <span
-                    className="font-semibold px-2 py-0.5 rounded-lg"
+                    className="font-semibold px-2.5 py-0.5 rounded-full text-[11px]"
                     style={
                       ord.status === 'paid' || ord.status === 'fulfilled'
                         ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
@@ -590,9 +590,9 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md bg-[var(--bg-surface)] h-full border-l-2 border-[var(--border-strong)] flex flex-col justify-between p-5 sm:p-6 shadow-2xl">
+          <div className="w-full max-w-md bg-[var(--bg-surface)] h-full border-l border-[var(--border-hairline)] flex flex-col justify-between p-5 sm:p-6 shadow-2xl">
             <div className="space-y-4 overflow-y-auto">
-              <div className="flex items-center justify-between pb-3 border-b-2 border-[var(--border-hairline)]">
+              <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
                 <h2 className="text-base font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
                   <ShoppingBag className="w-4 h-4 text-[var(--accent-text)]" />
                   {isEn ? 'EVOLYS Cart' : 'Votre panier EVOLYS'}
@@ -600,7 +600,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setCartOpen(false)}
-                  className="p-2 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  className="w-9 h-9 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -613,11 +613,11 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     : 'Votre panier est vide. Ajoutez un kit carrière ou un coaching ci-contre.'}
                 </p>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-2.5">
                   {cartEntries.map(({ product, quantity }) => (
                     <div
                       key={product.id}
-                      className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] flex items-center justify-between gap-3"
+                      className="p-3.5 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex items-center justify-between gap-3"
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-bold text-[var(--text-primary)] truncate">
@@ -631,7 +631,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                         <button
                           type="button"
                           onClick={() => updateQty(product.id, -1)}
-                          className="w-7 h-7 rounded-lg bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer hover:border-[var(--accent)]"
                         >
                           {quantity === 1 ? <Trash2 className="w-3 h-3" /> : <Minus className="w-3 h-3" />}
                         </button>
@@ -641,7 +641,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                         <button
                           type="button"
                           onClick={() => updateQty(product.id, 1)}
-                          className="w-7 h-7 rounded-lg bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] flex items-center justify-center cursor-pointer"
+                          className="w-7 h-7 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer hover:border-[var(--accent)]"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -652,7 +652,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
               )}
 
               {livePaystackCheckout && (
-                <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 space-y-2.5 text-xs">
+                <div className="p-4 rounded-[18px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 space-y-2.5 text-xs">
                   <p className="font-bold text-[var(--text-primary)]">
                     {isEn
                       ? `Paystack checkout ready (${livePaystackCheckout.totalXof.toLocaleString('fr-FR')} FCFA)`
@@ -662,7 +662,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     href={livePaystackCheckout.checkoutUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent)] text-white font-bold border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all"
+                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] text-white font-semibold cursor-pointer transition-all"
                   >
                     <ExternalLink className="w-4 h-4" />
                     {isEn ? 'Proceed to Paystack Checkout' : 'Continuer vers Paystack'}
@@ -671,7 +671,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
               )}
 
               {sandboxSession && (
-                <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 space-y-2.5 text-xs">
+                <div className="p-4 rounded-[18px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 space-y-2.5 text-xs">
                   <p className="font-bold text-[var(--text-primary)]">
                     {isEn
                       ? `Order confirmation (${sandboxSession.totalXof.toLocaleString('fr-FR')} FCFA)`
@@ -681,7 +681,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     type="button"
                     disabled={checkingOut}
                     onClick={() => void handleConfirmSandboxOrder()}
-                    className="w-full min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent)] text-white font-bold border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] cursor-pointer transition-all"
+                    className="w-full min-h-[40px] px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] text-white font-semibold cursor-pointer transition-all"
                   >
                     Confirmer la commande
                   </button>
@@ -690,7 +690,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
             </div>
 
             {cartEntries.length > 0 && (
-              <div className="pt-4 border-t-2 border-[var(--border-hairline)] space-y-3">
+              <div className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
                 <div className="flex items-center justify-between text-sm font-bold text-[var(--text-primary)]">
                   <span>{isEn ? 'Total' : 'Total à régler'}</span>
                   <span className="font-mono-tabular">
@@ -701,7 +701,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                   type="button"
                   disabled={checkingOut}
                   onClick={() => void handleCheckout()}
-                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] disabled:opacity-60 rounded-xl transition-all cursor-pointer"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60 rounded-full transition-all cursor-pointer"
                 >
                   {checkingOut ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -723,10 +723,10 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl rounded-[24px] p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
                   {selectedProduct.deliveryType === 'session_booking'
                     ? 'Coaching 1-à-1 EVOLYS'
                     : 'Produit spécifique EVOLYS'}
@@ -738,7 +738,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedProduct(null)}
-                className="p-2 rounded-xl border-2 border-[var(--border-strong)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                className="w-9 h-9 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -765,14 +765,14 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                 <span>Vérification de votre accès produit...</span>
               </div>
             ) : unlockedPayload ? (
-              <div className="space-y-3 p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--accent)]/40">
+              <div className="space-y-3 p-4 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--accent)]/30">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--status-ok)]">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--status-ok)]">
                     <KeyRound className="w-3.5 h-3.5" />
                     Produit débloqué (accessible sans abonnement)
                   </span>
                 </div>
-                <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl p-3 max-h-60 overflow-y-auto font-sans">
+                <pre className="whitespace-pre-wrap text-xs leading-relaxed text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[14px] p-3 max-h-60 overflow-y-auto font-sans">
                   {unlockedPayload.deliveryContent}
                 </pre>
                 <div className="flex flex-wrap items-center gap-2">
@@ -784,7 +784,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                         .then(() => setCopiedContent(true))
                         .catch(() => {});
                     }}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer hover:bg-[var(--bg-elevated)]"
                   >
                     <Copy className="w-3.5 h-3.5" />
                     {copiedContent ? 'Copié' : 'Copier le contenu'}
@@ -794,7 +794,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                     onClick={() =>
                       handleDownloadDeliveryTxt(selectedProduct, unlockedPayload.deliveryContent)
                     }
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Télécharger (.txt)
@@ -807,7 +807,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                         href={safeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-xs font-bold text-[var(--accent-text)]"
+                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/30 text-xs font-semibold text-[var(--accent-text)]"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         Ouvrir la ressource
@@ -817,7 +817,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-3">
+              <div className="p-4 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-3">
                 <div className="flex items-start gap-2 text-xs text-[var(--text-secondary)]">
                   <Lock className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
                   <span>
@@ -835,7 +835,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
                       addToCart(selectedProduct.id);
                       setSelectedProduct(null);
                     }}
-                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] rounded-xl cursor-pointer"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full cursor-pointer transition-all"
                   >
                     <ShoppingBag className="w-3.5 h-3.5" />
                     Acheter ce produit

@@ -104,7 +104,6 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
   const [prefsOpen, setPrefsOpen] = useState(false);
   const [gmailOpen, setGmailOpen] = useState(false);
   const [gmailConnected, setGmailConnected] = useState(false);
-  const [gmailConnectedEmail, setGmailConnectedEmail] = useState('');
   const [pushingGmailId, setPushingGmailId] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
 
@@ -155,7 +154,6 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
       fetchUserGmailConfigRequest(bearerToken)
         .then((g) => {
           setGmailConnected(Boolean(g.connected));
-          setGmailConnectedEmail(g.gmailEmail || '');
         })
         .catch(() => {});
     }
@@ -348,10 +346,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
   return (
     <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-5">
       {/* Header + Human-in-the-loop Guarantee */}
-      <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-4 sm:p-6 space-y-4">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] shadow-[var(--shadow-soft)] p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
               <FileCheck2 className="w-4 h-4 shrink-0" />
               <span>Préparation Carrière EVOLYS</span>
               <span className="text-[var(--text-tertiary)]">·</span>
@@ -372,33 +370,33 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
             <button
               type="button"
               onClick={() => setGmailOpen((v) => !v)}
-              className={`min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border-2 border-b-4 text-xs font-bold active:border-b-2 active:translate-y-[1px] cursor-pointer ${
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border text-xs font-semibold active:scale-[0.98] transition-all cursor-pointer ${
                 gmailConnected
-                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/50 text-[var(--accent-text)]'
-                  : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
+                  : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
               }`}
             >
-              <Mail className="w-4 h-4 text-[var(--accent-text)]" />
+              <Mail className="w-3.5 h-3.5 text-[var(--accent-text)]" />
               <span>{gmailConnected ? 'Gmail connecté' : 'Connecter Gmail'}</span>
             </button>
             <button
               type="button"
               onClick={() => setPrefsOpen((v) => !v)}
-              className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:border-b-2 active:translate-y-[1px] cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-[0.98] transition-all cursor-pointer"
             >
-              <SlidersHorizontal className="w-4 h-4 text-[var(--accent-text)]" />
+              <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--accent-text)]" />
               <span>Horaires ({scheduleDisplay})</span>
             </button>
             <button
               type="button"
               onClick={() => void handleRunNow()}
               disabled={runningAgent}
-              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] text-white text-xs font-bold active:border-b-2 active:translate-y-[1px] disabled:opacity-60 cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold active:scale-[0.98] transition-all disabled:opacity-60 cursor-pointer"
             >
               {runningAgent ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <RefreshCw className="w-4 h-4" />
+                <RefreshCw className="w-3.5 h-3.5" />
               )}
               <span>{runningAgent ? 'Analyse en cours...' : 'Générer mes brouillons'}</span>
             </button>
@@ -406,28 +404,28 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
         </div>
 
         {/* Summary strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t-2 border-[var(--border-hairline)]">
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3 py-2">
-            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">À valider</p>
-            <p className="text-lg font-extrabold font-mono-tabular text-[var(--accent-text)]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-3 border-t border-[var(--border-hairline)]">
+          <div className="rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3.5 py-2.5">
+            <p className="text-[11px] font-medium text-[var(--text-secondary)]">À valider</p>
+            <p className="text-lg font-bold font-mono-tabular text-[var(--accent-text)]">
               {counts.pending}
             </p>
           </div>
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3 py-2">
-            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">Validés (prêts)</p>
-            <p className="text-lg font-extrabold font-mono-tabular text-[var(--text-primary)]">
+          <div className="rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3.5 py-2.5">
+            <p className="text-[11px] font-medium text-[var(--text-secondary)]">Validés (prêts)</p>
+            <p className="text-lg font-bold font-mono-tabular text-[var(--text-primary)]">
               {counts.approved}
             </p>
           </div>
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3 py-2">
-            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">Ville ciblée</p>
-            <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate">
+          <div className="rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3.5 py-2.5">
+            <p className="text-[11px] font-medium text-[var(--text-secondary)]">Ville ciblée</p>
+            <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)] truncate mt-0.5">
               {prefs.city || defaultCity || "Côte d'Ivoire"}
             </p>
           </div>
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3 py-2">
-            <p className="text-[11px] font-semibold text-[var(--text-secondary)]">Horaire choisi</p>
-            <p className="text-xs sm:text-sm font-bold font-mono-tabular text-[var(--text-primary)]">
+          <div className="rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3.5 py-2.5">
+            <p className="text-[11px] font-medium text-[var(--text-secondary)]">Horaire choisi</p>
+            <p className="text-xs sm:text-sm font-bold font-mono-tabular text-[var(--text-primary)] mt-0.5">
               {prefs.enabled ? `${scheduleDisplay}` : 'Pause'}
               {lastRunDate ? ` · ${lastRunDate}` : ''}
             </p>
@@ -435,14 +433,14 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
         </div>
 
         {!hasOriginalCv && (
-          <div className="rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <p className="text-xs font-semibold text-[var(--text-primary)]">
+          <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/25 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <p className="text-xs font-medium text-[var(--text-primary)]">
               Importez ou créez d’abord votre CV original pour obtenir des scores &ge; 70% et des copies adaptées très précises.
             </p>
             <button
               type="button"
               onClick={onOpenImportCv}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-bold shrink-0 cursor-pointer"
+              className="min-h-[36px] px-4 py-1.5 rounded-full bg-[var(--accent)] text-white text-xs font-semibold shrink-0 cursor-pointer active:scale-[0.98]"
             >
               Importer / Créer mon CV
             </button>
@@ -451,27 +449,38 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
         {/* Collapsible Preferences & Custom Schedule Form */}
         {prefsOpen && (
-          <div className="rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] p-4 space-y-4">
+          <div className="rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-bold text-[var(--text-primary)] uppercase tracking-wider">
+              <p className="text-xs font-semibold text-[var(--text-secondary)] uppercase tracking-wider">
                 Horaires & critères de préparation automatique
               </p>
-              <label className="inline-flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={prefs.enabled}
-                  onChange={(e) => setPrefs((p) => ({ ...p, enabled: e.target.checked }))}
-                  className="w-4 h-4 accent-[var(--accent)]"
-                />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={prefs.enabled}
+                onClick={() => setPrefs((p) => ({ ...p, enabled: !p.enabled }))}
+                className="inline-flex items-center gap-2.5 text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
+              >
                 <span>Automatisation active ({scheduleDisplay})</span>
-              </label>
+                <span
+                  className={`relative inline-flex h-[26px] w-[44px] shrink-0 rounded-full transition-colors ${
+                    prefs.enabled ? 'bg-[#34C759]' : 'bg-[var(--border-strong)]'
+                  }`}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-[22px] w-[22px] rounded-full bg-white shadow-sm transition-transform mt-[2px] ${
+                      prefs.enabled ? 'translate-x-[20px]' : 'translate-x-[2px]'
+                    }`}
+                  />
+                </span>
+              </button>
             </div>
 
             {/* Custom Schedule Time & Frequency */}
-            <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-strong)] p-3.5 space-y-3">
+            <div className="rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-3.5 space-y-3">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
                     Heure souhaitée de préparation
                   </label>
                   <div className="flex flex-wrap items-center gap-2">
@@ -485,7 +494,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                           timezone: browserTz,
                         }))
                       }
-                      className="min-h-[40px] px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-mono-tabular font-bold text-[var(--text-primary)]"
+                      className="min-h-[38px] px-3 rounded-[10px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-mono-tabular font-bold text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                     />
                     <div className="flex flex-wrap gap-1.5">
                       {['06:00', '08:00', '12:00', '18:00', '20:00'].map((preset) => (
@@ -495,10 +504,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                           onClick={() =>
                             setPrefs((p) => ({ ...p, scheduleTime: preset, timezone: browserTz }))
                           }
-                          className={`min-h-[34px] px-2.5 py-1 rounded-lg border text-[11px] font-bold font-mono-tabular cursor-pointer ${
+                          className={`min-h-[32px] px-2.5 py-1 rounded-full border text-[11px] font-semibold font-mono-tabular cursor-pointer transition-colors ${
                             (prefs.scheduleTime || '06:00') === preset
                               ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
-                              : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                              : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                           }`}
                         >
                           {preset.replace(':', 'h')}
@@ -509,7 +518,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                 </div>
 
                 <div>
-                  <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                  <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1.5">
                     Fréquence & fuseau horaire ({prefs.timezone || browserTz})
                   </label>
                   <div className="flex flex-wrap gap-2">
@@ -523,10 +532,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                         onClick={() =>
                           setPrefs((p) => ({ ...p, frequency: opt.id, timezone: browserTz }))
                         }
-                        className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-full border text-xs font-semibold cursor-pointer transition-colors ${
                           (prefs.frequency || 'daily') === opt.id
                             ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
-                            : 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                            : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                         }`}
                       >
                         {opt.label}
@@ -539,7 +548,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                   Poste recherché
                 </label>
                 <input
@@ -547,11 +556,11 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                   value={prefs.targetRole}
                   onChange={(e) => setPrefs((p) => ({ ...p, targetRole: e.target.value }))}
                   placeholder="Ex: Développeur Web, Comptable..."
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                  className="w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                   Ville / Pays
                 </label>
                 <input
@@ -559,11 +568,11 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                   value={prefs.city}
                   onChange={(e) => setPrefs((p) => ({ ...p, city: e.target.value }))}
                   placeholder="Ex: Abidjan, Dakar, Bamako..."
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                  className="w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-bold text-[var(--text-secondary)] mb-1">
+                <label className="block text-[11px] font-semibold text-[var(--text-secondary)] mb-1">
                   Secteur d’activité
                 </label>
                 <input
@@ -571,13 +580,13 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                   value={prefs.sector}
                   onChange={(e) => setPrefs((p) => ({ ...p, sector: e.target.value }))}
                   placeholder="Ex: Tech, Finance, ONG, Logistique"
-                  className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                  className="w-full min-h-[40px] px-3 rounded-[10px] bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                 />
               </div>
             </div>
 
             <div className="space-y-1.5">
-              <p className="text-[11px] font-bold text-[var(--text-secondary)]">
+              <p className="text-[11px] font-semibold text-[var(--text-secondary)]">
                 Types de contrat recherchés
               </p>
               <div className="flex flex-wrap gap-2">
@@ -588,10 +597,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                       key={ct}
                       type="button"
                       onClick={() => toggleContract(ct)}
-                      className={`min-h-[38px] px-3.5 py-1.5 rounded-xl border-2 text-xs font-bold transition-colors cursor-pointer ${
+                      className={`min-h-[36px] px-3.5 py-1 rounded-full border text-xs font-semibold transition-colors cursor-pointer ${
                         selected
                           ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
-                          : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                          : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
                       }`}
                     >
                       {ct}
@@ -605,7 +614,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setPrefsOpen(false)}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[var(--border-strong)] text-xs font-bold text-[var(--text-secondary)] cursor-pointer"
+                className="min-h-[38px] px-4 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-xs font-semibold text-[var(--text-secondary)] cursor-pointer"
               >
                 Fermer
               </button>
@@ -613,7 +622,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                 type="button"
                 onClick={() => void handleSavePrefs()}
                 disabled={savingPrefs}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                className="min-h-[38px] px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
                 {savingPrefs ? 'Enregistrement...' : 'Enregistrer les critères'}
               </button>
@@ -625,27 +634,26 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
       {gmailOpen && (
         <GmailAppConnectCard
           bearerToken={bearerToken}
-          onStatusChange={(conn, email) => {
+          onStatusChange={(conn) => {
             setGmailConnected(conn);
-            setGmailConnectedEmail(email);
           }}
         />
       )}
 
       {errorMsg && (
-        <div className="rounded-2xl bg-[var(--status-err)]/10 border-2 border-[var(--status-err)]/40 px-4 py-3 text-xs font-semibold text-[var(--status-err)]">
+        <div className="rounded-[16px] bg-[var(--status-err)]/10 border border-[var(--status-err)]/30 px-4 py-3 text-xs font-semibold text-[var(--status-err)]">
           {errorMsg}
         </div>
       )}
 
       {statusBanner && (
-        <div className="rounded-2xl bg-[var(--accent-soft)] border-2 border-[var(--accent)]/40 px-4 py-3 text-xs font-semibold text-[var(--accent-text)]">
+        <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 px-4 py-3 text-xs font-semibold text-[var(--accent-text)]">
           {statusBanner}
         </div>
       )}
 
       {/* Segmented Filter Tabs */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {(
           [
             { id: 'pending', label: `À valider (${counts.pending})` },
@@ -658,10 +666,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
             key={tab.id}
             type="button"
             onClick={() => setStatusFilter(tab.id)}
-            className={`min-h-[40px] px-4 py-2 rounded-2xl border-2 text-xs font-bold whitespace-nowrap cursor-pointer ${
+            className={`min-h-[36px] px-4 py-1.5 rounded-full border text-xs font-semibold whitespace-nowrap cursor-pointer transition-all ${
               statusFilter === tab.id
                 ? 'bg-[var(--accent)] border-[var(--accent)] text-white'
-                : 'bg-[var(--bg-surface)] border-[var(--border-strong)] text-[var(--text-secondary)]'
+                : 'bg-[var(--bg-surface)] border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
             {tab.label}
@@ -671,13 +679,13 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
       {/* Draft Cards List */}
       {loading ? (
-        <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-3xl p-8 flex items-center justify-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] p-8 flex items-center justify-center gap-2 text-xs font-semibold text-[var(--text-secondary)]">
           <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
           <span>Chargement de vos brouillons préparés...</span>
         </div>
       ) : filteredDrafts.length === 0 ? (
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 sm:p-8 text-center space-y-3">
-          <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] mx-auto flex items-center justify-center">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] shadow-[var(--shadow-soft)] p-6 sm:p-8 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] mx-auto flex items-center justify-center">
             <Clock className="w-5 h-5" />
           </div>
           <h2 className="text-base font-bold text-[var(--text-primary)]">
@@ -692,7 +700,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
             type="button"
             onClick={() => void handleRunNow()}
             disabled={runningAgent}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+            className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-60 active:scale-[0.985]"
           >
             {runningAgent ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileCheck2 className="w-4 h-4" />}
             <span>Préparer mes brouillons maintenant</span>
@@ -711,27 +719,27 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                   : 'En attente de validation';
             const statusTone =
               draft.status === 'approved'
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent)]/40'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : draft.status === 'rejected'
-                  ? 'bg-[var(--status-err)]/10 text-[var(--status-err)] border-[var(--status-err)]/30'
-                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30';
+                  ? 'bg-[var(--status-err)]/10 text-[var(--status-err)]'
+                  : 'bg-[#FF9500]/12 text-[#C87000] dark:text-[#FF9F0A]';
 
             return (
               <article
                 key={draft.id}
-                className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-4 sm:p-5 space-y-3.5"
+                className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] shadow-[var(--shadow-soft)] p-4 sm:p-5 space-y-3.5"
               >
                 {/* Top Row: Score + Transparency + Status */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/35 text-xs font-extrabold font-mono-tabular text-[var(--accent-text)]">
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--accent-soft)] text-xs font-bold font-mono-tabular text-[var(--accent-text)]">
                       {draft.score}% compatible
                     </span>
-                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl border text-[11px] font-bold ${statusTone}`}>
+                    <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold ${statusTone}`}>
                       {statusText}
                     </span>
                   </div>
-                  <span className="text-[11px] font-semibold text-[var(--text-secondary)]">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
                     {draft.aiTransparencyLabel || 'Brouillon généré par IA à 6h00 - à valider par vous'}
                   </span>
                 </div>
@@ -741,8 +749,8 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                   <h2 className="text-base sm:text-lg font-bold text-[var(--text-primary)] leading-snug">
                     {draft.offerTitle}
                   </h2>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[var(--text-secondary)]">
-                    <span className="inline-flex items-center gap-1 text-[var(--text-primary)]">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-[var(--text-secondary)]">
+                    <span className="inline-flex items-center gap-1 text-[var(--text-primary)] font-semibold">
                       <Briefcase className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                       {draft.companyName}
                     </span>
@@ -757,11 +765,11 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                 </div>
 
                 {/* Protected Copy Identification */}
-                <div className="rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div className="flex items-start sm:items-center gap-2 text-xs">
                     <FileText className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5 sm:mt-0" />
                     <div>
-                      <p className="font-bold text-[var(--text-primary)]">
+                      <p className="font-semibold text-[var(--text-primary)]">
                         {draft.cvVersionTitle}
                       </p>
                       <p className="text-[11px] text-[var(--text-secondary)]">
@@ -777,7 +785,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                       href={safeUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-xs font-bold text-[var(--accent-text)] hover:underline shrink-0"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0"
                     >
                       <span>Voir l’annonce</span>
                       <ExternalLink className="w-3.5 h-3.5" />
@@ -786,8 +794,8 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                 </div>
 
                 {/* Letter Preview Snippet */}
-                <div className="rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] p-3 text-xs text-[var(--text-secondary)] leading-relaxed">
-                  <p className="font-bold text-[var(--text-primary)] mb-1">
+                <div className="rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] p-3 text-xs text-[var(--text-secondary)] leading-relaxed">
+                  <p className="font-semibold text-[var(--text-primary)] mb-1">
                     Objet : {draft.coverLetterSubject}
                   </p>
                   <p className="line-clamp-3 whitespace-pre-line">{draft.coverLetter}</p>
@@ -799,29 +807,29 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openInspect(draft, false)}
-                      className="min-h-[44px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-[0.985] transition-all cursor-pointer"
                     >
-                      <Eye className="w-4 h-4 text-[var(--accent-text)]" />
+                      <Eye className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                       <span>Prévisualiser CV + Lettre</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => openInspect(draft, true)}
-                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] active:scale-[0.985] transition-all cursor-pointer"
                     >
-                      <PencilLine className="w-4 h-4 text-[var(--accent-text)]" />
+                      <PencilLine className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                       <span>Modifier</span>
                     </button>
                     <button
                       type="button"
                       disabled={pushingGmailId === draft.id}
                       onClick={() => void handlePushToGmail(draft)}
-                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] disabled:opacity-60 active:scale-[0.985] transition-all cursor-pointer"
                     >
                       {pushingGmailId === draft.id ? (
-                        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)]" />
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent-text)]" />
                       ) : (
-                        <Mail className="w-4 h-4 text-[var(--accent-text)]" />
+                        <Mail className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                       )}
                       <span>
                         {draft.gmailDraftCreatedAt
@@ -837,21 +845,21 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                         type="button"
                         disabled={busy}
                         onClick={() => void handleReject(draft)}
-                        className="min-h-[44px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--status-err)]/40 text-xs font-bold text-[var(--status-err)] hover:bg-[var(--status-err)]/10 disabled:opacity-60 cursor-pointer"
+                        className="min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--status-err)]/30 text-xs font-semibold text-[var(--status-err)] hover:bg-[var(--status-err)]/10 disabled:opacity-60 active:scale-[0.985] cursor-pointer"
                       >
-                        <XCircle className="w-4 h-4" />
+                        <XCircle className="w-3.5 h-3.5" />
                         <span>Rejeter</span>
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => void handleApprove(draft)}
-                        className="min-h-[44px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-2xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] text-xs font-bold text-white disabled:opacity-60 cursor-pointer"
+                        className="min-h-[40px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-xs font-semibold text-white disabled:opacity-60 active:scale-[0.985] cursor-pointer"
                       >
                         {busy ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
                         ) : (
-                          <CheckCircle2 className="w-4 h-4" />
+                          <CheckCircle2 className="w-3.5 h-3.5" />
                         )}
                         <span>Valider en 1 clic</span>
                       </button>
@@ -868,16 +876,16 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
       {inspectDraft && (
         <div
           onClick={() => setInspectDraft(null)}
-          className="fixed inset-0 z-50 bg-black/60 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-t-3xl sm:rounded-3xl max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
+            className="w-full max-w-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-t-[24px] sm:rounded-[24px] max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
           >
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b-2 border-[var(--border-hairline)] flex items-start justify-between gap-3">
+            <div className="p-4 sm:p-5 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">
               <div className="space-y-1">
-                <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold">
                   <span className="text-[var(--accent-text)] font-mono-tabular">
                     {inspectDraft.score}% compatible
                   </span>
@@ -896,7 +904,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setInspectDraft(null)}
-                className="min-w-[40px] min-h-[40px] inline-flex items-center justify-center rounded-xl border border-[var(--border-strong)] text-[var(--text-secondary)] cursor-pointer"
+                className="min-w-[34px] min-h-[34px] inline-flex items-center justify-center rounded-full bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -904,14 +912,14 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
             {/* Tabs + Edit Toggle */}
             <div className="px-4 sm:px-5 pt-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline)] pb-3">
-              <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
                 <button
                   type="button"
                   onClick={() => setInspectTab('cv')}
-                  className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  className={`min-h-[34px] px-4 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all ${
                     inspectTab === 'cv'
-                      ? 'bg-[var(--accent)] text-white'
-                      : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)]'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)]'
                   }`}
                 >
                   CV adapté (copie)
@@ -919,10 +927,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => setInspectTab('letter')}
-                  className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${
+                  className={`min-h-[34px] px-4 py-1 rounded-full text-xs font-semibold cursor-pointer transition-all ${
                     inspectTab === 'letter'
-                      ? 'bg-[var(--accent)] text-white'
-                      : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)]'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-secondary)]'
                   }`}
                 >
                   Lettre de motivation
@@ -931,7 +939,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setEditMode((e) => !e)}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
               >
                 <PencilLine className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                 <span>{editMode ? 'Mode lecture' : 'Modifier ce brouillon'}</span>
@@ -944,46 +952,46 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                 editMode ? (
                   <div className="space-y-3">
                     <div>
-                      <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                      <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                         Titre professionnel adapté
                       </label>
                       <input
                         type="text"
                         value={editHeadline}
                         onChange={(e) => setEditHeadline(e.target.value)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                        className="w-full min-h-[42px] px-3 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                      <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                         Résumé professionnel ciblé
                       </label>
                       <textarea
                         rows={4}
                         value={editSummary}
                         onChange={(e) => setEditSummary(e.target.value)}
-                        className="w-full p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                        className="w-full p-3 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                      <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                         Compétences priorisées (séparées par des virgules)
                       </label>
                       <input
                         type="text"
                         value={editSkillsCsv}
                         onChange={(e) => setEditSkillsCsv(e.target.value)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                        className="w-full min-h-[42px] px-3 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                       />
                     </div>
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    <div className="rounded-2xl bg-[var(--bg-grouped)] p-4 space-y-1">
+                    <div className="rounded-[16px] bg-[var(--bg-grouped)] p-4 space-y-1">
                       <p className="text-base font-bold text-[var(--text-primary)]">
                         {inspectDraft.adaptedCv.fullName}
                       </p>
-                      <p className="text-xs font-bold text-[var(--accent-text)]">
+                      <p className="text-xs font-semibold text-[var(--accent-text)]">
                         {inspectDraft.adaptedCv.headline}
                       </p>
                       <p className="text-xs text-[var(--text-secondary)]">
@@ -999,7 +1007,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
                     {inspectDraft.adaptedCv.summary && (
                       <div className="space-y-1">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                           Profil ciblé
                         </p>
                         <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
@@ -1010,10 +1018,10 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
                     {(inspectDraft.adaptedCv.skills || []).length > 0 && (
                       <div className="space-y-1.5">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                           Compétences priorisées ATS
                         </p>
-                        <p className="text-xs font-semibold text-[var(--text-primary)] leading-relaxed">
+                        <p className="text-xs font-medium text-[var(--text-primary)] leading-relaxed">
                           {inspectDraft.adaptedCv.skills.join(' · ')}
                         </p>
                       </div>
@@ -1021,13 +1029,13 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
 
                     {(inspectDraft.adaptedCv.experiences || []).length > 0 && (
                       <div className="space-y-2.5">
-                        <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                           Expériences professionnelles
                         </p>
                         {inspectDraft.adaptedCv.experiences.map((exp, idx) => (
                           <div
                             key={`${exp.role}-${idx}`}
-                            className="rounded-2xl border border-[var(--border-hairline)] p-3 space-y-1"
+                            className="rounded-[14px] border border-[var(--border-hairline)] p-3 space-y-1"
                           >
                             <p className="text-xs font-bold text-[var(--text-primary)]">
                               {exp.role} {exp.company ? `— ${exp.company}` : ''}
@@ -1051,34 +1059,34 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
               ) : editMode ? (
                 <div className="space-y-3">
                   <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                       Objet du message / lettre
                     </label>
                     <input
                       type="text"
                       value={editSubject}
                       onChange={(e) => setEditSubject(e.target.value)}
-                      className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)]"
+                      className="w-full min-h-[42px] px-3 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-[var(--text-secondary)] mb-1">
+                    <label className="block text-xs font-semibold text-[var(--text-secondary)] mb-1">
                       Corps de la lettre de motivation
                     </label>
                     <textarea
                       rows={10}
                       value={editLetter}
                       onChange={(e) => setEditLetter(e.target.value)}
-                      className="w-full p-3 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs text-[var(--text-primary)] leading-relaxed"
+                      className="w-full p-3 rounded-[12px] bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none text-xs text-[var(--text-primary)] leading-relaxed"
                     />
                   </div>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="rounded-2xl bg-[var(--bg-grouped)] p-3 text-xs font-bold text-[var(--text-primary)]">
+                  <div className="rounded-[14px] bg-[var(--bg-grouped)] p-3 text-xs font-semibold text-[var(--text-primary)]">
                     Objet : {inspectDraft.coverLetterSubject}
                   </div>
-                  <div className="rounded-2xl border border-[var(--border-hairline)] p-4 text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-line leading-relaxed">
+                  <div className="rounded-[14px] border border-[var(--border-hairline)] p-4 text-xs sm:text-sm text-[var(--text-primary)] whitespace-pre-line leading-relaxed">
                     {inspectDraft.coverLetter}
                   </div>
                 </div>
@@ -1086,8 +1094,8 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
             </div>
 
             {/* Modal Footer */}
-            <div className="p-4 sm:p-5 border-t-2 border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[var(--bg-grouped)]">
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)]">
+            <div className="p-4 sm:p-5 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-[var(--bg-grouped)]">
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
                 <ShieldCheck className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                 <span>Votre CV original ne sera jamais modifié.</span>
               </div>
@@ -1097,7 +1105,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                     type="button"
                     disabled={savingEdit}
                     onClick={() => void handleSaveDraftEdits()}
-                    className="min-h-[42px] px-4 py-2 rounded-2xl bg-[var(--bg-surface)] border-2 border-[var(--accent)] text-xs font-bold text-[var(--accent-text)] cursor-pointer disabled:opacity-60"
+                    className="min-h-[40px] px-4 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--accent)] text-xs font-semibold text-[var(--accent-text)] cursor-pointer disabled:opacity-60"
                   >
                     {savingEdit ? 'Enregistrement...' : 'Enregistrer modifications'}
                   </button>
@@ -1108,7 +1116,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                       type="button"
                       disabled={actionDraftId === inspectDraft.id}
                       onClick={() => void handleReject(inspectDraft)}
-                      className="min-h-[42px] px-3.5 py-2 rounded-2xl border-2 border-[var(--status-err)]/40 text-xs font-bold text-[var(--status-err)] cursor-pointer"
+                      className="min-h-[40px] px-3.5 py-1.5 rounded-full border border-[var(--status-err)]/30 bg-[var(--bg-surface)] text-xs font-semibold text-[var(--status-err)] cursor-pointer"
                     >
                       Rejeter
                     </button>
@@ -1116,7 +1124,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
                       type="button"
                       disabled={actionDraftId === inspectDraft.id}
                       onClick={() => void handleApprove(inspectDraft)}
-                      className="min-h-[42px] px-4 py-2 rounded-2xl bg-[var(--accent)] text-white text-xs font-bold border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] cursor-pointer"
+                      className="min-h-[40px] px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer"
                     >
                       Valider en 1 clic
                     </button>

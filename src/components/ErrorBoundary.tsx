@@ -26,7 +26,7 @@ export class ErrorBoundary extends React.Component<
     if (this.state.hasError) {
       return (
         <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-6 space-y-4 text-center">
+          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4 text-center">
             <AlertTriangle
               className="w-8 h-8 mx-auto"
               style={{ color: 'var(--status-err)' }}
@@ -40,7 +40,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={() => this.setState({ hasError: false, message: '' })}
-              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full active:scale-[0.985] transition-all cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               Recharger l’espace EVOLYS

@@ -34,7 +34,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             type="button"
             onClick={applyAppUpdate}
             title={isEn ? 'Update EVOLYS' : 'Mettre à jour EVOLYS'}
-            className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden xl:inline">{isEn ? 'Update' : 'Mise à jour'}</span>
@@ -48,7 +48,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
                 ? 'Install EVOLYS (Mac, iOS, Android, Windows, Linux)'
                 : 'Installer l’application EVOLYS (Mac, iOS, Android, Windows, Linux)'
             }
-            className="hidden sm:inline-flex min-h-[36px] items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-3 py-1 text-xs font-semibold text-[var(--accent-text)] tg-glass-pill hover:bg-[var(--bg-elevated)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden xl:inline">
@@ -103,7 +103,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <button
               type="button"
               onClick={applyAppUpdate}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full transition-all cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               {isEn ? 'Update' : 'Mettre à jour'}
@@ -111,8 +111,8 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           )}
           {isInstalled ? (
             <span
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-xl border-2"
-              style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)', borderColor: 'var(--status-ok)' }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full"
+              style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }}
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
               {isEn ? 'Installed' : 'Installée'}
@@ -121,7 +121,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <button
               type="button"
               onClick={() => setShowModal(true)}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.98] rounded-full transition-all cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               {isEn ? 'Choose Device & Install' : 'Installer sur mon appareil'}

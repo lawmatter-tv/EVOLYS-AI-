@@ -14,70 +14,84 @@
     --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "Space Grotesk", "Outfit", -apple-system, BlinkMacSystemFont, sans-serif;
 
-    /* Mode Clair — Crisp Executive Daylight */
-    --bg-canvas: #f5f7f6;
+    /* Telegram iOS / Desktop Daylight Canvas */
+    --bg-canvas: #f2f2f7;
     --bg-surface: #ffffff;
-    --bg-grouped: #f8faf9;
-    --bg-elevated: #eaefec;
-    --bg-paper-mat: #e7ece9;
+    --bg-grouped: #f6f6f9;
+    --bg-elevated: #e8e8ee;
+    --bg-paper-mat: #eaecef;
 
-    --text-primary: #111814;
-    --text-secondary: #424f47;
-    --text-tertiary: #5a6860;
+    --text-primary: #000000;
+    --text-secondary: #5c5c63;
+    --text-tertiary: #8e8e93;
 
-    --border-hairline: rgba(17, 24, 20, 0.11);
-    --border-strong: rgba(17, 24, 20, 0.19);
+    --border-hairline: rgba(60, 60, 67, 0.11);
+    --border-strong: rgba(60, 60, 67, 0.18);
 
-    --accent: #0a4d30;
-    --accent-hover: #073923;
-    --accent-depth: #052819;
-    --accent-soft: #e6f0eb;
-    --accent-text: #0a4d30;
+    /* Signature Telegram Azure Accent */
+    --accent: #007aff;
+    --accent-hover: #0066d6;
+    --accent-depth: #0055b8;
+    --accent-soft: rgba(0, 122, 255, 0.11);
+    --accent-text: #007aff;
 
-    --status-ok: #15803d;
-    --status-ok-bg: #ecfdf3;
-    --status-warn: #b45309;
-    --status-warn-bg: #fffbeb;
-    --status-err: #b91c1c;
-    --status-err-bg: #fef2f2;
+    /* Frosted Liquid Glass Tokens */
+    --tg-glass-bg: rgba(255, 255, 255, 0.80);
+    --tg-glass-btn: rgba(120, 120, 128, 0.12);
+    --tg-glass-border: rgba(255, 255, 255, 0.72);
+    --tg-dock-shadow: 0 10px 32px rgba(0, 0, 0, 0.12), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+
+    --status-ok: #34c759;
+    --status-ok-bg: rgba(52, 199, 89, 0.13);
+    --status-warn: #ff9500;
+    --status-warn-bg: rgba(255, 149, 0, 0.13);
+    --status-err: #ff3b30;
+    --status-err-bg: rgba(255, 59, 48, 0.13);
     color-scheme: light;
   }
 
   :root[data-theme="dark"] {
-    /* Mode Sombre — Refined Obsidian Charcoal */
-    --bg-canvas: #0d110f;
-    --bg-surface: #151b18;
-    --bg-grouped: #1c2420;
-    --bg-elevated: #242e29;
-    --bg-paper-mat: #101513;
+    /* Telegram OLED Pitch Dark — True iOS Dark Grouped Aesthetics */
+    --bg-canvas: #000000;
+    --bg-surface: #1c1c1e;
+    --bg-grouped: #232326;
+    --bg-elevated: #2c2c2e;
+    --bg-paper-mat: #121214;
 
-    --text-primary: #f2f5f3;
-    --text-secondary: #c0cbc4;
-    --text-tertiary: #95a49b;
+    --text-primary: #ffffff;
+    --text-secondary: #98989f;
+    --text-tertiary: #636366;
 
-    --border-hairline: rgba(242, 245, 243, 0.15);
-    --border-strong: rgba(242, 245, 243, 0.25);
+    --border-hairline: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
 
-    --accent: #168050;
-    --accent-hover: #1b965f;
-    --accent-depth: #0b4c2f;
-    --accent-soft: rgba(46, 168, 112, 0.18);
-    --accent-text: #6ee7b7;
+    /* Telegram iOS Dark Azure */
+    --accent: #0a84ff;
+    --accent-hover: #2d95ff;
+    --accent-depth: #0066cc;
+    --accent-soft: rgba(10, 132, 255, 0.18);
+    --accent-text: #4da3ff;
 
-    --status-ok: #4ade80;
-    --status-ok-bg: rgba(22, 163, 74, 0.18);
-    --status-warn: #fbbf24;
-    --status-warn-bg: rgba(217, 119, 6, 0.18);
-    --status-err: #f87171;
-    --status-err-bg: rgba(220, 38, 38, 0.18);
+    /* Frosted Liquid Glass Tokens (Dark) */
+    --tg-glass-bg: rgba(28, 28, 30, 0.78);
+    --tg-glass-btn: rgba(255, 255, 255, 0.11);
+    --tg-glass-border: rgba(255, 255, 255, 0.14);
+    --tg-dock-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+
+    --status-ok: #30d158;
+    --status-ok-bg: rgba(48, 209, 88, 0.16);
+    --status-warn: #ff9f0a;
+    --status-warn-bg: rgba(255, 159, 10, 0.16);
+    --status-err: #ff453a;
+    --status-err-bg: rgba(255, 69, 58, 0.16);
     color-scheme: dark;
   }
 
   @media (prefers-contrast: more) {
     :root,
     :root[data-theme="light"] {
-      --border-hairline: rgba(17, 24, 20, 0.35);
-      --border-strong: rgba(17, 24, 20, 0.55);
+      --border-hairline: rgba(0, 0, 0, 0.28);
+      --border-strong: rgba(0, 0, 0, 0.45);
     }
   }
 
@@ -96,9 +110,10 @@
     background-color: var(--bg-canvas);
     color: var(--text-primary);
     font-size: 15px;
-    line-height: 1.5;
+    line-height: 1.48;
     font-variant-numeric: tabular-nums;
-    transition: background-color 80ms ease, color 80ms ease;
+    transition: background-color 140ms ease, color 140ms ease;
+    -webkit-font-smoothing: antialiased;
   }
 
   button,
@@ -156,10 +171,70 @@
   }
 }
 
+/* Telegram Liquid Glass & Native Grouped Surfaces */
+.tg-glass {
+  background-color: var(--tg-glass-bg);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+}
+
+.tg-glass-pill {
+  background-color: var(--tg-glass-btn);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid var(--border-hairline);
+}
+
+.tg-dock {
+  background-color: var(--tg-glass-bg);
+  backdrop-filter: blur(28px) saturate(200%);
+  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  border: 1px solid var(--tg-glass-border);
+  box-shadow: var(--tg-dock-shadow);
+}
+
+.tg-group {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 18px;
+}
+
+.tg-row-btn {
+  width: 100%;
+  min-height: 50px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  text-align: left;
+  transition: background-color 120ms ease;
+  cursor: pointer;
+}
+
+.tg-row-btn:hover {
+  background-color: var(--bg-elevated);
+}
+
+.tg-row-btn:active {
+  background-color: var(--bg-elevated);
+}
+
+.tg-icon-tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
 @keyframes evolysFadeUp {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -177,12 +252,12 @@
 }
 
 .animate-evolys-enter {
-  animation: evolysFadeUp 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: evolysFadeUp 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-evolys-bar {
   transform-origin: left center;
-  animation: evolysScaleBar 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: evolysScaleBar 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -146,20 +146,20 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/50 backdrop-blur-xs overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label={isEn ? 'EVOLYS Quick Start Guide' : 'Guide de démarrage EVOLYS'}
     >
-      <div className="w-full sm:max-w-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      <div className="w-full sm:max-w-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-t-[24px] sm:rounded-[24px] shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
         {/* Top bar */}
-        <div className="px-5 sm:px-6 py-4 border-b-2 border-[var(--border-hairline)] flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+        <div className="px-5 sm:px-6 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-8 h-8 rounded-[10px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
               <Zap className="w-4 h-4" />
             </span>
             <div className="min-w-0">
-              <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)] truncate">
+              <p className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)] truncate">
                 {userName
                   ? isEn
                     ? `Welcome ${userName} · Quick Tour`
@@ -177,7 +177,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
             type="button"
             onClick={handleComplete}
             aria-label={isEn ? 'Close guide' : 'Fermer le guide'}
-            className="min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-grouped)] cursor-pointer shrink-0"
+            className="min-w-[34px] min-h-[34px] rounded-full bg-[var(--bg-grouped)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -201,11 +201,11 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
         {/* Body */}
         <div className="p-5 sm:p-6 space-y-5 overflow-y-auto flex-1">
           <div className="flex items-start gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+            <div className="w-12 h-12 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
               <StepIcon className="w-6 h-6" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
                 {current.tag}
               </p>
               <h2 className="text-lg sm:text-xl font-bold text-[var(--text-primary)] mt-0.5 leading-snug">
@@ -218,7 +218,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
             {current.summary}
           </p>
 
-          <div className="p-4 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2.5">
+          <div className="p-4 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-2.5">
             {current.tips.map((tip) => (
               <div key={tip} className="flex items-start gap-2.5 text-xs text-[var(--text-primary)]">
                 <CheckCircle2
@@ -232,12 +232,12 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
         </div>
 
         {/* Footer Controls */}
-        <div className="px-5 sm:px-6 py-4 border-t-2 border-[var(--border-hairline)] bg-[var(--bg-grouped)]/60 flex items-center justify-between gap-3">
+        <div className="px-5 sm:px-6 py-4 border-t border-[var(--border-hairline)] bg-[var(--bg-grouped)]/60 flex items-center justify-between gap-3">
           {step > 0 ? (
             <button
               type="button"
               onClick={() => setStep((s) => Math.max(0, s - 1))}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               {isEn ? 'Back' : 'Précédent'}
@@ -246,7 +246,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
             <button
               type="button"
               onClick={handleComplete}
-              className="min-h-[42px] px-3.5 py-2 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] px-4 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               {isEn ? 'Skip tour' : 'Passer le guide'}
             </button>
@@ -256,7 +256,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
             <button
               type="button"
               onClick={() => setStep((s) => Math.min(steps.length - 1, s + 1))}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               {isEn ? 'Next step' : 'Suivant'}
               <ArrowRight className="w-3.5 h-3.5" />
@@ -265,7 +265,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
             <button
               type="button"
               onClick={handleComplete}
-              className="min-h-[42px] inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
               {isEn ? 'Start using EVOLYS' : 'Commencer sur EVOLYS'}

@@ -816,6 +816,7 @@ export interface AdminOverviewPayload {
   auditInfo?: {
     totalRegisteredExact: number;
     serverUsersCount: number;
+    firestoreUsersCount?: number;
     supabaseAuthUsersCount: number;
     cloudStoreDriver: 'supabase' | 'kv' | 'disk_only';
     isEphemeralVercelTmp: boolean;

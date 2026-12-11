@@ -4584,6 +4584,8 @@ export function createApiApp() {
               store.workspaces[restored.uid] = { cvs: [], applications: [] };
             }
             writeStore(store);
+            await flushStoreToCloud(store);
+            emitAdminEvent('admin_users_update', { uid: restored.uid });
             user = restored;
             break;
           }
@@ -8187,12 +8189,13 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     }
   });
 
-  app.post('/api/admin/cloud-restore-store', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/cloud-restore-store', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const store = readStore();
       const {
         payloadJson = '',
         firestoreUsers = [],
+        cachedUsers = [],
         liveContacts = [],
         liveRelays = [],
       } = req.body || {};
@@ -8445,8 +8448,13 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         }
       }
 
-      if (Array.isArray(firestoreUsers)) {
-        for (const rawUser of firestoreUsers) {
+      const candidateRestoredUsers = [
+        ...(Array.isArray(firestoreUsers) ? firestoreUsers : []),
+        ...(Array.isArray(cachedUsers) ? cachedUsers : []),
+      ];
+
+      if (candidateRestoredUsers.length > 0) {
+        for (const rawUser of candidateRestoredUsers) {
           const uid = String(rawUser?.uid || '').trim();
           if (!uid) continue;
           const email = String(rawUser?.email || '').trim().slice(0, 200);
@@ -8487,10 +8495,28 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
             if (!byId.stripeCustomerId && rawUser?.stripeCustomerId) {
               byId.stripeCustomerId = String(rawUser.stripeCustomerId);
             }
+            if (!byId.targetRole && rawUser?.targetRole) {
+              byId.targetRole = String(rawUser.targetRole).slice(0, 140);
+            }
+            if (!byId.headline && rawUser?.headline) {
+              byId.headline = String(rawUser.headline).slice(0, 180);
+            }
+            const rawLastSeen = String((rawUser as { lastSeenAt?: string })?.lastSeenAt || '');
+            if (rawLastSeen && (!byId.lastSeenAt || rawLastSeen.localeCompare(byId.lastSeenAt) > 0)) {
+              byId.lastSeenAt = rawLastSeen;
+            }
             continue;
           }
 
           const nowIso = new Date().toISOString();
+          const rawCreatedAt = String((rawUser as { createdAt?: string })?.createdAt || '');
+          const createdAt = rawCreatedAt && Number.isFinite(Date.parse(rawCreatedAt)) ? rawCreatedAt : nowIso;
+          const rawLastSeenAt = String((rawUser as { lastSeenAt?: string })?.lastSeenAt || '');
+          const rawAuthSource = String(
+            (rawUser as { authSource?: string; authMethod?: string })?.authSource ||
+              rawUser?.authMethod ||
+              ''
+          ).slice(0, 60);
           store.users[uid] = {
             uid,
             firstName: String(rawUser?.firstName || 'Membre').slice(0, 100),
@@ -8512,12 +8538,17 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
               rawUser?.subscriptionStatus === 'canceled'
                 ? rawUser.subscriptionStatus
                 : 'trialing',
-            trialStartedAt: String(rawUser?.trialStartedAt || nowIso),
+            trialStartedAt: String(rawUser?.trialStartedAt || createdAt),
             trialEndsAt: String(
               rawUser?.trialEndsAt || new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString()
             ),
             stripeCustomerId: rawUser?.stripeCustomerId ? String(rawUser.stripeCustomerId) : undefined,
-            createdAt: nowIso,
+            targetRole: rawUser?.targetRole ? String(rawUser.targetRole).slice(0, 140) : undefined,
+            headline: rawUser?.headline ? String(rawUser.headline).slice(0, 180) : undefined,
+            authSource: rawAuthSource || undefined,
+            lastSeenAt:
+              rawLastSeenAt && Number.isFinite(Date.parse(rawLastSeenAt)) ? rawLastSeenAt : undefined,
+            createdAt,
           };
           if (!store.workspaces[uid]) {
             store.workspaces[uid] = { cvs: [], applications: [] };
@@ -8539,6 +8570,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       }
 
       writeStore(store);
+      await flushStoreToCloud(store);
       if (restoredUsersCount > 0) {
         emitAdminEvent('admin_users_update', { restoredUsersCount });
       }

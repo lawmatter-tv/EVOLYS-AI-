@@ -71,7 +71,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
   bearerToken,
   onProfileUpdated,
-  gmailConnected,
   onOpenAccountModal,
   onOpenProfileModal,
   onOpenBusiness,
@@ -115,606 +114,624 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const planLabel = currentUser
     ? isUserSubscriptionExpired(currentUser)
       ? isEn
-        ? '3-Day Trial Expired (Subscribe to continue)'
-        : 'Essai gratuit expiré (Abonnement requis)'
+        ? '3-Day Trial Expired'
+        : 'Essai expiré'
       : currentUser.plan === 'business' || currentUser.plan === 'premium'
         ? isEn
           ? 'EVOLYS Business ($2.99/mo)'
-          : 'Compte Business (2,99 $/mois)'
+          : 'Compte Business (2,99 $/m)'
         : currentUser.plan === 'standard'
           ? isEn
             ? 'EVOLYS Personal ($0.99/mo)'
-            : 'Forfait Personnel (0,99 $/mois)'
+            : 'Forfait Personnel (0,99 $/m)'
           : isEn
             ? '3-Day Free Trial'
             : 'Essai gratuit 3 jours'
     : isEn
-      ? 'Guest (Sign in to save)'
-      : 'Invité (Connectez-vous pour sauvegarder)';
+      ? 'Guest Mode'
+      : 'Session invitée';
+
+  const initials = currentUser
+    ? `${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.toUpperCase() || 'EV'
+    : 'EV';
 
   return (
-    <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[var(--text-primary)]">
-          {isEn ? 'Settings' : 'Réglages'}
-        </h1>
-        <p className="text-xs text-[var(--text-secondary)] mt-1">
-          EVOLYS · {isEn ? 'Employability & CV Studio' : 'Employabilité & Atelier CV'}
-        </p>
-      </div>
-
-      {/* Account, Plan & Cloud Sync */}
-      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
-        <div className="p-4 sm:px-6 min-h-[64px] flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            {currentUser?.photoDataUrl ? (
-              <img
-                src={currentUser.photoDataUrl}
-                alt={currentUser.firstName}
-                className="w-11 h-11 rounded-2xl object-cover border-2 border-[var(--border-strong)] shrink-0"
-              />
-            ) : (
-              <div className="w-11 h-11 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                <UserCheck className="w-5 h-5" />
-              </div>
-            )}
-            <div>
-              <p className="text-sm font-semibold text-[var(--text-primary)]">
-                {currentUser
-                  ? `${currentUser.firstName} ${currentUser.lastName}`
-                  : isEn
-                    ? 'EVOLYS Client Account'
-                    : 'Compte client EVOLYS'}
-              </p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {currentUser
-                  ? `${currentUser.email || currentUser.phone} · ${planLabel}`
-                  : planLabel}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {currentUser && onOpenProfileModal && (
-              <button
-                type="button"
-                onClick={onOpenProfileModal}
-                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
-              >
-                <Camera className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                {isEn ? 'Edit Profile & Photo' : 'Profil & Photo'}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => onOpenAccountModal('account')}
-              className="min-h-[38px] px-3.5 py-1.5 text-xs font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
-            >
-              {currentUser ? (isEn ? 'Account' : 'Gérer le compte') : isEn ? 'Sign In' : 'Créer / Connexion'}
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenAccountModal('billing')}
-              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
-            >
-              <CreditCard className="w-3.5 h-3.5" />
-              {isEn ? 'Plans' : 'Forfaits'}
-            </button>
-          </div>
-        </div>
-
-        {currentUser && (
-          <div className="p-4 sm:px-6 min-h-[56px] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                <Cloud className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Multi-Device Cloud Sync' : 'Synchronisation Cloud multi-appareils'}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {cloudProviderDisabled
-                    ? isEn
-                      ? 'Enable Email/Password sign-in in Firebase Console to sync seamlessly across all devices.'
-                      : 'Activez « E-mail / Mot de passe » dans Firebase Console pour synchroniser vos comptes sur tous vos appareils.'
-                    : isEn
-                      ? `Synced for ${currentUser.email || currentUser.phone} (CVs, Applications, Academy & Plan)`
-                      : `Synchronisé sur ${currentUser.email || currentUser.phone} (CV, Candidatures, Formation & Forfait)`}
-                </p>
-              </div>
-            </div>
-            {cloudProviderDisabled ? (
-              <a
-                href={FIREBASE_CONSOLE_PROVIDERS_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] text-xs font-bold hover:underline shrink-0"
-              >
-                <span>{isEn ? 'Firebase Providers' : 'Activer sur Firebase'}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </a>
-            ) : (
-              <span className="text-xs font-bold text-[var(--accent-text)]">
-                {isEn ? 'Active' : 'Actif'}
-              </span>
-            )}
-          </div>
-        )}
-
-        {currentUser && onOpenBusiness && (
-          <button
-            type="button"
-            onClick={onOpenBusiness}
-            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                <Building2 className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Business & Agency Workspace ($2.99/mo)' : 'Espace Business & Agence (2,99 $/mois)'}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {currentUser.plan === 'business' || currentUser.plan === 'premium' || currentUser.isAdmin
-                    ? isEn
-                      ? 'Multi-client CV dossiers, recreation & PDF exports unlocked'
-                      : 'Dossiers CV multi-clients, recréation & exports PDF débloqués'
-                    : isEn
-                      ? 'Upgrade to create and manage CVs for multiple clients'
-                      : 'Activez le compte Business pour créer des CV pour vos clients'}
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          </button>
-        )}
-
-        {currentUser && onOpenBoutique && (
-          <button
-            type="button"
-            onClick={onOpenBoutique}
-            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                <ShoppingBag className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {isEn
-                    ? 'Templates, career packs & digital resources'
-                    : 'Modèles premium, packs carrière et ressources numériques'}
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          </button>
-        )}
-
-        {currentUser && onOpenMissions && (
-          <button
-            type="button"
-            onClick={onOpenMissions}
-            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                <Gift className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'Promo Missions (+1 Free Month)' : 'Missions EVOLYS (+1 mois gratuit)'}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {isEn
-                    ? 'Earn free subscription months by completing community actions'
-                    : 'Gagnez des mois d’abonnement offerts via nos missions rapides'}
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          </button>
-        )}
-
-        {currentUser?.isAdmin && onOpenAdmin && (
-          <button
-            type="button"
-            onClick={onOpenAdmin}
-            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
-                <ShieldCheck className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'EVOLYS Admin Console' : 'Console Administrateur EVOLYS'}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {isEn
-                    ? 'Users, real-time applications & newsletters'
-                    : 'Mes utilisateurs, candidatures temps réel & newsletters'}
-                </p>
-              </div>
-            </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          </button>
-        )}
-
-        <div className="p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-              <BellRing className="w-4 h-4" />
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-[var(--text-primary)]">
-                {isEn ? 'Push Notifications' : 'Notifications Push (Alertes entretien & IA)'}
-              </p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {pushPerm === 'granted'
-                  ? isEn
-                    ? 'Enabled on this device'
-                    : 'Activées sur cet appareil'
-                  : isEn
-                    ? 'Receive instant interview & application alerts'
-                    : 'Recevez vos alertes d’entretien et conseils carrière'}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            disabled={pushPerm === 'granted'}
-            onClick={async () => {
-              const res = await requestBrowserNotificationPermission();
-              setPushPerm(res);
-            }}
-            className="min-h-[36px] px-3 py-1.5 text-xs font-bold rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] border-2 border-b-4 border-[var(--accent)]/40 hover:border-[var(--accent)] active:border-b-2 active:translate-y-[1px] transition-all disabled:opacity-60 cursor-pointer"
-          >
-            {pushPerm === 'granted' ? (isEn ? 'Active' : 'Actif') : isEn ? 'Enable' : 'Activer'}
-          </button>
-        </div>
-
-        {currentUser && (
-          <div className="p-4 sm:px-6">
-            <GmailAppConnectCard
-              compact
-              bearerToken={bearerToken}
-              defaultEmail={
-                currentUser.gmailAppEmail ||
-                (currentUser.email.endsWith('@gmail.com') ? currentUser.email : '')
-              }
-              onStatusChange={(_conn, _em, updated) => {
-                if (updated) onProfileUpdated?.(updated);
-              }}
+    <div className="max-w-2xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
+      {/* Telegram-style Centered Profile Header */}
+      <div className="flex flex-col items-center text-center space-y-3 pt-2">
+        <div className="relative">
+          {currentUser?.photoDataUrl ? (
+            <img
+              src={currentUser.photoDataUrl}
+              alt={currentUser.firstName}
+              className="w-20 h-20 rounded-full object-cover shadow-md border border-[var(--border-hairline)]"
             />
-          </div>
-        )}
-
-        <div className="p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4">
-          <div>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {isEn ? 'Saved CV Audits' : 'CV analysés en mémoire'}
-            </p>
-            <p className="text-sm font-mono-tabular font-semibold text-[var(--text-primary)] mt-0.5">
-              {historyCount}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenApplications}
-            className="min-h-[40px] inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
-          >
-            {isEn ? `Applications (${applicationsCount})` : `Candidatures (${applicationsCount})`}
-            <ChevronRight className="w-4 h-4" />
-          </button>
-        </div>
-
-        <PWAInstallButton variant="card" language={language} />
-
-        {onOpenGuide && (
-          <button
-            type="button"
-            onClick={onOpenGuide}
-            className="w-full p-4 sm:px-6 min-h-[56px] flex items-center justify-between gap-4 text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-                <HelpCircle className="w-4 h-4" />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[var(--text-primary)]">
-                  {isEn ? 'EVOLYS Interactive Guide' : 'Tutoriel / Guide EVOLYS'}
-                </p>
-                <p className="text-xs text-[var(--text-secondary)]">
-                  {isEn
-                    ? 'Review how to audit, recreate & apply step by step'
-                    : 'Revoir pas à pas comment analyser, recréer et postuler'}
-                </p>
-              </div>
+          ) : (
+            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#2AABEE] to-[#007AFF] text-white text-2xl font-bold flex items-center justify-center shadow-md">
+              {currentUser ? initials : <UserCheck className="w-8 h-8" />}
             </div>
-            <ChevronRight className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
-          </button>
-        )}
-      </section>
-
-      {/* Role, Locality & Language */}
-      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
-        <div className="p-4 sm:px-6 space-y-2">
-          <div className="flex items-center gap-2">
-            <Target className="w-4 h-4 text-[var(--accent-text)]" />
-            <label
-              htmlFor="settings-role"
-              className="text-sm font-semibold text-[var(--text-primary)]"
+          )}
+          {currentUser && onOpenProfileModal && (
+            <button
+              type="button"
+              onClick={onOpenProfileModal}
+              aria-label={isEn ? 'Edit profile photo' : 'Modifier la photo'}
+              className="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-[var(--bg-surface)] border border-[var(--border-strong)] shadow-sm flex items-center justify-center text-[var(--accent-text)] hover:scale-105 transition-transform cursor-pointer"
             >
-              {isEn ? 'Target position' : 'Quel poste visez-vous ?'}
-            </label>
-          </div>
-          <input
-            id="settings-role"
-            type="text"
-            value={targetRole}
-            onChange={(e) => onTargetRoleChange(e.target.value)}
-            placeholder={
-              isEn
-                ? 'e.g., Project Manager, Nurse, Accountant...'
-                : 'Ex : Chef de projet, Infirmière, Développeur...'
-            }
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
-          />
+              <Camera className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="p-4 sm:px-6 space-y-2">
-          <div className="flex items-center gap-2">
-            <MapPin className="w-4 h-4 text-[var(--accent-text)]" />
-            <label
-              htmlFor="settings-locality"
-              className="text-sm font-semibold text-[var(--text-primary)]"
-            >
-              {isEn ? 'Job Feed Locality' : 'Localité du flux d’offres d’emploi'}
-            </label>
-          </div>
-          <input
-            id="settings-locality"
-            type="text"
-            value={userLocality}
-            onChange={(e) => onUserLocalityChange(e.target.value)}
-            placeholder="Mali, Côte d'Ivoire, Sénégal, Burkina Faso, France..."
-            className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl"
-          />
-          <p className="text-[11px] text-[var(--text-secondary)]">
-            {isEn
-              ? 'Prioritizes local job portals in your country first (e.g. MaliPages, ANPE Mali, Jobivoire, Educarriere, Emploi.sn) alongside global offers.'
-              : 'Priorise d’abord les sites d’emploi de votre pays (ex. Mali : MaliPages, ANPE Mali, Emploi.ml ; CI : Jobivoire, Educarriere) selon votre profil.'}
+        <div className="space-y-0.5">
+          <h1 className="text-[22px] font-bold tracking-tight text-[var(--text-primary)]">
+            {currentUser
+              ? `${currentUser.firstName} ${currentUser.lastName}`.trim()
+              : isEn
+                ? 'EVOLYS Workspace'
+                : 'Compte EVOLYS'}
+          </h1>
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            {currentUser
+              ? `${currentUser.email || currentUser.phone} · ${planLabel}`
+              : isEn
+                ? 'Sign in to sync CVs, drafts & applications'
+                : 'Connectez-vous pour synchroniser vos CV et candidatures'}
           </p>
         </div>
 
-        <div className="p-4 sm:px-6 min-h-[60px] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <Globe className="w-4 h-4 text-[var(--accent-text)]" />
-            <span className="text-sm font-semibold text-[var(--text-primary)]">
-              {isEn ? 'Language' : 'Langue'}
-            </span>
-          </div>
-          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] border-2 border-[var(--border-strong)] rounded-xl">
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          {currentUser && onOpenProfileModal && (
             <button
               type="button"
-              onClick={() => onLanguageChange('fr')}
-              className={`min-h-[36px] px-3 py-1 text-xs rounded-lg transition-all cursor-pointer ${
-                language === 'fr'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-bold border border-b-2 border-[var(--border-strong)]'
-                  : 'font-semibold text-[var(--text-secondary)]'
-              }`}
+              onClick={onOpenProfileModal}
+              className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:bg-[var(--bg-elevated)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
-              Français
+              <Camera className="w-3.5 h-3.5 text-[var(--accent-text)]" />
+              {isEn ? 'Edit Profile' : 'Profil & Photo'}
             </button>
-            <button
-              type="button"
-              onClick={() => onLanguageChange('en')}
-              className={`min-h-[36px] px-3 py-1 text-xs rounded-lg transition-all cursor-pointer ${
-                language === 'en'
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-bold border border-b-2 border-[var(--border-strong)]'
-                  : 'font-semibold text-[var(--text-secondary)]'
-              }`}
-            >
-              English
-            </button>
-          </div>
-        </div>
-
-        {/* 2-Mode Appearance Selector: Clair / Sombre */}
-        <div className="p-4 sm:px-6 space-y-3">
-          <div className="flex items-center gap-2">
-            <Palette className="w-4 h-4 text-[var(--accent-text)]" />
-            <span className="text-sm font-semibold text-[var(--text-primary)]">
-              {isEn ? 'Display Theme' : 'Mode d’affichage'}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {(
-              [
-                {
-                  id: 'light' as const,
-                  title: isEn ? 'Light Mode' : 'Mode Clair',
-                  swatch: '#f5f7f6',
-                  icon: Sun,
-                },
-                {
-                  id: 'dark' as const,
-                  title: isEn ? 'Dark Mode' : 'Mode Sombre',
-                  swatch: '#0d110f',
-                  icon: Moon,
-                },
-              ] as const
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = themeMode === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => onThemeModeChange(opt.id)}
-                  className={`min-h-[48px] px-3.5 py-2.5 rounded-xl border-2 border-b-4 text-left flex items-center justify-between gap-2.5 transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer ${
-                    active
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--accent-text)]'
-                      : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)]/60'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2 text-xs font-bold whitespace-nowrap">
-                    <Icon className="w-4 h-4 shrink-0" />
-                    {opt.title}
-                  </span>
-                  <span
-                    className="w-4 h-4 rounded-full border-2 border-[var(--border-strong)] shrink-0"
-                    style={{ backgroundColor: opt.swatch }}
-                    aria-hidden="true"
-                  />
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Interactive Sound Effects Toggle */}
-        <div className="p-4 sm:px-6 min-h-[60px] flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-              {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-[var(--text-primary)]">
-                {isEn ? 'Interactive Sound Effects' : 'Effets sonores (Formation & Défis)'}
-              </p>
-              <p className="text-xs text-[var(--text-secondary)]">
-                {soundMuted
-                  ? isEn
-                    ? 'Sounds are currently muted'
-                    : 'Les sons d’interaction sont coupés'
-                  : isEn
-                    ? 'Chimes and audio feedback enabled during lessons'
-                    : 'Signaux sonores activés pendant les leçons et quiz'}
-              </p>
-            </div>
-          </div>
+          )}
           <button
             type="button"
-            onClick={() => {
-              const nextMuted = !soundMuted;
-              setSoundMuted(nextMuted);
-              setAcademySoundMuted(nextMuted);
-              if (!nextMuted) playTapSound();
-            }}
-            className={`min-h-[36px] px-3.5 py-1.5 text-xs font-bold rounded-xl border-2 border-b-4 active:border-b-2 active:translate-y-[1px] transition-all cursor-pointer ${
-              soundMuted
-                ? 'bg-[var(--bg-grouped)] border-[var(--border-strong)] text-[var(--text-secondary)]'
-                : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
-            }`}
+            onClick={() => onOpenAccountModal('account')}
+            className="min-h-[34px] px-4 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-90 active:scale-[0.985] rounded-full transition-all cursor-pointer"
           >
-            {soundMuted ? (isEn ? 'Muted' : 'Désactivé') : isEn ? 'Active' : 'Activé'}
+            {currentUser ? (isEn ? 'Manage Account' : 'Gérer le compte') : isEn ? 'Sign In' : 'Créer / Connexion'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenAccountModal('billing')}
+            className="min-h-[34px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer shadow-xs"
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            {isEn ? 'Plans' : 'Forfaits'}
           </button>
         </div>
-      </section>
+      </div>
 
-      {/* Support Client EVOLYS & Contacts Officiels */}
-      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-4 sm:px-6 space-y-4">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
-            <Mail className="w-5 h-5" />
+      {/* Group 1: Account, Workspace & Cloud */}
+      <div className="space-y-1.5">
+        <p className="px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]">
+          {isEn ? 'Account & Features' : 'Compte & Services'}
+        </p>
+        <section className="tg-group divide-y divide-[var(--border-hairline)]">
+          {currentUser && (
+            <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="tg-icon-tile bg-[#34C759]">
+                  <Cloud className="w-[17px] h-[17px]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'Multi-Device Cloud Sync' : 'Synchronisation Cloud'}
+                  </p>
+                  <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                    {currentUser.authMethod === 'google'
+                      ? isEn
+                        ? `Google Cloud · ${currentUser.email || currentUser.phone}`
+                        : `Google Cloud · ${currentUser.email || currentUser.phone}`
+                      : cloudProviderDisabled && currentUser.isAdmin
+                        ? isEn
+                          ? 'Enable Email/Password in Firebase Console'
+                          : 'Activez E-mail/Mot de passe dans Firebase'
+                        : cloudProviderDisabled
+                          ? isEn
+                            ? 'Connect Google to sync across devices'
+                            : 'Connectez Google pour synchroniser'
+                          : `${currentUser.email || currentUser.phone}`}
+                  </p>
+                </div>
+              </div>
+              {cloudProviderDisabled && currentUser.isAdmin && currentUser.authMethod !== 'google' ? (
+                <a
+                  href={FIREBASE_CONSOLE_PROVIDERS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0"
+                >
+                  <span>{isEn ? 'Firebase' : 'Activer'}</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              ) : currentUser.authMethod === 'google' || !cloudProviderDisabled ? (
+                <span className="text-[13px] font-medium text-[#34C759] dark:text-[#30D158] shrink-0">
+                  {isEn ? 'Active' : 'Actif'}
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onOpenAccountModal('account')}
+                  className="text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0 cursor-pointer"
+                >
+                  {isEn ? 'Connect Google' : 'Google'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {currentUser && onOpenBusiness && (
+            <button type="button" onClick={onOpenBusiness} className="tg-row-btn">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="tg-icon-tile bg-[#5856D6]">
+                  <Building2 className="w-[17px] h-[17px]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'EVOLYS Business' : 'Espace Business & Agence'}
+                  </p>
+                  <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                    {currentUser.plan === 'business' || currentUser.plan === 'premium' || currentUser.isAdmin
+                      ? isEn
+                        ? 'Multi-client dossiers unlocked'
+                        : 'Dossiers multi-clients débloqués'
+                      : isEn
+                        ? 'Manage client CVs ($2.99/mo)'
+                        : 'Service CV multi-clients (2,99 $/m)'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+          )}
+
+          {currentUser && onOpenBoutique && (
+            <button type="button" onClick={onOpenBoutique} className="tg-row-btn">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="tg-icon-tile bg-[#FF9500]">
+                  <ShoppingBag className="w-[17px] h-[17px]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
+                  </p>
+                  <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                    {isEn
+                      ? 'Templates & digital career packs'
+                      : 'Modèles premium et packs carrière'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+          )}
+
+          {currentUser && onOpenMissions && (
+            <button type="button" onClick={onOpenMissions} className="tg-row-btn">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="tg-icon-tile bg-[#FF2D55]">
+                  <Gift className="w-[17px] h-[17px]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'Promo Missions' : 'Missions EVOLYS'}
+                  </p>
+                  <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                    {isEn ? '+1 free month available' : '+1 mois offert disponible'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+          )}
+
+          {currentUser?.isAdmin && onOpenAdmin && (
+            <button type="button" onClick={onOpenAdmin} className="tg-row-btn">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="tg-icon-tile bg-[#007AFF]">
+                  <ShieldCheck className="w-[17px] h-[17px]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'Admin Console' : 'Console Administrateur'}
+                  </p>
+                  <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                    {isEn ? 'Users, applications & newsletters' : 'Utilisateurs, audits & newsletters'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+          )}
+
+          <button type="button" onClick={onOpenApplications} className="tg-row-btn">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="tg-icon-tile bg-[#00C7BE]">
+                <Target className="w-[17px] h-[17px]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  {isEn ? 'Saved CVs & Applications' : 'Historique CV & Candidatures'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-[13px] font-mono-tabular text-[var(--text-secondary)]">
+                {historyCount} CV · {applicationsCount}
+              </span>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+            </div>
+          </button>
+
+          {onOpenGuide && (
+            <button type="button" onClick={onOpenGuide} className="tg-row-btn">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="tg-icon-tile bg-[#AF52DE]">
+                  <HelpCircle className="w-[17px] h-[17px]" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'EVOLYS Interactive Guide' : 'Tutoriel / Guide EVOLYS'}
+                  </p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+            </button>
+          )}
+        </section>
+      </div>
+
+      {/* Group 2: Notifications & Sounds */}
+      <div className="space-y-1.5">
+        <p className="px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]">
+          {isEn ? 'Notifications & Audio' : 'Notifications & Sons'}
+        </p>
+        <section className="tg-group divide-y divide-[var(--border-hairline)]">
+          <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="tg-icon-tile bg-[#FF3B30]">
+                <BellRing className="w-[17px] h-[17px]" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  {isEn ? 'Push Notifications' : 'Notifications Push'}
+                </p>
+                <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                  {pushPerm === 'granted'
+                    ? isEn
+                      ? 'Enabled on this device'
+                      : 'Activées sur cet appareil'
+                    : isEn
+                      ? 'Instant interview & draft alerts'
+                      : 'Alertes d’entretien et brouillons'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={pushPerm === 'granted'}
+              onClick={async () => {
+                const res = await requestBrowserNotificationPermission();
+                setPushPerm(res);
+              }}
+              className={`min-h-[32px] px-3.5 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer shrink-0 ${
+                pushPerm === 'granted'
+                  ? 'bg-[#34C759]/15 text-[#34C759] dark:text-[#30D158]'
+                  : 'bg-[var(--accent-soft)] text-[var(--accent-text)] hover:opacity-90 active:scale-[0.98]'
+              }`}
+            >
+              {pushPerm === 'granted' ? (isEn ? 'Active' : 'Activé') : isEn ? 'Enable' : 'Activer'}
+            </button>
           </div>
-          <div>
-            <h2 className="text-sm font-bold text-[var(--text-primary)]">
-              {isEn ? 'EVOLYS Client Support' : 'Support Client EVOLYS'}
-            </h2>
-            <p className="text-xs text-[var(--text-secondary)]">
-              {isEn
-                ? 'Need help with your account, billing or applications?'
-                : 'Une question sur votre compte, un paiement Paystack ou une candidature ?'}
-            </p>
+
+          <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="tg-icon-tile bg-[#FF9500]">
+                {soundMuted ? (
+                  <VolumeX className="w-[17px] h-[17px]" />
+                ) : (
+                  <Volume2 className="w-[17px] h-[17px]" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                  {isEn ? 'Interactive Sound Effects' : 'Effets sonores (Formation)'}
+                </p>
+                <p className="text-[12px] text-[var(--text-secondary)] truncate">
+                  {soundMuted
+                    ? isEn
+                      ? 'Muted'
+                      : 'Coupés'
+                    : isEn
+                      ? 'Audio chimes enabled'
+                      : 'Signaux sonores activés'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!soundMuted}
+              onClick={() => {
+                const nextMuted = !soundMuted;
+                setSoundMuted(nextMuted);
+                setAcademySoundMuted(nextMuted);
+                if (!nextMuted) playTapSound();
+              }}
+              className={`relative w-[48px] h-[28px] rounded-full transition-colors cursor-pointer shrink-0 ${
+                !soundMuted ? 'bg-[#34C759] dark:bg-[#30D158]' : 'bg-[var(--border-strong)]'
+              }`}
+            >
+              <span
+                className={`block w-[24px] h-[24px] rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                  !soundMuted ? 'translate-x-[22px]' : 'translate-x-[2px]'
+                }`}
+              />
+            </button>
           </div>
+
+          <PWAInstallButton variant="card" language={language} />
+        </section>
+      </div>
+
+      {/* Gmail Connect Card */}
+      {currentUser && (
+        <div className="space-y-1.5">
+          <p className="px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]">
+            {isEn ? 'Gmail Automation' : 'Connexion Gmail'}
+          </p>
+          <GmailAppConnectCard
+            compact
+            bearerToken={bearerToken}
+            defaultEmail={
+              currentUser.gmailAppEmail ||
+              (currentUser.email.endsWith('@gmail.com') ? currentUser.email : '')
+            }
+            onStatusChange={(_conn, _em, updated) => {
+              if (updated) onProfileUpdated?.(updated);
+            }}
+          />
         </div>
+      )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-              {isEn ? 'Official Support' : 'Support Client Officiel'}
+      {/* Group 3: Preferences & Appearance */}
+      <div className="space-y-1.5">
+        <p className="px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]">
+          {isEn ? 'Preferences & Appearance' : 'Préférences & Apparence'}
+        </p>
+        <section className="tg-group divide-y divide-[var(--border-hairline)]">
+          <div className="px-4 py-3.5 space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="tg-icon-tile bg-[#007AFF]">
+                <Target className="w-[16px] h-[16px]" />
+              </div>
+              <label
+                htmlFor="settings-role"
+                className="text-[14px] font-medium text-[var(--text-primary)]"
+              >
+                {isEn ? 'Target Position' : 'Poste visé'}
+              </label>
+            </div>
+            <input
+              id="settings-role"
+              type="text"
+              value={targetRole}
+              onChange={(e) => onTargetRoleChange(e.target.value)}
+              placeholder={
+                isEn
+                  ? 'e.g., Project Manager, Nurse, Accountant...'
+                  : 'Ex : Chef de projet, Infirmière, Développeur...'
+              }
+              className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+            />
+          </div>
+
+          <div className="px-4 py-3.5 space-y-2">
+            <div className="flex items-center gap-2.5">
+              <div className="tg-icon-tile bg-[#34C759]">
+                <MapPin className="w-[16px] h-[16px]" />
+              </div>
+              <label
+                htmlFor="settings-locality"
+                className="text-[14px] font-medium text-[var(--text-primary)]"
+              >
+                {isEn ? 'Job Feed Locality' : 'Localité du flux d’offres'}
+              </label>
+            </div>
+            <input
+              id="settings-locality"
+              type="text"
+              value={userLocality}
+              onChange={(e) => onUserLocalityChange(e.target.value)}
+              placeholder="Mali, Côte d'Ivoire, Sénégal, Burkina Faso, France..."
+              className="w-full min-h-[42px] px-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+            />
+            <p className="text-[11px] text-[var(--text-secondary)]">
+              {isEn
+                ? 'Prioritizes local job portals in your country alongside global offers.'
+                : 'Priorise d’abord les sites d’emploi de votre pays selon votre profil.'}
             </p>
-            <p className="text-xs font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
-              evolys.support@icloud.com
-            </p>
-            <div className="flex items-center gap-2 pt-1">
+          </div>
+
+          <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="tg-icon-tile bg-[#5856D6]">
+                <Globe className="w-[17px] h-[17px]" />
+              </div>
+              <span className="text-[14px] font-medium text-[var(--text-primary)]">
+                {isEn ? 'Language' : 'Langue'}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full">
+              <button
+                type="button"
+                onClick={() => onLanguageChange('fr')}
+                className={`min-h-[30px] px-3 py-1 text-xs rounded-full transition-all cursor-pointer ${
+                  language === 'fr'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-xs'
+                    : 'font-medium text-[var(--text-secondary)]'
+                }`}
+              >
+                Français
+              </button>
+              <button
+                type="button"
+                onClick={() => onLanguageChange('en')}
+                className={`min-h-[30px] px-3 py-1 text-xs rounded-full transition-all cursor-pointer ${
+                  language === 'en'
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-xs'
+                    : 'font-medium text-[var(--text-secondary)]'
+                }`}
+              >
+                English
+              </button>
+            </div>
+          </div>
+
+          <div className="px-4 py-3.5 space-y-3">
+            <div className="flex items-center gap-3.5">
+              <div className="tg-icon-tile bg-[#007AFF]">
+                <Palette className="w-[17px] h-[17px]" />
+              </div>
+              <span className="text-[14px] font-medium text-[var(--text-primary)]">
+                {isEn ? 'Appearance' : 'Apparence'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(
+                [
+                  {
+                    id: 'light' as const,
+                    title: isEn ? 'Day Light' : 'Clair',
+                    swatch: '#F2F2F7',
+                    icon: Sun,
+                  },
+                  {
+                    id: 'dark' as const,
+                    title: isEn ? 'OLED Dark' : 'Sombre OLED',
+                    swatch: '#000000',
+                    icon: Moon,
+                  },
+                ] as const
+              ).map((opt) => {
+                const Icon = opt.icon;
+                const active = themeMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => onThemeModeChange(opt.id)}
+                    className={`min-h-[46px] px-3.5 py-2.5 rounded-[14px] border text-left flex items-center justify-between gap-2 transition-all active:scale-[0.985] cursor-pointer ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)]/40'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold whitespace-nowrap">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      {opt.title}
+                    </span>
+                    <span
+                      className="w-4 h-4 rounded-full border border-[var(--border-strong)] shrink-0"
+                      style={{ backgroundColor: opt.swatch }}
+                      aria-hidden="true"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+      </div>
+
+      {/* Group 4: Support & Legal */}
+      <div className="space-y-1.5">
+        <p className="px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]">
+          {isEn ? 'Support & Legal' : 'Support & Mentions'}
+        </p>
+        <section className="tg-group divide-y divide-[var(--border-hairline)]">
+          <div className="p-4 space-y-3">
+            <div className="flex items-center gap-3.5">
+              <div className="tg-icon-tile bg-[#30B0C7]">
+                <Mail className="w-[17px] h-[17px]" />
+              </div>
+              <div>
+                <h2 className="text-[14px] font-medium text-[var(--text-primary)]">
+                  {isEn ? 'EVOLYS Client Support' : 'Support Client EVOLYS'}
+                </h2>
+                <p className="text-[12px] text-[var(--text-secondary)]">
+                  evolys.support@icloud.com · artifexoption@gmail.com
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <a
                 href="mailto:evolys.support@icloud.com?subject=Support%20Client%20EVOLYS"
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[var(--accent)] text-white text-xs font-bold hover:bg-[var(--accent-hover)] border-2 border-[var(--accent)] border-b-4 border-b-[var(--accent-depth)] active:border-b-2 active:translate-y-[1px] transition-all"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold active:scale-[0.985] transition-all"
               >
                 <Mail className="w-3.5 h-3.5" />
-                {isEn ? 'Contact' : 'Écrire au support'}
+                {isEn ? 'Contact Support' : 'Écrire au support'}
               </a>
               <button
                 type="button"
                 onClick={() => handleCopyEmail('evolys.support@icloud.com')}
-                className="min-h-[36px] inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] text-xs font-bold text-[var(--text-primary)] transition-all cursor-pointer"
+                className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] active:scale-[0.985] transition-all cursor-pointer"
               >
                 {copiedEmail === 'evolys.support@icloud.com' ? (
-                  <Check className="w-3.5 h-3.5 text-[var(--status-ok)]" />
+                  <Check className="w-3.5 h-3.5 text-[#34C759]" />
                 ) : (
                   <Copy className="w-3.5 h-3.5" />
                 )}
-                {copiedEmail === 'evolys.support@icloud.com' ? (isEn ? 'Copied' : 'Copié') : isEn ? 'Copy' : 'Copier'}
+                {copiedEmail === 'evolys.support@icloud.com'
+                  ? isEn
+                    ? 'Copied'
+                    : 'Copié'
+                  : isEn
+                    ? 'Copy Email'
+                    : 'Copier e-mail'}
               </button>
             </div>
           </div>
 
-          <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border-2 border-[var(--border-strong)] space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? 'Application Dispatch Address' : 'Adresse d’envoi des candidatures'}
-            </p>
-            <p className="text-xs font-mono-tabular font-semibold text-[var(--text-primary)] break-all">
-              artifexoption@gmail.com
-            </p>
-            <p className="text-[11px] text-[var(--text-secondary)]">
+          <button
+            type="button"
+            onClick={() => setShowLegalModal('privacy')}
+            className="tg-row-btn"
+          >
+            <span className="text-[14px] font-medium text-[var(--text-primary)]">
+              {isEn ? 'Privacy Policy' : 'Politique de confidentialité'}
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowLegalModal('terms')}
+            className="tg-row-btn"
+          >
+            <span className="text-[14px] font-medium text-[var(--text-primary)]">
               {isEn
-                ? 'Used by EVOLYS when forwarding your official candidate dossier to employers.'
-                : 'Utilisée par EVOLYS pour transmettre votre dossier officiel aux recruteurs.'}
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Legal & Charter */}
-      <section className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl divide-y divide-[var(--border-hairline)] overflow-hidden">
-        <button
-          type="button"
-          onClick={() => setShowLegalModal('privacy')}
-          className="w-full min-h-[52px] p-4 sm:px-6 flex items-center justify-between text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-        >
-          <span className="text-sm font-medium text-[var(--text-primary)]">
-            {isEn ? 'Privacy Policy' : 'Politique de confidentialité'}
-          </span>
-          <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
-        </button>
-        <button
-          type="button"
-          onClick={() => setShowLegalModal('terms')}
-          className="w-full min-h-[52px] p-4 sm:px-6 flex items-center justify-between text-left hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer"
-        >
-          <span className="text-sm font-medium text-[var(--text-primary)]">
-            {isEn
-              ? 'Terms of Use & Anti-Fabrication Charter'
-              : 'Conditions d’utilisation & Charte « Rien d’inventé »'}
-          </span>
-          <ChevronRight className="w-4 h-4 text-[var(--text-secondary)]" />
-        </button>
-      </section>
+                ? 'Terms of Use & Anti-Fabrication Charter'
+                : 'Conditions d’utilisation & Charte « Rien d’inventé »'}
+            </span>
+            <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+          </button>
+        </section>
+      </div>
 
       {showLegalModal && (
-        <div className="bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] rounded-3xl p-6 space-y-3">
+        <div className="tg-group p-5 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-[var(--accent-text)]">
               <ShieldCheck className="w-4 h-4" />
-              <h3 className="text-sm font-bold">
+              <h3 className="text-sm font-semibold">
                 {showLegalModal === 'privacy'
                   ? isEn
                     ? 'Privacy Policy'
@@ -727,7 +744,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowLegalModal(null)}
-              className="min-h-[36px] px-3 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-grouped)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+              className="min-h-[30px] px-3 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full transition-all cursor-pointer"
             >
               {isEn ? 'Close' : 'Fermer'}
             </button>
@@ -744,29 +761,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
-      {/* Clear Local Data */}
-      <div className="pt-2">
+      {/* Group 5: Destructive Clear Action (Telegram iOS centered red row) */}
+      <section className="tg-group overflow-hidden">
         {!confirmClear ? (
           <button
             type="button"
             onClick={() => setConfirmClear(true)}
-            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-bold bg-[var(--bg-surface)] border-2 border-b-4 rounded-xl transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer"
-            style={{ color: 'var(--status-err)', borderColor: 'var(--status-err)' }}
+            className="w-full min-h-[50px] px-4 py-3 flex items-center justify-center gap-2 text-[14px] font-medium text-[var(--status-err)] hover:bg-[var(--bg-elevated)] transition-colors cursor-pointer"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-4 h-4" />
             {isEn
               ? 'Reset local history & applications'
               : 'Effacer l’historique local et les candidatures'}
           </button>
         ) : (
           <div
-            className="p-4 border-2 border-b-4 rounded-2xl flex flex-wrap items-center justify-between gap-3"
-            style={{
-              backgroundColor: 'var(--status-err-bg)',
-              borderColor: 'var(--status-err)',
-            }}
+            className="p-4 flex flex-wrap items-center justify-between gap-3"
+            style={{ backgroundColor: 'var(--status-err-bg)' }}
           >
-            <span className="text-xs font-medium" style={{ color: 'var(--status-err)' }}>
+            <span className="text-xs font-medium text-[var(--status-err)]">
               {isEn
                 ? 'Confirm clearing saved CVs and tracked applications?'
                 : 'Confirmer la suppression de l’historique local et des candidatures ?'}
@@ -778,8 +791,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClearLocalData();
                   setConfirmClear(false);
                 }}
-                className="min-h-[38px] inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-bold text-white border-2 border-b-4 active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
-                style={{ backgroundColor: 'var(--status-err)', borderColor: 'var(--status-err)' }}
+                className="min-h-[34px] inline-flex items-center gap-1 px-3.5 py-1 text-xs font-semibold text-white bg-[var(--status-err)] rounded-full transition-all cursor-pointer"
               >
                 <Check className="w-3.5 h-3.5" />
                 {isEn ? 'Confirm' : 'Confirmer'}
@@ -787,14 +799,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <button
                 type="button"
                 onClick={() => setConfirmClear(false)}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-bold text-[var(--text-primary)] bg-[var(--bg-surface)] border-2 border-b-4 border-[var(--border-strong)] active:border-b-2 active:translate-y-[1px] rounded-xl transition-all cursor-pointer"
+                className="min-h-[34px] px-3.5 py-1 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] rounded-full transition-all cursor-pointer"
               >
                 {isEn ? 'Cancel' : 'Annuler'}
               </button>
             </div>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 };

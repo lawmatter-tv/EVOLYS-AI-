@@ -89,6 +89,7 @@ import {
   canRunAdminFirestoreRealtime,
   connectAdminGoogleSync,
   deleteFirestoreUserByAdmin,
+  FIREBASE_CONSOLE_PROVIDERS_URL,
   listAllFirestoreUsersForAdmin,
   loadAdminCloudBackupFromFirestore,
   saveLiveContactToFirestore,
@@ -352,6 +353,12 @@ function mergeAdminOverviews(
       users: cleanUsers,
       relayApplications: cleanRelays,
       companyContacts: cleanContacts,
+      auditInfo: incoming.auditInfo
+        ? {
+            ...incoming.auditInfo,
+            totalRegisteredExact: cleanUsers.length,
+          }
+        : undefined,
       stats: recomputeAdminStats(incoming.stats, {
         users: cleanUsers,
         relayApplications: cleanRelays,
@@ -510,6 +517,24 @@ function mergeAdminOverviews(
     academyCommunityCourses: mergedCommunity,
     adminMailConfig:
       incoming.adminMailConfig?.configured ? incoming.adminMailConfig : base.adminMailConfig || incoming.adminMailConfig,
+    auditInfo:
+      base.auditInfo || incoming.auditInfo
+        ? {
+            ...(base.auditInfo || {}),
+            ...(incoming.auditInfo || {}),
+            totalRegisteredExact: mergedUsers.length,
+            serverUsersCount:
+              incoming.auditInfo?.serverUsersCount ?? base.auditInfo?.serverUsersCount ?? mergedUsers.length,
+            firestoreUsersCount:
+              incoming.auditInfo?.firestoreUsersCount ?? base.auditInfo?.firestoreUsersCount,
+            supabaseAuthUsersCount:
+              incoming.auditInfo?.supabaseAuthUsersCount ?? base.auditInfo?.supabaseAuthUsersCount ?? 0,
+            cloudStoreDriver:
+              incoming.auditInfo?.cloudStoreDriver ?? base.auditInfo?.cloudStoreDriver ?? 'disk_only',
+            isEphemeralVercelTmp:
+              incoming.auditInfo?.isEphemeralVercelTmp ?? base.auditInfo?.isEphemeralVercelTmp ?? false,
+          }
+        : undefined,
     stats: {
       ...recomputeAdminStats(
         { ...base.stats, ...incoming.stats },
@@ -725,15 +750,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (now - lastHydrateAttemptRef.current < 6000) return;
     lastHydrateAttemptRef.current = now;
     try {
-      await adminCloudRestoreStoreRequest(bearerToken, {
+      const cleanCachedUsers = merged.users
+        .filter((u) => !isAutomatedTestUserAccount(u))
+        .slice(0, 500)
+        .map((u) => ({
+          ...u,
+          authMethod: (
+            u.authSource === 'google' || u.authSource === 'apple' || u.authSource === 'otp'
+              ? u.authSource
+              : 'password'
+          ) as UserAccountProfile['authMethod'],
+        }));
+      const restored = await adminCloudRestoreStoreRequest(bearerToken, {
         payloadJson: latestCloudBackupRef.current?.payloadJson,
         firestoreUsers:
           firestoreUsersSnapshotRef.current.length > 0
             ? firestoreUsersSnapshotRef.current
             : undefined,
+        cachedUsers: cleanCachedUsers.length > 0 ? cleanCachedUsers : undefined,
         liveContacts: merged.companyContacts.slice(0, 200),
         liveRelays: merged.relayApplications.slice(0, 120),
       });
+      if (restored?.restoredUsersCount > 0 && canRunAdminFirestoreRealtime()) {
+        const exp = await adminCloudExportStoreRequest(bearerToken).catch(() => null);
+        if (exp && exp.usersCount >= merged.users.length) {
+          const ok = await syncAdminCloudBackupToFirestore({
+            payloadJson: exp.payloadJson,
+            usersCount: exp.usersCount,
+            contactsCount: exp.contactsCount,
+            applicationsCount: exp.applicationsCount,
+          }).catch(() => false);
+          if (ok) setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
+        }
+      }
     } catch {
       // Non-blocking lambda hydration
     }
@@ -932,11 +981,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       unsubs.push(
         subscribeFirestoreUsersForAdmin((fbUsers) => {
-          firestoreUsersSnapshotRef.current = fbUsers;
+          const cleanFbUsers = fbUsers.filter((u) => !isAutomatedTestUserAccount(u));
+          firestoreUsersSnapshotRef.current = cleanFbUsers;
           const cur = overviewRef.current;
-          if (!cur || fbUsers.length === 0) return;
+          if (!cur) return;
           const existingMap = new Map(cur.users.map((u) => [u.uid, u]));
-          const mappedUsers: AdminUserOverview[] = fbUsers
+          const mappedUsers: AdminUserOverview[] = cleanFbUsers
             .filter((u) => !deletedUserIdsRef.current.has(u.uid))
             .map((u) => {
               const prev = existingMap.get(u.uid);
@@ -950,6 +1000,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 locality: u.locality || prev?.locality || "Côte d'Ivoire",
                 targetRole: u.targetRole || prev?.targetRole,
                 headline: u.headline || prev?.headline,
+                authSource: u.authMethod || prev?.authSource,
                 plan: u.plan,
                 subscriptionStatus: u.subscriptionStatus,
                 accountStatus: prev?.accountStatus || 'active',
@@ -967,7 +1018,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             });
           const merged = mergeAdminOverviews(
             cur,
-            { ...cur, users: mappedUsers },
+            {
+              ...cur,
+              users: mappedUsers,
+              auditInfo: {
+                totalRegisteredExact: cur.auditInfo?.totalRegisteredExact ?? cur.users.length,
+                serverUsersCount: cur.auditInfo?.serverUsersCount ?? cur.users.length,
+                firestoreUsersCount: cleanFbUsers.length,
+                supabaseAuthUsersCount: cur.auditInfo?.supabaseAuthUsersCount ?? 0,
+                cloudStoreDriver: cur.auditInfo?.cloudStoreDriver ?? 'disk_only',
+                isEphemeralVercelTmp: cur.auditInfo?.isEphemeralVercelTmp ?? false,
+                lastHydratedAt: cur.auditInfo?.lastHydratedAt,
+                lastFlushedAt: cur.auditInfo?.lastFlushedAt,
+                lastAutoApplyCronDate: cur.auditInfo?.lastAutoApplyCronDate,
+                autoApplyDraftsCount: cur.auditInfo?.autoApplyDraftsCount,
+              },
+            },
             {
               deletedUserIds: deletedUserIdsRef.current,
               deletedRelayIds: deletedRelayIdsRef.current,
@@ -1849,7 +1915,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
       {/* Header Banner */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
             <ShieldCheck className="w-4 h-4" />
@@ -1873,7 +1939,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 ? `Dernière sauvegarde cloud à ${lastCloudSyncAt}`
                 : 'Sauvegarder comptes, contacts et candidatures dans le coffre cloud'
             }
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             {syncingVault ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
             <span>{isEn ? 'Cloud Vault' : 'Coffre Cloud'}</span>
@@ -1881,9 +1947,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <button
             type="button"
             onClick={() => setMailPanelOpen((o) => !o)}
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
               overview?.adminMailConfig?.configured
-                ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)] text-[var(--status-ok)]'
+                ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/50 text-[var(--status-ok)]'
                 : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
             }`}
           >
@@ -1898,12 +1964,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             type="button"
             onClick={() => void loadOverview(false)}
             disabled={loading}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
             {isEn ? 'Refresh' : 'Actualiser'}
           </button>
-          <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl overflow-x-auto no-scrollbar max-w-full">
+          <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full overflow-x-auto no-scrollbar max-w-full">
             {(
               [
                 {
@@ -1983,25 +2049,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setSection(tab.id)}
-                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg whitespace-nowrap cursor-pointer ${
+                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-colors ${
                     section === tab.id
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      ? 'bg-[var(--accent)] text-white shadow-xs'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   <Icon
                     className="w-3.5 h-3.5"
                     style={
-                      tab.id === 'moderation' && tab.alert
-                        ? { color: 'var(--status-err)' }
-                        : { color: 'var(--accent-text)' }
+                      section === tab.id
+                        ? { color: '#ffffff' }
+                        : tab.id === 'moderation' && tab.alert
+                          ? { color: 'var(--status-err)' }
+                          : { color: 'var(--accent-text)' }
                     }
                   />
                   <span>{tab.label}</span>
                   <span
-                    className="font-mono-tabular text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)]"
+                    className={`font-mono-tabular text-[10px] px-1.5 py-0.5 rounded-full ${
+                      section === tab.id ? 'bg-white/20 text-white' : 'bg-[var(--bg-elevated)]'
+                    }`}
                     style={
-                      tab.id === 'moderation' && tab.alert
+                      section !== tab.id && tab.id === 'moderation' && tab.alert
                         ? { backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }
                         : undefined
                     }
@@ -2018,7 +2088,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {error && (
         <div
           role="alert"
-          className="p-4 rounded-2xl border text-xs font-medium flex items-center gap-2"
+          className="p-4 rounded-[18px] border text-xs font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--status-err-bg)',
             color: 'var(--status-err)',
@@ -2032,7 +2102,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {notice && (
         <div
-          className="p-4 rounded-2xl border text-xs font-medium flex items-center gap-2"
+          className="p-4 rounded-[18px] border text-xs font-medium flex items-center gap-2"
           style={{
             backgroundColor: 'var(--status-ok-bg)',
             color: 'var(--status-ok)',
@@ -2047,11 +2117,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* Top KPI Cards */}
       {overview && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               {isEn ? 'Total Users' : 'Utilisateurs inscrits'}
             </p>
-            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
+            <p className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
               {overview.stats.totalUsers}
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
@@ -2063,11 +2133,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               {isEn ? 'Est. MRR ($0.99 & $2.99)' : 'Revenu mensuel estimé'}
             </p>
-            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--accent-text)]">
+            <p className="text-2xl font-bold font-mono-tabular text-[var(--accent-text)]">
               {overview.stats.estimatedMrrUsd} $
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
@@ -2075,11 +2145,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 space-y-1">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               {isEn ? 'Pending Direct Send' : 'En attente d’envoi direct'}
             </p>
-            <p className="text-2xl font-extrabold font-mono-tabular text-[var(--text-primary)]">
+            <p className="text-2xl font-bold font-mono-tabular text-[var(--text-primary)]">
               {overview.stats.pending10mCount}{' '}
               <span className="text-xs font-semibold text-[var(--text-secondary)]">
                 à relancer
@@ -2092,13 +2162,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <div
             onClick={() => setSection('moderation')}
-            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-2xl p-4 space-y-1 cursor-pointer transition-colors"
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] hover:border-[var(--accent)] rounded-[20px] p-4 space-y-1 cursor-pointer transition-colors"
           >
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
               {isEn ? 'AI Anti-Abuse Alerts' : 'Alertes Anti-Abus IA'}
             </p>
             <p
-              className="text-2xl font-extrabold font-mono-tabular"
+              className="text-2xl font-bold font-mono-tabular"
               style={{
                 color:
                   (overview.stats.abuseIncidentCount ?? 0) > 0
@@ -2120,10 +2190,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
       {/* Automated Admin Mailer Panel (Gmail & iCloud SMTP + Gmail 1-Click OAuth) */}
       {overview && (mailPanelOpen || section === 'newsletter') && (
-        <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4">
+        <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
                 <Lock className="w-5 h-5" />
               </div>
               <div>
@@ -2142,7 +2212,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => void onConnectGmail()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
               >
                 <Mail className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                 {gmailAccessToken ? 'OAuth Gmail prêt' : 'Autoriser Gmail OAuth'}
@@ -2179,7 +2249,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       setMailSenderEmail('artifexoption@gmail.com');
                     }
                   }}
-                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-xl border cursor-pointer whitespace-nowrap ${
+                  className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-full border cursor-pointer whitespace-nowrap transition-colors ${
                     mailProvider === p.id
                       ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
                       : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-secondary)]'
@@ -2201,7 +2271,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={mailSenderEmail}
                   onChange={(e) => setMailSenderEmail(e.target.value)}
                   placeholder={mailProvider === 'icloud' ? 'evolys.support@icloud.com' : 'artifexoption@gmail.com'}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
               </div>
               <div className="md:col-span-4">
@@ -2217,7 +2287,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       ? '•••••••••••• (laisser vide pour conserver)'
                       : '16 caractères (App Password)'
                   }
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
               </div>
               <div className="md:col-span-4">
@@ -2229,7 +2299,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={mailSenderName}
                   onChange={(e) => setMailSenderName(e.target.value)}
                   placeholder="EVOLYS Candidatures"
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
               </div>
             </div>
@@ -2241,14 +2311,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   value={mailSmtpHost}
                   onChange={(e) => setMailSmtpHost(e.target.value)}
                   placeholder="Hôte SMTP (ex : smtp.mail.me.com)"
-                  className="min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
                 <input
                   type="number"
                   value={mailSmtpPort}
                   onChange={(e) => setMailSmtpPort(e.target.value)}
                   placeholder="Port (587 ou 465)"
-                  className="min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
               </div>
             )}
@@ -2265,7 +2335,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <button
                   type="submit"
                   disabled={savingMail}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full active:scale-[0.985] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {savingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                   Enregistrer & Vérifier SMTP
@@ -2276,7 +2346,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       disabled={testingMail}
                       onClick={() => void handleTestMailConfig()}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       {testingMail ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
                       Tester l’envoi
@@ -2285,7 +2355,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       type="button"
                       disabled={savingMail}
                       onClick={() => void handleDeleteMailConfig()}
-                      className="min-h-[38px] inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[38px] inline-flex items-center gap-1 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] whitespace-nowrap shrink-0 cursor-pointer"
                       style={{ color: 'var(--status-err)' }}
                     >
                       Déconnecter
@@ -2299,7 +2369,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {loading && !overview ? (
-        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-12 text-center space-y-3">
+        <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-12 text-center space-y-3">
           <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)] mx-auto" />
           <p className="text-xs font-semibold text-[var(--text-secondary)]">
             Chargement des données en temps réel EVOLYS...
@@ -2311,7 +2381,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {overview && section === 'applications' && (
         <div className="space-y-4">
           {/* Dedicated Queued 10m Manual Override Console */}
-          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-5 space-y-3">
+          <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Clock className="w-4 h-4 text-[var(--accent-text)]" />
@@ -2359,7 +2429,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleDispatchNow(qr)}
-                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full cursor-pointer"
                         >
                           {busy ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2372,7 +2442,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           disabled={busy}
                           onClick={() => void handleToggleAuto(qr)}
-                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
+                          className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
                         >
                           <PauseCircle className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                           {qr.autoSendEnabled
@@ -2392,7 +2462,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full">
               {(
                 [
                   { id: 'all', label: 'Toutes' },
@@ -2406,10 +2476,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   key={f.id}
                   type="button"
                   onClick={() => setAppFilter(f.id)}
-                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                  className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-full cursor-pointer transition-colors ${
                     appFilter === f.id
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                      : 'text-[var(--text-secondary)]'
+                      ? 'bg-[var(--accent)] text-white shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {f.label}
@@ -2422,7 +2492,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           {filteredRelays.length === 0 ? (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-2">
               <Send className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
               <p className="text-sm font-bold text-[var(--text-primary)]">
                 Aucune candidature dans cette file pour le moment
@@ -2445,19 +2515,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 return (
                   <article
                     key={relay.id}
-                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4"
+                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4"
                   >
                     {/* Card Header */}
                     <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-3 pb-4 border-b border-[var(--border-hairline)]">
                       <div className="space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className="text-[11px] font-bold px-2.5 py-0.5 rounded-lg"
+                            className="text-[11px] font-bold px-2.5 py-0.5 rounded-full"
                             style={{ backgroundColor: badge.bg, color: badge.color }}
                           >
                             {badge.label}
                           </span>
-                          <span className="text-[11px] font-mono-tabular font-semibold px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-primary)]">
+                          <span className="text-[11px] font-mono-tabular font-semibold px-2.5 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--text-primary)]">
                             ATS {relay.atsScore}/100 · Match {relay.matchScore}%
                           </span>
                           {relay.status === 'queued_10m' && (
@@ -2480,7 +2550,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         {(relay.companyPhone || relay.contactInfo || sanitizeHttpUrl(relay.jobUrl)) && (
                           <div className="flex flex-wrap items-center gap-2 text-[11px] pt-0.5">
                             {(relay.companyPhone || relay.contactInfo) && (
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] font-semibold">
                                 <Phone className="w-3 h-3 shrink-0" />
                                 {relay.contactInfo || relay.companyPhone}
                               </span>
@@ -2511,7 +2581,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDispatchNow(relay)}
-                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full cursor-pointer"
                           >
                             <Send className="w-3.5 h-3.5" />
                             {isEn ? 'Dispatch Now' : 'Envoyer maintenant'}
@@ -2520,7 +2590,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleToggleAuto(relay)}
-                            className="min-h-[36px] px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
+                            className="min-h-[36px] px-3.5 py-1.5 text-xs font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
                           >
                             {relay.autoSendEnabled
                               ? isEn
@@ -2552,7 +2622,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 );
                               }
                             }}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-full cursor-pointer transition-colors"
                           >
                             <Download className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                             1. CV ATS (PDF)
@@ -2574,7 +2644,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 );
                               }
                             }}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-full cursor-pointer transition-colors"
                           >
                             <FileText className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                             2. Lettre (PDF)
@@ -2592,7 +2662,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 );
                               }
                             }}
-                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl cursor-pointer"
+                            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-full cursor-pointer transition-colors"
                           >
                             <FileBarChart2 className="w-3.5 h-3.5 text-[var(--accent-text)]" />
                             3. Fiche Analyse & Stats IA (PDF)
@@ -2600,7 +2670,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
 
                         {/* Recruiter Public Feedback Form Link */}
-                        <div className="p-3 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="p-3 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                           <div className="min-w-0">
                             <p className="text-[11px] font-bold text-[var(--text-primary)]">
                               Formulaire rattaché au recruteur (Oui / Non + Entretien)
@@ -2613,7 +2683,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => void handleCopyText(feedbackUrl, `fb_${relay.id}`)}
-                              className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-lg cursor-pointer"
+                              className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full cursor-pointer"
                             >
                               {copiedId === `fb_${relay.id}` ? (
                                 <Check className="w-3 h-3" style={{ color: 'var(--status-ok)' }} />
@@ -2627,7 +2697,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 href={sanitizeHttpUrl(feedbackUrl)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg"
+                                className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full"
                               >
                                 Ouvrir
                                 <ExternalLink className="w-3 h-3" />
@@ -2638,7 +2708,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
 
                       {/* Dispatch Controls */}
-                      <div className="lg:col-span-5 space-y-2.5 p-4 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
+                      <div className="lg:col-span-5 space-y-2.5 p-4 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
                         <div className="flex items-center justify-between gap-2">
                           <label className="block text-[11px] font-bold text-[var(--text-secondary)]">
                             E-mail de l’entreprise destinataire
@@ -2647,7 +2717,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             type="button"
                             disabled={findingEmailRelayId === relay.id}
                             onClick={() => void handleFindCompanyEmail(relay)}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg hover:opacity-85 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full hover:opacity-85 disabled:opacity-50 cursor-pointer"
                           >
                             {findingEmailRelayId === relay.id ? (
                               <Loader2 className="w-3 h-3 animate-spin" />
@@ -2664,7 +2734,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setCompanyEmails((prev) => ({ ...prev, [relay.id]: e.target.value }))
                           }
                           placeholder="recrutement@entreprise.com"
-                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                          className="w-full min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                         />
                         {!recipientVal && (
                           <p className="text-[11px] text-[var(--text-secondary)]">
@@ -2676,7 +2746,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDispatchNow(relay)}
-                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full cursor-pointer"
                           >
                             {isBusy ? (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2692,7 +2762,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             type="button"
                             disabled={isBusy}
                             onClick={() => void handleDispatchViaGmailAdmin(relay)}
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer"
                           >
                             <Mail className="w-3.5 h-3.5" />
                             {gmailAccessToken ? 'Via Gmail' : 'Connecter Gmail'}
@@ -2702,7 +2772,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             href={gmailComposeLink}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)]"
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)]"
                           >
                             Gmail Web
                             <ExternalLink className="w-3 h-3" />
@@ -2713,7 +2783,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     {/* Recruiter Response & AI Candidate Notification */}
                     {(relay.recruiterFeedback || relay.aiCandidateMessage) && (
-                      <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] space-y-3">
+                      <div className="p-4 rounded-[18px] bg-[var(--bg-elevated)] border border-[var(--border-hairline)] space-y-3">
                         {relay.recruiterFeedback && (
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-xs font-bold">
@@ -2752,14 +2822,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             onChange={(e) =>
                               setCandidateMsgs((prev) => ({ ...prev, [relay.id]: e.target.value }))
                             }
-                            className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl leading-relaxed"
+                            className="w-full p-3 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px] leading-relaxed"
                           />
                           <div className="flex justify-end">
                             <button
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleNotifyCandidate(relay)}
-                              className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer"
+                              className="min-h-[36px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full cursor-pointer"
                             >
                               <Bell className="w-3.5 h-3.5" />
                               Envoyer / Relancer la notification au candidat
@@ -2780,28 +2850,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {overview && section === 'users' && (
         <div className="space-y-4">
           {/* Exact Registration Audit Diagnostic Card */}
-          <div className="bg-[var(--bg-surface)] border-2 border-[var(--border-strong)] rounded-2xl p-4 sm:p-5 space-y-3">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
                 <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                   Audit exact des comptes inscrits
                 </p>
                 <p className="text-sm font-bold text-[var(--text-primary)]">
-                  {overview.auditInfo?.totalRegisteredExact ?? overview.stats.totalUsers} compte(s) inscrit(s) répertorié(s) (en ligne et hors-ligne)
+                  {overview.users.length} compte(s) inscrit(s) répertorié(s) (en ligne et hors-ligne)
                 </p>
                 <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
-                  Serveur : {overview.auditInfo?.serverUsersCount ?? overview.stats.totalUsers}
-                  {typeof overview.auditInfo?.supabaseAuthUsersCount === 'number'
+                  Serveur actuel : {overview.auditInfo?.serverUsersCount ?? overview.users.length}
+                  {typeof overview.auditInfo?.firestoreUsersCount === 'number' || canRunAdminFirestoreRealtime()
+                    ? ` · Firestore Cloud : ${overview.auditInfo?.firestoreUsersCount ?? firestoreUsersSnapshotRef.current.length}`
+                    : ''}
+                  {typeof overview.auditInfo?.supabaseAuthUsersCount === 'number' &&
+                  overview.auditInfo.supabaseAuthUsersCount > 0
                     ? ` · Supabase Auth : ${overview.auditInfo.supabaseAuthUsersCount}`
                     : ''}
-                  {` · Synchronisation Cloud : ${
+                  {` · Stockage : ${
                     overview.auditInfo?.cloudStoreDriver === 'supabase'
                       ? 'Supabase PostgreSQL'
                       : overview.auditInfo?.cloudStoreDriver === 'kv'
                         ? 'Vercel KV / Redis'
                         : canRunAdminFirestoreRealtime()
-                          ? 'Firebase Cloud actif'
-                          : 'Automatique (session + Firebase)'
+                          ? overview.auditInfo?.isEphemeralVercelTmp
+                            ? 'Firestore Google + Serveur /tmp éphémère'
+                            : 'Firestore Google + Disque serveur'
+                          : overview.auditInfo?.isEphemeralVercelTmp
+                            ? 'Serveur /tmp éphémère (Connectez Google Cloud)'
+                            : 'Disque local serveur'
                   }`}
                   {overview.auditInfo?.lastAutoApplyCronDate
                     ? ` · Dernier batch auto : ${overview.auditInfo.lastAutoApplyCronDate}`
@@ -2814,7 +2892,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     type="button"
                     disabled={runningAudit}
                     onClick={() => void handleConnectGoogleAdminAudit()}
-                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-xs font-bold text-[var(--accent-text)] cursor-pointer"
+                    className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] border border-[var(--accent)]/40 text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
                   >
                     <Cloud className="w-3.5 h-3.5" />
                     <span>Synchroniser Google Cloud</span>
@@ -2824,7 +2902,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="button"
                   disabled={runningAudit}
                   onClick={() => void loadOverview(false, true)}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-grouped)] border border-[var(--border-strong)] text-xs font-bold text-[var(--text-primary)] cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)] transition-colors"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${runningAudit ? 'animate-spin' : ''}`} />
                   <span>{runningAudit ? 'Audit en cours...' : 'Actualiser l’audit'}</span>
@@ -2833,7 +2911,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="button"
                   disabled={runningBatchCron}
                   onClick={() => void handleRunDailyBatchNow()}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--accent)] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
                   {runningBatchCron ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2845,17 +2923,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            {overview.auditInfo?.isEphemeralVercelTmp && !canRunAdminFirestoreRealtime() && (
-              <div className="rounded-xl bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--text-primary)]">
-                <span>
-                  <strong>Sauvegarde automatique intégrée :</strong> EVOLYS synchronise vos inscrits et brouillons automatiquement via Firebase Cloud sans aucune configuration Vercel manuelle. Cliquez sur Synchroniser Google Cloud une seule fois pour activer la restauration temps réel sur cet appareil.
+            {overview.auditInfo?.isEphemeralVercelTmp && (
+              <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[var(--text-primary)]">
+                <span className="leading-relaxed">
+                  <strong>Diagnostic multi-serveurs Vercel :</strong> sans base serveur externe ni fournisseur E-mail/Mot de passe Firebase, les anciens comptes créés uniquement par mot de passe restent sur le conteneur temporaire de chaque session et réapparaissent quand l’utilisateur se reconnecte. La connexion <strong>« Continuer avec Google »</strong> est maintenant active sur l’inscription pour enregistrer chaque nouveau membre dans Firestore Cloud immédiatement.
                 </span>
+                <a
+                  href={FIREBASE_CONSOLE_PROVIDERS_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--accent)]/40 text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0"
+                >
+                  <span>Activer E-mail/Mot de passe</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
               </div>
             )}
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full w-fit">
               {(
                 [
                   { id: 'all', label: `Tous (${overview.stats.totalUsers})` },
@@ -2872,10 +2959,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   key={f.id}
                   type="button"
                   onClick={() => setUserFilter(f.id)}
-                  className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                  className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-full cursor-pointer transition-colors ${
                     userFilter === f.id
-                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                      : 'text-[var(--text-secondary)]'
+                      ? 'bg-[var(--accent)] text-white shadow-xs'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
                   {f.label}
@@ -2884,13 +2971,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             <div className="relative w-full sm:w-72">
-              <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
                 placeholder="Rechercher nom, e-mail, pays, métier..."
-                className="w-full min-h-[40px] pl-9 pr-3 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl"
+                className="w-full min-h-[40px] pl-10 pr-4 py-2 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none rounded-full"
               />
             </div>
           </div>
@@ -2908,17 +2995,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               return (
                 <div
                   key={u.uid}
-                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4 sm:p-5 space-y-3"
+                  className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 sm:p-5 space-y-3"
                 >
                   <div className="flex items-start gap-3.5 min-w-0">
                     {u.photoDataUrl ? (
                       <img
                         src={u.photoDataUrl}
                         alt={fullName}
-                        className="w-12 h-12 rounded-2xl object-cover border border-[var(--border-hairline)] shrink-0"
+                        className="w-12 h-12 rounded-full object-cover border border-[var(--border-hairline)] shrink-0"
                       />
                     ) : (
-                      <div className="w-12 h-12 rounded-2xl bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold text-sm flex items-center justify-center shrink-0">
+                      <div className="w-12 h-12 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] font-bold text-sm flex items-center justify-center shrink-0">
                         {initials}
                       </div>
                     )}
@@ -2928,12 +3015,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           {fullName}
                         </p>
                         {u.isAdmin && (
-                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-[var(--accent)] text-white">
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-[var(--accent)] text-white">
                             Admin
                           </span>
                         )}
                         <span
-                          className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                          className="text-[10px] font-bold px-2.5 py-0.5 rounded-full"
                           style={
                             isBiz || isPerso
                               ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
@@ -2951,7 +3038,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </span>
                         {isWarned && (
                           <span
-                            className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                            className="text-[10px] font-bold px-2.5 py-0.5 rounded-full"
                             style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}
                           >
                             Averti ({u.warningCount || 1}) · Risque {u.abuseRiskScore || 0}%
@@ -2985,7 +3072,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={busyUserUid === u.uid}
                         onClick={() => void handleSetUserPlan(u.uid, 'standard')}
-                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
+                        className="min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
                       >
                         Activer 0,99 $
                       </button>
@@ -2995,7 +3082,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={busyUserUid === u.uid}
                         onClick={() => void handleSetUserPlan(u.uid, 'business')}
-                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] cursor-pointer"
+                        className="min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] cursor-pointer"
                       >
                         Business 2,99 $
                       </button>
@@ -3005,7 +3092,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         disabled={busyUserUid === u.uid}
                         onClick={() => void handleSetUserPlan(u.uid, 'trial')}
-                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
+                        className="min-h-[32px] px-3 py-1 text-[11px] font-medium rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
                       >
                         Essai 3j
                       </button>
@@ -3016,7 +3103,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           type="button"
                           disabled={busyUserUid === u.uid}
                           onClick={() => void handleWarnUser(u.uid, fullName)}
-                          className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
+                          className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
                           style={{ color: 'var(--status-warn)' }}
                         >
                           <AlertTriangle className="w-3 h-3" />
@@ -3028,7 +3115,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               type="button"
                               disabled={busyUserUid === u.uid}
                               onClick={() => void handleDeleteUserPermanently(u.uid, fullName)}
-                              className="min-h-[32px] px-2.5 py-1 text-[11px] font-bold text-white rounded-lg cursor-pointer"
+                              className="min-h-[32px] px-3 py-1 text-[11px] font-semibold text-white rounded-full cursor-pointer"
                               style={{ backgroundColor: 'var(--status-err)' }}
                             >
                               Confirmer Ban
@@ -3036,7 +3123,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <button
                               type="button"
                               onClick={() => setConfirmDeleteUid(null)}
-                              className="min-h-[32px] px-2 py-1 text-[11px] text-[var(--text-secondary)] cursor-pointer"
+                              className="min-h-[32px] px-2.5 py-1 text-[11px] text-[var(--text-secondary)] cursor-pointer"
                             >
                               Annuler
                             </button>
@@ -3046,7 +3133,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             type="button"
                             disabled={busyUserUid === u.uid}
                             onClick={() => setConfirmDeleteUid(u.uid)}
-                            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer ml-auto"
+                            className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer ml-auto"
                             style={{ color: 'var(--status-err)' }}
                           >
                             <Trash2 className="w-3 h-3" />
@@ -3067,7 +3154,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {overview && section === 'contacts' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Contacts IA sauvegardés
               </p>
@@ -3075,7 +3162,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {overview.companyContacts.length}
               </p>
             </div>
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Avec e-mail B2B
               </p>
@@ -3083,7 +3170,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {overview.stats.contactsWithEmailCount ?? contactsWithEmail.length}
               </p>
             </div>
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Offres vues (utilisateurs)
               </p>
@@ -3092,7 +3179,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   overview.companyContacts.filter((c) => (c.viewedByUsers?.length || 0) > 0).length}
               </p>
             </div>
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl p-4">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
                 Candidatures postulées
               </p>
@@ -3103,9 +3190,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-5 space-y-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl w-fit">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit">
                 {(
                   [
                     { id: 'all', label: `Tous (${overview.companyContacts.length})` },
@@ -3124,10 +3211,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     key={f.id}
                     type="button"
                     onClick={() => setContactFilter(f.id)}
-                    className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-full transition-colors cursor-pointer ${
                       contactFilter === f.id
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {f.label}
@@ -3137,13 +3224,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
               <div className="flex flex-wrap items-center gap-2">
                 <div className="relative w-full sm:w-64">
-                  <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+                  <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
                     value={contactSearch}
                     onChange={(e) => setContactSearch(e.target.value)}
                     placeholder="Entreprise, e-mail, poste, candidat..."
-                    className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                    className="w-full min-h-[38px] pl-10 pr-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-full"
                   />
                 </div>
                 <button
@@ -3153,7 +3240,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     setSection('newsletter');
                   }}
                   disabled={contactsWithEmail.length === 0}
-                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-50 rounded-full active:scale-[0.985] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Mail className="w-3.5 h-3.5" />
                   Newsletter B2B ({contactsWithEmail.length})
@@ -3163,7 +3250,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
             <form
               onSubmit={handleAddCompanyContact}
-              className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-[var(--border-hairline)]"
+              className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-3 border-t border-[var(--border-hairline)]"
             >
               <input
                 type="text"
@@ -3171,7 +3258,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={newCompanyName}
                 onChange={(e) => setNewCompanyName(e.target.value)}
                 placeholder="Entreprise *"
-                className="sm:col-span-3 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="sm:col-span-3 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <input
                 type="email"
@@ -3179,26 +3266,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={newCompanyEmail}
                 onChange={(e) => setNewCompanyEmail(e.target.value)}
                 placeholder="recrutement@entreprise.com *"
-                className="sm:col-span-3 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="sm:col-span-3 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <input
                 type="text"
                 value={newCompanyPhone}
                 onChange={(e) => setNewCompanyPhone(e.target.value)}
                 placeholder="Téléphone (optionnel)"
-                className="sm:col-span-2 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="sm:col-span-2 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <input
                 type="text"
                 value={newCompanyJobTitle}
                 onChange={(e) => setNewCompanyJobTitle(e.target.value)}
                 placeholder="Poste associé (optionnel)"
-                className="sm:col-span-2 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="sm:col-span-2 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <button
                 type="submit"
                 disabled={addingContact}
-                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full active:scale-[0.985] transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Ajouter
@@ -3207,7 +3294,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           {filteredCompanyContacts.length === 0 ? (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-2">
               <Building2 className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
               <p className="text-sm font-bold text-[var(--text-primary)]">
                 Aucun contact IA capturé pour ce filtre
@@ -3235,23 +3322,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 return (
                   <article
                     key={c.id}
-                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-5 space-y-3 flex flex-col justify-between"
+                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 sm:p-5 space-y-3 flex flex-col justify-between"
                   >
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                            <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
                               {sourceLabel}
                             </span>
                             {c.portalSource && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
                                 <Globe className="w-3 h-3" />
                                 {c.portalSource}
                               </span>
                             )}
                             {c.locality && (
-                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                              <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
                                 <MapPin className="w-3 h-3" />
                                 {c.locality}
                               </span>
@@ -3272,7 +3359,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             href={safeOfferUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl shrink-0"
+                            className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full shrink-0"
                           >
                             Offre
                             <ExternalLink className="w-3 h-3" />
@@ -3280,7 +3367,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         )}
                       </div>
 
-                      <div className="p-3 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1 text-xs">
+                      <div className="p-3 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1 text-xs">
                         {c.email && (
                           <p className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)] break-all">
                             <Mail className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
@@ -3312,7 +3399,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       {/* Real-Time User Interactions: Applied vs Viewed */}
                       <div className="space-y-1.5 pt-1">
                         {appliedUsers.length > 0 && (
-                          <div className="p-2.5 rounded-xl border text-xs space-y-1" style={{ backgroundColor: 'var(--status-ok-bg)', borderColor: 'var(--status-ok)' }}>
+                          <div className="p-2.5 rounded-[14px] border text-xs space-y-1" style={{ backgroundColor: 'var(--status-ok-bg)', borderColor: 'var(--status-ok)' }}>
                             <p className="font-bold text-[11px] flex items-center gap-1.5" style={{ color: 'var(--status-ok)' }}>
                               <Send className="w-3 h-3" />
                               A postulé sur ce contact ({appliedUsers.length}) :
@@ -3327,7 +3414,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         )}
 
                         {viewedUsers.length > 0 && (
-                          <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-hairline)] text-xs space-y-1">
+                          <div className="p-2.5 rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs space-y-1">
                             <p className="font-bold text-[11px] text-[var(--accent-text)] flex items-center gap-1.5">
                               <Eye className="w-3 h-3" />
                               A vu l’offre ({viewedUsers.length}) :
@@ -3355,7 +3442,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   : [...prev, c.email]
                               )
                             }
-                            className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold rounded-xl border whitespace-nowrap shrink-0 cursor-pointer ${
+                            className={`min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1 text-[11px] font-semibold rounded-full border whitespace-nowrap shrink-0 cursor-pointer ${
                               isSelectedForNl
                                 ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent-text)]'
                                 : 'bg-[var(--bg-grouped)] border-[var(--border-hairline)] text-[var(--text-primary)]'
@@ -3370,7 +3457,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setSelectedCompanyEmails([c.email]);
                               setSection('newsletter');
                             }}
-                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-[11px] font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                            className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1 text-[11px] font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full active:scale-[0.985] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Mail className="w-3 h-3" />
                             Envoyer Newsletter
@@ -3378,7 +3465,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleCopyText(c.email, `cnt_${c.id}`)}
-                            className="min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl whitespace-nowrap shrink-0 cursor-pointer ml-auto"
+                            className="min-h-[34px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-medium bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full whitespace-nowrap shrink-0 cursor-pointer ml-auto"
                           >
                             <Copy className="w-3 h-3" />
                             {copiedId === `cnt_${c.id}` ? 'Copié' : 'Copier'}
@@ -3397,7 +3484,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* SECTION 2B: AI ANTI-ABUSE MODERATION */}
       {overview && section === 'moderation' && (
         <div className="space-y-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-1.5">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-1.5">
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
               <ShieldAlert className="w-4 h-4" />
               {isEn
@@ -3412,7 +3499,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           {(overview.abuseIncidents || []).length === 0 ? (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center space-y-2">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-2">
               <ShieldCheck className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
               <p className="text-sm font-bold text-[var(--text-primary)]">
                 Aucun abus commercial détecté pour le moment
@@ -3429,7 +3516,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 return (
                   <article
                     key={inc.id}
-                    className={`bg-[var(--bg-surface)] border rounded-3xl p-5 space-y-3 ${
+                    className={`bg-[var(--bg-surface)] border shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3 ${
                       inc.resolved
                         ? 'border-[var(--border-hairline)] opacity-75'
                         : 'border-[var(--status-err)]'
@@ -3439,7 +3526,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
-                            className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-lg"
+                            className="text-[11px] font-bold uppercase px-2.5 py-0.5 rounded-full"
                             style={{
                               backgroundColor: 'var(--status-err-bg)',
                               color: 'var(--status-err)',
@@ -3447,12 +3534,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           >
                             Risque {inc.riskScore}% · {inc.severity}
                           </span>
-                          <span className="text-[11px] font-mono-tabular font-semibold px-2 py-0.5 rounded-lg bg-[var(--bg-elevated)]">
+                          <span className="text-[11px] font-mono-tabular font-semibold px-2.5 py-0.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
                             Action : {inc.action} · Plan : {inc.plan}
                           </span>
                           {inc.resolved && (
                             <span
-                              className="text-[11px] font-bold px-2 py-0.5 rounded-lg"
+                              className="text-[11px] font-bold px-2.5 py-0.5 rounded-full"
                               style={{
                                 backgroundColor: 'var(--status-ok-bg)',
                                 color: 'var(--status-ok)',
@@ -3473,7 +3560,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5">
+                    <div className="p-3.5 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5">
                       <p className="text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
                         Verdict IA Anti-Fraude EVOLYS
                       </p>
@@ -3498,7 +3585,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setCustomWarnInputs((prev) => ({ ...prev, [inc.id]: e.target.value }))
                         }
                         placeholder="Message d'avertissement personnalisé (optionnel)..."
-                        className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                        className="flex-1 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                       />
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         {accountExists && (
@@ -3509,7 +3596,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onClick={() =>
                                 void handleWarnUser(inc.uid, inc.userName, customWarnInputs[inc.id])
                               }
-                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
                               style={{ color: 'var(--status-warn)' }}
                             >
                               <AlertTriangle className="w-3.5 h-3.5" />
@@ -3519,7 +3606,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               type="button"
                               disabled={isBusy}
                               onClick={() => void handleSetUserPlan(inc.uid, 'business')}
-                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
+                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer"
                             >
                               Passer Business (2,99 $)
                             </button>
@@ -3530,7 +3617,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 onClick={() =>
                                   void handleDeleteUserPermanently(inc.uid, inc.userName)
                                 }
-                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-white rounded-xl cursor-pointer"
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold text-white rounded-full cursor-pointer"
                                 style={{ backgroundColor: 'var(--status-err)' }}
                               >
                                 <Ban className="w-3.5 h-3.5" />
@@ -3541,7 +3628,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => setConfirmDeleteUid(inc.uid)}
-                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white rounded-xl cursor-pointer"
+                                className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white rounded-full cursor-pointer"
                                 style={{ backgroundColor: 'var(--status-err)' }}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -3554,7 +3641,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             type="button"
                             onClick={() => void handleDismissIncident(inc.id)}
-                            className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                            className="min-h-[38px] px-3.5 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] rounded-full cursor-pointer"
                           >
                             Marquer résolu
                           </button>
@@ -3574,11 +3661,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <form
             onSubmit={handleSendCustomNotification}
-            className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4"
+            className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+                <div className="w-9 h-9 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
                   <Bell className="w-4 h-4" />
                 </div>
                 <div>
@@ -3594,7 +3681,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="button"
                 disabled={notifDrafting}
                 onClick={() => void handleDraftCustomNotificationAi()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer shrink-0"
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer shrink-0"
               >
                 {notifDrafting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -3609,7 +3696,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 Destinataires
               </label>
-              <div className="flex flex-wrap gap-1.5 p-1 bg-[var(--bg-elevated)] rounded-xl">
+              <div className="flex flex-wrap gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit">
                 {(
                   [
                     { id: 'all', label: `Tous (${overview.users.length})` },
@@ -3623,10 +3710,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     key={m.id}
                     type="button"
                     onClick={() => setNotifTargetMode(m.id)}
-                    className={`min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[30px] px-3 py-1 text-[11px] font-semibold rounded-full transition-colors cursor-pointer ${
                       notifTargetMode === m.id
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {m.label}
@@ -3644,7 +3731,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   required
                   value={notifTargetUid}
                   onChange={(e) => setNotifTargetUid(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 >
                   <option value="">-- Sélectionner un utilisateur --</option>
                   {overview.users.map((u) => (
@@ -3664,7 +3751,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <select
                   value={notifCategory}
                   onChange={(e) => setNotifCategory(e.target.value as NotificationCategory)}
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 >
                   <option value="coach">Annonce / Conseil EVOLYS</option>
                   <option value="job_alert">Nouvelles offres d’emploi</option>
@@ -3686,7 +3773,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   onChange={(e) =>
                     setNotifActionView(e.target.value as NonNullable<SmartNotification['actionView']>)
                   }
-                  className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 >
                   <option value="tools">Offres d’emploi & Outils</option>
                   <option value="applications">Tableau de bord Candidatures</option>
@@ -3710,7 +3797,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={notifTitle}
                 onChange={(e) => setNotifTitle(e.target.value)}
                 placeholder="Ex : Nouvelles offres locales ajoutées à Abidjan !"
-                className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
             </div>
 
@@ -3725,7 +3812,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={notifBody}
                 onChange={(e) => setNotifBody(e.target.value)}
                 placeholder="Rédigez votre message clair et actionnable pour les candidats..."
-                className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl leading-relaxed"
+                className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px] leading-relaxed"
               />
             </div>
 
@@ -3742,21 +3829,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="submit"
               disabled={notifSending}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full active:scale-[0.985] transition-all cursor-pointer"
             >
               {notifSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               Envoyer la notification maintenant
             </button>
           </form>
 
-          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
                 Notifications admin envoyées ({(overview.adminNotifications || []).length})
               </h3>
             </div>
             {(overview.adminNotifications || []).length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-center text-xs text-[var(--text-secondary)]">
+              <div className="p-6 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-center text-xs text-[var(--text-secondary)]">
                 Aucune notification personnalisée créée pour le moment. Utilisez le formulaire à gauche pour notifier instantanément vos utilisateurs.
               </div>
             ) : (
@@ -3764,11 +3851,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {(overview.adminNotifications || []).map((item) => (
                   <div
                     key={item.id}
-                    className="p-3.5 rounded-2xl bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5"
+                    className="p-3.5 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <p className="text-xs font-bold text-[var(--text-primary)]">{item.title}</p>
-                      <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
+                      <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
                         {item.recipientCount} dest.{item.emailSentCount > 0 ? ` · ${item.emailSentCount} mail` : ''}
                       </span>
                     </div>
@@ -3794,10 +3881,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           {/* Card 1: Newsletter Utilisateurs */}
           <form
             onSubmit={handleSendUserNewsletter}
-            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4"
+            className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4"
           >
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+              <div className="w-9 h-9 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
                 <Users className="w-4 h-4" />
               </div>
               <div>
@@ -3811,7 +3898,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-xl">
+              <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full">
                 {(
                   [
                     { id: 'all', label: 'Tous' },
@@ -3823,10 +3910,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     key={seg.id}
                     type="button"
                     onClick={() => setUserNewsletterFilter(seg.id)}
-                    className={`min-h-[30px] px-2.5 py-1 text-[11px] font-semibold rounded-lg cursor-pointer ${
+                    className={`min-h-[30px] px-3 py-1 text-[11px] font-semibold rounded-full transition-colors cursor-pointer ${
                       userNewsletterFilter === seg.id
-                        ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                        : 'text-[var(--text-secondary)]'
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                     }`}
                   >
                     {seg.label}
@@ -3836,7 +3923,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyText(segmentUserEmails.join(', '), 'user_emails')}
-                className="min-h-[30px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-lg cursor-pointer"
+                className="min-h-[30px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer"
               >
                 <Copy className="w-3 h-3" />
                 {copiedId === 'user_emails'
@@ -3851,13 +3938,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={userNlTopic}
                 onChange={(e) => setUserNlTopic(e.target.value)}
                 placeholder="Sujet / thème pour l’IA (ex : Nouveautés ATS & Offres de la semaine)"
-                className="flex-1 min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="flex-1 min-h-[40px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <button
                 type="button"
                 disabled={userNlDrafting}
                 onClick={() => void handleDraftUserNewsletter()}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer shrink-0"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer shrink-0"
               >
                 {userNlDrafting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -3874,7 +3961,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               value={userNlSubject}
               onChange={(e) => setUserNlSubject(e.target.value)}
               placeholder="Objet du message *"
-              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <textarea
               rows={5}
@@ -3882,7 +3969,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               value={userNlBody}
               onChange={(e) => setUserNlBody(e.target.value)}
               placeholder="Contenu de la newsletter utilisateurs..."
-              className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl leading-relaxed"
+              className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px] leading-relaxed"
             />
 
             <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
@@ -3898,7 +3985,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="submit"
               disabled={userNlSending}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl cursor-pointer"
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full active:scale-[0.985] transition-all cursor-pointer"
             >
               {userNlSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Bell className="w-4 h-4" />}
               Diffuser aux utilisateurs ({userNewsletterFilter})
@@ -3906,9 +3993,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </form>
 
           {/* Card 2: Newsletter Entreprises (Gmail Admin) */}
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4">
             <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
+              <div className="w-9 h-9 rounded-[14px] bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center">
                 <Building2 className="w-4 h-4" />
               </div>
               <div>
@@ -3929,7 +4016,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={newCompanyName}
                 onChange={(e) => setNewCompanyName(e.target.value)}
                 placeholder="Entreprise *"
-                className="sm:col-span-5 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="sm:col-span-5 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <input
                 type="email"
@@ -3937,12 +4024,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={newCompanyEmail}
                 onChange={(e) => setNewCompanyEmail(e.target.value)}
                 placeholder="rh@entreprise.com *"
-                className="sm:col-span-5 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="sm:col-span-5 min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <button
                 type="submit"
                 disabled={addingContact}
-                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] rounded-xl cursor-pointer"
+                className="sm:col-span-2 min-h-[38px] inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full active:scale-[0.985] transition-all cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Ajout
@@ -3971,7 +4058,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
               </div>
             </div>
-            <div className="max-h-40 overflow-y-auto p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl space-y-1.5">
+            <div className="max-h-40 overflow-y-auto p-3 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[16px] space-y-1.5">
               {contactsWithEmail.length === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">
                   Aucun contact entreprise avec e-mail collecté pour l’instant. Ajoutez-en un ci-dessus ou lancez une recherche d’offres IA.
@@ -4023,13 +4110,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 value={compNlTopic}
                 onChange={(e) => setCompNlTopic(e.target.value)}
                 placeholder="Sujet B2B pour l’IA (ex : Profils vérifiés prêts cette semaine)"
-                className="flex-1 min-h-[40px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="flex-1 min-h-[40px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
               <button
                 type="button"
                 disabled={compNlDrafting}
                 onClick={() => void handleDraftCompanyNewsletter()}
-                className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer shrink-0"
+                className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer shrink-0"
               >
                 {compNlDrafting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -4045,14 +4132,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               value={compNlSubject}
               onChange={(e) => setCompNlSubject(e.target.value)}
               placeholder="Objet e-mail entreprises *"
-              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <textarea
               rows={5}
               value={compNlBody}
               onChange={(e) => setCompNlBody(e.target.value)}
               placeholder="Message B2B destiné aux entreprises partenaires..."
-              className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl leading-relaxed"
+              className="w-full p-3.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px] leading-relaxed"
             />
 
             <div className="flex flex-wrap gap-2">
@@ -4061,7 +4148,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   type="button"
                   disabled={compNlSending}
                   onClick={() => void handleSendCompanyNewsletterViaAutoMailer()}
-                  className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 cursor-pointer"
+                  className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full active:scale-[0.985] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {compNlSending ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -4076,7 +4163,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="button"
                 disabled={compNlSending}
                 onClick={() => void handleSendCompanyNewsletterViaGmail()}
-                className={`min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold disabled:opacity-60 rounded-xl whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold disabled:opacity-60 rounded-full active:scale-[0.985] transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   overview.adminMailConfig?.configured
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)]'
                     : 'flex-1 text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)]'
@@ -4113,7 +4200,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       });
                   }
                 }}
-                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl whitespace-nowrap shrink-0"
+                className="min-h-[42px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full whitespace-nowrap shrink-0"
               >
                 Ouvrir Gmail Web
                 <ExternalLink className="w-3.5 h-3.5" />
@@ -4123,7 +4210,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           {/* Sent Campaign History */}
           {overview.newsletters.length > 0 && (
-            <div className="lg:col-span-2 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+            <div className="lg:col-span-2 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3">
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
                 Historique des campagnes envoyées
               </h3>
@@ -4132,7 +4219,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div key={c.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
                     <div>
                       <span className="font-bold text-[var(--text-primary)]">{c.subject}</span>
-                      <span className="ml-2 text-[11px] px-2 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                      <span className="ml-2 text-[11px] px-2.5 py-0.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
                         {c.audience === 'users' ? 'Utilisateurs (Push/Mail)' : 'Entreprises (Gmail)'}
                       </span>
                     </div>
@@ -4150,7 +4237,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {/* SECTION 5: Missions & Contenus Promo (+1 mois gratuit) */}
       {!loading && overview && section === 'missions' && (
         <div className="space-y-4">
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-[var(--text-primary)]">
                 Missions & Contenus publicitaires EVOLYS
@@ -4159,13 +4246,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Prévisualisez et téléchargez les vidéos/affiches créées par les utilisateurs. Validez pour créditer +30 jours gratuits automatiquement.
               </p>
             </div>
-            <span className="font-mono-tabular text-xs font-bold px-3 py-1.5 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)]">
+            <span className="font-mono-tabular text-xs font-bold px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)]">
               {(overview.promoTasks || []).length} soumission(s)
             </span>
           </div>
 
           {(overview.promoTasks || []).length === 0 ? (
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-10 text-center text-sm text-[var(--text-secondary)]">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center text-sm text-[var(--text-secondary)]">
               Aucune création publicitaire soumise pour le moment.
             </div>
           ) : (
@@ -4187,7 +4274,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 return (
                   <article
                     key={task.id}
-                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3"
+                    className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-5 space-y-3"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
@@ -4198,7 +4285,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </p>
                       </div>
                       <span
-                        className="text-[11px] font-bold px-2 py-0.5 rounded-lg shrink-0"
+                        className="text-[11px] font-bold px-2.5 py-0.5 rounded-full shrink-0"
                         style={
                           task.status === 'approved'
                             ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
@@ -4223,7 +4310,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                     {task.mediaUrl && (
                       <div className="space-y-2">
-                        <div className="rounded-2xl overflow-hidden bg-black/5 border border-[var(--border-hairline)]">
+                        <div className="rounded-[16px] overflow-hidden bg-black/5 border border-[var(--border-hairline)]">
                           {isVideo ? (
                             <video
                               src={task.mediaUrl}
@@ -4241,7 +4328,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <a
                           href={`${task.mediaUrl}?download=1`}
                           download
-                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl hover:opacity-85"
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full hover:opacity-85"
                         >
                           <Download className="w-3.5 h-3.5" />
                           Télécharger le média ({task.taskType === 'promo_video' ? 'Vidéo' : 'Affiche'})
@@ -4254,7 +4341,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         href={safeExternalUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl hover:border-[var(--accent)]"
+                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)]"
                       >
                         <ExternalLink className="w-3.5 h-3.5" />
                         Ouvrir la publication ({taskLabel})
@@ -4270,7 +4357,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             setMissionFeedbacks((prev) => ({ ...prev, [task.id]: e.target.value }))
                           }
                           placeholder="Note pour l’utilisateur (optionnel)..."
-                          className="w-full min-h-[36px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                          className="w-full min-h-[36px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                         />
                         <div className="flex flex-wrap gap-2">
                           <button
@@ -4294,7 +4381,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 setBusyMissionId(null);
                               }
                             }}
-                            className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+                            className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full active:scale-[0.985] transition-all cursor-pointer disabled:opacity-50"
                           >
                             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                             Valider & Offrir +1 mois (30j)
@@ -4318,7 +4405,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 setBusyMissionId(null);
                               }
                             }}
-                            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold border rounded-xl cursor-pointer disabled:opacity-50"
+                            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold border rounded-full cursor-pointer disabled:opacity-50"
                             style={{
                               backgroundColor: 'var(--status-err-bg)',
                               color: 'var(--status-err)',
@@ -4379,7 +4466,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 setAddingProduct(false);
               }
             }}
-            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-3"
+            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-3"
           >
             <h2 className="text-sm font-bold text-[var(--text-primary)]">
               Ajouter un article dans la Boutique EVOLYS
@@ -4390,20 +4477,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               value={prodTitle}
               onChange={(e) => setProdTitle(e.target.value)}
               placeholder="Titre du pack ou service *"
-              className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full min-h-[40px] px-3.5 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <textarea
               rows={2}
               value={prodDesc}
               onChange={(e) => setProdDesc(e.target.value)}
               placeholder="Description courte orientée bénéfice..."
-              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <div className="grid grid-cols-2 gap-2">
               <select
                 value={prodCategory}
                 onChange={(e) => setProdCategory(e.target.value as BoutiqueProductCategory)}
-                className="min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               >
                 <option value="cv_pack">Packs CV</option>
                 <option value="coaching">Coaching 1-à-1</option>
@@ -4413,7 +4500,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <select
                 value={prodImageKey}
                 onChange={(e) => setProdImageKey(e.target.value as BoutiqueProductImageKey)}
-                className="min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                className="min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               >
                 <option value="cv_pack">Visuel Pack CV</option>
                 <option value="interview_coaching">Visuel Coaching</option>
@@ -4429,7 +4516,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   min={0}
                   value={prodPriceXof}
                   onChange={(e) => setProdPriceXof(e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
               </div>
               <div>
@@ -4440,7 +4527,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   min={0}
                   value={prodPriceUsd}
                   onChange={(e) => setProdPriceUsd(e.target.value)}
-                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+                  className="w-full min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                 />
               </div>
             </div>
@@ -4449,7 +4536,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 type="checkbox"
                 checked={prodFreeAccess}
                 onChange={(e) => setProdFreeAccess(e.target.checked)}
-                className="rounded border-[var(--border-strong)]"
+                className="rounded border-[var(--border-strong)] accent-[var(--accent)]"
               />
               <span>Accessible sans abonnement (même après essai gratuit)</span>
             </label>
@@ -4458,19 +4545,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               value={prodDeliveryContent}
               onChange={(e) => setProdDeliveryContent(e.target.value)}
               placeholder="Contenu livré / instructions d’accès (affiché lorsque l’utilisateur ouvre le produit)..."
-              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full p-3 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <input
               type="url"
               value={prodDeliveryUrl}
               onChange={(e) => setProdDeliveryUrl(e.target.value)}
               placeholder="Lien de téléchargement ou réservation https://... (optionnel)"
-              className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl"
+              className="w-full min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
             />
             <button
               type="submit"
               disabled={addingProduct}
-              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl cursor-pointer disabled:opacity-50"
+              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-full active:scale-[0.985] transition-all cursor-pointer disabled:opacity-50"
             >
               {addingProduct ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               Publier dans la Boutique
@@ -4478,7 +4565,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </form>
 
           <div className="lg:col-span-7 space-y-4">
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3">
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
                 Catalogue actif ({(overview.boutiqueProducts || []).length})
               </h3>
@@ -4509,7 +4596,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           setDeletingProdId(null);
                         }
                       }}
-                      className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-red-500 cursor-pointer"
+                      className="p-2 rounded-full text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer"
                       title="Supprimer du catalogue"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -4519,7 +4606,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3">
               <h3 className="text-sm font-bold text-[var(--text-primary)]">
                 Commandes Boutique ({(overview.boutiqueOrders || []).length})
               </h3>
@@ -4607,7 +4694,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 setAcademyUploading(false);
               }
             }}
-            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3.5 h-fit"
+            className="lg:col-span-5 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3.5 h-fit"
           >
             <div className="flex items-center gap-2">
               <Upload className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
@@ -4625,9 +4712,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               value={academyDocTitle}
               onChange={(e) => setAcademyDocTitle(e.target.value)}
               placeholder={isEn ? 'Module / document title' : 'Titre du support ou module'}
-              className="w-full px-3.5 py-2.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+              className="w-full px-3.5 py-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px] text-[var(--text-primary)]"
             />
-            <label className="block border border-dashed border-[var(--border-hairline)] rounded-2xl p-3.5 text-xs cursor-pointer hover:border-[var(--accent-primary)] transition-colors bg-[var(--bg-elevated)]/60">
+            <label className="block border border-dashed border-[var(--border-strong)] rounded-[16px] p-3.5 text-xs cursor-pointer hover:border-[var(--accent)] transition-colors bg-[var(--bg-grouped)]">
               <span className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
                 <FileText className="w-4 h-4 shrink-0" style={{ color: 'var(--accent-text)' }} />
                 {academyDocFileName
@@ -4672,13 +4759,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ? 'Optional: paste complementary guide, framework, or key points...'
                   : 'Optionnel : collez un guide, une méthodologie ou des points clés complémentaires...'
               }
-              className="w-full px-3.5 py-2.5 text-xs bg-[var(--bg-elevated)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)]"
+              className="w-full px-3.5 py-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px] text-[var(--text-primary)]"
             />
             <button
               type="submit"
               disabled={academyUploading}
-              className="w-full py-2.5 px-4 rounded-xl text-xs font-bold text-white flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="w-full min-h-[40px] py-2.5 px-4 rounded-full text-xs font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] transition-all flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             >
               {academyUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
               {isEn ? 'Index & Share with Learners' : 'Indexer & partager aux apprenants'}
@@ -4686,7 +4772,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </form>
 
           <div className="lg:col-span-7 space-y-4">
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
                   <BookOpen className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
@@ -4748,8 +4834,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setBusyAcademyId(null);
                                 }
                               }}
-                              className="px-3 py-1.5 rounded-lg text-[11px] font-bold text-white inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-                              style={{ backgroundColor: 'var(--accent-primary)' }}
+                              className="px-3.5 py-1.5 rounded-full text-[11px] font-bold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] transition-all inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                             >
                               {isBusy ? (
                                 <Loader2 className="w-3 h-3 animate-spin" />
@@ -4775,7 +4860,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setBusyAcademyId(null);
                                 }
                               }}
-                              className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-red-500 cursor-pointer shrink-0"
+                              className="p-2 rounded-full text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
                               title={isEn ? 'Delete document' : 'Supprimer le document'}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -4789,7 +4874,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               )}
             </div>
 
-            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 space-y-3">
+            <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 space-y-3">
               <h3 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
                 <GraduationCap className="w-4 h-4" style={{ color: 'var(--accent-text)' }} />
                 {isEn ? 'Community & Official Courses' : 'Parcours partagés & officiels'} ({(overview.academyCommunityCourses || []).length})
@@ -4828,7 +4913,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               setBusyAcademyId(null);
                             }
                           }}
-                          className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-red-500 cursor-pointer shrink-0"
+                          className="p-2 rounded-full text-[var(--text-secondary)] hover:text-red-500 hover:bg-red-500/10 transition-colors cursor-pointer shrink-0"
                           title={isEn ? 'Remove from community library' : 'Retirer du catalogue'}
                         >
                           {isBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}

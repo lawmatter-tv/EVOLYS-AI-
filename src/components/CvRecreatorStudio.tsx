@@ -533,7 +533,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
       ) : (
         <div className="space-y-6">
           {/* Step 1: TemplateSelection (Classic / Modern / Minimalist) + Recreation Controls */}
-          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl p-5 sm:p-6 space-y-5">
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-5">
             <TemplateSelection
               selectedTemplate={templateStyle}
               onSelectTemplate={setTemplateStyle}
@@ -790,7 +790,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
           {/* Split Workspace: Collapsible Inspector (Left) + Paper Mat A4 Sheet (Right) */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Left Inspector */}
-            <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-3xl overflow-hidden divide-y divide-[var(--border-hairline)]">
+            <div className="lg:col-span-6 bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] overflow-hidden divide-y divide-[var(--border-hairline)]">
               {/* Identity Accordion */}
               <div>
                 <button
@@ -1187,7 +1187,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
             </div>
 
             {/* Right: Tactile A4 Paper Mat Preview */}
-            <div className="lg:col-span-6 bg-[var(--bg-paper-mat)] border border-[var(--border-hairline)] rounded-3xl p-4 sm:p-6 space-y-3">
+            <div className="lg:col-span-6 bg-[var(--bg-paper-mat)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-6 space-y-3">
               <div className="flex items-center justify-between px-1">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--text-secondary)]">
                   <FileCheck2 className="w-4 h-4 text-[var(--accent-text)]" />

@@ -81,14 +81,14 @@ export const TemplateSelection: React.FC<TemplateSelectionProps> = ({
               type="button"
               onClick={() => onSelectTemplate(tpl.id)}
               aria-pressed={isSelected}
-              className={`group text-left rounded-2xl border-2 border-b-4 p-3.5 sm:p-4 transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer flex flex-col justify-between gap-3 ${
+              className={`group text-left rounded-[16px] border p-3.5 sm:p-4 transition-all active:scale-[0.985] cursor-pointer flex flex-col justify-between gap-3 ${
                 isSelected
-                  ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50'
-                  : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] hover:border-[var(--accent)]/60'
+                  ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50'
+                  : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
               }`}
             >
               {!compact && (
-                <div className="w-full h-24 bg-white border border-[#D4DBD7] rounded-xl p-2.5 flex flex-col justify-between overflow-hidden shadow-2xs">
+                <div className="w-full h-24 bg-white border border-[#D4DBD7] rounded-[12px] p-2.5 flex flex-col justify-between overflow-hidden shadow-2xs">
                   <div>
                     {tpl.id === 'evolys-modern' && (
                       <div
@@ -157,10 +157,10 @@ export const TemplateSelection: React.FC<TemplateSelectionProps> = ({
                 type="button"
                 onClick={() => onSelectColor(preset.id)}
                 aria-pressed={active}
-                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1 rounded-xl border-2 border-b-4 text-xs font-bold transition-all active:border-b-2 active:translate-y-[1px] cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-semibold transition-all active:scale-[0.98] cursor-pointer ${
                   active
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--text-primary)]'
-                    : 'border-[var(--border-strong)] bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--accent)]/60'
+                    ? 'border-[var(--accent)] ring-1 ring-[var(--accent)] bg-[var(--accent-soft)]/50 text-[var(--text-primary)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
                 }`}
               >
                 <span
