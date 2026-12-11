@@ -25,8 +25,11 @@ export class ErrorBoundary extends React.Component<
   render() {
     if (this.state.hasError) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6">
-          <div className="max-w-md w-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 space-y-4 text-center">
+        <div
+          className="min-h-screen flex items-center justify-center bg-[var(--bg-canvas)] p-6"
+          style={{ backgroundImage: 'var(--bg-ambient-mesh)' }}
+        >
+          <div className="max-w-md w-full tg-glass-sheet border border-[var(--border-hairline)] rounded-[22px] p-6 space-y-4 text-center">
             <AlertTriangle
               className="w-8 h-8 mx-auto"
               style={{ color: 'var(--status-err)' }}

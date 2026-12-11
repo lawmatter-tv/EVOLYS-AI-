@@ -588,7 +588,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               disabled={liLoading}
               onClick={handleConnectLinkedIn}
               aria-label="Fetch LinkedIn Profile"
-              className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] active:scale-[0.985] disabled:opacity-60 rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60 rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
             >
               {liLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -748,7 +748,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                         type="button"
                         disabled={liLoading}
                         onClick={handleConnectLinkedIn}
-                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] active:scale-[0.985] disabled:opacity-60 rounded-full transition-all whitespace-nowrap cursor-pointer"
+                        className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60 rounded-full transition-all whitespace-nowrap cursor-pointer"
                       >
                         {liLoading ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -782,7 +782,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     type="button"
                     disabled={liUrlLoading}
                     onClick={handleImportLinkedInUrl}
-                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] active:scale-[0.985] disabled:opacity-60 rounded-[12px] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60 rounded-[12px] transition-all whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     {liUrlLoading ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -805,7 +805,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                         className="w-10 h-10 rounded-full object-cover shrink-0"
                       />
                     ) : (
-                      <div className="w-10 h-10 rounded-full bg-[#0A66C2] text-white flex items-center justify-center text-xs font-bold shrink-0">
+                      <div className="w-10 h-10 rounded-full bg-[var(--accent)] text-white flex items-center justify-center text-xs font-bold shrink-0">
                         <Linkedin className="w-4 h-4" />
                       </div>
                     )}
@@ -1391,7 +1391,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               <div className="tg-group p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="tg-icon-tile bg-[#007AFF]">
+                    <div className="tg-icon-tile bg-[var(--accent)]">
                       <Briefcase className="w-[16px] h-[16px]" />
                     </div>
                     <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
@@ -1557,7 +1557,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                       className="w-full min-h-[56px] py-2.5 flex items-center justify-between gap-3 text-left hover:opacity-80 transition-opacity cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#2AABEE] to-[#007AFF] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#148052] to-[#084C30] text-white text-xs font-bold flex items-center justify-center shrink-0">
                           {initials}
                         </div>
                         <div className="min-w-0">

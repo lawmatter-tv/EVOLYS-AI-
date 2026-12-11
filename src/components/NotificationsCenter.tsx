@@ -122,7 +122,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
       </button>
 
       {open && (
-        <div className="fixed sm:absolute right-2 left-2 sm:left-auto sm:right-0 top-16 sm:top-11 sm:w-[400px] max-h-[78vh] flex flex-col bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] shadow-[0_20px_60px_rgba(0,0,0,0.28)] z-50 overflow-hidden animate-evolys-enter">
+        <div className="fixed sm:absolute right-2 left-2 sm:left-auto sm:right-0 top-16 sm:top-11 sm:w-[400px] max-h-[78vh] flex flex-col tg-glass-sheet border border-[var(--border-hairline)] rounded-[22px] z-50 overflow-hidden animate-evolys-enter">
           <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 bg-[var(--bg-grouped)]">
             <div className="min-w-0">
               <p className="text-sm font-bold text-[var(--text-primary)]">
@@ -169,7 +169,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
             </div>
           </div>
 
-          <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)]">
+          <div className="px-4 py-2.5 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 bg-transparent">
             <button
               type="button"
               disabled={generatingTip}
@@ -210,7 +210,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                   <div
                     key={item.id}
                     className={`p-3.5 space-y-1.5 transition-colors ${
-                      !item.read ? 'bg-[var(--accent-soft)]/35' : 'bg-[var(--bg-surface)]'
+                      !item.read ? 'bg-[var(--accent-soft)]/45' : 'bg-transparent'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">

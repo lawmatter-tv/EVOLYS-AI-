@@ -2616,7 +2616,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/50'
               : arenaPhase === 'quiz' && quizStatus === 'wrong'
                 ? 'bg-[var(--status-err-bg)] border-[var(--status-err)]/50'
-                : 'bg-[var(--bg-surface)]/90 border-[var(--border-hairline)]'
+                : 'tg-glass border-[var(--border-hairline)]'
           }`}
         >
           <div className="max-w-[1140px] mx-auto px-4 sm:px-10 py-4 sm:py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">

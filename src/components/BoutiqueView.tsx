@@ -590,7 +590,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md bg-[var(--bg-surface)] h-full border-l border-[var(--border-hairline)] flex flex-col justify-between p-5 sm:p-6 shadow-2xl">
+          <div className="w-full max-w-md tg-glass-sheet h-full border-l border-[var(--border-hairline)] flex flex-col justify-between p-5 sm:p-6">
             <div className="space-y-4 overflow-y-auto">
               <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
                 <h2 className="text-base font-bold text-[var(--text-primary)] inline-flex items-center gap-2">
@@ -723,7 +723,7 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-2xl rounded-[24px] p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="w-full max-w-xl tg-glass-sheet border border-[var(--border-hairline)] rounded-[24px] p-5 sm:p-6 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-[var(--border-hairline)]">
               <div>
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">

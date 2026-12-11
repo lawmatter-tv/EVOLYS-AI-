@@ -147,7 +147,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               className="w-20 h-20 rounded-full object-cover shadow-md border border-[var(--border-hairline)]"
             />
           ) : (
-            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#2AABEE] to-[#007AFF] text-white text-2xl font-bold flex items-center justify-center shadow-md">
+            <div className="w-20 h-20 rounded-full bg-gradient-to-br from-[#148052] to-[#084C30] text-white text-2xl font-bold flex items-center justify-center shadow-md">
               {currentUser ? initials : <UserCheck className="w-8 h-8" />}
             </div>
           )}
@@ -336,7 +336,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {currentUser?.isAdmin && onOpenAdmin && (
             <button type="button" onClick={onOpenAdmin} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[#007AFF]">
+                <div className="tg-icon-tile bg-[var(--accent)]">
                   <ShieldCheck className="w-[17px] h-[17px]" />
                 </div>
                 <div className="min-w-0">
@@ -510,7 +510,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="tg-group divide-y divide-[var(--border-hairline)]">
           <div className="px-4 py-3.5 space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="tg-icon-tile bg-[#007AFF]">
+              <div className="tg-icon-tile bg-[var(--accent)]">
                 <Target className="w-[16px] h-[16px]" />
               </div>
               <label
@@ -598,7 +598,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="px-4 py-3.5 space-y-3">
             <div className="flex items-center gap-3.5">
-              <div className="tg-icon-tile bg-[#007AFF]">
+              <div className="tg-icon-tile bg-[var(--accent)]">
                 <Palette className="w-[17px] h-[17px]" />
               </div>
               <span className="text-[14px] font-medium text-[var(--text-primary)]">
@@ -660,7 +660,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="tg-group divide-y divide-[var(--border-hairline)]">
           <div className="p-4 space-y-3">
             <div className="flex items-center gap-3.5">
-              <div className="tg-icon-tile bg-[#30B0C7]">
+              <div className="tg-icon-tile bg-[#084C30]">
                 <Mail className="w-[17px] h-[17px]" />
               </div>
               <div>

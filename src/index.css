@@ -14,69 +14,99 @@
     --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "Space Grotesk", "Outfit", -apple-system, BlinkMacSystemFont, sans-serif;
 
-    /* Telegram iOS / Desktop Daylight Canvas */
-    --bg-canvas: #f2f2f7;
-    --bg-surface: #ffffff;
-    --bg-grouped: #f6f6f9;
-    --bg-elevated: #e8e8ee;
+    /* EVOLYS Telegram Liquid Glass — Clean Neutral Daylight Canvas + Logo Bottle Green Accents */
+    --bg-canvas: #f1f4f6;
+    --bg-surface: rgba(255, 255, 255, 0.72);
+    --bg-grouped: rgba(8, 76, 48, 0.045);
+    --bg-elevated: rgba(8, 76, 48, 0.09);
     --bg-paper-mat: #eaecef;
 
-    --text-primary: #000000;
-    --text-secondary: #5c5c63;
-    --text-tertiary: #8e8e93;
+    --text-primary: #0b1412;
+    --text-secondary: #4a5552;
+    --text-tertiary: #7a8582;
 
-    --border-hairline: rgba(60, 60, 67, 0.11);
-    --border-strong: rgba(60, 60, 67, 0.18);
+    --border-hairline: rgba(15, 30, 24, 0.10);
+    --border-strong: rgba(8, 76, 48, 0.26);
 
-    /* Signature Telegram Azure Accent */
-    --accent: #007aff;
-    --accent-hover: #0066d6;
-    --accent-depth: #0055b8;
-    --accent-soft: rgba(0, 122, 255, 0.11);
-    --accent-text: #007aff;
+    /* Exact EVOLYS Logo Bottle Green Accent */
+    --accent: #084c30;
+    --accent-hover: #0b633f;
+    --accent-depth: #053320;
+    --accent-soft: rgba(8, 76, 48, 0.11);
+    --accent-text: #084c30;
 
-    /* Frosted Liquid Glass Tokens */
-    --tg-glass-bg: rgba(255, 255, 255, 0.80);
-    --tg-glass-btn: rgba(120, 120, 128, 0.12);
-    --tg-glass-border: rgba(255, 255, 255, 0.72);
-    --tg-dock-shadow: 0 10px 32px rgba(0, 0, 0, 0.12), 0 1px 0 rgba(255, 255, 255, 0.6) inset;
+    /* Translucent Liquid Glass & Specular Refraction Tokens */
+    --glass-sheen: linear-gradient(
+      148deg,
+      rgba(255, 255, 255, 0.78) 0%,
+      rgba(246, 250, 248, 0.34) 48%,
+      rgba(232, 240, 236, 0.26) 100%
+    );
+    --shadow-soft: 0 12px 34px rgba(10, 28, 20, 0.07),
+      0 1.5px 0 rgba(255, 255, 255, 0.94) inset,
+      0 -1px 0 rgba(8, 76, 48, 0.06) inset;
+    --tg-glass-bg: rgba(252, 253, 253, 0.74);
+    --tg-glass-sheet-bg: rgba(250, 252, 251, 0.88);
+    --tg-glass-btn: rgba(255, 255, 255, 0.60);
+    --tg-glass-border: rgba(255, 255, 255, 0.92);
+    --tg-dock-shadow: 0 18px 46px rgba(8, 40, 26, 0.14),
+      0 1.5px 0 rgba(255, 255, 255, 0.96) inset,
+      0 0 0 1px rgba(8, 76, 48, 0.09);
+    --bg-ambient-mesh: radial-gradient(ellipse 80% 55% at 8% -5%, rgba(8, 76, 48, 0.09), transparent 65%),
+      radial-gradient(ellipse 70% 50% at 95% 15%, rgba(148, 163, 184, 0.14), transparent 60%),
+      radial-gradient(ellipse 75% 55% at 48% 105%, rgba(8, 76, 48, 0.07), transparent 65%);
 
-    --status-ok: #34c759;
-    --status-ok-bg: rgba(52, 199, 89, 0.13);
-    --status-warn: #ff9500;
-    --status-warn-bg: rgba(255, 149, 0, 0.13);
-    --status-err: #ff3b30;
-    --status-err-bg: rgba(255, 59, 48, 0.13);
+    --status-ok: #15803d;
+    --status-ok-bg: rgba(21, 128, 61, 0.14);
+    --status-warn: #d97706;
+    --status-warn-bg: rgba(217, 119, 6, 0.14);
+    --status-err: #dc2626;
+    --status-err-bg: rgba(220, 38, 38, 0.14);
     color-scheme: light;
   }
 
   :root[data-theme="dark"] {
-    /* Telegram OLED Pitch Dark — True iOS Dark Grouped Aesthetics */
-    --bg-canvas: #000000;
-    --bg-surface: #1c1c1e;
-    --bg-grouped: #232326;
-    --bg-elevated: #2c2c2e;
-    --bg-paper-mat: #121214;
+    /* EVOLYS Telegram Liquid Glass — Clean OLED Obsidian + Logo Bottle Green Accents */
+    --bg-canvas: #07090b;
+    --bg-surface: rgba(24, 28, 31, 0.66);
+    --bg-grouped: rgba(34, 39, 43, 0.56);
+    --bg-elevated: rgba(44, 50, 55, 0.68);
+    --bg-paper-mat: #111417;
 
-    --text-primary: #ffffff;
-    --text-secondary: #98989f;
-    --text-tertiary: #636366;
+    --text-primary: #f4f7f6;
+    --text-secondary: #a1aba7;
+    --text-tertiary: #6d7773;
 
-    --border-hairline: rgba(255, 255, 255, 0.09);
-    --border-strong: rgba(255, 255, 255, 0.16);
+    --border-hairline: rgba(255, 255, 255, 0.10);
+    --border-strong: rgba(69, 209, 140, 0.28);
 
-    /* Telegram iOS Dark Azure */
-    --accent: #0a84ff;
-    --accent-hover: #2d95ff;
-    --accent-depth: #0066cc;
-    --accent-soft: rgba(10, 132, 255, 0.18);
-    --accent-text: #4da3ff;
+    /* Luminous Bottle Green Accent (Dark) */
+    --accent: #0f6842;
+    --accent-hover: #148052;
+    --accent-depth: #084c30;
+    --accent-soft: rgba(20, 128, 82, 0.22);
+    --accent-text: #45d18c;
 
-    /* Frosted Liquid Glass Tokens (Dark) */
-    --tg-glass-bg: rgba(28, 28, 30, 0.78);
-    --tg-glass-btn: rgba(255, 255, 255, 0.11);
-    --tg-glass-border: rgba(255, 255, 255, 0.14);
-    --tg-dock-shadow: 0 12px 36px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+    /* Translucent Liquid Glass & Specular Refraction Tokens (Dark) */
+    --glass-sheen: linear-gradient(
+      148deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0.02) 48%,
+      rgba(0, 0, 0, 0.20) 100%
+    );
+    --shadow-soft: 0 16px 40px rgba(0, 0, 0, 0.52),
+      0 1px 0 rgba(255, 255, 255, 0.12) inset,
+      0 -1px 0 rgba(8, 76, 48, 0.22) inset;
+    --tg-glass-bg: rgba(22, 25, 28, 0.68);
+    --tg-glass-sheet-bg: rgba(20, 23, 26, 0.86);
+    --tg-glass-btn: rgba(255, 255, 255, 0.09);
+    --tg-glass-border: rgba(255, 255, 255, 0.15);
+    --tg-dock-shadow: 0 20px 50px rgba(0, 0, 0, 0.68),
+      0 1.5px 0 rgba(255, 255, 255, 0.14) inset,
+      0 0 22px rgba(8, 76, 48, 0.22);
+    --bg-ambient-mesh: radial-gradient(ellipse 80% 55% at 10% -5%, rgba(8, 76, 48, 0.16), transparent 65%),
+      radial-gradient(ellipse 70% 50% at 92% 16%, rgba(15, 104, 66, 0.12), transparent 60%),
+      radial-gradient(ellipse 75% 55% at 48% 105%, rgba(30, 41, 59, 0.14), transparent 65%);
 
     --status-ok: #30d158;
     --status-ok-bg: rgba(48, 209, 88, 0.16);
@@ -90,8 +120,8 @@
   @media (prefers-contrast: more) {
     :root,
     :root[data-theme="light"] {
-      --border-hairline: rgba(0, 0, 0, 0.28);
-      --border-strong: rgba(0, 0, 0, 0.45);
+      --border-hairline: rgba(8, 76, 48, 0.28);
+      --border-strong: rgba(8, 76, 48, 0.48);
     }
   }
 
@@ -108,6 +138,8 @@
     touch-action: manipulation;
     font-family: var(--font-sans);
     background-color: var(--bg-canvas);
+    background-image: var(--bg-ambient-mesh);
+    background-attachment: fixed;
     color: var(--text-primary);
     font-size: 15px;
     line-height: 1.48;
@@ -171,32 +203,71 @@
   }
 }
 
-/* Telegram Liquid Glass & Native Grouped Surfaces */
+/* EVOLYS Telegram Liquid Glass Refraction Surfaces */
+.evolys-liquid-orb {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(72px);
+  pointer-events: none;
+  will-change: transform;
+}
+
 .tg-glass {
   background-color: var(--tg-glass-bg);
-  backdrop-filter: blur(26px) saturate(190%);
-  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(30px) saturate(200%);
+  -webkit-backdrop-filter: blur(30px) saturate(200%);
+  box-shadow: 0 1px 0 var(--tg-glass-border) inset, 0 8px 28px rgba(10, 34, 72, 0.10);
+}
+
+.tg-glass-sheet {
+  background-color: var(--tg-glass-sheet-bg);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(36px) saturate(210%);
+  -webkit-backdrop-filter: blur(36px) saturate(210%);
+  box-shadow: var(--shadow-soft);
 }
 
 .tg-glass-pill {
   background-color: var(--tg-glass-btn);
-  backdrop-filter: blur(18px) saturate(170%);
-  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
   border: 1px solid var(--border-hairline);
 }
 
 .tg-dock {
   background-color: var(--tg-glass-bg);
-  backdrop-filter: blur(28px) saturate(200%);
-  -webkit-backdrop-filter: blur(28px) saturate(200%);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(34px) saturate(210%);
+  -webkit-backdrop-filter: blur(34px) saturate(210%);
   border: 1px solid var(--tg-glass-border);
   box-shadow: var(--tg-dock-shadow);
 }
 
 .tg-group {
   background-color: var(--bg-surface);
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
   border: 1px solid var(--border-hairline);
-  border-radius: 18px;
+  border-radius: 20px;
+  box-shadow: var(--shadow-soft);
+}
+
+/* Automatic frosted liquid-glass refraction across surface panels */
+[class*="bg-[var(--bg-surface)]"] {
+  background-image: var(--glass-sheen);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
+  box-shadow: var(--shadow-soft);
+}
+
+/* Keep modal & dialog surfaces cleanly legible while preserving frosted liquid glass */
+[role="dialog"] > [class*="bg-[var(--bg-surface)]"],
+[role="dialog"] .tg-glass-sheet {
+  background-color: var(--tg-glass-sheet-bg);
+  backdrop-filter: blur(36px) saturate(210%);
+  -webkit-backdrop-filter: blur(36px) saturate(210%);
 }
 
 .tg-row-btn {
@@ -223,7 +294,7 @@
 .tg-icon-tile {
   width: 30px;
   height: 30px;
-  border-radius: 8px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

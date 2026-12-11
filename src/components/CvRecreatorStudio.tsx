@@ -823,7 +823,7 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
                         type="button"
                         disabled={isFetchingLinkedIn}
                         onClick={handleImportLinkedInIdentity}
-                        className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1 text-xs font-semibold text-white bg-[#0A66C2] hover:bg-[#004182] disabled:opacity-60 rounded-lg cursor-pointer shrink-0"
+                        className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-full cursor-pointer shrink-0"
                       >
                         {isFetchingLinkedIn ? (
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />

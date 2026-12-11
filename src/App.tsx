@@ -491,7 +491,7 @@ export default function App() {
     document.documentElement.style.colorScheme = themeMode === 'light' ? 'light' : 'dark';
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', themeMode === 'dark' ? '#000000' : '#f2f2f7');
+      metaTheme.setAttribute('content', themeMode === 'dark' ? '#07090b' : '#f1f4f6');
     }
   }, [themeMode]);
 
@@ -2252,11 +2252,39 @@ export default function App() {
 
   return (
     <div
-      className={`min-h-dvh w-full max-w-full overflow-x-clip flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)] ${
+      className={`relative isolate min-h-dvh w-full max-w-full overflow-x-clip flex flex-col bg-transparent text-[var(--text-primary)] ${
         currentUser ? 'pb-24 md:pb-0' : ''
       }`}
     >
-      {/* Telegram-inspired Frosted Glass Top Bar */}
+      {/* Subtle Neutral & Bottle-Green Ambient Light Layer */}
+      <div
+        aria-hidden="true"
+        className="fixed inset-0 -z-10 pointer-events-none overflow-hidden bg-[var(--bg-canvas)]"
+      >
+        <div
+          className="evolys-liquid-orb -top-28 -left-24 w-[380px] h-[380px] sm:w-[540px] sm:h-[540px] opacity-60 dark:opacity-75"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(8, 76, 48, 0.14) 0%, rgba(148, 163, 184, 0.08) 55%, transparent 76%)',
+          }}
+        />
+        <div
+          className="evolys-liquid-orb top-[22%] -right-28 w-[340px] h-[340px] sm:w-[480px] sm:h-[480px] opacity-55 dark:opacity-70"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(148, 163, 184, 0.14) 0%, rgba(8, 76, 48, 0.08) 55%, transparent 76%)',
+          }}
+        />
+        <div
+          className="evolys-liquid-orb -bottom-24 right-[12%] w-[360px] h-[360px] sm:w-[520px] sm:h-[520px] opacity-55 dark:opacity-70"
+          style={{
+            background:
+              'radial-gradient(circle, rgba(15, 104, 66, 0.12) 0%, rgba(148, 163, 184, 0.06) 55%, transparent 76%)',
+          }}
+        />
+      </div>
+
+      {/* Telegram-inspired Frosted Liquid Glass Top Bar */}
       <header className="sticky top-0 z-30 w-full tg-glass border-b border-[var(--border-hairline)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: EVOLYS Brand Mark */}
@@ -2316,7 +2344,7 @@ export default function App() {
                   <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
                 </button>
                 {openNavDropdown === 'cv' && (
-                  <div className="absolute left-0 mt-2 w-64 rounded-2xl tg-glass border border-[var(--border-hairline)] shadow-[0_16px_44px_rgba(0,0,0,0.22)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
+                  <div className="absolute left-0 mt-2 w-64 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
                     <button
                       type="button"
                       onClick={() => {
@@ -2460,7 +2488,7 @@ export default function App() {
                   <span className="hidden lg:inline">{isEn ? 'More' : 'Plus'}</span>
                 </button>
                 {openNavDropdown === 'more' && (
-                  <div className="absolute right-0 mt-2 w-60 rounded-2xl tg-glass border border-[var(--border-hairline)] shadow-[0_16px_44px_rgba(0,0,0,0.22)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
+                  <div className="absolute right-0 mt-2 w-60 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
                     <button
                       type="button"
                       onClick={() => {
@@ -3434,7 +3462,7 @@ export default function App() {
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="bg-[var(--bg-canvas)] border-t border-[var(--border-hairline)] rounded-t-[28px] px-4 pt-3 pb-8 space-y-4 shadow-2xl max-h-[86dvh] overflow-y-auto safe-bottom-nav animate-evolys-enter"
+                className="tg-glass-sheet border-t border-[var(--border-hairline)] rounded-t-[28px] px-4 pt-3 pb-8 space-y-4 max-h-[86dvh] overflow-y-auto safe-bottom-nav animate-evolys-enter"
               >
                 <div className="w-10 h-1 rounded-full bg-[var(--text-tertiary)]/35 mx-auto" />
                 <div className="flex items-center justify-between px-1">
@@ -3457,7 +3485,7 @@ export default function App() {
                       id: 'recreate' as const,
                       label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
                       icon: FileCheck2,
-                      color: '#007AFF',
+                      color: '#084C30',
                       run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
                     },
                     {
@@ -3522,7 +3550,7 @@ export default function App() {
                       id: 'boutique' as const,
                       label: isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS',
                       icon: ShoppingBag,
-                      color: '#32ADE6',
+                      color: '#0F6842',
                       run: () => setActiveView('boutique'),
                     },
                     {

@@ -880,7 +880,7 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-3xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-t-[24px] sm:rounded-[24px] max-h-[92dvh] flex flex-col overflow-hidden shadow-2xl"
+            className="w-full max-w-3xl tg-glass-sheet border border-[var(--border-hairline)] rounded-t-[24px] sm:rounded-[24px] max-h-[92dvh] flex flex-col overflow-hidden"
           >
             {/* Modal Header */}
             <div className="p-4 sm:p-5 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">

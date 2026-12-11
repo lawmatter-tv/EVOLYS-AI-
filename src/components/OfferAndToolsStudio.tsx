@@ -1560,7 +1560,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                       job.deadlineStatus === 'urgent'
                         ? 'bg-red-500/15 text-red-700 dark:text-red-300 border-red-500/30'
                         : job.deadlineStatus === 'open'
-                          ? 'bg-sky-500/10 text-sky-700 dark:text-sky-300 border-sky-500/25'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] border-[var(--accent)]/25'
                           : 'bg-[var(--bg-grouped)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
 
                     return (

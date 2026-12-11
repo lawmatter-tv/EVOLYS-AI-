@@ -58,6 +58,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
             setTimeout(onFinish, 100);
           }}
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--bg-canvas)] px-6 select-none cursor-pointer"
+          style={{ backgroundImage: 'var(--bg-ambient-mesh)' }}
           aria-label="EVOLYS"
         >
           <div className="relative flex flex-col items-center gap-5">
@@ -65,7 +66,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
               initial={{ scale: 0.84, opacity: 0, y: 10 }}
               animate={{ scale: 1, opacity: 1, y: 0 }}
               transition={{ duration: 0.65, ease: [0.22, 1, 0.36, 1] }}
-              className="relative flex items-center justify-center px-8 py-6 rounded-[24px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)]"
+              className="relative flex items-center justify-center px-8 py-6 rounded-[24px] tg-group"
             >
               {!imgError ? (
                 <img
