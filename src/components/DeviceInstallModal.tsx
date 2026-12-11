@@ -245,7 +245,7 @@ Categories=Office;Utility;
             <img
               src="/pwa-192x192.png"
               alt="EVOLYS"
-              className="w-11 h-11 rounded-[12px] border border-[var(--border-hairline)] object-contain bg-white shrink-0"
+              className="w-11 h-11 rounded-[12px] border border-[var(--border-hairline)] object-cover bg-[#047BFB] shrink-0"
             />
             <div>
               <h3 className="text-base font-bold text-[var(--text-primary)]">
@@ -520,7 +520,7 @@ export const StartupInstallPromptBanner: React.FC<StartupInstallPromptBannerProp
         <img
           src="/pwa-192x192.png"
           alt="EVOLYS"
-          className="w-9 h-9 rounded-[10px] border border-[var(--border-hairline)] object-contain bg-white shrink-0"
+          className="w-9 h-9 rounded-[10px] border border-[var(--border-hairline)] object-cover bg-[#047BFB] shrink-0"
         />
         <div className="min-w-0">
           <p className="text-xs font-semibold text-[var(--text-primary)]">
