@@ -73,7 +73,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
                   src="/assets/aistudio/image_74900d68.png"
                   alt="EVOLYS"
                   onError={() => setImgError(true)}
-                  className="h-11 sm:h-14 w-auto object-contain dark:brightness-0 dark:invert"
+                  className="h-11 sm:h-14 w-auto object-contain dark:brightness-125"
                 />
               ) : (
                 <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--accent-text)]">

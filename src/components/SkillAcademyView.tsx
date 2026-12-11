@@ -125,7 +125,7 @@ const PRESET_COMPETENCIES = [
     labelEn: 'Excel & Data Analysis',
     catFr: 'Bureautique & Pilotage',
     catEn: 'Spreadsheets & Analytics',
-    color: '#0a4d30',
+    color: '#007AFF',
   },
   {
     id: 'design',
@@ -133,7 +133,7 @@ const PRESET_COMPETENCIES = [
     labelEn: 'Graphic & UI Design',
     catFr: 'Création visuelle',
     catEn: 'Visual Design',
-    color: '#0f766e',
+    color: '#0284C7',
   },
   {
     id: 'speaking',
@@ -141,7 +141,7 @@ const PRESET_COMPETENCIES = [
     labelEn: 'Public Speaking & Pitch',
     catFr: 'Communication',
     catEn: 'Communication',
-    color: '#b45309',
+    color: '#2563EB',
   },
   {
     id: 'project',
@@ -149,7 +149,7 @@ const PRESET_COMPETENCIES = [
     labelEn: 'Project Management & Leadership',
     catFr: 'Management & Méthode',
     catEn: 'Management & Method',
-    color: '#15803d',
+    color: '#1D4ED8',
   },
   {
     id: 'code',
@@ -157,7 +157,7 @@ const PRESET_COMPETENCIES = [
     labelEn: 'Programming & Automation',
     catFr: 'Tech & Développement',
     catEn: 'Tech & Engineering',
-    color: '#0369a1',
+    color: '#0369A1',
   },
   {
     id: 'marketing',
@@ -165,7 +165,7 @@ const PRESET_COMPETENCIES = [
     labelEn: 'Digital Marketing & Sales',
     catFr: 'Croissance & Business',
     catEn: 'Growth & Business',
-    color: '#168050',
+    color: '#0A84FF',
   },
 ];
 
@@ -213,14 +213,14 @@ function escapeXmlText(text: string): string {
 }
 
 const UNIQUE_COVER_PALETTES: Array<{ bg1: string; bg2: string; accent: string; soft: string }> = [
-  { bg1: '#064e3b', bg2: '#0f766e', accent: '#34d399', soft: '#d1fae5' },
+  { bg1: '#004ea8', bg2: '#007aff', accent: '#60a5fa', soft: '#dbeafe' },
   { bg1: '#1e3a8a', bg2: '#0369a1', accent: '#38bdf8', soft: '#e0f2fe' },
-  { bg1: '#3b0764', bg2: '#6d28d9', accent: '#c084fc', soft: '#f3e8ff' },
-  { bg1: '#7c2d12', bg2: '#b45309', accent: '#fbbf24', soft: '#fef3c7' },
-  { bg1: '#14532d', bg2: '#15803d', accent: '#4ade80', soft: '#dcfce7' },
+  { bg1: '#075985', bg2: '#0284c7', accent: '#7dd3fc', soft: '#e0f2fe' },
+  { bg1: '#172554', bg2: '#2563eb', accent: '#93c5fd', soft: '#dbeafe' },
+  { bg1: '#0c4a6e', bg2: '#0a84ff', accent: '#38bdf8', soft: '#e0f2fe' },
   { bg1: '#0f172a', bg2: '#1d4ed8', accent: '#60a5fa', soft: '#dbeafe' },
-  { bg1: '#701a75', bg2: '#be185d', accent: '#f472b6', soft: '#fce7f3' },
-  { bg1: '#134e4a', bg2: '#047857', accent: '#2dd4bf', soft: '#ccfbf1' },
+  { bg1: '#1e40af', bg2: '#0284c7', accent: '#38bdf8', soft: '#e0f2fe' },
+  { bg1: '#003d82', bg2: '#0066d6', accent: '#5ac8fa', soft: '#e0f2fe' },
 ];
 
 function buildUniqueTopicCoverSvg(topic: string, subtitle?: string): string {
@@ -391,8 +391,8 @@ const DrawSketchBoard: React.FC<{
   }, [replaySeed]);
 
   const activeText = activeScene === 0 ? s1 : activeScene === 1 ? s2 : s3 || diagram.title;
-  const coachBg = activeScene === 0 ? '#fef3c7' : activeScene === 1 ? '#d1fae5' : '#dbeafe';
-  const badgeColor = activeScene === 0 ? '#d97706' : activeScene === 1 ? '#059669' : '#2563eb';
+  const coachBg = activeScene === 0 ? '#eff6ff' : activeScene === 1 ? '#e0f2fe' : '#dbeafe';
+  const badgeColor = activeScene === 0 ? '#007aff' : activeScene === 1 ? '#0284c7' : '#1d4ed8';
   const sceneTitle =
     activeScene === 0
       ? isEn
@@ -444,15 +444,15 @@ const DrawSketchBoard: React.FC<{
           <ellipse cx="365" cy="40" rx="40" ry="13" fill="#ffffff" opacity="0.65">
             <animateTransform attributeName="transform" type="translate" values="0,0;-10,0;0,0" dur="6s" repeatCount="indefinite" />
           </ellipse>
-          <rect x="0" y="162" width="440" height="43" fill="#bbf7d0" opacity="0.6" />
-          <line x1="0" y1="162" x2="440" y2="162" stroke="#16a34a" strokeWidth="2.5" opacity="0.4" />
+          <rect x="0" y="162" width="440" height="43" fill="#bfdbfe" opacity="0.55" />
+          <line x1="0" y1="162" x2="440" y2="162" stroke="#007aff" strokeWidth="2.5" opacity="0.4" />
 
           {/* Animated Cartoon Coach Character (left side) */}
           <g transform="translate(36, 56)">
             {/* Subtle bounce animation */}
             <animateTransform attributeName="transform" type="translate" values="36,56;36,51;36,56" dur="2.2s" repeatCount="indefinite" />
             {/* Body / Blazer */}
-            <path d="M 18 76 Q 42 64 66 76 L 72 110 L 12 110 Z" fill="#0a4d30" stroke="#062e1d" strokeWidth="2" />
+            <path d="M 18 76 Q 42 64 66 76 L 72 110 L 12 110 Z" fill="#007aff" stroke="#004ea8" strokeWidth="2" />
             <path d="M 35 72 L 42 96 L 49 72 Z" fill="#ffffff" />
             {/* Waving cartoon arm */}
             <path d="M 64 78 Q 84 62 92 48" fill="none" stroke="#c68642" strokeWidth="7" strokeLinecap="round">
@@ -967,13 +967,13 @@ function getPathOffsetPx(index: number): number {
 }
 
 const CONFETTI_SPECS = [
-  { x: '-140px', y: '-80px', bg: '#0a4d30', delay: '0ms' },
-  { x: '-90px', y: '-120px', bg: '#168050', delay: '60ms' },
-  { x: '-35px', y: '-135px', bg: '#f59e0b', delay: '110ms' },
-  { x: '35px', y: '-135px', bg: '#10b981', delay: '40ms' },
-  { x: '95px', y: '-115px', bg: '#fbbf24', delay: '90ms' },
-  { x: '145px', y: '-75px', bg: '#168050', delay: '130ms' },
-  { x: '-110px', y: '-40px', bg: '#0a4d30', delay: '80ms' },
+  { x: '-140px', y: '-80px', bg: '#007aff', delay: '0ms' },
+  { x: '-90px', y: '-120px', bg: '#0a84ff', delay: '60ms' },
+  { x: '-35px', y: '-135px', bg: '#fbbf24', delay: '110ms' },
+  { x: '35px', y: '-135px', bg: '#38bdf8', delay: '40ms' },
+  { x: '95px', y: '-115px', bg: '#2aabee', delay: '90ms' },
+  { x: '145px', y: '-75px', bg: '#1d4ed8', delay: '130ms' },
+  { x: '-110px', y: '-40px', bg: '#007aff', delay: '80ms' },
   { x: '115px', y: '-35px', bg: '#fbbf24', delay: '150ms' },
 ];
 

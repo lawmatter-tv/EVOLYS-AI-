@@ -1557,7 +1557,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                       className="w-full min-h-[56px] py-2.5 flex items-center justify-between gap-3 text-left hover:opacity-80 transition-opacity cursor-pointer"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#148052] to-[#084C30] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-br from-[#2AABEE] to-[#007AFF] text-white text-xs font-bold flex items-center justify-center shrink-0">
                           {initials}
                         </div>
                         <div className="min-w-0">

@@ -491,7 +491,7 @@ export default function App() {
     document.documentElement.style.colorScheme = themeMode === 'light' ? 'light' : 'dark';
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', themeMode === 'dark' ? '#07090b' : '#f1f4f6');
+      metaTheme.setAttribute('content', themeMode === 'dark' ? '#07090d' : '#f2f2f7');
     }
   }, [themeMode]);
 
@@ -2256,7 +2256,7 @@ export default function App() {
         currentUser ? 'pb-24 md:pb-0' : ''
       }`}
     >
-      {/* Subtle Neutral & Bottle-Green Ambient Light Layer */}
+      {/* Subtle Telegram Blue Ambient Light Layer */}
       <div
         aria-hidden="true"
         className="fixed inset-0 -z-10 pointer-events-none overflow-hidden bg-[var(--bg-canvas)]"
@@ -2265,21 +2265,21 @@ export default function App() {
           className="evolys-liquid-orb -top-28 -left-24 w-[380px] h-[380px] sm:w-[540px] sm:h-[540px] opacity-60 dark:opacity-75"
           style={{
             background:
-              'radial-gradient(circle, rgba(8, 76, 48, 0.14) 0%, rgba(148, 163, 184, 0.08) 55%, transparent 76%)',
+              'radial-gradient(circle, rgba(0, 122, 255, 0.15) 0%, rgba(148, 163, 184, 0.08) 55%, transparent 76%)',
           }}
         />
         <div
           className="evolys-liquid-orb top-[22%] -right-28 w-[340px] h-[340px] sm:w-[480px] sm:h-[480px] opacity-55 dark:opacity-70"
           style={{
             background:
-              'radial-gradient(circle, rgba(148, 163, 184, 0.14) 0%, rgba(8, 76, 48, 0.08) 55%, transparent 76%)',
+              'radial-gradient(circle, rgba(42, 171, 238, 0.14) 0%, rgba(0, 122, 255, 0.08) 55%, transparent 76%)',
           }}
         />
         <div
           className="evolys-liquid-orb -bottom-24 right-[12%] w-[360px] h-[360px] sm:w-[520px] sm:h-[520px] opacity-55 dark:opacity-70"
           style={{
             background:
-              'radial-gradient(circle, rgba(15, 104, 66, 0.12) 0%, rgba(148, 163, 184, 0.06) 55%, transparent 76%)',
+              'radial-gradient(circle, rgba(10, 132, 255, 0.12) 0%, rgba(148, 163, 184, 0.06) 55%, transparent 76%)',
           }}
         />
       </div>
@@ -2305,7 +2305,7 @@ export default function App() {
                 src="/assets/aistudio/image_74900d68.png"
                 alt="EVOLYS"
                 onError={() => setLogoLoadError(true)}
-                className="h-5 sm:h-6 w-auto object-contain dark:brightness-0 dark:invert"
+                className="h-5 sm:h-6 w-auto object-contain dark:brightness-125"
               />
             ) : (
               <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--accent-text)]">
@@ -3485,7 +3485,7 @@ export default function App() {
                       id: 'recreate' as const,
                       label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
                       icon: FileCheck2,
-                      color: '#084C30',
+                      color: '#007AFF',
                       run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
                     },
                     {
@@ -3550,7 +3550,7 @@ export default function App() {
                       id: 'boutique' as const,
                       label: isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS',
                       icon: ShoppingBag,
-                      color: '#0F6842',
+                      color: '#32ADE6',
                       run: () => setActiveView('boutique'),
                     },
                     {

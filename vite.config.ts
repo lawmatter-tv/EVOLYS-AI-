@@ -26,7 +26,7 @@ export default defineConfig(() => {
           short_name: 'EVOLYS',
           description:
             "Plateforme d'employabilité EVOLYS : analyse ATS, correction IA, recréation PDF, offres d'emploi et entretien.",
-          theme_color: '#084c30',
+          theme_color: '#007aff',
           background_color: '#ffffff',
           display: 'standalone',
           orientation: 'portrait-primary',

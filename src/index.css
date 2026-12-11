@@ -14,78 +14,78 @@
     --font-sans: "Manrope", -apple-system, BlinkMacSystemFont, sans-serif;
     --font-mono: "Space Grotesk", "Outfit", -apple-system, BlinkMacSystemFont, sans-serif;
 
-    /* EVOLYS Telegram Liquid Glass — Clean Neutral Daylight Canvas + Logo Bottle Green Accents */
-    --bg-canvas: #f1f4f6;
-    --bg-surface: rgba(255, 255, 255, 0.72);
-    --bg-grouped: rgba(8, 76, 48, 0.045);
-    --bg-elevated: rgba(8, 76, 48, 0.09);
+    /* EVOLYS Telegram Liquid Glass — Clean Daylight Canvas + Telegram Blue Accents */
+    --bg-canvas: #f2f2f7;
+    --bg-surface: rgba(255, 255, 255, 0.74);
+    --bg-grouped: rgba(0, 122, 255, 0.045);
+    --bg-elevated: rgba(0, 122, 255, 0.09);
     --bg-paper-mat: #eaecef;
 
-    --text-primary: #0b1412;
-    --text-secondary: #4a5552;
-    --text-tertiary: #7a8582;
+    --text-primary: #0b1424;
+    --text-secondary: #43536b;
+    --text-tertiary: #73839b;
 
-    --border-hairline: rgba(15, 30, 24, 0.10);
-    --border-strong: rgba(8, 76, 48, 0.26);
+    --border-hairline: rgba(60, 60, 67, 0.11);
+    --border-strong: rgba(0, 122, 255, 0.28);
 
-    /* Exact EVOLYS Logo Bottle Green Accent */
-    --accent: #084c30;
-    --accent-hover: #0b633f;
-    --accent-depth: #053320;
-    --accent-soft: rgba(8, 76, 48, 0.11);
-    --accent-text: #084c30;
+    /* Primary EVOLYS Telegram Blue Accent */
+    --accent: #007aff;
+    --accent-hover: #0066d6;
+    --accent-depth: #0055b8;
+    --accent-soft: rgba(0, 122, 255, 0.11);
+    --accent-text: #007aff;
 
     /* Translucent Liquid Glass & Specular Refraction Tokens */
     --glass-sheen: linear-gradient(
       148deg,
       rgba(255, 255, 255, 0.78) 0%,
-      rgba(246, 250, 248, 0.34) 48%,
-      rgba(232, 240, 236, 0.26) 100%
+      rgba(244, 248, 255, 0.34) 48%,
+      rgba(228, 238, 252, 0.26) 100%
     );
-    --shadow-soft: 0 12px 34px rgba(10, 28, 20, 0.07),
+    --shadow-soft: 0 12px 34px rgba(10, 28, 56, 0.07),
       0 1.5px 0 rgba(255, 255, 255, 0.94) inset,
-      0 -1px 0 rgba(8, 76, 48, 0.06) inset;
-    --tg-glass-bg: rgba(252, 253, 253, 0.74);
-    --tg-glass-sheet-bg: rgba(250, 252, 251, 0.88);
-    --tg-glass-btn: rgba(255, 255, 255, 0.60);
+      0 -1px 0 rgba(0, 122, 255, 0.06) inset;
+    --tg-glass-bg: rgba(250, 252, 255, 0.76);
+    --tg-glass-sheet-bg: rgba(248, 251, 255, 0.88);
+    --tg-glass-btn: rgba(255, 255, 255, 0.62);
     --tg-glass-border: rgba(255, 255, 255, 0.92);
-    --tg-dock-shadow: 0 18px 46px rgba(8, 40, 26, 0.14),
+    --tg-dock-shadow: 0 18px 46px rgba(0, 66, 158, 0.14),
       0 1.5px 0 rgba(255, 255, 255, 0.96) inset,
-      0 0 0 1px rgba(8, 76, 48, 0.09);
-    --bg-ambient-mesh: radial-gradient(ellipse 80% 55% at 8% -5%, rgba(8, 76, 48, 0.09), transparent 65%),
-      radial-gradient(ellipse 70% 50% at 95% 15%, rgba(148, 163, 184, 0.14), transparent 60%),
-      radial-gradient(ellipse 75% 55% at 48% 105%, rgba(8, 76, 48, 0.07), transparent 65%);
+      0 0 0 1px rgba(0, 122, 255, 0.09);
+    --bg-ambient-mesh: radial-gradient(ellipse 80% 55% at 8% -5%, rgba(0, 122, 255, 0.10), transparent 65%),
+      radial-gradient(ellipse 70% 50% at 95% 15%, rgba(42, 171, 238, 0.11), transparent 60%),
+      radial-gradient(ellipse 75% 55% at 48% 105%, rgba(148, 163, 184, 0.12), transparent 65%);
 
-    --status-ok: #15803d;
-    --status-ok-bg: rgba(21, 128, 61, 0.14);
-    --status-warn: #d97706;
-    --status-warn-bg: rgba(217, 119, 6, 0.14);
-    --status-err: #dc2626;
-    --status-err-bg: rgba(220, 38, 38, 0.14);
+    --status-ok: #34c759;
+    --status-ok-bg: rgba(52, 199, 89, 0.13);
+    --status-warn: #ff9500;
+    --status-warn-bg: rgba(255, 149, 0, 0.13);
+    --status-err: #ff3b30;
+    --status-err-bg: rgba(255, 59, 48, 0.13);
     color-scheme: light;
   }
 
   :root[data-theme="dark"] {
-    /* EVOLYS Telegram Liquid Glass — Clean OLED Obsidian + Logo Bottle Green Accents */
-    --bg-canvas: #07090b;
-    --bg-surface: rgba(24, 28, 31, 0.66);
-    --bg-grouped: rgba(34, 39, 43, 0.56);
-    --bg-elevated: rgba(44, 50, 55, 0.68);
-    --bg-paper-mat: #111417;
+    /* EVOLYS Telegram Liquid Glass — Clean OLED Obsidian + Telegram Blue Accents */
+    --bg-canvas: #07090d;
+    --bg-surface: rgba(24, 28, 34, 0.68);
+    --bg-grouped: rgba(34, 39, 46, 0.58);
+    --bg-elevated: rgba(44, 51, 60, 0.68);
+    --bg-paper-mat: #11141a;
 
-    --text-primary: #f4f7f6;
-    --text-secondary: #a1aba7;
-    --text-tertiary: #6d7773;
+    --text-primary: #f4f7fc;
+    --text-secondary: #9ca7b8;
+    --text-tertiary: #6a7585;
 
     --border-hairline: rgba(255, 255, 255, 0.10);
-    --border-strong: rgba(69, 209, 140, 0.28);
+    --border-strong: rgba(77, 163, 255, 0.30);
 
-    /* Luminous Bottle Green Accent (Dark) */
-    --accent: #0f6842;
-    --accent-hover: #148052;
-    --accent-depth: #084c30;
-    --accent-soft: rgba(20, 128, 82, 0.22);
-    --accent-text: #45d18c;
+    /* Luminous Telegram Blue Accent (Dark) */
+    --accent: #0a84ff;
+    --accent-hover: #2d95ff;
+    --accent-depth: #0066cc;
+    --accent-soft: rgba(10, 132, 255, 0.18);
+    --accent-text: #4da3ff;
 
     /* Translucent Liquid Glass & Specular Refraction Tokens (Dark) */
     --glass-sheen: linear-gradient(
@@ -96,16 +96,16 @@
     );
     --shadow-soft: 0 16px 40px rgba(0, 0, 0, 0.52),
       0 1px 0 rgba(255, 255, 255, 0.12) inset,
-      0 -1px 0 rgba(8, 76, 48, 0.22) inset;
-    --tg-glass-bg: rgba(22, 25, 28, 0.68);
-    --tg-glass-sheet-bg: rgba(20, 23, 26, 0.86);
+      0 -1px 0 rgba(10, 132, 255, 0.18) inset;
+    --tg-glass-bg: rgba(22, 25, 31, 0.70);
+    --tg-glass-sheet-bg: rgba(20, 23, 29, 0.86);
     --tg-glass-btn: rgba(255, 255, 255, 0.09);
     --tg-glass-border: rgba(255, 255, 255, 0.15);
     --tg-dock-shadow: 0 20px 50px rgba(0, 0, 0, 0.68),
       0 1.5px 0 rgba(255, 255, 255, 0.14) inset,
-      0 0 22px rgba(8, 76, 48, 0.22);
-    --bg-ambient-mesh: radial-gradient(ellipse 80% 55% at 10% -5%, rgba(8, 76, 48, 0.16), transparent 65%),
-      radial-gradient(ellipse 70% 50% at 92% 16%, rgba(15, 104, 66, 0.12), transparent 60%),
+      0 0 22px rgba(10, 132, 255, 0.20);
+    --bg-ambient-mesh: radial-gradient(ellipse 80% 55% at 10% -5%, rgba(10, 132, 255, 0.16), transparent 65%),
+      radial-gradient(ellipse 70% 50% at 92% 16%, rgba(42, 171, 238, 0.12), transparent 60%),
       radial-gradient(ellipse 75% 55% at 48% 105%, rgba(30, 41, 59, 0.14), transparent 65%);
 
     --status-ok: #30d158;
@@ -120,8 +120,8 @@
   @media (prefers-contrast: more) {
     :root,
     :root[data-theme="light"] {
-      --border-hairline: rgba(8, 76, 48, 0.28);
-      --border-strong: rgba(8, 76, 48, 0.48);
+      --border-hairline: rgba(0, 122, 255, 0.28);
+      --border-strong: rgba(0, 122, 255, 0.48);
     }
   }
 

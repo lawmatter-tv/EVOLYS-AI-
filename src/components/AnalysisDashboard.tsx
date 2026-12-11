@@ -1346,7 +1346,7 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 {
                   id: 'recreate' as WorkspaceToolTarget,
                   icon: FileCheck2,
-                  color: '#084C30',
+                  color: '#007AFF',
                   title: isEn ? 'Improve & Recreate CV + PDF' : 'Améliorer mon CV + Export PDF',
                   desc: isEn
                     ? 'ATS-clean rebuild & selectable PDF download'
