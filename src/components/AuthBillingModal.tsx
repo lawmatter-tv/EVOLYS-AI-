@@ -979,62 +979,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   </div>
                 </div>
 
-                {(() => {
-                  if (authMode === 'forgot') return null;
-                  const hostname =
-                    typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-                  const isAiStudioOrLocalHost =
-                    hostname === 'localhost' ||
-                    hostname === '127.0.0.1' ||
-                    hostname.endsWith('.run.app');
-                  const showGoogleButton =
-                    authProviders.googleOAuthConfigured ||
-                    authProviders.supabaseConfigured ||
-                    (isFirebaseCloudEnabled() && isAiStudioOrLocalHost);
-                  const showAppleButton =
-                    authProviders.appleOAuthConfigured ||
-                    authProviders.supabaseConfigured;
-
-                  if (!showGoogleButton && !showAppleButton) return null;
-
-                  return (
-                    <div className="space-y-2.5">
-                      {showGoogleButton && (
-                        <GoogleSignInButton
-                          fullWidth
-                          disabled={loading}
-                          onClick={() => void handleSocialAuthSubmit('google')}
-                          label={isEn ? 'Continue with Google' : 'Continuer avec Google'}
-                        />
-                      )}
-                      {showAppleButton && (
-                        <button
-                          type="button"
-                          disabled={loading}
-                          onClick={() => void handleSocialAuthSubmit('apple')}
-                          className="w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-strong)] active:scale-[0.985] rounded-xl transition-all cursor-pointer disabled:opacity-60"
-                        >
-                          <span className="w-5 h-5 shrink-0 flex items-center justify-center">
-                            <svg
-                              viewBox="0 0 24 24"
-                              fill="currentColor"
-                              className="w-4 h-4 block"
-                              aria-hidden="true"
-                            >
-                              <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-                            </svg>
-                          </span>
-                          <span>{isEn ? 'Continue with Apple' : 'Continuer avec Apple'}</span>
-                        </button>
-                      )}
-                      <div className="flex items-center gap-3 text-[11px] font-medium text-[var(--text-tertiary)] pt-0.5">
-                        <span className="flex-1 h-px bg-[var(--border-hairline)]" />
-                        <span>{isEn ? 'or with email / phone' : 'ou par e-mail / téléphone'}</span>
-                        <span className="flex-1 h-px bg-[var(--border-hairline)]" />
-                      </div>
-                    </div>
-                  );
-                })()}
+                {/* Connexion sociale Google / Apple volontairement masquée : inscription et connexion directes par e-mail ou téléphone */}
 
                 <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit max-w-full">
                   <button

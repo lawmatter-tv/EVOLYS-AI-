@@ -25,6 +25,14 @@ const updateSW = registerSW({
   },
 });
 
+if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.getRegistration().then((reg) => {
+    if (!reg) {
+      navigator.serviceWorker.register('/sw-notifications.js').catch(() => {});
+    }
+  }).catch(() => {});
+}
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />

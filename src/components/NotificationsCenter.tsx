@@ -17,6 +17,7 @@ import {
 
 interface NotificationsCenterProps {
   language: AppLanguage;
+  bearerToken?: string | null;
   notifications: SmartNotification[];
   unreadCount: number;
   onMarkRead: (id?: string, all?: boolean) => Promise<void>;
@@ -41,6 +42,7 @@ interface NotificationsCenterProps {
 
 export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
   language,
+  bearerToken,
   notifications,
   unreadCount,
   onMarkRead,
@@ -71,7 +73,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
   }, [open]);
 
   const handleEnablePush = async () => {
-    const perm = await requestBrowserNotificationPermission();
+    const perm = await requestBrowserNotificationPermission(bearerToken);
     setPushPerm(perm);
   };
 

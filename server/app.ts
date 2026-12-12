@@ -56,6 +56,12 @@ import {
   CLIENT_SUPPORT_EMAIL,
   computeOptimisticRadarScores,
 } from './dossierBuilder.js';
+import {
+  generateVapidKeys,
+  PushSubscriptionRecord,
+  sendWebPushNotification,
+  VapidKeysPair,
+} from './webPush.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -707,6 +713,8 @@ interface StoreShape {
   lastAutoApplyCronDate?: string;
   adminMailConfig?: AdminMailConfigServer;
   registeredUsersHighWatermark?: number;
+  vapidKeys?: VapidKeysPair;
+  pushSubscriptions?: Record<string, PushSubscriptionRecord[]>;
 }
 
 const LEGACY_DEMO_BOUTIQUE_IDS = new Set([
@@ -770,6 +778,8 @@ function createEmptyStore(): StoreShape {
     autoApplyPreferences: {},
     lastAutoApplyCronDate: undefined,
     adminMailConfig: undefined,
+    vapidKeys: undefined,
+    pushSubscriptions: {},
   };
 }
 
@@ -855,6 +865,8 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
         lastAutoApplyCronDate: parsed.lastAutoApplyCronDate || undefined,
         adminMailConfig: parsed.adminMailConfig || undefined,
         registeredUsersHighWatermark: adjustedWatermark,
+        vapidKeys: parsed.vapidKeys || undefined,
+        pushSubscriptions: parsed.pushSubscriptions || {},
       },
     };
   } catch {
@@ -1108,6 +1120,24 @@ function mergeExternalStoreIntoLocal(store: StoreShape, remote: Partial<StoreSha
   if (!store.adminMailConfig && remote.adminMailConfig) {
     store.adminMailConfig = remote.adminMailConfig;
   }
+  if (!store.vapidKeys && remote.vapidKeys?.publicKey && remote.vapidKeys?.privateKey) {
+    store.vapidKeys = remote.vapidKeys;
+  }
+  for (const [uid, subs] of Object.entries(remote.pushSubscriptions || {})) {
+    if (!store.pushSubscriptions) store.pushSubscriptions = {};
+    const existing = store.pushSubscriptions[uid] || [];
+    const seenEndpoints = new Set(existing.map((s) => s.endpoint));
+    const mergedSubs = [...existing];
+    for (const s of subs || []) {
+      if (s?.endpoint && !seenEndpoints.has(s.endpoint)) {
+        seenEndpoints.add(s.endpoint);
+        mergedSubs.push(s);
+      }
+    }
+    if (mergedSubs.length > 0) {
+      store.pushSubscriptions[uid] = mergedSubs.slice(-8);
+    }
+  }
   store.registeredUsersHighWatermark = getRegisteredUsersCount(store);
   return addedUsers;
 }
@@ -1347,6 +1377,7 @@ async function ensureStoreHydrated(forceAudit = false): Promise<void> {
 }
 
 async function flushStoreToCloud(store: StoreShape): Promise<void> {
+  await flushPendingWebPushDispatches().catch(() => {});
   if (CUSTOM_STORE_DIR) return;
   const sb = getSupabaseAdminRestConfig();
   const kv = getKvRestConfig();
@@ -2485,6 +2516,87 @@ function escapeHtml(input: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const pendingWebPushPromises = new Set<Promise<void>>();
+
+function getOrCreateVapidKeys(store: StoreShape): {
+  keys: VapidKeysPair;
+  subject: string;
+  generatedNow: boolean;
+} {
+  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const subject = (process.env.VAPID_SUBJECT || `mailto:${SUPPORT_EMAIL}`).trim();
+  if (envPub && envPriv) {
+    return { keys: { publicKey: envPub, privateKey: envPriv }, subject, generatedNow: false };
+  }
+  if (store.vapidKeys?.publicKey && store.vapidKeys?.privateKey) {
+    return { keys: store.vapidKeys, subject, generatedNow: false };
+  }
+  const generated = generateVapidKeys();
+  store.vapidKeys = generated;
+  writeStore(store);
+  return { keys: generated, subject, generatedNow: true };
+}
+
+function enqueueWebPushForNotification(
+  store: StoreShape,
+  uid: string,
+  notif: SmartNotificationServer
+): void {
+  const subs = Array.isArray(store.pushSubscriptions?.[uid]) ? store.pushSubscriptions[uid] : [];
+  if (subs.length === 0) return;
+
+  const { keys } = getOrCreateVapidKeys(store);
+  const vapid = {
+    ...keys,
+    subject: (process.env.VAPID_SUBJECT || `mailto:${SUPPORT_EMAIL}`).trim(),
+  };
+  const payload = {
+    id: notif.id,
+    title: notif.title,
+    body: notif.body,
+    category: notif.category,
+    actionView: notif.actionView || 'applications',
+    tag: `notif_${notif.id}`,
+    createdAt: notif.createdAt,
+  };
+
+  const p = (async () => {
+    const goneEndpoints = new Set<string>();
+    await Promise.all(
+      subs.map(async (sub) => {
+        const res = await sendWebPushNotification(sub, payload, vapid);
+        if (res.gone) goneEndpoints.add(sub.endpoint);
+      })
+    );
+    if (goneEndpoints.size > 0) {
+      const freshStore = readStore();
+      const curList = Array.isArray(freshStore.pushSubscriptions?.[uid])
+        ? freshStore.pushSubscriptions[uid]
+        : [];
+      const nextList = curList.filter((s) => !goneEndpoints.has(s.endpoint));
+      if (!freshStore.pushSubscriptions) freshStore.pushSubscriptions = {};
+      freshStore.pushSubscriptions[uid] = nextList;
+      writeStore(freshStore);
+    }
+  })()
+    .catch(() => {})
+    .finally(() => {
+      pendingWebPushPromises.delete(p);
+    });
+
+  pendingWebPushPromises.add(p);
+}
+
+async function flushPendingWebPushDispatches(): Promise<void> {
+  if (pendingWebPushPromises.size === 0) return;
+  const tasks = Array.from(pendingWebPushPromises);
+  await Promise.race([
+    Promise.allSettled(tasks),
+    new Promise((resolve) => setTimeout(resolve, 4000)),
+  ]);
+}
+
 function pushNotificationInStore(
   store: StoreShape,
   uid: string,
@@ -2524,6 +2636,7 @@ function pushNotificationInStore(
   };
   store.notifications[uid] = [created, ...existing].slice(0, 60);
   realtimeBus.emit('event', { targetUid: uid, type: 'notification', data: created });
+  enqueueWebPushForNotification(store, uid, created);
   return created;
 }
 
@@ -8530,7 +8643,75 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         actionView: 'tools',
       });
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ notification: created });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/notifications/push-public-key', async (_req: Request, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const store = readStore();
+      const { keys, generatedNow } = getOrCreateVapidKeys(store);
+      if (generatedNow) {
+        await flushStoreToCloud(store);
+      }
+      res.json({ publicKey: keys.publicKey });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/notifications/push-subscribe', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const sub = req.body?.subscription || req.body;
+      const endpoint = typeof sub?.endpoint === 'string' ? sub.endpoint.trim() : '';
+      const p256dh = typeof sub?.keys?.p256dh === 'string' ? sub.keys.p256dh.trim() : '';
+      const authKey = typeof sub?.keys?.auth === 'string' ? sub.keys.auth.trim() : '';
+      if (!endpoint.startsWith('https://') || !p256dh || !authKey) {
+        res.status(400).json({ error: 'Abonnement push invalide.' });
+        return;
+      }
+
+      const store = readStore();
+      const uid = req.authUid!;
+      if (!store.pushSubscriptions) store.pushSubscriptions = {};
+      const existing = Array.isArray(store.pushSubscriptions[uid]) ? store.pushSubscriptions[uid] : [];
+      const record: PushSubscriptionRecord = {
+        endpoint,
+        expirationTime: typeof sub?.expirationTime === 'number' ? sub.expirationTime : null,
+        keys: { p256dh, auth: authKey },
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 180),
+        updatedAt: new Date().toISOString(),
+      };
+      store.pushSubscriptions[uid] = [
+        ...existing.filter((s) => s.endpoint !== endpoint),
+        record,
+      ].slice(-8);
+      writeStore(store);
+      await flushStoreToCloud(store);
+      res.json({ ok: true, count: store.pushSubscriptions[uid].length });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/notifications/push-unsubscribe', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+      const store = readStore();
+      const uid = req.authUid!;
+      const existing = Array.isArray(store.pushSubscriptions?.[uid]) ? store.pushSubscriptions[uid] : [];
+      if (endpoint && store.pushSubscriptions) {
+        store.pushSubscriptions[uid] = existing.filter((s) => s.endpoint !== endpoint);
+        writeStore(store);
+        await flushStoreToCloud(store);
+      }
+      res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
     }

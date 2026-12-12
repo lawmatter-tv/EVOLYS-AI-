@@ -407,11 +407,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-[12px] text-[var(--text-secondary)] truncate">
                   {pushPerm === 'granted'
                     ? isEn
-                      ? 'Enabled on this device'
-                      : 'Activées sur cet appareil'
+                      ? 'Enabled outside app & offline'
+                      : 'Actives hors app & hors ligne'
                     : isEn
-                      ? 'Instant interview & draft alerts'
-                      : 'Alertes d’entretien et brouillons'}
+                      ? 'Alerts outside app & offline'
+                      : 'Alertes même hors app & hors ligne'}
                 </p>
               </div>
             </div>
@@ -419,7 +419,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               type="button"
               disabled={pushPerm === 'granted'}
               onClick={async () => {
-                const res = await requestBrowserNotificationPermission();
+                const res = await requestBrowserNotificationPermission(bearerToken);
                 setPushPerm(res);
               }}
               className={`min-h-[32px] px-3.5 py-1 text-xs font-semibold rounded-full transition-all cursor-pointer shrink-0 ${

@@ -70,8 +70,14 @@ import {
 } from './firebase';
 import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
 import {
+  readCachedNotificationsOffline,
   requestBrowserNotificationPermission,
   showBrowserPushNotification,
+  subscribeDeviceToWebPush,
+  syncOfflineNotificationReminders,
+  syncSwNotificationState,
+  triggerOfflineReminderCheck,
+  writeCachedNotificationsOffline,
 } from './utils/notifications';
 import { ImportLanding } from './components/ImportLanding';
 import { AnalysisDashboard, WorkspaceToolTarget } from './components/AnalysisDashboard';
@@ -1410,7 +1416,31 @@ export default function App() {
 
   useEffect(() => {
     setUnreadCount(notifications.filter((n) => !n.read).length);
-  }, [notifications]);
+    if (currentUser?.uid) {
+      writeCachedNotificationsOffline(currentUser.uid, notifications);
+      void syncSwNotificationState({
+        bearerToken: otpBearerToken,
+        seenIds: Array.from(seenNotifIdsRef.current),
+        notifications,
+      });
+    }
+  }, [notifications, currentUser?.uid, otpBearerToken]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    void syncOfflineNotificationReminders({
+      applications,
+      currentUser,
+      language,
+    });
+  }, [applications, currentUser, language]);
+
+  useEffect(() => {
+    if (!currentUser || !otpBearerToken) return;
+    if (notifPermission === 'granted') {
+      void subscribeDeviceToWebPush(otpBearerToken);
+    }
+  }, [currentUser?.uid, otpBearerToken, notifPermission]);
 
   const refreshNotifications = async (firePushForNew = false) => {
     if (!currentUser) return;
@@ -1466,7 +1496,16 @@ export default function App() {
       return;
     }
 
+    const offlineCached = readCachedNotificationsOffline(currentUser.uid);
+    if (offlineCached.length > 0) {
+      setNotifications((prev) => {
+        if (prev.length > 0) return prev;
+        return offlineCached;
+      });
+    }
+
     void refreshNotifications(false);
+    void triggerOfflineReminderCheck();
 
     let cancelled = false;
     let es: EventSource | null = null;
@@ -1660,14 +1699,28 @@ export default function App() {
       }
     };
 
+    const handleOnlineReconnect = () => {
+      void refreshNotifications(true);
+      void triggerOfflineReminderCheck();
+      if (Notification.permission === 'granted' && otpBearerToken) {
+        void subscribeDeviceToWebPush(otpBearerToken);
+      }
+    };
+    const offlineReminderTimer = setInterval(() => {
+      void triggerOfflineReminderCheck();
+    }, 60000);
+
     const pollTimer = setInterval(syncLiveNow, 10000);
     window.addEventListener('focus', syncLiveNow);
+    window.addEventListener('online', handleOnlineReconnect);
     document.addEventListener('visibilitychange', syncLiveNow);
 
     return () => {
       cancelled = true;
       clearInterval(pollTimer);
+      clearInterval(offlineReminderTimer);
       window.removeEventListener('focus', syncLiveNow);
+      window.removeEventListener('online', handleOnlineReconnect);
       document.removeEventListener('visibilitychange', syncLiveNow);
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (es) es.close();
@@ -2712,6 +2765,7 @@ export default function App() {
               <>
                 <NotificationsCenter
                   language={language}
+                  bearerToken={otpBearerToken}
                   notifications={notifications}
                   unreadCount={unreadCount}
                   onMarkRead={async (id, all) => {
@@ -2970,14 +3024,14 @@ export default function App() {
                   <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
                     <Bell className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                     {isEn
-                      ? 'Enable smart alerts to receive interview & application updates even outside EVOLYS.'
-                      : 'Activez les notifications intelligentes pour recevoir vos alertes entretiens et suivis même en dehors de l’application.'}
+                      ? 'Enable smart alerts to receive interview & application updates even outside EVOLYS and offline.'
+                      : 'Activez les notifications pour recevoir vos alertes entretiens et suivis même hors de l’application et hors ligne.'}
                   </span>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={async () => {
-                        const perm = await requestBrowserNotificationPermission();
+                        const perm = await requestBrowserNotificationPermission(otpBearerToken);
                         setNotifPermission(perm);
                       }}
                       className="min-h-[32px] px-3 py-1 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold cursor-pointer whitespace-nowrap"

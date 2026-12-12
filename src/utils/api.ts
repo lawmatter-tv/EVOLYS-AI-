@@ -1042,6 +1042,30 @@ export function generateAiTipNotificationRequest(
   });
 }
 
+export function fetchPushPublicKeyRequest(): Promise<{ publicKey: string }> {
+  return requestJson('/api/notifications/push-public-key', { method: 'GET' });
+}
+
+export function subscribeWebPushRequest(
+  bearerToken: string | null | undefined,
+  subscription: PushSubscriptionJSON
+): Promise<{ ok: boolean; count: number }> {
+  return requestJson('/api/notifications/push-subscribe', {
+    body: { subscription },
+    bearerToken,
+  });
+}
+
+export function unsubscribeWebPushRequest(
+  bearerToken: string | null | undefined,
+  endpoint: string
+): Promise<{ ok: boolean }> {
+  return requestJson('/api/notifications/push-unsubscribe', {
+    body: { endpoint },
+    bearerToken,
+  });
+}
+
 // --- LinkedIn-Style In-App Easy Apply Relay ---
 export function easyApplyRequest(
   bearerToken: string | null | undefined,
