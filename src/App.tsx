@@ -3278,11 +3278,10 @@ export default function App() {
                       const notif = meta?.notification;
                       if (notif?.id) {
                         deletedNotifIdsRef.current.delete(notif.id);
-                        setNotifications((prev) => {
-                          const next = [notif, ...prev.filter((n) => n.id !== notif.id)];
-                          setUnreadCount(next.filter((n) => !n.read).length);
-                          return next;
-                        });
+                        setNotifications((prev) => [
+                          notif,
+                          ...prev.filter((n) => n.id !== notif.id),
+                        ]);
                         if (!seenNotifIdsRef.current.has(notif.id)) {
                           seenNotifIdsRef.current.add(notif.id);
                           persistSeenNotifIds();
