@@ -104,7 +104,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
           aria-label="EVOLYS"
         >
           {!useStaticFallback ? (
-            <div className="relative w-full max-w-4xl px-2 sm:px-6 flex items-center justify-center">
+            <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
               <video
                 ref={videoRef}
                 src={SPLASH_VIDEO_SRC}
@@ -114,7 +114,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
                 preload="auto"
                 onEnded={() => dismiss(false)}
                 onError={() => setUseStaticFallback(true)}
-                className="w-full h-auto max-h-[82dvh] object-contain pointer-events-none evolys-splash-video-mask"
+                className="w-[152vw] max-w-none shrink-0 sm:w-full sm:max-w-4xl sm:max-h-[82dvh] h-auto object-contain pointer-events-none evolys-splash-video-mask"
               />
             </div>
           ) : (

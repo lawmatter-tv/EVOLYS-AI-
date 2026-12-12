@@ -1495,13 +1495,13 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
     }
 
     if (kv.configured) {
-      await fetch(`${kv.url}/set/evolys:store:v1`, {
+      await fetch(kv.url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${kv.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(encrypted),
+        body: JSON.stringify(['SET', 'evolys:store:v1', encrypted]),
       }).catch(() => null);
       lastCloudFlushedAt = new Date().toISOString();
     }
@@ -1817,7 +1817,16 @@ function encryptCloudStoreSnapshot(store: StoreShape): string {
 
 function decryptCloudStoreSnapshot(token: string): Partial<StoreShape> | null {
   try {
-    const parts = String(token || '').trim().split('.');
+    let raw = String(token || '').trim();
+    if (raw.startsWith('"') && raw.endsWith('"')) {
+      try {
+        const unwrapped = JSON.parse(raw);
+        if (typeof unwrapped === 'string') raw = unwrapped.trim();
+      } catch {
+        // Ignore JSON unwrap error
+      }
+    }
+    const parts = raw.split('.');
     if (parts.length !== 4 || parts[0] !== 'v1') return null;
     const iv = Buffer.from(parts[1], 'base64url');
     const tag = Buffer.from(parts[2], 'base64url');
@@ -3670,6 +3679,259 @@ function getSupabaseServerConfig() {
   };
 }
 
+function getGoogleOAuthConfig() {
+  const clientId = (process.env.GOOGLE_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.GOOGLE_CLIENT_SECRET || '').trim();
+  const configured = Boolean(
+    clientId &&
+      clientSecret &&
+      !clientId.startsWith('MY_') &&
+      !clientSecret.startsWith('MY_')
+  );
+  return { clientId, clientSecret, configured };
+}
+
+function getAppleOAuthConfig() {
+  const clientId = (process.env.APPLE_CLIENT_ID || '').trim();
+  const teamId = (process.env.APPLE_TEAM_ID || '').trim();
+  const keyId = (process.env.APPLE_KEY_ID || '').trim();
+  const privateKey = (process.env.APPLE_PRIVATE_KEY || '').replace(/\\n/g, '\n').trim();
+  const clientSecret = (process.env.APPLE_CLIENT_SECRET || '').trim();
+  const hasKeyPair = Boolean(teamId && keyId && privateKey.includes('BEGIN PRIVATE KEY'));
+  const configured = Boolean(
+    clientId &&
+      !clientId.startsWith('MY_') &&
+      (hasKeyPair || (clientSecret && !clientSecret.startsWith('MY_')))
+  );
+  return { clientId, teamId, keyId, privateKey, clientSecret, hasKeyPair, configured };
+}
+
+function generateAppleClientSecret(cfg: ReturnType<typeof getAppleOAuthConfig>): string {
+  if (cfg.clientSecret && !cfg.clientSecret.startsWith('MY_')) {
+    return cfg.clientSecret;
+  }
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: cfg.keyId })).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      iss: cfg.teamId,
+      iat: nowSec,
+      exp: nowSec + 300,
+      aud: 'https://appleid.apple.com',
+      sub: cfg.clientId,
+    })
+  ).toString('base64url');
+  const signingInput = `${header}.${payload}`;
+  const sig = crypto.sign('sha256', Buffer.from(signingInput), {
+    key: cfg.privateKey,
+    dsaEncoding: 'ieee-p1363',
+  });
+  return `${signingInput}.${sig.toString('base64url')}`;
+}
+
+let cachedAppleJwks: { keys: Array<Record<string, unknown>>; expiresAt: number } | null = null;
+async function fetchApplePublicJwks(): Promise<Array<Record<string, unknown>>> {
+  if (cachedAppleJwks && Date.now() < cachedAppleJwks.expiresAt) {
+    return cachedAppleJwks.keys;
+  }
+  const resp = await fetch('https://appleid.apple.com/auth/keys');
+  if (!resp.ok) {
+    throw new Error('Impossible de récupérer les clés publiques Apple.');
+  }
+  const json = (await resp.json().catch(() => ({}))) as { keys?: Array<Record<string, unknown>> };
+  const keys = Array.isArray(json.keys) ? json.keys : [];
+  cachedAppleJwks = { keys, expiresAt: Date.now() + 3600 * 1000 };
+  return keys;
+}
+
+async function verifyAppleIdToken(
+  idToken: string,
+  expectedAud: string,
+  expectedNonce: string
+): Promise<{ sub: string; email: string; emailVerified: boolean } | null> {
+  const parts = String(idToken || '').trim().split('.');
+  if (parts.length !== 3) return null;
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header: { alg?: string; kid?: string };
+  let payload: {
+    iss?: string;
+    aud?: string;
+    sub?: string;
+    exp?: number;
+    nonce?: string;
+    email?: string;
+    email_verified?: string | boolean;
+  };
+  try {
+    header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8'));
+    payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (header.alg !== 'RS256' || !header.kid) return null;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (
+    !payload.sub ||
+    payload.iss !== 'https://appleid.apple.com' ||
+    payload.aud !== expectedAud ||
+    typeof payload.exp !== 'number' ||
+    payload.exp <= nowSec
+  ) {
+    return null;
+  }
+  if (expectedNonce && payload.nonce !== expectedNonce) {
+    return null;
+  }
+
+  const keys = await fetchApplePublicJwks();
+  const jwk = keys.find((k) => String(k.kid || '') === header.kid);
+  if (!jwk) return null;
+  const pubKey = crypto.createPublicKey({ key: jwk as crypto.JsonWebKey, format: 'jwk' });
+  const verified = crypto.verify(
+    'RSA-SHA256',
+    Buffer.from(`${headerB64}.${payloadB64}`),
+    pubKey,
+    Buffer.from(sigB64, 'base64url')
+  );
+  if (!verified) return null;
+
+  return {
+    sub: String(payload.sub),
+    email: String(payload.email || '').trim().toLowerCase(),
+    emailVerified: payload.email_verified === true || payload.email_verified === 'true',
+  };
+}
+
+const consumedOAuthTickets = new Map<string, number>();
+
+function signSocialOAuthState(payloadObj: {
+  provider: 'google' | 'apple';
+  origin: string;
+  redirectUri: string;
+  nonce: string;
+  locality: string;
+  mode?: 'popup' | 'redirect';
+}): string {
+  const exp = Date.now() + 10 * 60 * 1000;
+  const payload = Buffer.from(JSON.stringify({ ...payloadObj, exp })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`social-oauth:${payload}`)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifySocialOAuthState(stateToken: string): {
+  provider: 'google' | 'apple';
+  origin: string;
+  redirectUri: string;
+  nonce: string;
+  locality: string;
+  mode: 'popup' | 'redirect';
+} | null {
+  const parts = String(stateToken || '').trim().split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const sigBuf = Buffer.from(sig);
+  const valid = ACCEPTED_SESSION_SECRETS.some((secret) => {
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`social-oauth:${payload}`)
+      .digest('base64url');
+    const expBuf = Buffer.from(expected);
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+  });
+  if (!valid) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      provider?: 'google' | 'apple';
+      origin?: string;
+      redirectUri?: string;
+      nonce?: string;
+      locality?: string;
+      mode?: 'popup' | 'redirect';
+      exp?: number;
+    };
+    if (
+      (parsed.provider !== 'google' && parsed.provider !== 'apple') ||
+      !parsed.origin ||
+      !parsed.redirectUri ||
+      !parsed.exp ||
+      Date.now() > parsed.exp
+    ) {
+      return null;
+    }
+    return {
+      provider: parsed.provider,
+      origin: parsed.origin,
+      redirectUri: parsed.redirectUri,
+      nonce: String(parsed.nonce || ''),
+      locality: String(parsed.locality || "Côte d'Ivoire").slice(0, 120),
+      mode: parsed.mode === 'redirect' ? 'redirect' : 'popup',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function signOAuthExchangeTicket(uid: string, provider: 'google' | 'apple'): string {
+  const exp = Date.now() + 3 * 60 * 1000;
+  const jti = crypto.randomBytes(12).toString('hex');
+  const payload = Buffer.from(JSON.stringify({ uid, provider, jti, exp })).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`oauth-ticket:${payload}`)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function consumeOAuthExchangeTicket(ticket: string): {
+  uid: string;
+  provider: 'google' | 'apple';
+} | null {
+  const parts = String(ticket || '').trim().split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  const sigBuf = Buffer.from(sig);
+  const valid = ACCEPTED_SESSION_SECRETS.some((secret) => {
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`oauth-ticket:${payload}`)
+      .digest('base64url');
+    const expBuf = Buffer.from(expected);
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+  });
+  if (!valid) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+      uid?: string;
+      provider?: 'google' | 'apple';
+      jti?: string;
+      exp?: number;
+    };
+    if (
+      !parsed.uid ||
+      !parsed.jti ||
+      !parsed.exp ||
+      Date.now() > parsed.exp ||
+      (parsed.provider !== 'google' && parsed.provider !== 'apple')
+    ) {
+      return null;
+    }
+    const now = Date.now();
+    for (const [k, expTs] of consumedOAuthTickets.entries()) {
+      if (expTs <= now) consumedOAuthTickets.delete(k);
+    }
+    if (consumedOAuthTickets.has(parsed.jti)) {
+      return null;
+    }
+    consumedOAuthTickets.set(parsed.jti, parsed.exp);
+    return { uid: String(parsed.uid), provider: parsed.provider };
+  } catch {
+    return null;
+  }
+}
+
 function signSharePayload(shareData: Record<string, unknown>, ttlDays = 7): {
   token: string;
   expiresAt: string;
@@ -3898,11 +4160,11 @@ function renderOAuthPopupHtml(
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${safeTitle}</title>
     <style>
-      body { font-family: system-ui, -apple-system, sans-serif; background: #0B120E; color: #F2F5F3; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
-      .card { max-width: 380px; background: #141C18; border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 24px; }
+      body { font-family: system-ui, -apple-system, sans-serif; background: #0B111E; color: #F2F5F9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
+      .card { max-width: 380px; background: #131B2C; border: 1px solid rgba(255,255,255,0.12); border-radius: 16px; padding: 24px; }
       h1 { font-size: 16px; margin: 0 0 8px; }
-      p { font-size: 13px; color: #A6B2AA; margin: 0 0 16px; line-height: 1.5; }
-      button { background: #147A4B; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
+      p { font-size: 13px; color: #A6B4C8; margin: 0 0 16px; line-height: 1.5; }
+      button { background: #007AFF; color: #fff; border: 0; border-radius: 10px; padding: 10px 16px; font-weight: 600; cursor: pointer; }
     </style>
   </head>
   <body>
@@ -4649,16 +4911,536 @@ export function createApiApp() {
     res.json({ ok: true });
   });
 
-  app.get('/api/auth/providers-status', (_req: Request, res: Response) => {
+  app.get('/api/auth/providers-status', async (_req: Request, res: Response) => {
+    await ensureStoreHydrated();
+    const store = readStore();
     const sb = getSupabaseServerConfig();
+    const gOAuth = getGoogleOAuthConfig();
+    const aOAuth = getAppleOAuthConfig();
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
     const resendReady = Boolean(resendKey && !resendKey.startsWith('MY_'));
     res.json({
       instantBackend: true,
+      googleOAuthConfigured: gOAuth.configured,
+      appleOAuthConfigured: aOAuth.configured,
       supabaseConfigured: sb.configured,
+      cloudPersistenceDriver: getCloudPersistenceDriverStatus(),
       emailOtpConfigured: resendReady,
       passwordResetEmailConfigured: resendReady,
+      registeredUsersCount: getRegisteredUsersCount(store),
     });
+  });
+
+  async function upsertOAuthUserRecord(params: {
+    provider: 'google' | 'apple';
+    sub: string;
+    email?: string;
+    firstName?: string;
+    lastName?: string;
+    fullName?: string;
+    picture?: string;
+    locality?: string;
+  }): Promise<{ user: ServerUserRecord; isNewUser: boolean }> {
+    await ensureStoreHydrated();
+    const store = readStore();
+    const cleanEmail = String(params.email || '').trim().toLowerCase().slice(0, 200);
+    const providerUid = `oauth_${params.provider}_${params.sub}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+
+    const ban = isIdentifierBanned(store, cleanEmail, providerUid);
+    if (ban) {
+      throw new HttpError(403, `Accès refusé : ${ban.reason}`);
+    }
+
+    const existing =
+      store.users[providerUid] ||
+      (cleanEmail ? findUserByIdentifier(store, cleanEmail) : undefined);
+
+    if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
+      throw new HttpError(403, 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.');
+    }
+
+    const rawName = String(
+      params.fullName ||
+        `${params.firstName || ''} ${params.lastName || ''}`.trim() ||
+        (cleanEmail ? cleanEmail.split('@')[0] : 'Membre EVOLYS')
+    ).trim();
+    const nameParts = rawName.split(/\s+/).filter(Boolean);
+    const firstName = String(params.firstName || nameParts[0] || 'Membre').slice(0, 100);
+    const lastName = String(params.lastName || nameParts.slice(1).join(' ') || 'EVOLYS').slice(0, 100);
+    const now = new Date();
+    const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
+    const uid = existing?.uid || providerUid;
+    const isNewUser = !existing;
+
+    const userRecord: ServerUserRecord = existing || {
+      uid,
+      firstName,
+      lastName,
+      email: cleanEmail,
+      phone: '',
+      identifierKey: (cleanEmail || uid).toLowerCase(),
+      passwordHash: '',
+      salt: '',
+      verified: true,
+      locality: String(params.locality || "Côte d'Ivoire").slice(0, 120),
+      plan: 'trial',
+      subscriptionStatus: 'trialing',
+      trialStartedAt: now.toISOString(),
+      trialEndsAt: trialEnds.toISOString(),
+      photoDataUrl: params.picture ? String(params.picture).slice(0, 600) : '',
+      authSource: params.provider,
+      createdAt: now.toISOString(),
+    };
+    if (!userRecord.email && cleanEmail) userRecord.email = cleanEmail;
+    if (params.picture && !userRecord.photoDataUrl) {
+      userRecord.photoDataUrl = String(params.picture).slice(0, 600);
+    }
+    userRecord.verified = true;
+    userRecord.lastSeenAt = now.toISOString();
+    userRecord.authSource = userRecord.authSource || params.provider;
+    syncUserSubscriptionExpiration(store, userRecord);
+    store.users[uid] = userRecord;
+    if (!store.workspaces[uid]) {
+      store.workspaces[uid] = { cvs: [], applications: [] };
+    }
+    if (isNewUser) {
+      emitWelcomeNotificationOnce(store, userRecord);
+    }
+    writeStore(store);
+    await flushStoreToCloud(store);
+
+    emitAdminEvent(isNewUser ? 'admin_user_registered' : 'admin_users_update', {
+      uid,
+      name: `${userRecord.firstName} ${userRecord.lastName}`.trim(),
+      email: userRecord.email,
+      authSource: params.provider,
+    });
+
+    return { user: userRecord, isNewUser };
+  }
+
+  app.get('/api/auth/google/start', (req: Request, res: Response) => {
+    const g = getGoogleOAuthConfig();
+    const clientOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
+    const locality = typeof req.query.locality === 'string' ? req.query.locality : "Côte d'Ivoire";
+    const mode: 'popup' | 'redirect' = req.query.mode === 'redirect' ? 'redirect' : 'popup';
+    const appOrigin = resolveAppOrigin(req, clientOrigin);
+    const redirectUri = `${appOrigin}/api/auth/google/callback`;
+
+    if (!g.configured) {
+      res
+        .status(200)
+        .send(
+          renderOAuthPopupHtml(
+            {
+              type: 'EVOLYS_OAUTH_ERROR',
+              provider: 'google',
+              error: 'Connexion Google OAuth non configurée sur le serveur (GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET).',
+            },
+            appOrigin,
+            'Connexion Google non configurée',
+            'Ajoutez GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET dans les variables d’environnement Vercel ou utilisez votre e-mail et mot de passe.'
+          )
+        );
+      return;
+    }
+
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const state = signSocialOAuthState({
+      provider: 'google',
+      origin: appOrigin,
+      redirectUri,
+      nonce,
+      locality,
+      mode,
+    });
+
+    const authParams = new URLSearchParams({
+      client_id: g.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code',
+      scope: 'openid email profile',
+      state,
+      nonce,
+      prompt: 'select_account',
+      access_type: 'online',
+    });
+
+    res.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${authParams.toString()}`);
+  });
+
+  app.get('/api/auth/google/callback', async (req: Request, res: Response) => {
+    const stateRaw = typeof req.query.state === 'string' ? req.query.state : '';
+    const parsedState = stateRaw ? verifySocialOAuthState(stateRaw) : null;
+    const targetOrigin = parsedState?.origin || resolveAppOrigin(req);
+    const isRedirectMode = parsedState?.mode === 'redirect';
+
+    const oauthErr = typeof req.query.error === 'string' ? req.query.error : '';
+    if (oauthErr) {
+      const msg = 'Connexion Google annulée ou refusée.';
+      if (isRedirectMode) {
+        res.redirect(`${targetOrigin}/?evolys_oauth_error=${encodeURIComponent(msg)}`);
+        return;
+      }
+      res
+        .status(400)
+        .send(
+          renderOAuthPopupHtml(
+            { type: 'EVOLYS_OAUTH_ERROR', provider: 'google', error: msg },
+            targetOrigin,
+            'Connexion Google interrompue',
+            msg
+          )
+        );
+      return;
+    }
+
+    const code = typeof req.query.code === 'string' ? req.query.code : '';
+    if (!code || !parsedState || parsedState.provider !== 'google') {
+      const msg = 'Session OAuth Google invalide ou expirée.';
+      if (isRedirectMode) {
+        res.redirect(`${targetOrigin}/?evolys_oauth_error=${encodeURIComponent(msg)}`);
+        return;
+      }
+      res
+        .status(400)
+        .send(
+          renderOAuthPopupHtml(
+            { type: 'EVOLYS_OAUTH_ERROR', provider: 'google', error: msg },
+            targetOrigin,
+            'Session expirée',
+            msg
+          )
+        );
+      return;
+    }
+
+    const g = getGoogleOAuthConfig();
+    if (!g.configured) {
+      res.status(503).send('Google OAuth non configuré.');
+      return;
+    }
+
+    try {
+      const tokenResp = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          code,
+          client_id: g.clientId,
+          client_secret: g.clientSecret,
+          redirect_uri: parsedState.redirectUri,
+          grant_type: 'authorization_code',
+        }).toString(),
+      });
+      const tokenJson = (await tokenResp.json().catch(() => ({}))) as {
+        access_token?: string;
+        error_description?: string;
+      };
+      if (!tokenResp.ok || !tokenJson.access_token) {
+        throw new Error(tokenJson.error_description || 'Échec échange jeton Google.');
+      }
+
+      const infoResp = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+        headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+      });
+      const info = (await infoResp.json().catch(() => ({}))) as {
+        sub?: string;
+        email?: string;
+        name?: string;
+        given_name?: string;
+        family_name?: string;
+        picture?: string;
+      };
+      if (!infoResp.ok || !info.sub) {
+        throw new Error('Impossible de lire le profil Google.');
+      }
+
+      const { user, isNewUser } = await upsertOAuthUserRecord({
+        provider: 'google',
+        sub: String(info.sub),
+        email: info.email,
+        firstName: info.given_name,
+        lastName: info.family_name,
+        fullName: info.name,
+        picture: info.picture,
+        locality: parsedState.locality,
+      });
+
+      const ticket = signOAuthExchangeTicket(user.uid, 'google');
+      const fallbackUrl = `${parsedState.origin}/?evolys_oauth_ticket=${encodeURIComponent(ticket)}`;
+
+      if (isRedirectMode) {
+        res.redirect(fallbackUrl);
+        return;
+      }
+
+      res
+        .status(200)
+        .send(
+          renderOAuthPopupHtml(
+            { type: 'EVOLYS_OAUTH_TICKET', ticket, provider: 'google', isNewUser },
+            parsedState.origin,
+            'Connexion Google réussie',
+            `Bienvenue ${user.firstName}. Votre espace EVOLYS est prêt.`,
+            fallbackUrl
+          )
+        );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Erreur lors de la connexion Google.';
+      if (isRedirectMode) {
+        res.redirect(`${targetOrigin}/?evolys_oauth_error=${encodeURIComponent(msg)}`);
+        return;
+      }
+      res
+        .status(500)
+        .send(
+          renderOAuthPopupHtml(
+            { type: 'EVOLYS_OAUTH_ERROR', provider: 'google', error: msg },
+            targetOrigin,
+            'Erreur Google',
+            msg
+          )
+        );
+    }
+  });
+
+  app.get('/api/auth/apple/start', (req: Request, res: Response) => {
+    const a = getAppleOAuthConfig();
+    const clientOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
+    const locality = typeof req.query.locality === 'string' ? req.query.locality : "Côte d'Ivoire";
+    const mode: 'popup' | 'redirect' = req.query.mode === 'redirect' ? 'redirect' : 'popup';
+    const appOrigin = resolveAppOrigin(req, clientOrigin);
+    const redirectUri = `${appOrigin}/api/auth/apple/callback`;
+
+    if (!a.configured) {
+      res
+        .status(200)
+        .send(
+          renderOAuthPopupHtml(
+            {
+              type: 'EVOLYS_OAUTH_ERROR',
+              provider: 'apple',
+              error: 'Connexion Apple non configurée sur le serveur (APPLE_CLIENT_ID / APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY).',
+            },
+            appOrigin,
+            'Connexion Apple non configurée',
+            'Ajoutez vos identifiants Apple Sign-In dans les variables d’environnement Vercel ou utilisez votre e-mail et mot de passe.'
+          )
+        );
+      return;
+    }
+
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const state = signSocialOAuthState({
+      provider: 'apple',
+      origin: appOrigin,
+      redirectUri,
+      nonce,
+      locality,
+      mode,
+    });
+
+    const authParams = new URLSearchParams({
+      client_id: a.clientId,
+      redirect_uri: redirectUri,
+      response_type: 'code id_token',
+      response_mode: 'form_post',
+      scope: 'name email',
+      state,
+      nonce,
+    });
+
+    res.redirect(`https://appleid.apple.com/auth/authorize?${authParams.toString()}`);
+  });
+
+  app.post(
+    '/api/auth/apple/callback',
+    express.urlencoded({ extended: false }),
+    async (req: Request, res: Response) => {
+      const body = (req.body || {}) as Record<string, string>;
+      const stateRaw = typeof body.state === 'string' ? body.state : '';
+      const parsedState = stateRaw ? verifySocialOAuthState(stateRaw) : null;
+      const targetOrigin = parsedState?.origin || resolveAppOrigin(req);
+      const isRedirectMode = parsedState?.mode === 'redirect';
+
+      if (body.error) {
+        const msg = 'Connexion Apple annulée ou refusée.';
+        if (isRedirectMode) {
+          res.redirect(`${targetOrigin}/?evolys_oauth_error=${encodeURIComponent(msg)}`);
+          return;
+        }
+        res
+          .status(400)
+          .send(
+            renderOAuthPopupHtml(
+              { type: 'EVOLYS_OAUTH_ERROR', provider: 'apple', error: msg },
+              targetOrigin,
+              'Connexion Apple interrompue',
+              msg
+            )
+          );
+        return;
+      }
+
+      const idToken = typeof body.id_token === 'string' ? body.id_token : '';
+      if (!idToken || !parsedState || parsedState.provider !== 'apple') {
+        const msg = 'Session Sign in with Apple invalide ou expirée.';
+        if (isRedirectMode) {
+          res.redirect(`${targetOrigin}/?evolys_oauth_error=${encodeURIComponent(msg)}`);
+          return;
+        }
+        res
+          .status(400)
+          .send(
+            renderOAuthPopupHtml(
+              { type: 'EVOLYS_OAUTH_ERROR', provider: 'apple', error: msg },
+              targetOrigin,
+              'Session expirée',
+              msg
+            )
+          );
+        return;
+      }
+
+      const a = getAppleOAuthConfig();
+      if (!a.configured) {
+        res.status(503).send('Apple Sign-In non configuré.');
+        return;
+      }
+
+      try {
+        const verified = await verifyAppleIdToken(idToken, a.clientId, parsedState.nonce);
+        if (!verified) {
+          throw new Error('Signature du jeton Apple invalide.');
+        }
+
+        // Optional authorization code verification when Team/Key are present
+        if (body.code && (a.hasKeyPair || a.clientSecret)) {
+          const clientSecret = generateAppleClientSecret(a);
+          await fetch('https://appleid.apple.com/auth/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({
+              client_id: a.clientId,
+              client_secret: clientSecret,
+              code: String(body.code),
+              grant_type: 'authorization_code',
+              redirect_uri: parsedState.redirectUri,
+            }).toString(),
+          }).catch(() => null);
+        }
+
+        let appleFirst = '';
+        let appleLast = '';
+        let appleEmail = verified.email;
+        if (typeof body.user === 'string' && body.user.trim().startsWith('{')) {
+          try {
+            const parsedAppleUser = JSON.parse(body.user) as {
+              email?: string;
+              name?: { firstName?: string; lastName?: string };
+            };
+            appleFirst = String(parsedAppleUser?.name?.firstName || '').trim();
+            appleLast = String(parsedAppleUser?.name?.lastName || '').trim();
+            if (!appleEmail && parsedAppleUser?.email) {
+              appleEmail = String(parsedAppleUser.email).trim().toLowerCase();
+            }
+          } catch {
+            // Ignore malformed Apple user payload
+          }
+        }
+
+        const { user, isNewUser } = await upsertOAuthUserRecord({
+          provider: 'apple',
+          sub: verified.sub,
+          email: appleEmail,
+          firstName: appleFirst,
+          lastName: appleLast,
+          locality: parsedState.locality,
+        });
+
+        const ticket = signOAuthExchangeTicket(user.uid, 'apple');
+        const fallbackUrl = `${parsedState.origin}/?evolys_oauth_ticket=${encodeURIComponent(ticket)}`;
+
+        if (isRedirectMode) {
+          res.redirect(fallbackUrl);
+          return;
+        }
+
+        res
+          .status(200)
+          .send(
+            renderOAuthPopupHtml(
+              { type: 'EVOLYS_OAUTH_TICKET', ticket, provider: 'apple', isNewUser },
+              parsedState.origin,
+              'Connexion Apple réussie',
+              `Bienvenue ${user.firstName}. Votre espace EVOLYS est prêt.`,
+              fallbackUrl
+            )
+          );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Erreur lors de la connexion Apple.';
+        if (isRedirectMode) {
+          res.redirect(`${targetOrigin}/?evolys_oauth_error=${encodeURIComponent(msg)}`);
+          return;
+        }
+        res
+          .status(500)
+          .send(
+            renderOAuthPopupHtml(
+              { type: 'EVOLYS_OAUTH_ERROR', provider: 'apple', error: msg },
+              targetOrigin,
+              'Erreur Apple',
+              msg
+            )
+          );
+      }
+    }
+  );
+
+  app.post('/api/auth/oauth-exchange', async (req: Request, res: Response) => {
+    try {
+      const { ticket = '' } = req.body || {};
+      const verified = consumeOAuthExchangeTicket(String(ticket || ''));
+      if (!verified) {
+        res.status(401).json({ error: 'Ticket de connexion OAuth invalide ou expiré.' });
+        return;
+      }
+
+      await ensureStoreHydrated();
+      const store = readStore();
+      const user = store.users[verified.uid];
+      if (!user) {
+        res.status(404).json({ error: 'Compte utilisateur introuvable.' });
+        return;
+      }
+      if (user.accountStatus === 'deleted' || user.accountStatus === 'suspended') {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      user.lastSeenAt = new Date().toISOString();
+      syncUserSubscriptionExpiration(store, user);
+      writeStore(store);
+      await flushStoreToCloud(store);
+
+      const token = signAuthToken(user);
+      const accountVaultToken = user.passwordHash ? encryptAccountVault(user) : undefined;
+      setSessionCookie(req, res, token);
+      res.json({
+        token,
+        accountVaultToken,
+        user: {
+          ...sanitizeUserResponse(user),
+          authMethod: verified.provider,
+        },
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
   });
 
   app.post('/api/auth/cloud-restore', async (req: Request, res: Response) => {
@@ -5070,8 +5852,13 @@ export function createApiApp() {
         });
         return;
       }
+      const cleanEmail = String(sbUser.email || '').trim().toLowerCase();
       const uid = `sb_${sbUser.id}`;
-      const existing = store.users[uid];
+      const existing =
+        store.users[uid] ||
+        (cleanEmail ? findUserByIdentifier(store, cleanEmail) : undefined) ||
+        (sbUser.phone ? findUserByIdentifier(store, sbUser.phone) : undefined);
+      const resolvedUid = existing?.uid || uid;
       if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
         res.status(403).json({
           error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
@@ -5084,12 +5871,12 @@ export function createApiApp() {
       const isNewSbUser = !existing;
 
       const userRecord: ServerUserRecord = existing || {
-        uid,
+        uid: resolvedUid,
         firstName: firstName.slice(0, 100),
         lastName: lastName.slice(0, 100),
-        email: String(sbUser.email || '').slice(0, 200),
+        email: cleanEmail.slice(0, 200),
         phone: String(sbUser.phone || '').slice(0, 40),
-        identifierKey: String(sbUser.email || sbUser.phone || uid).toLowerCase(),
+        identifierKey: String(cleanEmail || sbUser.phone || resolvedUid).toLowerCase(),
         passwordHash: crypto.randomBytes(32).toString('hex'),
         salt: crypto.randomBytes(16).toString('hex'),
         verified: true,
@@ -5104,9 +5891,9 @@ export function createApiApp() {
       };
       userRecord.lastSeenAt = now.toISOString();
       syncUserSubscriptionExpiration(store, userRecord);
-      store.users[uid] = userRecord;
-      if (!store.workspaces[uid]) {
-        store.workspaces[uid] = { cvs: [], applications: [] };
+      store.users[resolvedUid] = userRecord;
+      if (!store.workspaces[resolvedUid]) {
+        store.workspaces[resolvedUid] = { cvs: [], applications: [] };
       }
       if (isNewSbUser) {
         emitWelcomeNotificationOnce(store, userRecord);
@@ -5114,7 +5901,7 @@ export function createApiApp() {
       writeStore(store);
       await flushStoreToCloud(store);
       emitAdminEvent(isNewSbUser ? 'admin_user_registered' : 'admin_users_update', {
-        uid,
+        uid: resolvedUid,
         name: `${userRecord.firstName} ${userRecord.lastName}`.trim(),
         email: userRecord.email,
       });
@@ -5127,8 +5914,9 @@ export function createApiApp() {
         authMethod: resolvedMethod,
       };
       const token = signAuthToken(userRecord);
+      const accountVaultToken = userRecord.passwordHash ? encryptAccountVault(userRecord) : undefined;
       setSessionCookie(req, res, token);
-      res.json({ token, user: userPayload });
+      res.json({ token, accountVaultToken, user: userPayload });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -5510,7 +6298,7 @@ export function createApiApp() {
       }
       if (changed) {
         writeStore(store);
-        void flushStoreToCloud(store);
+        await flushStoreToCloud(store);
         emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
       }
       const freshToken = signAuthToken(user);
@@ -5531,6 +6319,7 @@ export function createApiApp() {
 
   app.get('/api/workspace/data', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       await processDueQueuedApplications(resolveAppOrigin(req));
       const store = readStore();
       const uid = req.authUid!;
@@ -5546,7 +6335,8 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/workspace/sync', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/workspace/sync', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    await ensureStoreHydrated();
     const { cvs, applications, locality } = req.body || {};
     const store = readStore();
     const uid = req.authUid!;
@@ -5639,7 +6429,7 @@ export function createApiApp() {
       store.users[uid].locality = String(locality).slice(0, 120);
     }
     writeStore(store);
-    void flushStoreToCloud(store);
+    await flushStoreToCloud(store);
     emitAdminEvent('admin_users_update', { uid });
     res.json({ ok: true, applications: store.workspaces[uid].applications });
   });
@@ -5860,6 +6650,7 @@ export function createApiApp() {
 
   app.post('/api/billing/confirm-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const {
         sessionId = '',
         transactionId = '',
@@ -6072,6 +6863,7 @@ export function createApiApp() {
         });
       }
       writeStore(store);
+      await flushStoreToCloud(store);
 
       emitAdminEvent('admin_users_update', { uid: targetUid, plan: finalPlan });
 
@@ -7468,8 +8260,9 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
   );
 
   // --- PROFILE EDITING & SMART ANTI-OVERWRITE ---
-  app.put('/api/profile', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/profile', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const user = store.users[req.authUid!];
       if (!user) {
@@ -7518,6 +8311,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
 
       store.users[user.uid] = user;
       writeStore(store);
+      await flushStoreToCloud(store);
 
       emitAdminEvent('admin_users_update', { uid: user.uid });
 
@@ -7630,10 +8424,11 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
   // --- SMART AI NOTIFICATIONS ---
   app.get('/api/notifications', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       await processDueQueuedApplications(resolveAppOrigin(req));
       const store = readStore();
       const uid = req.authUid!;
-      const rawList = store.notifications[uid] || [];
+      const rawList = Array.isArray(store.notifications[uid]) ? store.notifications[uid] : [];
       const cutoffMs = Date.now() - NOTIFICATION_RETENTION_MS;
       const list = rawList.filter((n) => {
         const ts = n?.createdAt ? new Date(n.createdAt).getTime() : 0;
@@ -7651,11 +8446,14 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
     }
   });
 
-  app.post('/api/notifications/read', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/notifications/read', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const { id, all } = req.body || {};
       const store = readStore();
-      const list = store.notifications[req.authUid!] || [];
+      const list = Array.isArray(store.notifications[req.authUid!])
+        ? store.notifications[req.authUid!]
+        : [];
       for (const item of list) {
         if (all || (id && item.id === String(id))) {
           item.read = true;
@@ -7663,21 +8461,24 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
       }
       store.notifications[req.authUid!] = list;
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true, unreadCount: list.filter((n) => !n.read).length });
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  app.delete('/api/notifications/:id', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/notifications/:id', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const notifId = String(req.params.id || '').trim();
       const store = readStore();
       const uid = req.authUid!;
-      const list = store.notifications[uid] || [];
+      const list = Array.isArray(store.notifications[uid]) ? store.notifications[uid] : [];
       const nextList = list.filter((n) => n.id !== notifId);
       store.notifications[uid] = nextList;
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true, notifications: nextList, unreadCount: nextList.filter((n) => !n.read).length });
     } catch (err) {
       handleApiError(res, err);
@@ -7738,6 +8539,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   // --- CANDIDATE EASY APPLY (LINKEDIN-STYLE IN-APP APPLICATION TO EVOLYS RELAY) ---
   app.post('/api/applications/easy-apply', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const uid = req.authUid!;
       const user = store.users[uid];
@@ -7905,6 +8707,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       }
 
       writeStore(store);
+      await flushStoreToCloud(store);
 
       realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_new_application', data: relay });
       emitAdminEvent('admin_contacts_update', { company, jobTitle });
@@ -7928,8 +8731,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   });
 
   // Candidate application delete -> cascades to Admin relay & expires recruiter feedback link
-  app.delete('/api/applications/:id', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/applications/:id', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const targetId = String(req.params.id || '').trim();
       if (!targetId) {
         res.status(400).json({ error: 'Identifiant de candidature manquant.' });
@@ -7976,6 +8780,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       }
 
       writeStore(store);
+      await flushStoreToCloud(store);
 
       if (deletedRelay) {
         realtimeBus.emit('event', {
@@ -8753,8 +9558,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     }
   });
 
-  app.post('/api/admin/users/:uid/plan', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/admin/users/:uid/plan', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const targetUid = String(req.params.uid || '').trim();
       const { plan, subscriptionStatus, accountStatus } = req.body || {};
       const store = readStore();
@@ -8801,6 +9607,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       }
       store.users[targetUid] = user;
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_users_update', { uid: targetUid });
       res.json({ ok: true, user: sanitizeUserResponse(user) });
     } catch (err) {
@@ -8901,6 +9708,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       store.registeredUsersHighWatermark = Object.keys(store.users).length;
       writeStore(store, true);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_users_update', { deletedUid: targetUid });
 
       realtimeBus.emit('event', {

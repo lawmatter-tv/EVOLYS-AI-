@@ -22,6 +22,7 @@ import {
   getDocFromServer,
   getDocs,
   initializeFirestore,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -74,9 +75,21 @@ export const auth = getAuth(app);
 export const FIREBASE_CONSOLE_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
-// Validate connection to Firestore on startup without WebChannel streaming stalls
+export function isFirebaseCloudEnabled(): boolean {
+  try {
+    if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_ENABLE_FIREBASE === 'false') {
+      return false;
+    }
+  } catch {
+    // Ignore env check error
+  }
+  const pid = String((firebaseConfig as { projectId?: string })?.projectId || '').trim();
+  return Boolean(pid && pid !== 'remixed-project-id');
+}
+
+// Validate connection to Firestore on startup only when Firebase Cloud is explicitly enabled
 async function testConnection() {
-  if (!isBrowserEnv) return;
+  if (!isBrowserEnv || !isFirebaseCloudEnabled()) return;
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
@@ -95,7 +108,9 @@ async function testConnection() {
     }
   }
 }
-void testConnection();
+if (isFirebaseCloudEnabled()) {
+  void testConnection();
+}
 
 export enum OperationType {
   CREATE = 'create',
@@ -210,6 +225,7 @@ export async function consumeFirebaseRedirectResult(): Promise<{
   user: User;
   gmailAccessToken: string | null;
 } | null> {
+  if (!isFirebaseCloudEnabled()) return null;
   try {
     const result = await getRedirectResult(auth);
     if (!result) return null;
@@ -545,7 +561,8 @@ export async function listCvsFromFirestore(uid: string): Promise<SavedCvHistoryI
     const q = query(
       collection(db, 'users', uid, 'cvs'),
       where('ownerUid', '==', uid),
-      orderBy('analyzedAt', 'desc')
+      orderBy('analyzedAt', 'desc'),
+      limit(50)
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
@@ -661,7 +678,8 @@ export async function listApplicationsFromFirestore(uid: string): Promise<Candid
     const q = query(
       collection(db, 'users', uid, 'applications'),
       where('ownerUid', '==', uid),
-      orderBy('appliedDate', 'desc')
+      orderBy('appliedDate', 'desc'),
+      limit(100)
     );
     const snap = await getDocs(q);
     return snap.docs.map((d) => {
@@ -758,6 +776,7 @@ export async function syncFirebaseCloudRegister(params: {
   password: string;
   user: UserAccountProfile;
 }): Promise<{ ok: boolean; idToken?: string; providerDisabled?: boolean }> {
+  if (!isFirebaseCloudEnabled()) return { ok: false, providerDisabled: true };
   const fbEmail = toFirebaseAuthEmail(params.identifier);
   if (!fbEmail || !params.password) return { ok: false };
 
@@ -816,6 +835,7 @@ export async function syncFirebaseCloudLogin(params: {
   applications?: CandidateApplication[];
   academy?: AcademyState | null;
 }> {
+  if (!isFirebaseCloudEnabled()) return { ok: false, providerDisabled: true };
   const fbEmail = toFirebaseAuthEmail(params.identifier);
   if (!fbEmail || !params.password) return { ok: false };
 
@@ -876,6 +896,7 @@ export async function syncFirebaseCloudLogin(params: {
 }
 
 export async function syncFirebasePasswordUpdate(newPassword: string): Promise<void> {
+  if (!isFirebaseCloudEnabled()) return;
   try {
     if (auth.currentUser && newPassword.trim().length >= 6) {
       await updatePassword(auth.currentUser, newPassword.trim());
@@ -904,6 +925,7 @@ export function isAdminEmailClient(email?: string | null): boolean {
 }
 
 export function canRunAdminFirestoreRealtime(): boolean {
+  if (!isFirebaseCloudEnabled()) return false;
   const u = auth.currentUser;
   return Boolean(u && u.emailVerified && isAdminEmailClient(u.email));
 }
@@ -1001,7 +1023,7 @@ export async function loadAdminCloudBackupFromFirestore(): Promise<AdminCloudBac
 export async function listAllFirestoreUsersForAdmin(): Promise<UserAccountProfile[]> {
   if (!canRunAdminFirestoreRealtime()) return [];
   try {
-    const snap = await getDocs(collection(db, 'users'));
+    const snap = await getDocs(query(collection(db, 'users'), limit(500)));
     return snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -1290,7 +1312,7 @@ export function subscribeFirestoreUsersForAdmin(
   if (!canRunAdminFirestoreRealtime()) return () => {};
   const path = 'users';
   return onSnapshot(
-    collection(db, path),
+    query(collection(db, path), limit(500)),
     (snap) => {
       const users: UserAccountProfile[] = snap.docs.map((d) => {
         const data = d.data();
@@ -1323,7 +1345,7 @@ export function subscribeLiveContactsForAdmin(
   if (!canRunAdminFirestoreRealtime()) return () => {};
   const path = 'live_contacts';
   return onSnapshot(
-    collection(db, path),
+    query(collection(db, path), limit(300)),
     (snap) => {
       const contacts: CompanyContact[] = snap.docs.map((d) => {
         const data = d.data();
@@ -1363,7 +1385,7 @@ export function subscribeLiveRelaysForAdmin(
   if (!canRunAdminFirestoreRealtime()) return () => {};
   const path = 'live_relays';
   return onSnapshot(
-    collection(db, path),
+    query(collection(db, path), limit(200)),
     (snap) => {
       const relays: RelayApplicationRecord[] = snap.docs.map((d) => {
         const data = d.data();
@@ -1416,7 +1438,7 @@ export function subscribeUserRelaysLive(
 ): () => void {
   if (!auth.currentUser || auth.currentUser.uid !== uid) return () => {};
   const path = 'live_relays';
-  const q = query(collection(db, path), where('ownerUid', '==', uid));
+  const q = query(collection(db, path), where('ownerUid', '==', uid), limit(100));
   return onSnapshot(
     q,
     (snap) => {

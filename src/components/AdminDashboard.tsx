@@ -89,7 +89,7 @@ import {
   canRunAdminFirestoreRealtime,
   connectAdminGoogleSync,
   deleteFirestoreUserByAdmin,
-  FIREBASE_CONSOLE_PROVIDERS_URL,
+  isFirebaseCloudEnabled,
   listAllFirestoreUsersForAdmin,
   loadAdminCloudBackupFromFirestore,
   saveLiveContactToFirestore,
@@ -817,8 +817,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         void hydrateStaleServerLambda(merged);
       }
 
-      // One-time cloud vault recovery after app updates/redeploys
-      if (!cloudRestoreDoneRef.current) {
+      // One-time cloud vault recovery after app updates/redeploys (only when Firebase is explicitly opted in)
+      if (!cloudRestoreDoneRef.current && isFirebaseCloudEnabled()) {
         cloudRestoreDoneRef.current = true;
         void (async () => {
           try {
@@ -2861,25 +2861,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
                 <p className="text-[11px] text-[var(--text-secondary)] font-mono-tabular">
                   Serveur actuel : {overview.auditInfo?.serverUsersCount ?? overview.users.length}
-                  {typeof overview.auditInfo?.firestoreUsersCount === 'number' || canRunAdminFirestoreRealtime()
-                    ? ` · Firestore Cloud : ${overview.auditInfo?.firestoreUsersCount ?? firestoreUsersSnapshotRef.current.length}`
-                    : ''}
                   {typeof overview.auditInfo?.supabaseAuthUsersCount === 'number' &&
                   overview.auditInfo.supabaseAuthUsersCount > 0
                     ? ` · Supabase Auth : ${overview.auditInfo.supabaseAuthUsersCount}`
                     : ''}
                   {` · Stockage : ${
                     overview.auditInfo?.cloudStoreDriver === 'supabase'
-                      ? 'Supabase PostgreSQL'
+                      ? 'Supabase PostgreSQL (Persistant)'
                       : overview.auditInfo?.cloudStoreDriver === 'kv'
-                        ? 'Vercel KV / Redis'
-                        : canRunAdminFirestoreRealtime()
-                          ? overview.auditInfo?.isEphemeralVercelTmp
-                            ? 'Firestore Google + Serveur /tmp éphémère'
-                            : 'Firestore Google + Disque serveur'
-                          : overview.auditInfo?.isEphemeralVercelTmp
-                            ? 'Serveur /tmp éphémère (Connectez Google Cloud)'
-                            : 'Disque local serveur'
+                        ? 'Vercel KV / Redis (Persistant)'
+                        : overview.auditInfo?.isEphemeralVercelTmp
+                          ? 'Serveur /tmp (Ajoutez Supabase ou Vercel KV pour rendre permanent)'
+                          : 'Disque local serveur'
                   }`}
                   {overview.auditInfo?.lastAutoApplyCronDate
                     ? ` · Dernier batch auto : ${overview.auditInfo.lastAutoApplyCronDate}`
@@ -2887,7 +2880,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {!canRunAdminFirestoreRealtime() && (
+                {isFirebaseCloudEnabled() && !canRunAdminFirestoreRealtime() && (
                   <button
                     type="button"
                     disabled={runningAudit}
@@ -2924,19 +2917,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
 
             {overview.auditInfo?.isEphemeralVercelTmp && (
-              <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-[var(--text-primary)]">
-                <span className="leading-relaxed">
-                  <strong>Diagnostic multi-serveurs Vercel :</strong> sans base serveur externe ni fournisseur E-mail/Mot de passe Firebase, les anciens comptes créés uniquement par mot de passe restent sur le conteneur temporaire de chaque session et réapparaissent quand l’utilisateur se reconnecte. La connexion <strong>« Continuer avec Google »</strong> est maintenant active sur l’inscription pour enregistrer chaque nouveau membre dans Firestore Cloud immédiatement.
-                </span>
-                <a
-                  href={FIREBASE_CONSOLE_PROVIDERS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--accent)]/40 text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0"
-                >
-                  <span>Activer E-mail/Mot de passe</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
+              <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 text-xs text-[var(--text-primary)] leading-relaxed">
+                <strong>Persistance permanente Vercel (sans Firebase) :</strong> actuellement, ce conteneur Vercel utilise le stockage temporaire <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">/tmp</code>. Pour conserver 100 % des comptes inscrits, CV et abonnements entre tous les redémarrages sans Firebase, ajoutez dans Vercel soit <strong>Vercel KV / Redis</strong> (<code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">KV_REST_API_URL</code> + <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">KV_REST_API_TOKEN</code>), soit <strong>Supabase</strong> (<code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">SUPABASE_URL</code> + <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">SUPABASE_SERVICE_ROLE_KEY</code>).
               </div>
             )}
           </div>

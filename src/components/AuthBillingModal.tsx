@@ -19,8 +19,10 @@ import {
   cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   createCheckoutSessionRequest,
+  exchangeOAuthTicketRequest,
   fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
+  getApiBaseUrl,
   getBillingProviderStatusRequest,
   isUserSubscriptionExpired,
   loginAccountRequest,
@@ -28,13 +30,20 @@ import {
   readAllAccountVaultTokens,
   registerAccountRequest,
   resetPasswordRequest,
+  resolveApiUrl,
   sanitizeHttpUrl,
   saveAccountVaultTokens,
 } from '../utils/api';
 import {
+  isSupabaseConfigured,
+  signInWithSupabaseApple,
+  signInWithSupabaseGoogle,
+} from '../lib/supabaseAuth';
+import {
   ensureFirestoreUserProfile,
   formatFirebaseAuthError,
   getAcademyStateFromFirestore,
+  isFirebaseCloudEnabled,
   listApplicationsFromFirestore,
   listCvsFromFirestore,
   signInWithGoogleAccount,
@@ -146,7 +155,18 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
 
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
-  const [passwordResetEnabled, setPasswordResetEnabled] = useState<boolean>(false);
+  const [authProviders, setAuthProviders] = useState<{
+    googleOAuthConfigured: boolean;
+    appleOAuthConfigured: boolean;
+    supabaseConfigured: boolean;
+    passwordResetEmailConfigured: boolean;
+  }>({
+    googleOAuthConfigured: false,
+    appleOAuthConfigured: false,
+    supabaseConfigured: false,
+    passwordResetEmailConfigured: false,
+  });
+  const passwordResetEnabled = authProviders.passwordResetEmailConfigured;
   const [preparedCheckout, setPreparedCheckout] = useState<{
     plan: 'standard' | 'business';
     url: string;
@@ -182,8 +202,15 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         setAuthMode('login');
       }
       fetchAuthProvidersStatusRequest()
-        .then((res) => setPasswordResetEnabled(Boolean(res.passwordResetEmailConfigured)))
-        .catch(() => setPasswordResetEnabled(false));
+        .then((res) =>
+          setAuthProviders({
+            googleOAuthConfigured: Boolean(res.googleOAuthConfigured),
+            appleOAuthConfigured: Boolean(res.appleOAuthConfigured),
+            supabaseConfigured: Boolean(res.supabaseConfigured),
+            passwordResetEmailConfigured: Boolean(res.passwordResetEmailConfigured),
+          })
+        )
+        .catch(() => {});
     }
   }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
 
@@ -286,21 +313,23 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         password,
         `${firstName.trim()} ${lastName.trim()}`.trim()
       );
-      void syncFirebaseCloudRegister({
-        identifier: cleanId,
-        password,
-        user: res.user,
-      }).then((cloud) => {
-        try {
-          if (cloud.providerDisabled) {
-            localStorage.setItem('evolys_cloud_provider_disabled', '1');
-          } else if (cloud.ok) {
-            localStorage.removeItem('evolys_cloud_provider_disabled');
+      if (isFirebaseCloudEnabled()) {
+        void syncFirebaseCloudRegister({
+          identifier: cleanId,
+          password,
+          user: res.user,
+        }).then((cloud) => {
+          try {
+            if (cloud.providerDisabled) {
+              localStorage.setItem('evolys_cloud_provider_disabled', '1');
+            } else if (cloud.ok) {
+              localStorage.removeItem('evolys_cloud_provider_disabled');
+            }
+          } catch {
+            // Ignore storage error
           }
-        } catch {
-          // Ignore storage error
-        }
-      });
+        });
+      }
       await onOtpLoginSuccess(res.user, res.token, true);
       setNotice(
         isEn
@@ -344,69 +373,72 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         password,
         `${res.user.firstName} ${res.user.lastName}`.trim()
       );
-      void syncFirebaseCloudLogin({
-        identifier: cleanId,
-        password,
-        seedProfile: res.user,
-      }).then((cloud) => {
-        try {
-          if (cloud.providerDisabled) {
-            localStorage.setItem('evolys_cloud_provider_disabled', '1');
-          } else if (cloud.ok) {
-            localStorage.removeItem('evolys_cloud_provider_disabled');
+      if (isFirebaseCloudEnabled()) {
+        void syncFirebaseCloudLogin({
+          identifier: cleanId,
+          password,
+          seedProfile: res.user,
+        }).then((cloud) => {
+          try {
+            if (cloud.providerDisabled) {
+              localStorage.setItem('evolys_cloud_provider_disabled', '1');
+            } else if (cloud.ok) {
+              localStorage.removeItem('evolys_cloud_provider_disabled');
+            }
+          } catch {
+            // Ignore storage error
           }
-        } catch {
-          // Ignore storage error
-        }
-      });
+        });
+      }
       await onOtpLoginSuccess(res.user, res.token, false);
       setNotice(isEn ? 'Welcome back!' : 'Connexion réussie !');
     } catch (err: unknown) {
       const eObj = err as Error & { code?: string; status?: number };
       if (eObj.code === 'ACCOUNT_NOT_FOUND' || eObj.status === 404) {
-        // Attempt cross-device Firebase Cloud recovery before asking to register
-        const cloud = await syncFirebaseCloudLogin({
-          identifier: cleanId,
-          password,
-        }).catch(() => ({ ok: false as const }));
+        if (isFirebaseCloudEnabled()) {
+          const cloud = await syncFirebaseCloudLogin({
+            identifier: cleanId,
+            password,
+          }).catch(() => ({ ok: false as const }));
 
-        if (cloud.ok && cloud.idToken) {
-          try {
-            const restored = await cloudRestoreSessionRequest({
-              idToken: cloud.idToken,
-              identifier: cleanId,
-              password,
-              profile: cloud.profile,
-              cvs: cloud.cvs,
-              applications: cloud.applications,
-              academy: cloud.academy,
-            });
-            saveAuthHint('login', cleanId);
-            saveAccountVaultTokens(
-              [cleanId, restored.user.email, restored.user.phone],
-              restored.accountVaultToken
-            );
-            void storeBrowserPasswordCredential(
-              cleanId,
-              password,
-              `${restored.user.firstName} ${restored.user.lastName}`.trim()
-            );
-            await onOtpLoginSuccess(restored.user, restored.token, false);
-            setNotice(
-              isEn
-                ? 'Cloud account restored on this device!'
-                : 'Compte restauré depuis le Cloud sur cet appareil !'
-            );
-            return;
-          } catch (restoreErr) {
-            setError(
-              restoreErr instanceof Error
-                ? restoreErr.message
-                : isEn
-                  ? 'Could not restore cloud session.'
-                  : 'Impossible de restaurer votre session Cloud.'
-            );
-            return;
+          if (cloud.ok && cloud.idToken) {
+            try {
+              const restored = await cloudRestoreSessionRequest({
+                idToken: cloud.idToken,
+                identifier: cleanId,
+                password,
+                profile: cloud.profile,
+                cvs: cloud.cvs,
+                applications: cloud.applications,
+                academy: cloud.academy,
+              });
+              saveAuthHint('login', cleanId);
+              saveAccountVaultTokens(
+                [cleanId, restored.user.email, restored.user.phone],
+                restored.accountVaultToken
+              );
+              void storeBrowserPasswordCredential(
+                cleanId,
+                password,
+                `${restored.user.firstName} ${restored.user.lastName}`.trim()
+              );
+              await onOtpLoginSuccess(restored.user, restored.token, false);
+              setNotice(
+                isEn
+                  ? 'Cloud account restored on this device!'
+                  : 'Compte restauré depuis le Cloud sur cet appareil !'
+              );
+              return;
+            } catch (restoreErr) {
+              setError(
+                restoreErr instanceof Error
+                  ? restoreErr.message
+                  : isEn
+                    ? 'Could not restore cloud session.'
+                    : 'Impossible de restaurer votre session Cloud.'
+              );
+              return;
+            }
           }
         }
 
@@ -466,7 +498,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       });
       saveAuthHint('login', targetEmail);
       saveAccountVaultTokens([targetEmail, res.user.email, res.user.phone], res.accountVaultToken);
-      void syncFirebasePasswordUpdate(newPassword);
+      if (isFirebaseCloudEnabled()) {
+        void syncFirebasePasswordUpdate(newPassword);
+      }
       void storeBrowserPasswordCredential(
         targetEmail,
         newPassword,
@@ -495,47 +529,206 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     }
   };
 
-  const handleGoogleAuthSubmit = async () => {
+  const openDirectOAuthFlow = async (provider: 'google' | 'apple', targetLocality: string) => {
+    const origin = window.location.origin;
+    const popupUrl = resolveApiUrl(
+      `/api/auth/${provider}/start?origin=${encodeURIComponent(origin)}&locality=${encodeURIComponent(targetLocality)}&mode=popup`
+    );
+    const redirectUrl = resolveApiUrl(
+      `/api/auth/${provider}/start?origin=${encodeURIComponent(origin)}&locality=${encodeURIComponent(targetLocality)}&mode=redirect`
+    );
+
+    const popup = window.open(
+      popupUrl,
+      `evolys_${provider}_oauth`,
+      'width=520,height=660,menubar=no,toolbar=no'
+    );
+
+    if (!popup) {
+      if (isInIframe) {
+        throw new Error(
+          isEn
+            ? `Pop-up blocked by browser. Allow pop-ups to sign in with ${provider === 'google' ? 'Google' : 'Apple'}, or use your email/phone below.`
+            : `Fenêtre pop-up bloquée par le navigateur. Autorisez les pop-ups pour vous connecter avec ${provider === 'google' ? 'Google' : 'Apple'}, ou utilisez votre e-mail / téléphone ci-dessous.`
+        );
+      }
+      window.location.assign(redirectUrl);
+      return;
+    }
+
+    const ticketResult = await new Promise<{ ticket: string; isNewUser: boolean }>(
+      (resolve, reject) => {
+        let settled = false;
+        const apiOrigin = getApiBaseUrl();
+        const cleanup = () => {
+          window.removeEventListener('message', onMessage);
+          clearInterval(closeTimer);
+          clearTimeout(timeoutTimer);
+        };
+
+        const onMessage = (event: MessageEvent) => {
+          if (
+            event.origin !== window.location.origin &&
+            (!apiOrigin || event.origin !== apiOrigin) &&
+            !event.origin.endsWith('.vercel.app') &&
+            !event.origin.endsWith('.run.app') &&
+            !event.origin.startsWith('http://localhost')
+          ) {
+            return;
+          }
+          const data = event.data as
+            | { type?: string; ticket?: string; provider?: string; isNewUser?: boolean; error?: string }
+            | undefined;
+          if (!data || typeof data.type !== 'string') return;
+
+          if (data.type === 'EVOLYS_OAUTH_TICKET' && data.ticket) {
+            settled = true;
+            cleanup();
+            resolve({ ticket: data.ticket, isNewUser: Boolean(data.isNewUser) });
+          } else if (data.type === 'EVOLYS_OAUTH_ERROR') {
+            settled = true;
+            cleanup();
+            reject(
+              new Error(
+                data.error ||
+                  (isEn
+                    ? `${provider === 'google' ? 'Google' : 'Apple'} sign-in cancelled.`
+                    : `Connexion ${provider === 'google' ? 'Google' : 'Apple'} annulée ou échouée.`)
+              )
+            );
+          }
+        };
+
+        const closeTimer = window.setInterval(() => {
+          if (popup.closed && !settled) {
+            settled = true;
+            cleanup();
+            reject(
+              new Error(
+                isEn
+                  ? 'Sign-in window closed before completing authentication.'
+                  : 'Fenêtre fermée avant la fin de la connexion.'
+              )
+            );
+          }
+        }, 450);
+
+        const timeoutTimer = window.setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            cleanup();
+            reject(
+              new Error(
+                isEn ? 'Authentication timed out.' : 'Délai de connexion dépassé.'
+              )
+            );
+          }
+        }, 120000);
+
+        window.addEventListener('message', onMessage);
+      }
+    );
+
+    const exchanged = await exchangeOAuthTicketRequest(ticketResult.ticket);
+    const idHint = exchanged.user.email || exchanged.user.phone || '';
+    if (idHint) saveAuthHint('login', idHint);
+    saveAccountVaultTokens(
+      [idHint, exchanged.user.email, exchanged.user.phone],
+      exchanged.accountVaultToken
+    );
+    await onOtpLoginSuccess(
+      exchanged.user,
+      exchanged.token,
+      ticketResult.isNewUser || Boolean(exchanged.isNewUser)
+    );
+    setNotice(
+      isEn
+        ? `Signed in with ${provider === 'google' ? 'Google' : 'Apple'} and saved on EVOLYS server!`
+        : `Connecté avec ${provider === 'google' ? 'Google' : 'Apple'} et enregistré sur le serveur EVOLYS !`
+    );
+  };
+
+  const handleSocialAuthSubmit = async (provider: 'google' | 'apple') => {
     setLoading(true);
     setError(null);
     setNotice(null);
+    const targetLocality = locality.trim() || defaultLocality || "Côte d'Ivoire";
+
     try {
-      const { user: fbUser } = await signInWithGoogleAccount();
-      const targetLocality = locality.trim() || defaultLocality || "Côte d'Ivoire";
-      const [profile, cloudCvs, cloudApps, cloudAcademy, idToken] = await Promise.all([
-        ensureFirestoreUserProfile(fbUser, { authMethod: 'google', locality: targetLocality }, targetLocality),
-        listCvsFromFirestore(fbUser.uid).catch(() => []),
-        listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-        getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
-        fbUser.getIdToken(),
-      ]);
-      const restored = await cloudRestoreSessionRequest({
-        idToken,
-        identifier: profile.email || fbUser.email || undefined,
-        profile,
-        cvs: cloudCvs,
-        applications: cloudApps,
-        academy: cloudAcademy,
-      });
-      const idHint = restored.user.email || fbUser.email || '';
-      if (idHint) saveAuthHint('login', idHint);
-      saveAccountVaultTokens(
-        [idHint, restored.user.email, restored.user.phone],
-        restored.accountVaultToken
-      );
-      await onOtpLoginSuccess(restored.user, restored.token, authMode === 'register');
-      setNotice(
+      const hasDirectOAuth =
+        (provider === 'google' && authProviders.googleOAuthConfigured) ||
+        (provider === 'apple' && authProviders.appleOAuthConfigured);
+
+      if (hasDirectOAuth) {
+        await openDirectOAuthFlow(provider, targetLocality);
+        return;
+      }
+
+      if (authProviders.supabaseConfigured && isSupabaseConfigured()) {
+        if (provider === 'google') {
+          await signInWithSupabaseGoogle();
+        } else {
+          await signInWithSupabaseApple();
+        }
+        return;
+      }
+
+      if (provider === 'google' && isFirebaseCloudEnabled()) {
+        const { user: fbUser } = await signInWithGoogleAccount();
+        const [profile, cloudCvs, cloudApps, cloudAcademy, idToken] = await Promise.all([
+          ensureFirestoreUserProfile(fbUser, { authMethod: 'google', locality: targetLocality }, targetLocality),
+          listCvsFromFirestore(fbUser.uid).catch(() => []),
+          listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+          getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
+          fbUser.getIdToken(),
+        ]);
+        const restored = await cloudRestoreSessionRequest({
+          idToken,
+          identifier: profile.email || fbUser.email || undefined,
+          profile,
+          cvs: cloudCvs,
+          applications: cloudApps,
+          academy: cloudAcademy,
+        });
+        const idHint = restored.user.email || fbUser.email || '';
+        if (idHint) saveAuthHint('login', idHint);
+        saveAccountVaultTokens(
+          [idHint, restored.user.email, restored.user.phone],
+          restored.accountVaultToken
+        );
+        await onOtpLoginSuccess(restored.user, restored.token, authMode === 'register');
+        setNotice(
+          isEn
+            ? 'Signed in with Google and saved!'
+            : 'Compte connecté avec Google et sauvegardé !'
+        );
+        return;
+      }
+
+      // Honest, zero-Firebase setup guidance when direct OAuth keys are not yet on Vercel
+      const missingVars =
+        provider === 'google'
+          ? 'GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET'
+          : 'APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID & APPLE_PRIVATE_KEY';
+      setError(
         isEn
-          ? 'Signed in with Google and synced to Cloud!'
-          : 'Compte connecté avec Google et sauvegardé dans le Cloud !'
+          ? `${provider === 'google' ? 'Google' : 'Apple'} direct sign-in is ready once ${missingVars} (or Supabase) are added in Vercel. Use your email or phone below to create/open your account right away — your data is saved directly on our server.`
+          : `La connexion ${provider === 'google' ? 'Google' : 'Apple'} directe (sans Firebase) s’active dès que ${missingVars} (ou Supabase) sont ajoutés sur Vercel. Connectez-vous ou créez votre compte par e-mail / téléphone juste en dessous : vos données sont sauvegardées directement sur le serveur.`
       );
     } catch (err) {
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        setLoading(false);
         return;
       }
-      setError(formatFirebaseAuthError(err, isEn ? 'en' : 'fr'));
+      setError(
+        code.startsWith('auth/')
+          ? formatFirebaseAuthError(err, isEn ? 'en' : 'fr')
+          : err instanceof Error
+            ? err.message
+            : isEn
+              ? `Unable to sign in with ${provider === 'google' ? 'Google' : 'Apple'}.`
+              : `Impossible de se connecter avec ${provider === 'google' ? 'Google' : 'Apple'}.`
+      );
     } finally {
       setLoading(false);
     }
@@ -786,25 +979,62 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   </div>
                 </div>
 
-                {authMode !== 'forgot' && (
-                  <div className="space-y-3">
-                    <GoogleSignInButton
-                      fullWidth
-                      disabled={loading}
-                      onClick={() => void handleGoogleAuthSubmit()}
-                      label={
-                        isEn
-                          ? 'Continue with Google (Cloud Saved)'
-                          : 'Continuer avec Google (Sauvegarde Cloud)'
-                      }
-                    />
-                    <div className="flex items-center gap-3 text-[11px] font-medium text-[var(--text-tertiary)]">
-                      <span className="flex-1 h-px bg-[var(--border-hairline)]" />
-                      <span>{isEn ? 'or with email / phone' : 'ou par e-mail / téléphone'}</span>
-                      <span className="flex-1 h-px bg-[var(--border-hairline)]" />
+                {(() => {
+                  if (authMode === 'forgot') return null;
+                  const hostname =
+                    typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+                  const isAiStudioOrLocalHost =
+                    hostname === 'localhost' ||
+                    hostname === '127.0.0.1' ||
+                    hostname.endsWith('.run.app');
+                  const showGoogleButton =
+                    authProviders.googleOAuthConfigured ||
+                    authProviders.supabaseConfigured ||
+                    (isFirebaseCloudEnabled() && isAiStudioOrLocalHost);
+                  const showAppleButton =
+                    authProviders.appleOAuthConfigured ||
+                    authProviders.supabaseConfigured;
+
+                  if (!showGoogleButton && !showAppleButton) return null;
+
+                  return (
+                    <div className="space-y-2.5">
+                      {showGoogleButton && (
+                        <GoogleSignInButton
+                          fullWidth
+                          disabled={loading}
+                          onClick={() => void handleSocialAuthSubmit('google')}
+                          label={isEn ? 'Continue with Google' : 'Continuer avec Google'}
+                        />
+                      )}
+                      {showAppleButton && (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => void handleSocialAuthSubmit('apple')}
+                          className="w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-strong)] active:scale-[0.985] rounded-xl transition-all cursor-pointer disabled:opacity-60"
+                        >
+                          <span className="w-5 h-5 shrink-0 flex items-center justify-center">
+                            <svg
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                              className="w-4 h-4 block"
+                              aria-hidden="true"
+                            >
+                              <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                            </svg>
+                          </span>
+                          <span>{isEn ? 'Continue with Apple' : 'Continuer avec Apple'}</span>
+                        </button>
+                      )}
+                      <div className="flex items-center gap-3 text-[11px] font-medium text-[var(--text-tertiary)] pt-0.5">
+                        <span className="flex-1 h-px bg-[var(--border-hairline)]" />
+                        <span>{isEn ? 'or with email / phone' : 'ou par e-mail / téléphone'}</span>
+                        <span className="flex-1 h-px bg-[var(--border-hairline)]" />
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit max-w-full">
                   <button

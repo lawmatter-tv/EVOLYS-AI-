@@ -21,6 +21,7 @@ import {
   confirmCheckoutSessionRequest,
   createCvFromScratchRequest,
   deleteNotificationRequest,
+  exchangeOAuthTicketRequest,
   fetchEventsTicketRequest,
   fetchNotificationsRequest,
   fetchPublicStatsRequest,
@@ -58,6 +59,7 @@ import {
   ensureFirestoreUserProfile,
   firebaseSignOut,
   getAcademyStateFromFirestore,
+  isFirebaseCloudEnabled,
   listApplicationsFromFirestore,
   listCvsFromFirestore,
   saveApplicationToFirestore,
@@ -652,7 +654,27 @@ export default function App() {
     };
   }, []);
 
-  // Restore persistent HttpOnly cookie / token session, LinkedIn OAuth redirect & shared ATS reports
+  const refreshLivePublicStats = () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    void fetchPublicStatsRequest()
+      .then((stats) => {
+        if (typeof stats?.registeredUsersCount === 'number') {
+          const next = {
+            registeredUsersCount: Math.max(0, stats.registeredUsersCount),
+            activeApplicationsCount: Math.max(0, stats.activeApplicationsCount || 0),
+          };
+          setPublicStats(next);
+          try {
+            localStorage.setItem(STORAGE_PUBLIC_STATS_KEY, JSON.stringify(next));
+          } catch {
+            // Ignore storage errors
+          }
+        }
+      })
+      .catch(() => {});
+  };
+
+  // Restore persistent HttpOnly cookie / token session, LinkedIn/Social OAuth redirect & shared ATS reports
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
 
@@ -730,7 +752,7 @@ export default function App() {
         setOtpBearerToken(effectiveToken);
       }
 
-      if (auth.currentUser && !isMatchingFirebaseUser(auth.currentUser, user)) {
+      if (isFirebaseCloudEnabled() && auth.currentUser && !isMatchingFirebaseUser(auth.currentUser, user)) {
         void firebaseSignOut().catch(() => {});
       }
 
@@ -761,7 +783,7 @@ export default function App() {
       setUserLocality(user.locality || localLocality || "Côte d'Ivoire");
 
       const ws = await fetchWorkspaceDataRequest(effectiveToken).catch(() => null);
-      const fbUser = auth.currentUser;
+      const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
       const [cloudCvs, cloudApps] =
         preloadedCloud
           ? [preloadedCloud.cvs || [], preloadedCloud.apps || []]
@@ -850,27 +872,8 @@ export default function App() {
     }
 
     // Public registered users counter (syncs live and caches in localStorage for offline visibility)
-    const refreshPublicStats = () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-      void fetchPublicStatsRequest()
-        .then((stats) => {
-          if (typeof stats?.registeredUsersCount === 'number') {
-            const next = {
-              registeredUsersCount: Math.max(0, stats.registeredUsersCount),
-              activeApplicationsCount: Math.max(0, stats.activeApplicationsCount || 0),
-            };
-            setPublicStats(next);
-            try {
-              localStorage.setItem(STORAGE_PUBLIC_STATS_KEY, JSON.stringify(next));
-            } catch {
-              // Ignore storage errors
-            }
-          }
-        })
-        .catch(() => {});
-    };
-    refreshPublicStats();
-    const statsIntervalId = window.setInterval(refreshPublicStats, 60000);
+    refreshLivePublicStats();
+    const statsIntervalId = window.setInterval(refreshLivePublicStats, 60000);
 
     // Handle notification click deep navigation (?view=... or SW postMessage)
     const applyTargetView = (viewCandidate?: string | null) => {
@@ -912,12 +915,59 @@ export default function App() {
     let unmounted = false;
     void (async () => {
       try {
-        const redirectRes = await consumeFirebaseRedirectResult().catch(() => null);
+        // Direct Google / Apple OAuth redirect ticket exchange (zero-Firebase)
+        const oauthTicket = params.get('evolys_oauth_ticket');
+        const oauthError = params.get('evolys_oauth_error');
+        if (oauthError) {
+          setAccountStatusNotice(oauthError);
+          params.delete('evolys_oauth_error');
+          const nextSearch = params.toString();
+          window.history.replaceState(
+            {},
+            document.title,
+            nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname
+          );
+        }
+        if (oauthTicket) {
+          params.delete('evolys_oauth_ticket');
+          const nextSearch = params.toString();
+          window.history.replaceState(
+            {},
+            document.title,
+            nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname
+          );
+          try {
+            const exchanged = await exchangeOAuthTicketRequest(oauthTicket);
+            if (!unmounted && exchanged?.user) {
+              if (exchanged.accountVaultToken) {
+                saveAccountVaultTokens(
+                  [exchanged.user.email, exchanged.user.phone],
+                  exchanged.accountVaultToken
+                );
+              }
+              await activateAccountWorkspace(exchanged.user, exchanged.token);
+              refreshLivePublicStats();
+              return;
+            }
+          } catch (oauthErr) {
+            if (!unmounted) {
+              setAccountStatusNotice(
+                oauthErr instanceof Error
+                  ? oauthErr.message
+                  : 'Impossible de finaliser la connexion Google / Apple.'
+              );
+            }
+          }
+        }
+
+        const redirectRes = isFirebaseCloudEnabled()
+          ? await consumeFirebaseRedirectResult().catch(() => null)
+          : null;
         if (unmounted) return;
         if (redirectRes?.gmailAccessToken) {
           setGmailAccessToken(redirectRes.gmailAccessToken);
         }
-        if (redirectRes?.user) {
+        if (redirectRes?.user && isFirebaseCloudEnabled()) {
           try {
             localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
           } catch {
@@ -999,60 +1049,62 @@ export default function App() {
             return;
           }
 
-          // Attempt seamless cloud recovery if Firebase session OR encrypted local Vault token exists
+          // Attempt seamless recovery if encrypted local Vault token (or opted-in Firebase session) exists
           if (status === 401 || status === 403 || status === 404 || !savedToken) {
-            try {
-              if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
-                await (auth as { authStateReady: () => Promise<void> }).authStateReady();
-              }
-            } catch {
-              // Ignore authStateReady error
-            }
-            const fbUser = auth.currentUser;
-            if (fbUser) {
+            if (isFirebaseCloudEnabled()) {
               try {
-                const idToken = await fbUser.getIdToken();
-                let cachedUser: UserAccountProfile | undefined;
-                try {
-                  const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-                  const parsedCached = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
-                  if (parsedCached && isMatchingFirebaseUser(fbUser, parsedCached)) {
-                    cachedUser = parsedCached;
-                  }
-                } catch {
-                  cachedUser = undefined;
-                }
-                const scopedFallbackCvs = readScopedHistory(cachedUser?.uid || fbUser.uid);
-                const scopedFallbackApps = readScopedApps(cachedUser?.uid || fbUser.uid);
-                const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
-                  ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
-                  listCvsFromFirestore(fbUser.uid).catch(() => []),
-                  listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-                  getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
-                ]);
-                const restored = await cloudRestoreSessionRequest({
-                  idToken,
-                  identifier: profile?.email || fbUser.email || undefined,
-                  profile,
-                  cvs: mergeCloudCvs(cloudCvs, scopedFallbackCvs),
-                  applications: mergeCloudApplications(cloudApps, scopedFallbackApps),
-                  academy: cloudAcademy,
-                });
-                if (!unmounted && restored?.user) {
-                  if (restored.accountVaultToken) {
-                    saveAccountVaultTokens(
-                      [restored.user.email, restored.user.phone],
-                      restored.accountVaultToken
-                    );
-                  }
-                  await activateAccountWorkspace(restored.user, restored.token, {
-                    cvs: cloudCvs,
-                    apps: cloudApps,
-                  });
-                  return;
+                if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
+                  await (auth as { authStateReady: () => Promise<void> }).authStateReady();
                 }
               } catch {
-                // Fall through to Vault token recovery
+                // Ignore authStateReady error
+              }
+              const fbUser = auth.currentUser;
+              if (fbUser) {
+                try {
+                  const idToken = await fbUser.getIdToken();
+                  let cachedUser: UserAccountProfile | undefined;
+                  try {
+                    const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
+                    const parsedCached = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
+                    if (parsedCached && isMatchingFirebaseUser(fbUser, parsedCached)) {
+                      cachedUser = parsedCached;
+                    }
+                  } catch {
+                    cachedUser = undefined;
+                  }
+                  const scopedFallbackCvs = readScopedHistory(cachedUser?.uid || fbUser.uid);
+                  const scopedFallbackApps = readScopedApps(cachedUser?.uid || fbUser.uid);
+                  const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
+                    ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
+                    listCvsFromFirestore(fbUser.uid).catch(() => []),
+                    listApplicationsFromFirestore(fbUser.uid).catch(() => []),
+                    getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
+                  ]);
+                  const restored = await cloudRestoreSessionRequest({
+                    idToken,
+                    identifier: profile?.email || fbUser.email || undefined,
+                    profile,
+                    cvs: mergeCloudCvs(cloudCvs, scopedFallbackCvs),
+                    applications: mergeCloudApplications(cloudApps, scopedFallbackApps),
+                    academy: cloudAcademy,
+                  });
+                  if (!unmounted && restored?.user) {
+                    if (restored.accountVaultToken) {
+                      saveAccountVaultTokens(
+                        [restored.user.email, restored.user.phone],
+                        restored.accountVaultToken
+                      );
+                    }
+                    await activateAccountWorkspace(restored.user, restored.token, {
+                      cvs: cloudCvs,
+                      apps: cloudApps,
+                    });
+                    return;
+                  }
+                } catch {
+                  // Fall through to Vault token recovery
+                }
               }
             }
 
@@ -1221,7 +1273,7 @@ export default function App() {
         }).catch(() => {});
       }
 
-      const fbUser = auth.currentUser;
+      const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
       if (
         fbUser &&
         isMatchingFirebaseUser(fbUser, currentUser) &&
@@ -1356,29 +1408,40 @@ export default function App() {
     return Array.from(map.values()).slice(0, 100);
   };
 
+  useEffect(() => {
+    setUnreadCount(notifications.filter((n) => !n.read).length);
+  }, [notifications]);
+
   const refreshNotifications = async (firePushForNew = false) => {
     if (!currentUser) return;
     try {
       const res = await fetchNotificationsRequest(otpBearerToken);
+      const incomingList = Array.isArray(res?.notifications) ? res.notifications : null;
+      if (!incomingList) return;
+
       setNotifications((prev) => {
+        const safePrev = Array.isArray(prev) ? prev : [];
         const map = new Map<string, SmartNotification>();
-        for (const n of prev) {
+        for (const n of safePrev) {
           if (n?.id && !deletedNotifIdsRef.current.has(n.id)) map.set(n.id, n);
         }
-        for (const n of res.notifications) {
+        for (const n of incomingList) {
           if (!n?.id || deletedNotifIdsRef.current.has(n.id)) continue;
           const existing = map.get(n.id);
           map.set(n.id, existing ? { ...n, read: existing.read || n.read } : n);
         }
-        const merged = Array.from(map.values()).sort((a, b) =>
+        return Array.from(map.values()).sort((a, b) =>
           String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
         );
-        setUnreadCount(merged.filter((n) => !n.read).length);
-        return merged;
       });
       if (firePushForNew) {
-        for (const n of res.notifications) {
-          if (!n.read && !seenNotifIdsRef.current.has(n.id) && !deletedNotifIdsRef.current.has(n.id)) {
+        for (const n of incomingList) {
+          if (
+            n?.id &&
+            !n.read &&
+            !seenNotifIdsRef.current.has(n.id) &&
+            !deletedNotifIdsRef.current.has(n.id)
+          ) {
             void showBrowserPushNotification(n.title, n.body, {
               tag: `notif_${n.id}`,
               actionView: n.actionView,
@@ -1386,8 +1449,8 @@ export default function App() {
           }
         }
       }
-      for (const n of res.notifications) {
-        seenNotifIdsRef.current.add(n.id);
+      for (const n of incomingList) {
+        if (n?.id) seenNotifIdsRef.current.add(n.id);
       }
       persistSeenNotifIds();
     } catch {
@@ -1411,6 +1474,7 @@ export default function App() {
     let unsubRelays: (() => void) | null = null;
 
     const startUserRelayListener = async () => {
+      if (!isFirebaseCloudEnabled()) return;
       try {
         if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
           await (auth as { authStateReady: () => Promise<void> }).authStateReady();
@@ -1636,9 +1700,11 @@ export default function App() {
       // Ignore storage error
     }
 
-    if (auth.currentUser && !isMatchingFirebaseUser(auth.currentUser, user)) {
+    if (isFirebaseCloudEnabled() && auth.currentUser && !isMatchingFirebaseUser(auth.currentUser, user)) {
       void firebaseSignOut().catch(() => {});
     }
+
+    refreshLivePublicStats();
 
     if (switchingAccount) {
       setCurrentAnalysis(null);
@@ -1677,7 +1743,7 @@ export default function App() {
     fetchWorkspaceDataRequest(token)
       .then(async (ws) => {
         if (hydratedUidRef.current !== user.uid) return;
-        const fbUser = auth.currentUser;
+        const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
         const [cloudCvs, cloudApps] =
           fbUser && isMatchingFirebaseUser(fbUser, user)
             ? await Promise.all([
@@ -1731,7 +1797,7 @@ export default function App() {
         // Ignore storage error
       }
     }
-    const fbUser = auth.currentUser;
+    const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
     if (fbUser && isMatchingFirebaseUser(fbUser, updatedUser)) {
       ensureFirestoreUserProfile(fbUser, updatedUser, updatedUser.locality || userLocality)
         .then(() =>
@@ -1775,7 +1841,7 @@ export default function App() {
       return next;
     });
     setAnalyzeNeedsBusiness(false);
-    const fbUser = auth.currentUser;
+    const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
     if (fbUser && isMatchingFirebaseUser(fbUser, nextUser)) {
       ensureFirestoreUserProfile(fbUser, nextUser, userLocality)
         .then(() => updateFirestoreUserPlan(fbUser.uid, plan, 'active', stripeCustomerId))
@@ -1819,7 +1885,7 @@ export default function App() {
 
     await Promise.allSettled([
       logoutAccountRequest(),
-      firebaseSignOut(),
+      ...(isFirebaseCloudEnabled() ? [firebaseSignOut()] : []),
       signOutSupabase(),
     ]);
   };
@@ -2650,22 +2716,32 @@ export default function App() {
                   unreadCount={unreadCount}
                   onMarkRead={async (id, all) => {
                     const res = await markNotificationsReadRequest(otpBearerToken, { id, all });
-                    setUnreadCount(res.unreadCount);
+                    if (typeof res?.unreadCount === 'number') {
+                      setUnreadCount(res.unreadCount);
+                    }
                     setNotifications((prev) =>
-                      prev.map((n) => (all || n.id === id ? { ...n, read: true } : n))
+                      (Array.isArray(prev) ? prev : []).map((n) =>
+                        all || n.id === id ? { ...n, read: true } : n
+                      )
                     );
                   }}
                   onDeleteNotification={async (id) => {
                     deletedNotifIdsRef.current.add(id);
                     const res = await deleteNotificationRequest(otpBearerToken, id);
-                    setNotifications(res.notifications);
-                    setUnreadCount(res.unreadCount);
+                    setNotifications((prev) =>
+                      Array.isArray(res?.notifications)
+                        ? res.notifications
+                        : (Array.isArray(prev) ? prev : []).filter((n) => n.id !== id)
+                    );
+                    if (typeof res?.unreadCount === 'number') {
+                      setUnreadCount(res.unreadCount);
+                    }
                   }}
                   onClearAllNotifications={async () => {
                     for (const n of notifications) deletedNotifIdsRef.current.add(n.id);
                     const res = await clearNotificationsRequest(otpBearerToken);
-                    setNotifications(res.notifications);
-                    setUnreadCount(res.unreadCount);
+                    setNotifications(Array.isArray(res?.notifications) ? res.notifications : []);
+                    setUnreadCount(typeof res?.unreadCount === 'number' ? res.unreadCount : 0);
                   }}
                   onGenerateAiTip={async () => {
                     const res = await generateAiTipNotificationRequest(otpBearerToken, {
@@ -2673,8 +2749,13 @@ export default function App() {
                       locality: userLocality,
                       language,
                     });
-                    setNotifications((prev) => [res.notification, ...prev]);
-                    setUnreadCount((c) => c + 1);
+                    if (res?.notification?.id) {
+                      setNotifications((prev) => [
+                        res.notification,
+                        ...(Array.isArray(prev) ? prev : []),
+                      ]);
+                      setUnreadCount((c) => c + 1);
+                    }
                   }}
                   onNavigateView={(view) => {
                     if (view === 'admin' && !currentUser.isAdmin) return;

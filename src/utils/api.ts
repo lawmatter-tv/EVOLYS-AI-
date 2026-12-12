@@ -187,10 +187,16 @@ async function requestJson<T>(
 
     const rawBody = await res.text().catch(() => '');
     let data: Record<string, unknown> = {};
-    if (rawBody) {
+    if (rawBody.trim()) {
       try {
-        data = JSON.parse(rawBody) as Record<string, unknown>;
+        const parsed = JSON.parse(rawBody) as unknown;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          data = parsed as Record<string, unknown>;
+        }
       } catch {
+        if (res.ok) {
+          throw new Error('Réponse serveur invalide (format JSON attendu).');
+        }
         data = {};
       }
     }
@@ -619,11 +625,24 @@ export function resetPasswordRequest(payload: {
 
 export function fetchAuthProvidersStatusRequest(): Promise<{
   instantBackend: boolean;
+  googleOAuthConfigured?: boolean;
+  appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
+  cloudPersistenceDriver?: 'supabase' | 'kv' | 'disk_only';
   emailOtpConfigured: boolean;
   passwordResetEmailConfigured?: boolean;
+  registeredUsersCount?: number;
 }> {
   return requestJson('/api/auth/providers-status', { method: 'GET' });
+}
+
+export function exchangeOAuthTicketRequest(ticket: string): Promise<{
+  token: string;
+  accountVaultToken?: string;
+  user: UserAccountProfile;
+  isNewUser?: boolean;
+}> {
+  return requestJson('/api/auth/oauth-exchange', { body: { ticket } });
 }
 
 export function bridgeFirebaseSessionRequest(payload: {
@@ -813,11 +832,16 @@ export function fetchSharedAtsRequest(
   return requestJson(`/api/share/ats/${encodeURIComponent(token)}`, { method: 'GET' });
 }
 
-// --- Firebase-Free Auth Alternatives (Supabase Bridge & Resend Email OTP) ---
+// --- Firebase-Free Auth Alternatives (Direct Google/Apple OAuth, Supabase Bridge & Resend Email OTP) ---
 export interface AuthProvidersStatus {
   instantBackend: boolean;
+  googleOAuthConfigured?: boolean;
+  appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
+  cloudPersistenceDriver?: 'supabase' | 'kv' | 'disk_only';
   emailOtpConfigured: boolean;
+  passwordResetEmailConfigured?: boolean;
+  registeredUsersCount?: number;
 }
 
 export function getAuthProvidersStatusRequest(): Promise<AuthProvidersStatus> {
@@ -827,7 +851,7 @@ export function getAuthProvidersStatusRequest(): Promise<AuthProvidersStatus> {
 export function bridgeSupabaseSessionRequest(payload: {
   accessToken: string;
   locality?: string;
-}): Promise<{ token: string; user: UserAccountProfile }> {
+}): Promise<{ token: string; accountVaultToken?: string; user: UserAccountProfile }> {
   return requestJson('/api/auth/supabase-bridge', { body: payload });
 }
 
