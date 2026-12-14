@@ -796,6 +796,16 @@ export interface AdminBroadcastNotificationRecord {
   sentByEmail: string;
 }
 
+export type CloudPersistenceDriver =
+  | 'mongodb'
+  | 'mongodb+kv'
+  | 'mongodb+supabase'
+  | 'mongodb+supabase+kv'
+  | 'supabase+kv'
+  | 'supabase'
+  | 'kv'
+  | 'disk_only';
+
 export interface AdminOverviewPayload {
   stats: {
     totalUsers: number;
@@ -841,7 +851,7 @@ export interface AdminOverviewPayload {
     serverUsersCount: number;
     firestoreUsersCount?: number;
     supabaseAuthUsersCount: number;
-    cloudStoreDriver: 'supabase' | 'kv' | 'disk_only';
+    cloudStoreDriver: CloudPersistenceDriver;
     isEphemeralVercelTmp: boolean;
     cloudSyncError?: string;
     lastHydratedAt?: string;
@@ -947,6 +957,10 @@ export interface ScholarshipItem {
   officialUrl: string;
   updatedAt: string;
   isLiveGrounded?: boolean;
+  matchScore?: number;
+  matchReason?: string;
+  languageRequirements?: string;
+  ageLimit?: string;
 }
 
 export interface ScholarshipSimulationPack {

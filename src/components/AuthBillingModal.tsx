@@ -177,6 +177,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [loginFallbackAction, setLoginFallbackAction] = useState<'none' | 'not_found' | 'password_not_set'>('none');
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const directPaystackUrl =
@@ -358,6 +359,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setLoading(true);
     setError(null);
     setNotice(null);
+    setLoginFallbackAction('none');
     const cleanId = identifier.trim();
     try {
       const res = await loginAccountRequest({
@@ -442,11 +444,19 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
           }
         }
 
-        setAuthMode('register');
-        setNotice(
+        setLoginFallbackAction('not_found');
+        setError(
           isEn
-            ? 'No account found with this identifier yet. Add your first and last name below to activate your access.'
-            : 'Aucun compte encore enregistré avec cet identifiant. Complétez votre prénom et nom ci-dessous pour activer votre accès.'
+            ? `No account found with "${cleanId}". Check your email or phone number (with country code), or create a new account below.`
+            : `Aucun compte trouvé avec « ${cleanId} ». Vérifiez l’orthographe, l’indicatif pays (+225, +223...) ou créez un nouveau compte.`
+        );
+      } else if (eObj.code === 'PASSWORD_NOT_SET') {
+        setLoginFallbackAction('password_not_set');
+        setError(
+          eObj.message ||
+            (isEn
+              ? 'No local password is set on this account yet. Use "Forgot password?" to set one.'
+              : 'Aucun mot de passe local défini sur ce compte. Utilisez « Mot de passe oublié ? » avec votre e-mail.')
         );
       } else {
         setError(eObj.message || (isEn ? 'Incorrect password.' : 'Mot de passe incorrect.'));
@@ -869,13 +879,43 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         {error && (
           <div
             role="alert"
-            className="p-3.5 rounded-[14px] text-xs font-medium space-y-2"
+            className="p-3.5 rounded-[14px] text-xs font-medium space-y-2.5"
             style={{
               backgroundColor: 'var(--status-err-bg)',
               color: 'var(--status-err)',
             }}
           >
             <p>{error}</p>
+            {loginFallbackAction === 'not_found' && authMode === 'login' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setLoginFallbackAction('none');
+                  setAuthMode('register');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
+              >
+                {isEn ? 'Create a new account with this identifier' : 'Créer un nouveau compte avec cet identifiant'}
+              </button>
+            )}
+            {loginFallbackAction === 'password_not_set' && authMode === 'login' && passwordResetEnabled && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setLoginFallbackAction('none');
+                  setForgotStep('email');
+                  if (identifier.includes('@')) setResetEmail(identifier.trim());
+                  setAuthMode('forgot');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
+              >
+                {isEn ? 'Set or reset my password' : 'Définir / Réinitialiser mon mot de passe'}
+              </button>
+            )}
           </div>
         )}
 
@@ -987,6 +1027,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     onClick={() => {
                       setAuthMode('register');
                       setError(null);
+                      setLoginFallbackAction('none');
                     }}
                     className={`min-h-[32px] px-4 py-1 text-xs font-semibold rounded-full cursor-pointer transition-all ${
                       authMode === 'register'
@@ -1001,6 +1042,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     onClick={() => {
                       setAuthMode('login');
                       setError(null);
+                      setLoginFallbackAction('none');
                     }}
                     className={`min-h-[32px] px-4 py-1 text-xs font-semibold rounded-full cursor-pointer transition-all ${
                       authMode === 'login'

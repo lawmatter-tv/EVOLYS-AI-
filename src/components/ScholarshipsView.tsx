@@ -64,6 +64,12 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
   const [scholarships, setScholarships] = useState<ScholarshipItem[]>([]);
   const [groundingLinks, setGroundingLinks] = useState<Array<{ title: string; url: string }>>([]);
   const [refreshedAt, setRefreshedAt] = useState<string | null>(null);
+  const [liveMeta, setLiveMeta] = useState<{
+    usedGoogleSearch: boolean;
+    totalLiveFound: number;
+    engine: string;
+    error?: string;
+  } | null>(null);
   const [isLoadingList, setIsLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -87,7 +93,7 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
   const [evaluation, setEvaluation] = useState<ScholarshipSimulationEvaluation | null>(null);
   const [copiedLetterKey, setCopiedLetterKey] = useState<string | null>(null);
 
-  const loadCatalog = async (refreshLive = false) => {
+  const loadCatalog = async (refreshLive = true, forProfile = false) => {
     setIsLoadingList(true);
     setListError(null);
     try {
@@ -96,13 +102,16 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
         country: countryFilter.trim() || undefined,
         studyLevel: levelFilter || undefined,
         scope: scopeFilter,
-        field: fieldFilter.trim() || targetRole.trim() || undefined,
+        field: fieldFilter.trim() || (forProfile ? targetRole.trim() : '') || undefined,
+        cvText: cvText.trim().slice(0, 1800) || undefined,
+        forProfile,
         language,
         refreshLive,
       });
       setScholarships(res.scholarships || []);
       setGroundingLinks(res.groundingLinks || []);
       setRefreshedAt(res.refreshedAt || new Date().toISOString());
+      setLiveMeta(res.liveMeta || null);
     } catch (err) {
       setListError(
         err instanceof Error
@@ -126,7 +135,8 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
   };
 
   useEffect(() => {
-    void loadCatalog(false);
+    const hasProfileContext = Boolean(cvText.trim() || targetRole.trim());
+    void loadCatalog(true, hasProfileContext);
     void loadHistory();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bearerToken]);
@@ -769,76 +779,102 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              void loadCatalog(true);
+              void loadCatalog(true, false);
             }}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 pt-2"
+            className="space-y-2.5 pt-2"
           >
-            <div className="lg:col-span-4 relative">
-              <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={
-                  isEn
-                    ? 'Keyword, country, Mastercard, DAAD...'
-                    : 'Mot-clé, pays, Mastercard, Eiffel...'
-                }
-                className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5">
+              <div className="lg:col-span-4 relative">
+                <Search className="w-4 h-4 text-[var(--text-secondary)] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Search online: country, degree, Mastercard...'
+                      : 'Rechercher en ligne : filière, pays, bourse...'
+                  }
+                  className="w-full min-h-[42px] pl-9 pr-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <select
+                  value={scopeFilter}
+                  onChange={(e) =>
+                    setScopeFilter(e.target.value as 'all' | 'national' | 'international')
+                  }
+                  aria-label={isEn ? 'Scope' : 'Portée'}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
+                >
+                  <option value="all">{isEn ? 'All scopes' : 'Toutes portées'}</option>
+                  <option value="national">{isEn ? 'National' : 'Nationales'}</option>
+                  <option value="international">{isEn ? 'International' : 'Internationales'}</option>
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <select
+                  value={levelFilter}
+                  onChange={(e) => setLevelFilter(e.target.value)}
+                  aria-label={isEn ? 'Study Level' : 'Niveau d’études'}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
+                >
+                  <option value="">{isEn ? 'All levels' : 'Tous niveaux'}</option>
+                  <option value="Licence">Licence / Bachelor</option>
+                  <option value="Master">Master</option>
+                  <option value="Doctorat">Doctorat / PhD</option>
+                </select>
+              </div>
+
+              <div className="lg:col-span-2">
+                <input
+                  type="text"
+                  value={countryFilter}
+                  onChange={(e) => setCountryFilter(e.target.value)}
+                  placeholder={userLocality || (isEn ? 'Country / Field' : 'Pays / Filière')}
+                  className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
+                />
+              </div>
+
+              <div className="lg:col-span-2">
+                <button
+                  type="submit"
+                  disabled={isLoadingList}
+                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap"
+                >
+                  {isLoadingList ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Globe className="w-3.5 h-3.5" />
+                  )}
+                  {isEn ? 'Google Search' : 'Chercher sur Google'}
+                </button>
+              </div>
             </div>
 
-            <div className="lg:col-span-2">
-              <select
-                value={scopeFilter}
-                onChange={(e) =>
-                  setScopeFilter(e.target.value as 'all' | 'national' | 'international')
-                }
-                aria-label={isEn ? 'Scope' : 'Portée'}
-                className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
-              >
-                <option value="all">{isEn ? 'All scopes' : 'Toutes portées'}</option>
-                <option value="national">{isEn ? 'National' : 'Nationales'}</option>
-                <option value="international">{isEn ? 'International' : 'Internationales'}</option>
-              </select>
-            </div>
-
-            <div className="lg:col-span-2">
-              <select
-                value={levelFilter}
-                onChange={(e) => setLevelFilter(e.target.value)}
-                aria-label={isEn ? 'Study Level' : 'Niveau d’études'}
-                className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
-              >
-                <option value="">{isEn ? 'All levels' : 'Tous niveaux'}</option>
-                <option value="Licence">Licence / Bachelor</option>
-                <option value="Master">Master</option>
-                <option value="Doctorat">Doctorat / PhD</option>
-              </select>
-            </div>
-
-            <div className="lg:col-span-2">
-              <input
-                type="text"
-                value={countryFilter}
-                onChange={(e) => setCountryFilter(e.target.value)}
-                placeholder={userLocality || (isEn ? 'Country / Field' : 'Pays / Filière')}
-                className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
-              />
-            </div>
-
-            <div className="lg:col-span-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
               <button
-                type="submit"
+                type="button"
                 disabled={isLoadingList}
-                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap"
+                onClick={() => void loadCatalog(true, true)}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] border border-[var(--accent)]/30 hover:border-[var(--accent)] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap"
               >
-                {isLoadingList ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RefreshCw className="w-3.5 h-3.5" />
-                )}
-                {isEn ? 'Search / Refresh' : 'Rechercher / Actualiser'}
+                <Sparkles className="w-3.5 h-3.5" />
+                {isEn
+                  ? 'Recommend Scholarships for My Profile (Live Web)'
+                  : 'Recommander selon mon profil / CV (Google Live)'}
+              </button>
+
+              <button
+                type="button"
+                disabled={isLoadingList}
+                onClick={() => void loadCatalog(true, Boolean(cvText.trim() || targetRole.trim()))}
+                className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingList ? 'animate-spin' : ''}`} />
+                {isEn ? 'Refresh live results' : 'Actualiser sur Internet'}
               </button>
             </div>
           </form>
@@ -878,11 +914,27 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
 
           {refreshedAt && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)] px-1">
-              <span className="font-mono-tabular">
-                {scholarships.length} {isEn ? 'scholarships listed' : 'bourses recensées'}
-                {' · '}
-                {isEn ? 'Updated' : 'Actualisé le'}{' '}
-                {new Date(refreshedAt).toLocaleDateString(isEn ? 'en-US' : 'fr-FR')}
+              <span className="font-mono-tabular inline-flex flex-wrap items-center gap-2">
+                <span>
+                  {scholarships.length} {isEn ? 'scholarships listed' : 'bourses recensées'}
+                  {' · '}
+                  {isEn ? 'Updated' : 'Actualisé le'}{' '}
+                  {new Date(refreshedAt).toLocaleTimeString(isEn ? 'en-US' : 'fr-FR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                </span>
+                {liveMeta?.usedGoogleSearch && (
+                  <span className="inline-flex items-center gap-1 text-[var(--accent-text)] font-semibold">
+                    <Globe className="w-3 h-3" />
+                    {isEn
+                      ? `Live Google Search (${liveMeta.totalLiveFound} online)`
+                      : `Google Search en direct (${liveMeta.totalLiveFound} en ligne)`}
+                  </span>
+                )}
+                {liveMeta?.error && (
+                  <span className="text-[var(--status-warn)]">· {liveMeta.error}</span>
+                )}
               </span>
               {fieldFilter && (
                 <button
@@ -899,8 +951,10 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
           {isLoadingList && scholarships.length === 0 ? (
             <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] p-10 text-center space-y-2">
               <Loader2 className="w-6 h-6 animate-spin text-[var(--accent-text)] mx-auto" />
-              <p className="text-sm text-[var(--text-secondary)]">
-                {isEn ? 'Updating scholarships list...' : 'Actualisation des bourses disponibles...'}
+              <p className="text-sm font-medium text-[var(--text-primary)]">
+                {isEn
+                  ? 'Searching Google & the web for scholarships matching your profile...'
+                  : 'Recherche Google en direct des bourses adaptées à votre profil...'}
               </p>
             </div>
           ) : scholarships.length === 0 ? (
@@ -917,7 +971,7 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                   setCountryFilter('');
                   setLevelFilter('');
                   setScopeFilter('all');
-                  void loadCatalog(false);
+                  void loadCatalog(true, Boolean(cvText.trim() || targetRole.trim()));
                 }}
                 className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
               >
@@ -943,10 +997,17 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                   >
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                       <div className="space-y-1.5 min-w-0">
-                        <p className="text-xs font-semibold text-[var(--accent-text)]">
-                          {item.provider}
-                          {item.isLiveGrounded ? (isEn ? ' · Live Web' : ' · Web actualisé') : ''}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                          <span className="text-[var(--accent-text)]">
+                            {item.provider}
+                            {item.isLiveGrounded ? (isEn ? ' · Live Google' : ' · Google Live') : ''}
+                          </span>
+                          {typeof item.matchScore === 'number' && (
+                            <span className="font-mono-tabular text-[var(--status-ok)]">
+                              · {isEn ? 'Profile Match:' : 'Pertinence profil :'} {item.matchScore}%
+                            </span>
+                          )}
+                        </div>
                         <h2 className="text-lg font-bold text-[var(--text-primary)]">
                           {item.title}
                         </h2>
@@ -954,13 +1015,19 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                           {item.country} · {scopeLabel} · {item.studyLevels.join(', ')} ·{' '}
                           {isEn ? 'Deadline:' : 'Délai :'} {item.deadlineLabel}
                         </p>
+                        {item.matchReason && (
+                          <p className="text-xs text-[var(--accent-text)] font-medium pt-0.5">
+                            {item.matchReason}
+                          </p>
+                        )}
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => void openExternalUrl(item.officialUrl)}
-                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] rounded-xl transition-colors cursor-pointer whitespace-nowrap"
+                          disabled={!item.officialUrl}
+                          className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] hover:border-[var(--accent)] disabled:opacity-50 rounded-xl transition-colors cursor-pointer whitespace-nowrap"
                         >
                           <ExternalLink className="w-3.5 h-3.5" />
                           {isEn ? 'Official Portal' : 'Portail officiel'}
@@ -985,6 +1052,27 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                       <span className="font-semibold">{isEn ? 'Funding:' : 'Prise en charge :'} </span>
                       {item.fundingSummary}
                     </p>
+
+                    {(item.ageLimit || item.languageRequirements) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl p-3">
+                        {item.ageLimit && (
+                          <p className="text-[var(--text-secondary)]">
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {isEn ? 'Age limit:' : 'Âge limite :'}
+                            </span>{' '}
+                            {item.ageLimit}
+                          </p>
+                        )}
+                        {item.languageRequirements && (
+                          <p className="text-[var(--text-secondary)]">
+                            <span className="font-semibold text-[var(--text-primary)]">
+                              {isEn ? 'Language:' : 'Langue requise :'}
+                            </span>{' '}
+                            {item.languageRequirements}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
                       <div className="space-y-1.5">

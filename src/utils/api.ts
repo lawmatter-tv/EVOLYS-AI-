@@ -16,6 +16,7 @@ import {
   BoutiqueProduct,
   BusinessClientRecord,
   CandidateApplication,
+  CloudPersistenceDriver,
   CommunityAcademyCourse,
   CompanyCompatibilityResult,
   CompanyContact,
@@ -636,7 +637,7 @@ export function fetchAuthProvidersStatusRequest(): Promise<{
   googleOAuthConfigured?: boolean;
   appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
-  cloudPersistenceDriver?: 'supabase' | 'kv' | 'disk_only';
+  cloudPersistenceDriver?: CloudPersistenceDriver;
   emailOtpConfigured: boolean;
   passwordResetEmailConfigured?: boolean;
   registeredUsersCount?: number;
@@ -848,7 +849,7 @@ export interface AuthProvidersStatus {
   googleOAuthConfigured?: boolean;
   appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
-  cloudPersistenceDriver?: 'supabase' | 'kv' | 'disk_only';
+  cloudPersistenceDriver?: CloudPersistenceDriver;
   emailOtpConfigured: boolean;
   passwordResetEmailConfigured?: boolean;
   registeredUsersCount?: number;
@@ -2082,6 +2083,8 @@ export function searchScholarshipsRequest(
     studyLevel?: string;
     scope?: 'all' | 'national' | 'international';
     field?: string;
+    cvText?: string;
+    forProfile?: boolean;
     language: AppLanguage;
     refreshLive?: boolean;
   }
@@ -2089,6 +2092,12 @@ export function searchScholarshipsRequest(
   scholarships: ScholarshipItem[];
   groundingLinks: Array<{ title: string; url: string }>;
   refreshedAt: string;
+  liveMeta?: {
+    usedGoogleSearch: boolean;
+    totalLiveFound: number;
+    engine: string;
+    error?: string;
+  };
 }> {
   return requestJson('/api/scholarships/search', {
     body: payload,

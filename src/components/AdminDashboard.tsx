@@ -2958,13 +2958,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     ? ` · Supabase Auth : ${overview.auditInfo.supabaseAuthUsersCount}`
                     : ''}
                   {` · Stockage : ${
-                    overview.auditInfo?.cloudStoreDriver === 'supabase'
-                      ? 'Supabase PostgreSQL (Persistant)'
-                      : overview.auditInfo?.cloudStoreDriver === 'kv'
-                        ? 'Vercel KV / Redis (Persistant)'
-                        : overview.auditInfo?.isEphemeralVercelTmp
-                          ? 'Serveur /tmp (Ajoutez Supabase ou Vercel KV pour rendre permanent)'
-                          : 'Disque local serveur'
+                    overview.auditInfo?.cloudStoreDriver === 'mongodb'
+                      ? 'MongoDB Atlas (Persistant · 0 config SQL)'
+                      : overview.auditInfo?.cloudStoreDriver === 'mongodb+kv'
+                        ? 'MongoDB Atlas + Upstash Redis (Persistant)'
+                        : overview.auditInfo?.cloudStoreDriver === 'mongodb+supabase'
+                          ? 'MongoDB Atlas + Supabase (Double persistance active)'
+                          : overview.auditInfo?.cloudStoreDriver === 'mongodb+supabase+kv'
+                            ? 'MongoDB Atlas + Supabase + Upstash (Triple persistance)'
+                            : overview.auditInfo?.cloudStoreDriver === 'supabase+kv'
+                              ? 'Supabase + Upstash Redis (Double persistance active)'
+                              : overview.auditInfo?.cloudStoreDriver === 'supabase'
+                                ? 'Supabase PostgreSQL (Persistant)'
+                                : overview.auditInfo?.cloudStoreDriver === 'kv'
+                                  ? 'Upstash Redis / KV (Persistant)'
+                                  : overview.auditInfo?.isEphemeralVercelTmp
+                                    ? 'Serveur /tmp (Ajoutez MongoDB Atlas pour rendre permanent)'
+                                    : 'Disque local serveur'
                   }`}
                   {overview.auditInfo?.lastAutoApplyCronDate
                     ? ` · Dernier batch auto : ${overview.auditInfo.lastAutoApplyCronDate}`

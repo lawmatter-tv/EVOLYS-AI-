@@ -4,7 +4,23 @@ import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
-// Register auto-updating Service Worker so standalone installed app receives every new update automatically
+// Register auto-updating Service Worker so desktop & mobile receive every new update automatically
+let swRefreshing = false;
+if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (swRefreshing) return;
+    try {
+      const lastReloadAt = Number(sessionStorage.getItem('evolys_sw_reload_at') || '0');
+      if (Date.now() - lastReloadAt < 15000) return;
+      sessionStorage.setItem('evolys_sw_reload_at', String(Date.now()));
+    } catch {
+      // Ignore sessionStorage restriction
+    }
+    swRefreshing = true;
+    window.location.reload();
+  });
+}
+
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() {
@@ -12,10 +28,12 @@ const updateSW = registerSW({
   },
   onRegisteredSW(_swUrl, registration) {
     if (!registration) return;
-    // Check for updates every 15 minutes and whenever the installed app returns to foreground
+    // Trigger an immediate update check right after boot so stale desktop tabs catch up
+    registration.update().catch(() => {});
+    // Check for updates every 10 minutes and whenever the app returns to foreground
     setInterval(() => {
       registration.update().catch(() => {});
-    }, 15 * 60 * 1000);
+    }, 10 * 60 * 1000);
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {

@@ -36,19 +36,19 @@ export default defineConfig(() => {
           categories: ['productivity', 'business', 'education'],
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/pwa-192x192.png?v=20261214',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/pwa-512x512.png?v=20261214',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/pwa-maskable-512x512.png?v=20261214',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -59,6 +59,7 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
+          ignoreURLParametersMatching: [/^v$/],
           importScripts: ['/sw-notifications.js'],
           maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           navigateFallback: '/index.html',

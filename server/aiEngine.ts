@@ -8614,6 +8614,10 @@ export interface ScholarshipCatalogRecord {
   officialUrl: string;
   updatedAt: string;
   isLiveGrounded?: boolean;
+  matchScore?: number;
+  matchReason?: string;
+  languageRequirements?: string;
+  ageLimit?: string;
 }
 
 const CURATED_SCHOLARSHIPS: ScholarshipCatalogRecord[] = [
@@ -8913,20 +8917,117 @@ function sanitizeScholarshipUrl(raw: unknown): string {
   }
 }
 
+function pickBestGroundingUrl(
+  recTitle: string,
+  recProvider: string,
+  groundingLinks: Array<{ title: string; url: string }>,
+  fallbackIndex: number
+): string {
+  if (groundingLinks.length === 0) return '';
+  const tokens = `${recTitle} ${recProvider}`
+    .toLowerCase()
+    .split(/[^a-z0-9àâäéèêëïîôöùûüç]+/)
+    .filter((t) => t.length >= 4 && !['bourse', 'bourses', 'scholarship', 'scholarships', 'programme', 'program'].includes(t));
+
+  let bestUrl = '';
+  let bestScore = 0;
+  for (const link of groundingLinks) {
+    const hay = `${link.title} ${link.url}`.toLowerCase();
+    let score = 0;
+    for (const tok of tokens) {
+      if (hay.includes(tok)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = link.url;
+    }
+  }
+  if (bestScore > 0 && bestUrl) return bestUrl;
+  return groundingLinks[fallbackIndex % groundingLinks.length]?.url || '';
+}
+
+function scoreScholarshipForProfile(
+  item: ScholarshipCatalogRecord,
+  contextText: string,
+  studyLevel: string,
+  country: string,
+  isEn: boolean
+): { score: number; reason: string } {
+  const hay = `${item.title} ${item.provider} ${item.country} ${item.fields.join(' ')} ${item.studyLevels.join(' ')} ${item.fundingSummary}`.toLowerCase();
+  const terms = contextText
+    .toLowerCase()
+    .split(/[^a-z0-9àâäéèêëïîôöùûüç+]+/)
+    .filter((t) => t.length >= 3 && !DEFAULT_STOPWORDS.has(t))
+    .slice(0, 45);
+  let hits = 0;
+  const matchedTerms: string[] = [];
+  for (const term of new Set(terms)) {
+    if (hay.includes(term)) {
+      hits += 1;
+      if (matchedTerms.length < 3) matchedTerms.push(term);
+    }
+  }
+  let score = 58 + Math.min(28, hits * 7);
+  if (studyLevel && item.studyLevels.some((l) => l.toLowerCase().includes(studyLevel.toLowerCase()))) {
+    score += 7;
+  }
+  if (country && `${item.country} ${item.title}`.toLowerCase().includes(country.toLowerCase())) {
+    score += 6;
+  }
+  if (item.isLiveGrounded) score += 3;
+  const bounded = Math.max(52, Math.min(97, score));
+
+  if (matchedTerms.length > 0) {
+    return {
+      score: bounded,
+      reason: isEn
+        ? `Aligned with your profile keywords (${matchedTerms.join(', ')}) and ${item.studyLevels.join('/')} eligibility.`
+        : `Correspond à votre profil (${matchedTerms.join(', ')}) et au niveau ${item.studyLevels.join('/')}.`,
+    };
+  }
+  return {
+    score: bounded,
+    reason: isEn
+      ? `Open ${item.scope} funding program for ${item.studyLevels.join('/')} candidates.`
+      : `Programme ${item.scope === 'national' ? 'national' : 'international'} ouvert pour le niveau ${item.studyLevels.join('/')}.`,
+  };
+}
+
 export async function searchScholarshipsAi(params: {
   query?: string;
   country?: string;
   studyLevel?: string;
   scope?: 'all' | 'national' | 'international';
   field?: string;
+  cvText?: string;
+  userProfile?: {
+    fullName?: string;
+    locality?: string;
+    targetRole?: string;
+    headline?: string;
+  };
+  forProfile?: boolean;
   language: 'fr' | 'en';
   refreshLive?: boolean;
-}): Promise<{ scholarships: ScholarshipCatalogRecord[]; groundingLinks: Array<{ title: string; url: string }>; refreshedAt: string }> {
+}): Promise<{
+  scholarships: ScholarshipCatalogRecord[];
+  groundingLinks: Array<{ title: string; url: string }>;
+  refreshedAt: string;
+  liveMeta: {
+    usedGoogleSearch: boolean;
+    totalLiveFound: number;
+    engine: string;
+    error?: string;
+  };
+}> {
   const query = String(params.query || '').trim();
   const country = String(params.country || '').trim();
   const studyLevel = String(params.studyLevel || '').trim();
   const scope = params.scope === 'national' || params.scope === 'international' ? params.scope : 'all';
   const field = String(params.field || '').trim();
+  const cvSnippet = String(params.cvText || '').replace(/\s+/g, ' ').trim().slice(0, 1600);
+  const profileRole = String(params.userProfile?.targetRole || params.userProfile?.headline || '').trim();
+  const profileLocality = String(params.userProfile?.locality || '').trim();
   const isEn = params.language === 'en';
 
   const filterCatalog = (items: ScholarshipCatalogRecord[]) =>
@@ -8953,30 +9054,53 @@ export async function searchScholarshipsAi(params: {
 
   let liveItems: ScholarshipCatalogRecord[] = [];
   const groundingLinks: Array<{ title: string; url: string }> = [];
+  const seenGroundingUrls = new Set<string>();
+  let usedGoogleSearch = false;
+  let liveEngine = 'catalog';
+  let liveError = '';
 
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  const hasRealGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
   const shouldSearchLive = Boolean(
-    apiKey && apiKey !== 'MY_GEMINI_API_KEY' && (params.refreshLive || query || country || field)
+    hasRealGeminiKey &&
+      (params.refreshLive || params.forProfile || query || country || field || cvSnippet)
   );
 
-  if (shouldSearchLive && apiKey) {
+  if (shouldSearchLive) {
     try {
       const ai = new GoogleGenAI({
         apiKey,
         httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
       });
       const currentYear = new Date().getFullYear();
+      const profileBlock = [
+        profileLocality ? `- Pays / Résidence du candidat : ${profileLocality}` : '',
+        profileRole ? `- Objectif / Filière visée par le candidat : ${profileRole}` : '',
+        cvSnippet ? `- Résumé CV / Parcours académique & compétences : ${cvSnippet}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
       const searchPrompt = `${
         isEn
-          ? `Use Google Search to find real, active academic scholarships (${currentYear}/${currentYear + 1}) matching:`
-          : `Utilise Google Search pour recenser des bourses d'études réelles et actives (${currentYear}/${currentYear + 1}) correspondant à :`
+          ? `Use Google Search right now to find 6 to 8 REAL, currently open or upcoming academic scholarships (${currentYear}/${currentYear + 1}) matching the user's request and candidate profile.`
+          : `Utilise Google Search en direct pour rechercher sur Internet 6 à 8 bourses d'études RÉELLES, ouvertes ou à venir (${currentYear}/${currentYear + 1}), adaptées à la demande et au profil du candidat.`
       }
-- Recherche : ${query || 'Bourses d’études Licence Master Doctorat nationales et internationales'}
-- Zone / Pays : ${country || (scope === 'national' ? "Côte d'Ivoire / Afrique de l'Ouest" : 'National & International')}
-- Niveau : ${studyLevel || 'Licence, Master, Doctorat'}
-- Domaine : ${field || 'Toutes filières'}
 
-Retourne UNIQUEMENT un JSON valide avec au maximum 6 bourses réelles vérifiées :
+${isEn ? 'Search Filters & Request:' : 'Critères & Demande utilisateur :'}
+- ${isEn ? 'Query' : 'Recherche'} : ${query || (params.forProfile ? 'Bourses les plus pertinentes selon le profil et le CV ci-dessous' : 'Bourses d’études Licence Master Doctorat nationales et internationales')}
+- ${isEn ? 'Target country / Zone' : 'Pays / Zone cible'} : ${country || (scope === 'national' ? profileLocality || "Côte d'Ivoire / Afrique francophone" : 'National & International')}
+- ${isEn ? 'Study level' : 'Niveau d’études'} : ${studyLevel || 'Licence, Master, Doctorat'}
+- ${isEn ? 'Field / Specialty' : 'Filière / Domaine'} : ${field || profileRole || 'Toutes filières'}
+${profileBlock ? `\n${isEn ? 'Candidate Profile:' : 'Profil du candidat :'}\n${profileBlock}` : ''}
+
+${
+  isEn
+    ? 'For EACH scholarship found on Google, extract ALL required details completely (do not skip eligibility, age limit, language test, documents, deadline, step-by-step instructions, official portal URL, matchScore 0-100, and matchReason).'
+    : 'Pour CHAQUE bourse trouvée sur Google, fournis TOUTES les informations requises de façon complète (financement exact, conditions d’admission, limite d’âge, exigences de langue, pièces justificatives, date limite, étapes pour postuler, URL officielle réelle, score de pertinence matchScore 0-100 et explication matchReason).'
+}
+
+${isEn ? 'Return ONLY valid JSON with this structure:' : 'Retourne UNIQUEMENT un JSON valide avec exactement cette structure :'}
 {
   "scholarships": [
     {
@@ -8991,7 +9115,11 @@ Retourne UNIQUEMENT un JSON valide avec au maximum 6 bourses réelles vérifiée
       "requiredDocuments": string[],
       "deadlineLabel": string,
       "applicationStepsSummary": string[],
-      "officialUrl": string
+      "officialUrl": string,
+      "languageRequirements": string,
+      "ageLimit": string,
+      "matchScore": number,
+      "matchReason": string
     }
   ]
 }`;
@@ -9002,16 +9130,20 @@ Retourne UNIQUEMENT un JSON valide avec au maximum 6 bourses réelles vérifiée
           contents: searchPrompt,
           config: { tools: [{ googleSearch: {} }] },
         }),
-        16000,
-        'Gemini Scholarships Grounding'
+        26000,
+        'Gemini Scholarships Google Search'
       );
+
+      usedGoogleSearch = true;
+      liveEngine = 'gemini-4-hydrogen+googleSearch';
 
       const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks;
       if (Array.isArray(chunks)) {
         for (const ch of chunks) {
           const web = (ch as { web?: { uri?: string; title?: string } })?.web;
           const cleanUrl = sanitizeScholarshipUrl(web?.uri);
-          if (cleanUrl) {
+          if (cleanUrl && !seenGroundingUrls.has(cleanUrl)) {
+            seenGroundingUrls.add(cleanUrl);
             groundingLinks.push({
               title: String(web?.title || cleanUrl).slice(0, 120),
               url: cleanUrl,
@@ -9020,51 +9152,125 @@ Retourne UNIQUEMENT un JSON valide avec au maximum 6 bourses réelles vérifiée
         }
       }
 
-      const obj = extractJsonObject(resp.text ?? '{}');
-      const rawArr = Array.isArray(obj.scholarships) ? obj.scholarships : [];
+      const rawText = String(resp.text || '').trim();
+      let rawArr: unknown[] = [];
+
+      if (rawText) {
+        try {
+          const obj = extractJsonObject(rawText);
+          if (Array.isArray(obj.scholarships)) {
+            rawArr = obj.scholarships;
+          }
+        } catch {
+          // Second pass: turn grounded Google Search prose into clean structured JSON without losing live web results
+          try {
+            const normalizeResp = await withTimeout(
+              ai.models.generateContent({
+                model: 'gemini-4-hydrogen',
+                contents: `Convert the following Google Search scholarship findings and verified URLs into strict JSON matching {"scholarships":[{"title":string,"provider":string,"country":string,"scope":"national"|"international","studyLevels":string[],"fields":string[],"fundingSummary":string,"eligibilityConditions":string[],"requiredDocuments":string[],"deadlineLabel":string,"applicationStepsSummary":string[],"officialUrl":string,"languageRequirements":string,"ageLimit":string,"matchScore":number,"matchReason":string}]}.\nLanguage: ${isEn ? 'English' : 'French'}.\nVerified URLs:\n${groundingLinks.map((g) => `- ${g.title}: ${g.url}`).join('\n')}\n\nFindings:\n${rawText.slice(0, 9000)}`,
+                config: { responseMimeType: 'application/json' },
+              }),
+              12000,
+              'Gemini Scholarships JSON Normalization'
+            );
+            const normObj = extractJsonObject(String(normalizeResp.text || '{}'));
+            if (Array.isArray(normObj.scholarships)) {
+              rawArr = normObj.scholarships;
+            }
+          } catch {
+            // Fall through cleanly
+          }
+        }
+      }
+
       liveItems = rawArr
         .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
         .map((s, idx) => {
           const rec = s as Record<string, unknown>;
-          const safeUrl = sanitizeScholarshipUrl(rec.officialUrl);
+          const recTitle = String(rec.title || '').trim().slice(0, 180);
+          const recProvider = String(rec.provider || 'Organisme officiel').trim().slice(0, 160);
+          const safeUrl =
+            sanitizeScholarshipUrl(rec.officialUrl) ||
+            pickBestGroundingUrl(recTitle, recProvider, groundingLinks, idx);
+          const rawScore = Number(rec.matchScore);
+          const parsedScore =
+            Number.isFinite(rawScore) && rawScore > 0
+              ? Math.max(40, Math.min(99, Math.round(rawScore)))
+              : undefined;
+
           return {
             id: `sch_live_${Date.now()}_${idx}`,
-            title: String(rec.title || '').trim().slice(0, 180),
-            provider: String(rec.provider || 'Organisme officiel').trim().slice(0, 160),
+            title: recTitle,
+            provider: recProvider,
             country: String(rec.country || country || 'International').trim().slice(0, 80),
             scope: rec.scope === 'national' ? 'national' : 'international',
-            studyLevels: Array.isArray(rec.studyLevels) && rec.studyLevels.length > 0
-              ? rec.studyLevels.map(String).slice(0, 5)
-              : [studyLevel || 'Master'],
-            fields: Array.isArray(rec.fields) && rec.fields.length > 0
-              ? rec.fields.map(String).slice(0, 5)
-              : [field || 'Toutes filières'],
-            fundingSummary: String(rec.fundingSummary || 'Voir conditions de financement sur le portail officiel.').trim().slice(0, 260),
-            eligibilityConditions: Array.isArray(rec.eligibilityConditions) && rec.eligibilityConditions.length > 0
-              ? rec.eligibilityConditions.map(String).slice(0, 5)
-              : ['Vérifier les critères académiques et d’âge sur le site officiel'],
-            requiredDocuments: Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
-              ? rec.requiredDocuments.map(String).slice(0, 6)
-              : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
-            deadlineLabel: String(rec.deadlineLabel || 'Consulter la date limite sur le portail officiel').trim().slice(0, 120),
-            applicationStepsSummary: Array.isArray(rec.applicationStepsSummary) && rec.applicationStepsSummary.length > 0
-              ? rec.applicationStepsSummary.map(String).slice(0, 4)
-              : ['Créer un dossier sur le portail officiel', 'Téléverser les pièces requises', 'Soumettre avant clôture'],
-            officialUrl: safeUrl || groundingLinks[0]?.url || '',
+            studyLevels:
+              Array.isArray(rec.studyLevels) && rec.studyLevels.length > 0
+                ? rec.studyLevels.map(String).slice(0, 5)
+                : [studyLevel || 'Master'],
+            fields:
+              Array.isArray(rec.fields) && rec.fields.length > 0
+                ? rec.fields.map(String).slice(0, 5)
+                : [field || profileRole || 'Toutes filières'],
+            fundingSummary: String(
+              rec.fundingSummary || 'Voir conditions de financement sur le portail officiel.'
+            )
+              .trim()
+              .slice(0, 320),
+            eligibilityConditions:
+              Array.isArray(rec.eligibilityConditions) && rec.eligibilityConditions.length > 0
+                ? rec.eligibilityConditions.map(String).slice(0, 6)
+                : ['Vérifier les critères académiques et d’âge sur le site officiel'],
+            requiredDocuments:
+              Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
+                ? rec.requiredDocuments.map(String).slice(0, 7)
+                : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
+            deadlineLabel: String(
+              rec.deadlineLabel || 'Consulter la date limite sur le portail officiel'
+            )
+              .trim()
+              .slice(0, 140),
+            applicationStepsSummary:
+              Array.isArray(rec.applicationStepsSummary) && rec.applicationStepsSummary.length > 0
+                ? rec.applicationStepsSummary.map(String).slice(0, 5)
+                : ['Créer un dossier sur le portail officiel', 'Téléverser les pièces requises', 'Soumettre avant clôture'],
+            officialUrl: safeUrl,
             updatedAt: new Date().toISOString().slice(0, 10),
             isLiveGrounded: true,
+            matchScore: parsedScore,
+            matchReason: rec.matchReason ? String(rec.matchReason).trim().slice(0, 240) : undefined,
+            languageRequirements: rec.languageRequirements
+              ? String(rec.languageRequirements).trim().slice(0, 160)
+              : undefined,
+            ageLimit: rec.ageLimit ? String(rec.ageLimit).trim().slice(0, 100) : undefined,
           };
         });
     } catch (err) {
-      console.warn('[EVOLYS Scholarships search fallback]', err instanceof Error ? err.message : err);
+      liveError = err instanceof Error ? err.message : 'Erreur recherche Google';
+      console.warn('[EVOLYS Scholarships search fallback]', liveError);
     }
+  } else if (!hasRealGeminiKey && (params.refreshLive || params.forProfile)) {
+    liveError = isEn
+      ? 'GEMINI_API_KEY is not configured on the server for live Google Search.'
+      : 'GEMINI_API_KEY non configurée sur le serveur pour la recherche Google en direct.';
   }
 
-  const matchedCurated = filterCatalog(CURATED_SCHOLARSHIPS);
+  const profileScoringContext = [query, field, profileRole, profileLocality, cvSnippet].filter(Boolean).join(' ');
+  const matchedCurated = filterCatalog(CURATED_SCHOLARSHIPS).map((item) => {
+    if (!profileScoringContext) return item;
+    const scored = scoreScholarshipForProfile(item, profileScoringContext, studyLevel, country, isEn);
+    return {
+      ...item,
+      matchScore: scored.score,
+      matchReason: scored.reason,
+    };
+  });
+
+  const sortedLive = [...liveItems].sort((a, b) => (b.matchScore || 80) - (a.matchScore || 80));
   const seenTitles = new Set<string>();
   const combined: ScholarshipCatalogRecord[] = [];
-  for (const item of [...liveItems, ...matchedCurated]) {
-    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+  for (const item of [...sortedLive, ...matchedCurated]) {
+    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 42);
     if (!key || seenTitles.has(key)) continue;
     seenTitles.add(key);
     combined.push(item);
@@ -9072,8 +9278,14 @@ Retourne UNIQUEMENT un JSON valide avec au maximum 6 bourses réelles vérifiée
 
   return {
     scholarships: combined.length > 0 ? combined : CURATED_SCHOLARSHIPS.slice(0, 8),
-    groundingLinks: groundingLinks.slice(0, 6),
+    groundingLinks: groundingLinks.slice(0, 8),
     refreshedAt: new Date().toISOString(),
+    liveMeta: {
+      usedGoogleSearch,
+      totalLiveFound: liveItems.length,
+      engine: liveEngine,
+      error: liveError || undefined,
+    },
   };
 }
 

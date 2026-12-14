@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import zlib from 'zlib';
+import { Db, MongoClient } from 'mongodb';
 import {
   analyzeCvLocally,
   AutoApplyAgentDraftOutput,
@@ -83,7 +84,11 @@ const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
 let activeDataDir = DEFAULT_DATA_DIR;
 
-function deriveDeterministicSecretVariants(): { primary: string; variants: string[] } {
+function deriveDeterministicSecretVariants(): {
+  primary: string;
+  stableProjectKey: string;
+  variants: string[];
+} {
   const anchor = 'evolys-cv-studio-v2-session-anchor';
   let projectId = '';
   let appId = '';
@@ -114,32 +119,54 @@ function deriveDeterministicSecretVariants(): { primary: string; variants: strin
   const buildHash = (parts: string[]) =>
     crypto.createHash('sha256').update(parts.filter(Boolean).join('::')).digest('hex');
 
+  const stableProjectKey = buildHash([anchor, projectId, appId, firestoreDatabaseId]);
   const currentParts = [anchor, projectId, appId, firestoreDatabaseId, ...stableEnvHints];
   const legacyNoDbParts = [anchor, projectId, appId, ...stableEnvHints];
   const minimalAppParts = [anchor, projectId, appId];
   const projectOnlyParts = [anchor, projectId];
   const anchorOnlyParts = [anchor];
 
+  const envHintSubsets: string[] = [
+    buildHash([anchor, projectId, appId, firestoreDatabaseId]),
+    ...stableEnvHints.map((h) => buildHash([anchor, projectId, appId, firestoreDatabaseId, h])),
+    ...stableEnvHints.map((h) => buildHash([anchor, projectId, appId, h])),
+  ];
+
   const primary = buildHash(currentParts);
   const variants = Array.from(
     new Set([
       primary,
+      stableProjectKey,
       buildHash(legacyNoDbParts),
       buildHash(minimalAppParts),
       buildHash(projectOnlyParts),
       buildHash(anchorOnlyParts),
+      ...envHintSubsets,
     ])
   );
-  return { primary, variants };
+  return { primary, stableProjectKey, variants };
 }
 
-function resolveSessionSecrets(): { primary: string; accepted: string[] } {
+function resolveSessionSecrets(): {
+  primary: string;
+  accepted: string[];
+  cloudPrimary: string;
+  cloudAccepted: string[];
+} {
   const accepted = new Set<string>();
   const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
-  const { primary: deterministicPrimary, variants } = deriveDeterministicSecretVariants();
+  const cloudMasterEnv = (process.env.EVOLYS_CLOUD_MASTER_KEY || '').trim();
+  const { primary: deterministicPrimary, stableProjectKey, variants } = deriveDeterministicSecretVariants();
   const primary = envSecret.length >= 16 ? envSecret : deterministicPrimary;
+  const cloudPrimary =
+    cloudMasterEnv.length >= 16
+      ? cloudMasterEnv
+      : envSecret.length >= 16
+        ? envSecret
+        : stableProjectKey;
 
   accepted.add(primary);
+  accepted.add(cloudPrimary);
   for (const v of variants) accepted.add(v);
 
   let pinnedActiveDir = false;
@@ -169,10 +196,21 @@ function resolveSessionSecrets(): { primary: string; accepted: string[] } {
     }
   }
 
-  return { primary, accepted: Array.from(accepted) };
+  const allAccepted = Array.from(accepted);
+  return {
+    primary,
+    accepted: allAccepted,
+    cloudPrimary,
+    cloudAccepted: Array.from(new Set([cloudPrimary, stableProjectKey, ...allAccepted])),
+  };
 }
 
-const { primary: SESSION_SECRET, accepted: ACCEPTED_SESSION_SECRETS } = resolveSessionSecrets();
+const {
+  primary: SESSION_SECRET,
+  accepted: ACCEPTED_SESSION_SECRETS,
+  cloudPrimary: CLOUD_SNAPSHOT_PRIMARY_KEY,
+  cloudAccepted: CLOUD_SNAPSHOT_ACCEPTED_KEYS,
+} = resolveSessionSecrets();
 const TRIAL_DAYS = 3;
 const SESSION_COOKIE_NAME = 'evolys_session';
 const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
@@ -1113,8 +1151,20 @@ let lastSupabaseAuthUsersCount = 0;
 const CLOUD_HYDRATION_TTL_MS = 10_000;
 
 function getKvRestConfig(): { url: string; token: string; configured: boolean } {
-  const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
-  const token = (process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '').trim();
+  const url = (
+    process.env.KV_REST_API_URL ||
+    process.env.UPSTASH_REDIS_REST_URL ||
+    process.env.UPSTASH_KV_REST_API_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  const token = (
+    process.env.KV_REST_API_TOKEN ||
+    process.env.UPSTASH_REDIS_REST_TOKEN ||
+    process.env.UPSTASH_KV_REST_API_TOKEN ||
+    ''
+  ).trim();
   return {
     url,
     token,
@@ -1127,10 +1177,19 @@ function getSupabaseAdminRestConfig(): {
   serviceRoleKey: string;
   configured: boolean;
 } {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.STORAGE_SUPABASE_URL ||
+    ''
+  )
+    .trim()
+    .replace(/\/+$/, '');
   const serviceRoleKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
+    process.env.STORAGE_SUPABASE_SERVICE_ROLE_KEY ||
     ''
   ).trim();
   return {
@@ -1140,45 +1199,185 @@ function getSupabaseAdminRestConfig(): {
   };
 }
 
-function getCloudPersistenceDriverStatus(): 'supabase' | 'kv' | 'disk_only' {
-  if (getSupabaseAdminRestConfig().configured) return 'supabase';
-  if (getKvRestConfig().configured) return 'kv';
-  return 'disk_only';
+function getMongoConfig(): { uri: string; dbName: string; configured: boolean } {
+  const dbUrl = (process.env.DATABASE_URL || '').trim();
+  const rawUri = (
+    process.env.MONGODB_URI ||
+    process.env.MONGO_URL ||
+    (dbUrl.startsWith('mongodb://') || dbUrl.startsWith('mongodb+srv://') ? dbUrl : '')
+  ).trim();
+  const validScheme =
+    rawUri.startsWith('mongodb://') || rawUri.startsWith('mongodb+srv://');
+  let dbName = (process.env.MONGODB_DB || '').trim();
+  if (!dbName && validScheme) {
+    try {
+      const parsed = new URL(rawUri);
+      const pathPart = parsed.pathname.replace(/^\/+/, '').split('/')[0]?.trim();
+      if (pathPart) dbName = pathPart;
+    } catch {
+      // Default below
+    }
+  }
+  return {
+    uri: rawUri,
+    dbName: dbName || 'evolys',
+    configured: Boolean(validScheme),
+  };
+}
+
+let mongoClientPromise: Promise<MongoClient> | null = null;
+let mongoClientUriCache = '';
+
+async function getMongoDb(): Promise<Db | null> {
+  const cfg = getMongoConfig();
+  if (!cfg.configured) return null;
+  if (!mongoClientPromise || mongoClientUriCache !== cfg.uri) {
+    mongoClientUriCache = cfg.uri;
+    const client = new MongoClient(cfg.uri, {
+      maxPoolSize: 5,
+      serverSelectionTimeoutMS: 5000,
+      connectTimeoutMS: 5000,
+    });
+    mongoClientPromise = client.connect().catch((err) => {
+      mongoClientPromise = null;
+      throw err;
+    });
+  }
+  const connected = await mongoClientPromise;
+  return connected.db(cfg.dbName);
+}
+
+type CloudPersistenceDriverName =
+  | 'mongodb'
+  | 'mongodb+kv'
+  | 'mongodb+supabase'
+  | 'mongodb+supabase+kv'
+  | 'supabase+kv'
+  | 'supabase'
+  | 'kv'
+  | 'disk_only';
+
+function getCloudPersistenceDriverStatus(): CloudPersistenceDriverName {
+  const mongoOk = getMongoConfig().configured;
+  const sbOk = getSupabaseAdminRestConfig().configured;
+  const kvOk = getKvRestConfig().configured;
+  const parts: string[] = [];
+  if (mongoOk) parts.push('mongodb');
+  if (sbOk) parts.push('supabase');
+  if (kvOk) parts.push('kv');
+  return (parts.length > 0 ? parts.join('+') : 'disk_only') as CloudPersistenceDriverName;
+}
+
+function encryptCloudRecord(data: unknown): string {
+  const compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(data), 'utf8'));
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv(
+    'aes-256-gcm',
+    getAccountVaultAesKey(CLOUD_SNAPSHOT_PRIMARY_KEY),
+    iv
+  );
+  const encrypted = Buffer.concat([cipher.update(compressed), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `r1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
+}
+
+function decryptCloudRecord<T = unknown>(token: string): T | null {
+  try {
+    let raw = String(token || '').trim();
+    if (raw.startsWith('"') && raw.endsWith('"')) {
+      try {
+        const unwrapped = JSON.parse(raw);
+        if (typeof unwrapped === 'string') raw = unwrapped.trim();
+      } catch {
+        // Ignore unwrap
+      }
+    }
+    const parts = raw.split('.');
+    if (parts.length !== 4 || (parts[0] !== 'r1' && parts[0] !== 'v1')) return null;
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const encrypted = Buffer.from(parts[3], 'base64url');
+    if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
+    for (const secret of CLOUD_SNAPSHOT_ACCEPTED_KEYS) {
+      try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(secret), iv);
+        decipher.setAuthTag(tag);
+        const compressed = Buffer.concat([decipher.update(encrypted), decipher.final()]);
+        const parsed = JSON.parse(zlib.inflateRawSync(compressed).toString('utf8')) as T;
+        if (parsed && typeof parsed === 'object') return parsed;
+      } catch {
+        // Try next key
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boolean {
+  if (!rec || !rec.uid || isAutomatedTestUserRecord(rec)) return false;
+  if (isIdentifierBanned(store, rec.email, rec.phone, rec.uid)) return false;
+  const existing = store.users[rec.uid];
+  if (!existing) {
+    store.users[rec.uid] = rec;
+    if (!store.workspaces[rec.uid]) {
+      store.workspaces[rec.uid] = { cvs: [], applications: [] };
+    }
+    return true;
+  }
+  const mergedPasswordHash = existing.passwordHash || rec.passwordHash || '';
+  const mergedSalt = existing.salt || rec.salt || '';
+  const mergedResetHash = existing.resetCodeHash || rec.resetCodeHash;
+  const mergedResetSalt = existing.resetCodeSalt || rec.resetCodeSalt;
+  const mergedResetExp = existing.resetCodeExpiresAt || rec.resetCodeExpiresAt;
+  const changed =
+    (!existing.passwordHash && Boolean(rec.passwordHash)) ||
+    (existing.plan === 'trial' && rec.plan !== 'trial') ||
+    (existing.subscriptionStatus === 'trialing' && rec.subscriptionStatus !== 'trialing');
+  store.users[rec.uid] = {
+    ...rec,
+    ...existing,
+    email: existing.email || rec.email || '',
+    phone: existing.phone || rec.phone || '',
+    passwordHash: mergedPasswordHash,
+    salt: mergedSalt,
+    resetCodeHash: mergedResetHash,
+    resetCodeSalt: mergedResetSalt,
+    resetCodeExpiresAt: mergedResetExp,
+    plan: existing.plan && existing.plan !== 'trial' ? existing.plan : rec.plan || existing.plan,
+    subscriptionStatus:
+      existing.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
+        ? existing.subscriptionStatus
+        : rec.subscriptionStatus || existing.subscriptionStatus,
+    paystackReference: existing.paystackReference || rec.paystackReference,
+    stripeCustomerId: existing.stripeCustomerId || rec.stripeCustomerId,
+    lastSeenAt:
+      String(existing.lastSeenAt || '').localeCompare(String(rec.lastSeenAt || '')) >= 0
+        ? existing.lastSeenAt
+        : rec.lastSeenAt,
+    lastActionLabel:
+      String(existing.lastActionAt || '').localeCompare(String(rec.lastActionAt || '')) >= 0
+        ? existing.lastActionLabel || rec.lastActionLabel
+        : rec.lastActionLabel || existing.lastActionLabel,
+    lastActionAt:
+      String(existing.lastActionAt || '').localeCompare(String(rec.lastActionAt || '')) >= 0
+        ? existing.lastActionAt
+        : rec.lastActionAt,
+  };
+  return changed;
 }
 
 function mergeExternalStoreIntoLocal(store: StoreShape, remote: Partial<StoreShape>): number {
   let addedUsers = 0;
-  for (const [uid, rec] of Object.entries(remote.users || {})) {
-    if (!rec || isAutomatedTestUserRecord(rec)) continue;
-    if (isIdentifierBanned(store, rec.email, rec.phone, uid)) continue;
-    const existing = store.users[uid];
-    if (!existing) {
-      store.users[uid] = rec;
+  for (const [, rec] of Object.entries(remote.users || {})) {
+    if (!rec) continue;
+    const hadBefore = Boolean(store.users[rec.uid]);
+    const changedExisting = mergeSingleUserIntoStore(store, rec);
+    if (!hadBefore && store.users[rec.uid]) {
       addedUsers += 1;
-    } else {
-      store.users[uid] = {
-        ...rec,
-        ...existing,
-        passwordHash: existing.passwordHash || rec.passwordHash || '',
-        salt: existing.salt || rec.salt || '',
-        plan: existing.plan && existing.plan !== 'trial' ? existing.plan : rec.plan || existing.plan,
-        subscriptionStatus:
-          existing.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
-            ? existing.subscriptionStatus
-            : rec.subscriptionStatus || existing.subscriptionStatus,
-        lastSeenAt:
-          String(existing.lastSeenAt || '').localeCompare(String(rec.lastSeenAt || '')) >= 0
-            ? existing.lastSeenAt
-            : rec.lastSeenAt,
-        lastActionLabel:
-          String(existing.lastActionAt || '').localeCompare(String(rec.lastActionAt || '')) >= 0
-            ? existing.lastActionLabel || rec.lastActionLabel
-            : rec.lastActionLabel || existing.lastActionLabel,
-        lastActionAt:
-          String(existing.lastActionAt || '').localeCompare(String(rec.lastActionAt || '')) >= 0
-            ? existing.lastActionAt
-            : rec.lastActionAt,
-      };
+    } else if (changedExisting) {
+      addedUsers += 1;
     }
   }
   for (const [uid, ws] of Object.entries(remote.workspaces || {})) {
@@ -1334,15 +1533,91 @@ function recordUserActivity(
   return entry;
 }
 
-async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<number> {
+function mergeSupabaseUserRowIntoStore(store: StoreShape, r: Record<string, unknown>): boolean {
+  const uid = String(r.uid || '').trim();
+  if (!uid) return false;
+  const email = String(r.email || '').trim().toLowerCase();
+  const phone = String(r.phone || '').trim();
+  if (
+    isAutomatedTestUserRecord({
+      email,
+      firstName: String(r.first_name || ''),
+      lastName: String(r.last_name || ''),
+    })
+  ) {
+    return false;
+  }
+  if (isIdentifierBanned(store, email, phone, uid)) return false;
+  const rowPasswordHash = String(r.password_hash || '').trim();
+  const rowSalt = String(r.salt || '').trim();
+  const existing =
+    store.users[uid] ||
+    (email ? findUserByIdentifier(store, email) : undefined) ||
+    (phone ? findUserByIdentifier(store, phone) : undefined);
+
+  if (!existing) {
+    const nowIso = new Date().toISOString();
+    store.users[uid] = {
+      uid,
+      firstName: String(r.first_name || 'Membre').slice(0, 100),
+      lastName: String(r.last_name || 'EVOLYS').slice(0, 100),
+      email,
+      phone,
+      identifierKey: String(r.identifier_key || email || phone || uid).toLowerCase(),
+      passwordHash: rowPasswordHash,
+      salt: rowSalt,
+      verified: Boolean(r.verified ?? true),
+      locality: String(r.locality || "Côte d'Ivoire").slice(0, 120),
+      plan: (r.plan as ServerUserRecord['plan']) || 'trial',
+      subscriptionStatus: (r.subscription_status as ServerUserRecord['subscriptionStatus']) || 'trialing',
+      accountStatus: (r.account_status as ServerUserRecord['accountStatus']) || 'active',
+      trialStartedAt: String(r.created_at || nowIso),
+      trialEndsAt: String(r.trial_ends_at || new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString()),
+      targetRole: r.target_role ? String(r.target_role) : undefined,
+      headline: r.headline ? String(r.headline) : undefined,
+      authSource: String(r.auth_source || 'supabase_table'),
+      lastSeenAt: r.last_seen_at ? String(r.last_seen_at) : undefined,
+      lastActionLabel: r.last_action_label ? String(r.last_action_label) : undefined,
+      lastActionAt: r.last_action_at ? String(r.last_action_at) : undefined,
+      createdAt: String(r.created_at || nowIso),
+    };
+    if (!store.workspaces[uid]) store.workspaces[uid] = { cvs: [], applications: [] };
+    return true;
+  }
+
+  let updated = false;
+  if (!existing.passwordHash && rowPasswordHash) {
+    existing.passwordHash = rowPasswordHash;
+    updated = true;
+  }
+  if (!existing.salt && rowSalt) {
+    existing.salt = rowSalt;
+    updated = true;
+  }
+  if (existing.plan === 'trial' && r.plan && r.plan !== 'trial') {
+    existing.plan = r.plan as ServerUserRecord['plan'];
+    updated = true;
+  }
+  if (existing.subscriptionStatus === 'trialing' && r.subscription_status && r.subscription_status !== 'trialing') {
+    existing.subscriptionStatus = r.subscription_status as ServerUserRecord['subscriptionStatus'];
+    updated = true;
+  }
+  if (!existing.lastSeenAt && r.last_seen_at) existing.lastSeenAt = String(r.last_seen_at);
+  if (!existing.lastActionLabel && r.last_action_label) existing.lastActionLabel = String(r.last_action_label);
+  if (!existing.lastActionAt && r.last_action_at) existing.lastActionAt = String(r.last_action_at);
+  return updated;
+}
+
+async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<{ added: number; error?: string }> {
   const sb = getSupabaseAdminRestConfig();
-  if (!sb.configured) return 0;
+  if (!sb.configured) return { added: 0 };
   let mergedCount = 0;
+  let tableError = '';
 
   try {
-    // 1. Read evolys_users table rows
+    // 1. Read evolys_users table rows (ordered newest first so active accounts load first)
     const tableResp = await fetch(
-      `${sb.url}/rest/v1/evolys_users?select=*&limit=2000`,
+      `${sb.url}/rest/v1/evolys_users?select=*&order=created_at.desc&limit=2000`,
       {
         headers: {
           apikey: sb.serviceRoleKey,
@@ -1353,65 +1628,19 @@ async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<num
     if (tableResp.ok) {
       const rows = (await tableResp.json().catch(() => [])) as Array<Record<string, unknown>>;
       for (const r of rows) {
-        const uid = String(r.uid || '').trim();
-        if (!uid) continue;
-        const email = String(r.email || '').trim().toLowerCase();
-        const phone = String(r.phone || '').trim();
-        if (
-          isAutomatedTestUserRecord({
-            email,
-            firstName: String(r.first_name || ''),
-            lastName: String(r.last_name || ''),
-          })
-        ) {
-          continue;
-        }
-        if (isIdentifierBanned(store, email, phone, uid)) continue;
-        const existing =
-          store.users[uid] ||
-          (email ? findUserByIdentifier(store, email) : undefined) ||
-          (phone ? findUserByIdentifier(store, phone) : undefined);
-        if (!existing) {
-          const nowIso = new Date().toISOString();
-          store.users[uid] = {
-            uid,
-            firstName: String(r.first_name || 'Membre').slice(0, 100),
-            lastName: String(r.last_name || 'EVOLYS').slice(0, 100),
-            email,
-            phone,
-            identifierKey: String(r.identifier_key || email || phone || uid).toLowerCase(),
-            passwordHash: '',
-            salt: '',
-            verified: Boolean(r.verified ?? true),
-            locality: String(r.locality || "Côte d'Ivoire").slice(0, 120),
-            plan: (r.plan as ServerUserRecord['plan']) || 'trial',
-            subscriptionStatus: (r.subscription_status as ServerUserRecord['subscriptionStatus']) || 'trialing',
-            accountStatus: (r.account_status as ServerUserRecord['accountStatus']) || 'active',
-            trialStartedAt: String(r.created_at || nowIso),
-            trialEndsAt: String(r.trial_ends_at || new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString()),
-            targetRole: r.target_role ? String(r.target_role) : undefined,
-            headline: r.headline ? String(r.headline) : undefined,
-            authSource: String(r.auth_source || 'supabase_table'),
-            lastSeenAt: r.last_seen_at ? String(r.last_seen_at) : undefined,
-            lastActionLabel: r.last_action_label ? String(r.last_action_label) : undefined,
-            lastActionAt: r.last_action_at ? String(r.last_action_at) : undefined,
-            createdAt: String(r.created_at || nowIso),
-          };
-          if (!store.workspaces[uid]) store.workspaces[uid] = { cvs: [], applications: [] };
+        if (mergeSupabaseUserRowIntoStore(store, r)) {
           mergedCount += 1;
-        } else {
-          if (!existing.lastSeenAt && r.last_seen_at) existing.lastSeenAt = String(r.last_seen_at);
-          if (!existing.lastActionLabel && r.last_action_label) existing.lastActionLabel = String(r.last_action_label);
-          if (!existing.lastActionAt && r.last_action_at) existing.lastActionAt = String(r.last_action_at);
         }
       }
+    } else {
+      tableError = `Supabase evolys_users HTTP ${tableResp.status}`;
     }
-  } catch {
-    // Non-fatal if table does not exist yet
+  } catch (err) {
+    tableError = err instanceof Error ? err.message : 'Erreur lecture evolys_users';
   }
 
   try {
-    // 2. Read Supabase Auth /auth/v1/admin/users to capture users who created accounts via Supabase Auth even before visiting workspace
+    // 2. Read Supabase Auth /auth/v1/admin/users to capture users who created accounts via Supabase Auth
     const authResp = await fetch(`${sb.url}/auth/v1/admin/users?page=1&per_page=1000`, {
       headers: {
         apikey: sb.serviceRoleKey,
@@ -1488,12 +1717,343 @@ async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<num
     // Non-fatal
   }
 
-  return mergedCount;
+  return { added: mergedCount, error: tableError || undefined };
+}
+
+async function hydrateFromKvStore(store: StoreShape): Promise<{ changed: boolean; error?: string }> {
+  const kv = getKvRestConfig();
+  if (!kv.configured) return { changed: false };
+  let changed = false;
+  let kvErr = '';
+
+  try {
+    // Read monolithic snapshot + per-user atomic hashes in one pipeline
+    const pipeResp = await fetch(`${kv.url}/pipeline`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${kv.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify([
+        ['GET', 'evolys:store:v1'],
+        ['HGETALL', 'evolys:users:v1'],
+        ['HGETALL', 'evolys:workspaces:v1'],
+      ]),
+    });
+
+    if (pipeResp.ok) {
+      const results = (await pipeResp.json().catch(() => [])) as Array<{
+        result?: unknown;
+        error?: string;
+      }>;
+      const snapToken = typeof results?.[0]?.result === 'string' ? results[0].result : '';
+      if (snapToken) {
+        const decrypted = decryptCloudStoreSnapshot(snapToken);
+        if (decrypted) {
+          const added = mergeExternalStoreIntoLocal(store, decrypted);
+          if (added > 0) changed = true;
+        } else {
+          kvErr = 'KV snapshot decrypt mismatch';
+        }
+      }
+
+      const rawUsersHash = results?.[1]?.result;
+      if (Array.isArray(rawUsersHash)) {
+        for (let i = 0; i + 1 < rawUsersHash.length; i += 2) {
+          const encUser = String(rawUsersHash[i + 1] || '');
+          const rec = decryptCloudRecord<ServerUserRecord>(encUser);
+          if (rec && mergeSingleUserIntoStore(store, rec)) {
+            changed = true;
+          }
+        }
+      } else if (rawUsersHash && typeof rawUsersHash === 'object') {
+        for (const encUser of Object.values(rawUsersHash as Record<string, string>)) {
+          const rec = decryptCloudRecord<ServerUserRecord>(String(encUser || ''));
+          if (rec && mergeSingleUserIntoStore(store, rec)) {
+            changed = true;
+          }
+        }
+      }
+
+      const rawWsHash = results?.[2]?.result;
+      const applyWsEntry = (wuid: string, encWs: string) => {
+        if (!wuid || !encWs) return;
+        const ws = decryptCloudRecord<{ cvs: unknown[]; applications: unknown[] }>(encWs);
+        if (!ws) return;
+        const cur = store.workspaces[wuid];
+        if (!cur || (cur.cvs.length === 0 && cur.applications.length === 0)) {
+          store.workspaces[wuid] = {
+            cvs: Array.isArray(ws.cvs) ? ws.cvs : [],
+            applications: Array.isArray(ws.applications) ? ws.applications : [],
+          };
+          changed = true;
+        }
+      };
+      if (Array.isArray(rawWsHash)) {
+        for (let i = 0; i + 1 < rawWsHash.length; i += 2) {
+          applyWsEntry(String(rawWsHash[i] || ''), String(rawWsHash[i + 1] || ''));
+        }
+      } else if (rawWsHash && typeof rawWsHash === 'object') {
+        for (const [wuid, encWs] of Object.entries(rawWsHash as Record<string, string>)) {
+          applyWsEntry(wuid, String(encWs || ''));
+        }
+      }
+    } else {
+      // Fallback single GET for REST providers that don't support /pipeline
+      const kvResp = await fetch(`${kv.url}/get/evolys:store:v1`, {
+        headers: { Authorization: `Bearer ${kv.token}` },
+      });
+      if (kvResp.ok) {
+        const kvJson = (await kvResp.json().catch(() => ({}))) as { result?: string };
+        if (kvJson.result) {
+          const decrypted = decryptCloudStoreSnapshot(kvJson.result);
+          if (decrypted) {
+            const added = mergeExternalStoreIntoLocal(store, decrypted);
+            if (added > 0) changed = true;
+          } else {
+            kvErr = 'KV snapshot decrypt mismatch';
+          }
+        }
+      } else {
+        kvErr = `KV HTTP ${kvResp.status}`;
+      }
+    }
+  } catch (err) {
+    kvErr = err instanceof Error ? err.message : 'Erreur KV';
+  }
+
+  return { changed, error: kvErr || undefined };
+}
+
+async function hydrateFromSupabaseStore(store: StoreShape): Promise<{ changed: boolean; error?: string }> {
+  const sb = getSupabaseAdminRestConfig();
+  if (!sb.configured) return { changed: false };
+  let changed = false;
+  const errors: string[] = [];
+
+  try {
+    const snapResp = await fetch(
+      `${sb.url}/rest/v1/evolys_store_snapshots?id=eq.main&select=payload_encrypted,updated_at`,
+      {
+        headers: {
+          apikey: sb.serviceRoleKey,
+          Authorization: `Bearer ${sb.serviceRoleKey}`,
+        },
+      }
+    );
+    if (snapResp.ok) {
+      const rows = (await snapResp.json().catch(() => [])) as Array<{
+        payload_encrypted?: string;
+        updated_at?: string;
+      }>;
+      const token = rows?.[0]?.payload_encrypted;
+      if (token) {
+        const decrypted = decryptCloudStoreSnapshot(token);
+        if (decrypted) {
+          const added = mergeExternalStoreIntoLocal(store, decrypted);
+          if (added > 0) changed = true;
+        } else {
+          errors.push('Déchiffrement snapshot Supabase impossible (clé différente)');
+        }
+      }
+    } else {
+      errors.push(`Supabase snapshot HTTP ${snapResp.status}`);
+    }
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : 'Erreur Supabase');
+  }
+
+  const sbAudit = await fetchSupabaseRegisteredUsersAudit(store);
+  if (sbAudit.added > 0) changed = true;
+  if (sbAudit.error) errors.push(sbAudit.error);
+
+  try {
+    const wsResp = await fetch(`${sb.url}/rest/v1/evolys_workspaces?select=uid,cvs_json,applications_json,academy_json&limit=1000`, {
+      headers: { apikey: sb.serviceRoleKey, Authorization: `Bearer ${sb.serviceRoleKey}` },
+    });
+    if (wsResp.ok) {
+      const wsRows = (await wsResp.json().catch(() => [])) as Array<{
+        uid?: string;
+        cvs_json?: unknown[];
+        applications_json?: unknown[];
+        academy_json?: AcademyStateServer;
+      }>;
+      for (const row of wsRows) {
+        const wuid = String(row.uid || '').trim();
+        if (!wuid || !store.users[wuid]) continue;
+        const curWs = store.workspaces[wuid] || { cvs: [], applications: [] };
+        if (curWs.cvs.length === 0 && Array.isArray(row.cvs_json) && row.cvs_json.length > 0) {
+          curWs.cvs = row.cvs_json;
+          changed = true;
+        }
+        if (curWs.applications.length === 0 && Array.isArray(row.applications_json) && row.applications_json.length > 0) {
+          curWs.applications = row.applications_json;
+          changed = true;
+        }
+        store.workspaces[wuid] = curWs;
+        if ((!store.academy[wuid] || store.academy[wuid].courses.length === 0) && row.academy_json && Array.isArray(row.academy_json.courses) && row.academy_json.courses.length > 0) {
+          store.academy[wuid] = row.academy_json;
+          changed = true;
+        }
+      }
+    }
+  } catch {
+    // Non-fatal if table not created yet
+  }
+
+  try {
+    const actResp = await fetch(`${sb.url}/rest/v1/evolys_activity_logs?select=*&order=created_at.desc&limit=200`, {
+      headers: { apikey: sb.serviceRoleKey, Authorization: `Bearer ${sb.serviceRoleKey}` },
+    });
+    if (actResp.ok) {
+      const actRows = (await actResp.json().catch(() => [])) as Array<Record<string, unknown>>;
+      const actMap = new Map<string, UserActivityLogServer>();
+      for (const item of store.activityLogs || []) {
+        if (item?.id) actMap.set(item.id, item);
+      }
+      for (const r of actRows) {
+        const id = String(r.id || '').trim();
+        if (!id || actMap.has(id)) continue;
+        actMap.set(id, {
+          id,
+          uid: String(r.uid || ''),
+          userName: String(r.user_name || ''),
+          userEmail: String(r.user_email || ''),
+          actionType: String(r.action_type || 'activity'),
+          label: String(r.label || ''),
+          detail: r.detail ? String(r.detail) : undefined,
+          view: r.view ? String(r.view) : undefined,
+          createdAt: String(r.created_at || new Date().toISOString()),
+        });
+        changed = true;
+      }
+      store.activityLogs = Array.from(actMap.values())
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+        .slice(0, 400);
+    }
+  } catch {
+    // Non-fatal if table not created yet
+  }
+
+  return { changed, error: errors[0] };
+}
+
+async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: boolean; error?: string }> {
+  const mongo = getMongoConfig();
+  if (!mongo.configured) return { changed: false };
+  let changed = false;
+  const errors: string[] = [];
+
+  try {
+    const db = await getMongoDb();
+    if (!db) return { changed: false };
+
+    const snapDoc = await db
+      .collection<{ _id: string; payload_encrypted?: string }>('evolys_store_snapshots')
+      .findOne({ _id: 'main' });
+    if (snapDoc?.payload_encrypted) {
+      const decrypted = decryptCloudStoreSnapshot(snapDoc.payload_encrypted);
+      if (decrypted) {
+        const added = mergeExternalStoreIntoLocal(store, decrypted);
+        if (added > 0) changed = true;
+      } else {
+        errors.push('Déchiffrement snapshot MongoDB impossible (clé différente)');
+      }
+    }
+
+    const userDocs = await db
+      .collection<{ _id: string; payload_encrypted?: string }>('evolys_users')
+      .find({})
+      .sort({ updated_at: -1 })
+      .limit(2000)
+      .toArray();
+    for (const doc of userDocs) {
+      if (doc.payload_encrypted) {
+        const rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
+        if (rec && mergeSingleUserIntoStore(store, rec)) {
+          changed = true;
+        }
+      }
+    }
+
+    const wsDocs = await db
+      .collection<{ _id: string; uid?: string; payload_encrypted?: string }>('evolys_workspaces')
+      .find({})
+      .sort({ updated_at: -1 })
+      .limit(600)
+      .toArray();
+    for (const wdoc of wsDocs) {
+      const wuid = String(wdoc.uid || wdoc._id || '').trim();
+      if (!wuid || !wdoc.payload_encrypted) continue;
+      const ws = decryptCloudRecord<{
+        cvs?: unknown[];
+        applications?: unknown[];
+        academy?: AcademyStateServer;
+      }>(wdoc.payload_encrypted);
+      if (!ws) continue;
+      const curWs = store.workspaces[wuid] || { cvs: [], applications: [] };
+      if (curWs.cvs.length === 0 && Array.isArray(ws.cvs) && ws.cvs.length > 0) {
+        curWs.cvs = ws.cvs;
+        changed = true;
+      }
+      if (curWs.applications.length === 0 && Array.isArray(ws.applications) && ws.applications.length > 0) {
+        curWs.applications = ws.applications;
+        changed = true;
+      }
+      store.workspaces[wuid] = curWs;
+      if (
+        (!store.academy[wuid] || store.academy[wuid].courses.length === 0) &&
+        ws.academy &&
+        Array.isArray(ws.academy.courses) &&
+        ws.academy.courses.length > 0
+      ) {
+        store.academy[wuid] = ws.academy;
+        changed = true;
+      }
+    }
+
+    const actDocs = await db
+      .collection<UserActivityLogServer & { _id: string }>('evolys_activity_logs')
+      .find({})
+      .sort({ createdAt: -1 })
+      .limit(200)
+      .toArray();
+    if (actDocs.length > 0) {
+      const actMap = new Map<string, UserActivityLogServer>();
+      for (const item of store.activityLogs || []) {
+        if (item?.id) actMap.set(item.id, item);
+      }
+      for (const doc of actDocs) {
+        const id = String(doc.id || doc._id || '').trim();
+        if (!id || actMap.has(id)) continue;
+        actMap.set(id, {
+          id,
+          uid: String(doc.uid || ''),
+          userName: String(doc.userName || ''),
+          userEmail: String(doc.userEmail || ''),
+          actionType: String(doc.actionType || 'activity'),
+          label: String(doc.label || ''),
+          detail: doc.detail ? String(doc.detail) : undefined,
+          view: doc.view ? String(doc.view) : undefined,
+          createdAt: String(doc.createdAt || new Date().toISOString()),
+        });
+        changed = true;
+      }
+      store.activityLogs = Array.from(actMap.values())
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+        .slice(0, 400);
+    }
+  } catch (err) {
+    errors.push(err instanceof Error ? err.message : 'Erreur MongoDB');
+  }
+
+  return { changed, error: errors[0] };
 }
 
 async function ensureStoreHydrated(forceAudit = false): Promise<void> {
   const cloudConfigured = getCloudPersistenceDriverStatus() !== 'disk_only';
-  const cacheFresh = cloudHydrationDone && (!cloudConfigured || Date.now() - lastCloudHydratedMs < CLOUD_HYDRATION_TTL_MS);
+  const cacheFresh =
+    cloudHydrationDone && (!cloudConfigured || Date.now() - lastCloudHydratedMs < CLOUD_HYDRATION_TTL_MS);
   if (cacheFresh && !forceAudit) return;
   if (cloudHydrationPromise && !forceAudit) {
     await cloudHydrationPromise;
@@ -1502,139 +2062,16 @@ async function ensureStoreHydrated(forceAudit = false): Promise<void> {
 
   const run = async () => {
     const store = readStore();
-    let changed = false;
+    const [mongoRes, sbRes, kvRes] = await Promise.all([
+      hydrateFromMongoStore(store),
+      hydrateFromSupabaseStore(store),
+      hydrateFromKvStore(store),
+    ]);
 
-    const sb = getSupabaseAdminRestConfig();
-    if (sb.configured) {
-      try {
-        const snapResp = await fetch(
-          `${sb.url}/rest/v1/evolys_store_snapshots?id=eq.main&select=payload_encrypted,updated_at`,
-          {
-            headers: {
-              apikey: sb.serviceRoleKey,
-              Authorization: `Bearer ${sb.serviceRoleKey}`,
-            },
-          }
-        );
-        if (snapResp.ok) {
-          const rows = (await snapResp.json().catch(() => [])) as Array<{
-            payload_encrypted?: string;
-            updated_at?: string;
-          }>;
-          const token = rows?.[0]?.payload_encrypted;
-          if (token) {
-            const decrypted = decryptCloudStoreSnapshot(token);
-            if (decrypted) {
-              const added = mergeExternalStoreIntoLocal(store, decrypted);
-              if (added > 0) changed = true;
-            }
-          }
-          lastCloudSyncError = '';
-        } else {
-          lastCloudSyncError = `Supabase HTTP ${snapResp.status}`;
-        }
-      } catch (err) {
-        lastCloudSyncError = err instanceof Error ? err.message : 'Erreur Supabase';
-      }
+    const errors = [mongoRes.error, sbRes.error, kvRes.error].filter(Boolean) as string[];
+    lastCloudSyncError = errors.join(' | ');
 
-      const sbAuditAdded = await fetchSupabaseRegisteredUsersAudit(store);
-      if (sbAuditAdded > 0) changed = true;
-
-      // Also hydrate evolys_workspaces & evolys_activity_logs if tables exist in Supabase v2 schema
-      try {
-        const wsResp = await fetch(`${sb.url}/rest/v1/evolys_workspaces?select=uid,cvs_json,applications_json,academy_json&limit=1000`, {
-          headers: { apikey: sb.serviceRoleKey, Authorization: `Bearer ${sb.serviceRoleKey}` },
-        });
-        if (wsResp.ok) {
-          const wsRows = (await wsResp.json().catch(() => [])) as Array<{
-            uid?: string;
-            cvs_json?: unknown[];
-            applications_json?: unknown[];
-            academy_json?: AcademyStateServer;
-          }>;
-          for (const row of wsRows) {
-            const wuid = String(row.uid || '').trim();
-            if (!wuid || !store.users[wuid]) continue;
-            const curWs = store.workspaces[wuid] || { cvs: [], applications: [] };
-            if (curWs.cvs.length === 0 && Array.isArray(row.cvs_json) && row.cvs_json.length > 0) {
-              curWs.cvs = row.cvs_json;
-              changed = true;
-            }
-            if (curWs.applications.length === 0 && Array.isArray(row.applications_json) && row.applications_json.length > 0) {
-              curWs.applications = row.applications_json;
-              changed = true;
-            }
-            store.workspaces[wuid] = curWs;
-            if ((!store.academy[wuid] || store.academy[wuid].courses.length === 0) && row.academy_json && Array.isArray(row.academy_json.courses) && row.academy_json.courses.length > 0) {
-              store.academy[wuid] = row.academy_json;
-              changed = true;
-            }
-          }
-        }
-      } catch {
-        // Non-fatal if table not created yet
-      }
-
-      try {
-        const actResp = await fetch(`${sb.url}/rest/v1/evolys_activity_logs?select=*&order=created_at.desc&limit=200`, {
-          headers: { apikey: sb.serviceRoleKey, Authorization: `Bearer ${sb.serviceRoleKey}` },
-        });
-        if (actResp.ok) {
-          const actRows = (await actResp.json().catch(() => [])) as Array<Record<string, unknown>>;
-          const actMap = new Map<string, UserActivityLogServer>();
-          for (const item of store.activityLogs || []) {
-            if (item?.id) actMap.set(item.id, item);
-          }
-          for (const r of actRows) {
-            const id = String(r.id || '').trim();
-            if (!id || actMap.has(id)) continue;
-            actMap.set(id, {
-              id,
-              uid: String(r.uid || ''),
-              userName: String(r.user_name || ''),
-              userEmail: String(r.user_email || ''),
-              actionType: String(r.action_type || 'activity'),
-              label: String(r.label || ''),
-              detail: r.detail ? String(r.detail) : undefined,
-              view: r.view ? String(r.view) : undefined,
-              createdAt: String(r.created_at || new Date().toISOString()),
-            });
-            changed = true;
-          }
-          store.activityLogs = Array.from(actMap.values())
-            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
-            .slice(0, 400);
-        }
-      } catch {
-        // Non-fatal if table not created yet
-      }
-    } else {
-      const kv = getKvRestConfig();
-      if (kv.configured) {
-        try {
-          const kvResp = await fetch(`${kv.url}/get/evolys:store:v1`, {
-            headers: { Authorization: `Bearer ${kv.token}` },
-          });
-          if (kvResp.ok) {
-            const kvJson = (await kvResp.json().catch(() => ({}))) as { result?: string };
-            if (kvJson.result) {
-              const decrypted = decryptCloudStoreSnapshot(kvJson.result);
-              if (decrypted) {
-                const added = mergeExternalStoreIntoLocal(store, decrypted);
-                if (added > 0) changed = true;
-              }
-            }
-            lastCloudSyncError = '';
-          } else {
-            lastCloudSyncError = `KV HTTP ${kvResp.status}`;
-          }
-        } catch (err) {
-          lastCloudSyncError = err instanceof Error ? err.message : 'Erreur KV';
-        }
-      }
-    }
-
-    if (changed) {
+    if (mongoRes.changed || sbRes.changed || kvRes.changed) {
       writeStore(store);
     }
     lastCloudHydratedMs = Date.now();
@@ -1652,17 +2089,142 @@ async function ensureStoreHydrated(forceAudit = false): Promise<void> {
   await cloudHydrationPromise;
 }
 
-async function flushStoreToCloud(store: StoreShape): Promise<void> {
+async function hydrateMissingUserFromCloudByIdentifier(
+  store: StoreShape,
+  rawIdentifier: string
+): Promise<ServerUserRecord | undefined> {
+  const local = findUserByIdentifier(store, rawIdentifier);
+  if (local && local.passwordHash && local.salt) {
+    return local;
+  }
+
+  // Cache miss or missing password credentials: bypass 10s cache and pull fresh cloud state
+  await ensureStoreHydrated(true);
+  const refreshed = findUserByIdentifier(store, rawIdentifier);
+  if (refreshed && refreshed.passwordHash && refreshed.salt) {
+    return refreshed;
+  }
+
+  const norm = normalizeIdentifierVariants(rawIdentifier);
+
+  // Targeted MongoDB Atlas direct lookup safety net
+  const mongo = getMongoConfig();
+  if (mongo.configured && norm.canonicalKey) {
+    try {
+      const db = await getMongoDb();
+      if (db) {
+        const orFilters: Array<Record<string, unknown>> = [
+          { identifier_key: norm.canonicalKey },
+          { email: norm.canonicalKey },
+        ];
+        if (!norm.isEmail && norm.localDigits) {
+          orFilters.push({ last_digits: norm.localDigits });
+          orFilters.push({ phone: norm.canonicalKey });
+        }
+        const docs = await db
+          .collection<{ payload_encrypted?: string }>('evolys_users')
+          .find({ $or: orFilters })
+          .limit(10)
+          .toArray();
+        let mergedMongo = false;
+        for (const doc of docs) {
+          if (doc.payload_encrypted) {
+            const rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
+            if (rec && mergeSingleUserIntoStore(store, rec)) {
+              mergedMongo = true;
+            }
+          }
+        }
+        if (mergedMongo) {
+          writeStore(store);
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  // Targeted Supabase direct query as extra safety net if user list > 2000 rows
+  const sb = getSupabaseAdminRestConfig();
+  if (sb.configured && norm.canonicalKey) {
+    try {
+      const filters: string[] = [];
+      if (norm.isEmail) {
+        filters.push(`email.ilike.${encodeURIComponent(norm.canonicalKey)}`);
+        filters.push(`identifier_key.ilike.${encodeURIComponent(norm.canonicalKey)}`);
+      } else {
+        filters.push(`identifier_key.eq.${encodeURIComponent(norm.canonicalKey)}`);
+        if (norm.digitsOnly) {
+          filters.push(`phone.ilike.*${encodeURIComponent(norm.localDigits || norm.digitsOnly)}`);
+          filters.push(`identifier_key.ilike.*${encodeURIComponent(norm.localDigits || norm.digitsOnly)}`);
+        }
+      }
+      if (filters.length > 0) {
+        const directResp = await fetch(
+          `${sb.url}/rest/v1/evolys_users?or=(${filters.join(',')})&limit=10`,
+          {
+            headers: {
+              apikey: sb.serviceRoleKey,
+              Authorization: `Bearer ${sb.serviceRoleKey}`,
+            },
+          }
+        );
+        if (directResp.ok) {
+          const rows = (await directResp.json().catch(() => [])) as Array<Record<string, unknown>>;
+          let mergedAny = false;
+          for (const r of rows) {
+            if (mergeSupabaseUserRowIntoStore(store, r)) {
+              mergedAny = true;
+            }
+          }
+          if (mergedAny) {
+            writeStore(store);
+          }
+        }
+      }
+    } catch {
+      // Non-fatal
+    }
+  }
+
+  return findUserByIdentifier(store, rawIdentifier);
+}
+
+async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[]): Promise<void> {
   await flushPendingWebPushDispatches().catch(() => {});
   if (CUSTOM_STORE_DIR) return;
+  const mongo = getMongoConfig();
   const sb = getSupabaseAdminRestConfig();
   const kv = getKvRestConfig();
-  if (!sb.configured && !kv.configured) return;
+  if (!mongo.configured && !sb.configured && !kv.configured) return;
 
   try {
-    const encrypted = encryptCloudStoreSnapshot(store);
+    // Preserve caller's just-modified priority users so pre-flush cloud merge never reverts fresh mutations (e.g. password reset)
+    const preservedPriorityUsers = new Map<string, ServerUserRecord>();
+    for (const puid of priorityUserUids || []) {
+      if (puid && store.users[puid]) {
+        preservedPriorityUsers.set(puid, { ...store.users[puid] });
+      }
+    }
 
-    if (sb.configured) {
+    // Merge remote users/workspaces before writing the monolithic snapshot so concurrent lambdas NEVER overwrite each other
+    if (Date.now() - lastCloudHydratedMs > 2000) {
+      await Promise.all([
+        mongo.configured ? hydrateFromMongoStore(store).catch(() => null) : Promise.resolve(null),
+        sb.configured ? hydrateFromSupabaseStore(store).catch(() => null) : Promise.resolve(null),
+        kv.configured ? hydrateFromKvStore(store).catch(() => null) : Promise.resolve(null),
+      ]);
+      for (const [puid, localRec] of preservedPriorityUsers.entries()) {
+        store.users[puid] = localRec;
+      }
+      writeStore(store);
+    }
+
+    const encrypted = encryptCloudStoreSnapshot(store);
+    const errors: string[] = [];
+
+    const writeSupabase = async () => {
+      if (!sb.configured) return;
       const snapRes = await fetch(`${sb.url}/rest/v1/evolys_store_snapshots?on_conflict=id`, {
         method: 'POST',
         headers: {
@@ -1680,42 +2242,46 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
           },
         ]),
       }).catch(() => null);
-      if (snapRes && !snapRes.ok) {
-        lastCloudSyncError = `Supabase snapshot HTTP ${snapRes.status}`;
-      } else if (snapRes?.ok) {
-        lastCloudSyncError = '';
+      if (!snapRes || !snapRes.ok) {
+        errors.push(`Supabase snapshot HTTP ${snapRes?.status || 'network'}`);
       }
 
-      const userRows = Object.values(store.users || {})
-        .filter((u) => !isAutomatedTestUserRecord(u))
-        .slice(0, 1000)
-        .map((u) => {
-          const ws = store.workspaces[u.uid] || { cvs: [], applications: [] };
-          return {
-            uid: u.uid,
-            first_name: u.firstName,
-            last_name: u.lastName,
-            email: u.email || null,
-            phone: u.phone || null,
-            identifier_key: u.identifierKey,
-            locality: u.locality || "Côte d'Ivoire",
-            plan: u.plan || 'trial',
-            subscription_status: u.subscriptionStatus || 'trialing',
-            account_status: u.accountStatus || 'active',
-            verified: Boolean(u.verified),
-            target_role: u.targetRole || null,
-            headline: u.headline || null,
-            auth_source: u.authSource || (u.passwordHash ? 'password' : 'oauth'),
-            trial_ends_at: u.trialEndsAt || null,
-            last_seen_at: u.lastSeenAt || null,
-            last_action_label: u.lastActionLabel || null,
-            last_action_at: u.lastActionAt || null,
-            cv_count: Array.isArray(ws.cvs) ? ws.cvs.length : 0,
-            applications_count: Array.isArray(ws.applications) ? ws.applications.length : 0,
-            created_at: u.createdAt || new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-          };
-        });
+      const prioritySet = new Set(priorityUserUids || []);
+      const allCleanUsers = Object.values(store.users || {}).filter((u) => !isAutomatedTestUserRecord(u));
+      const prioritizedUsers = [
+        ...allCleanUsers.filter((u) => prioritySet.has(u.uid)),
+        ...allCleanUsers.filter((u) => !prioritySet.has(u.uid)),
+      ].slice(0, 1000);
+
+      const userRows = prioritizedUsers.map((u) => {
+        const ws = store.workspaces[u.uid] || { cvs: [], applications: [] };
+        return {
+          uid: u.uid,
+          first_name: u.firstName,
+          last_name: u.lastName,
+          email: u.email || null,
+          phone: u.phone || null,
+          identifier_key: u.identifierKey,
+          password_hash: u.passwordHash || '',
+          salt: u.salt || '',
+          locality: u.locality || "Côte d'Ivoire",
+          plan: u.plan || 'trial',
+          subscription_status: u.subscriptionStatus || 'trialing',
+          account_status: u.accountStatus || 'active',
+          verified: Boolean(u.verified),
+          target_role: u.targetRole || null,
+          headline: u.headline || null,
+          auth_source: u.authSource || (u.passwordHash ? 'password' : 'oauth'),
+          trial_ends_at: u.trialEndsAt || null,
+          last_seen_at: u.lastSeenAt || null,
+          last_action_label: u.lastActionLabel || null,
+          last_action_at: u.lastActionAt || null,
+          cv_count: Array.isArray(ws.cvs) ? ws.cvs.length : 0,
+          applications_count: Array.isArray(ws.applications) ? ws.applications.length : 0,
+          created_at: u.createdAt || new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        };
+      });
 
       if (userRows.length > 0) {
         const usersRes = await fetch(`${sb.url}/rest/v1/evolys_users?on_conflict=uid`, {
@@ -1728,9 +2294,19 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
           },
           body: JSON.stringify(userRows),
         }).catch(() => null);
-        // Fallback if Supabase table doesn't yet have the v2 columns
+        // Fallback if Supabase table doesn't yet have the v2 columns (password_hash / salt / telemetry)
         if (usersRes && usersRes.status === 400) {
-          const legacyUserRows = userRows.map(({ last_action_label: _a, last_action_at: _b, cv_count: _c, applications_count: _d, ...rest }) => rest);
+          const legacyUserRows = userRows.map(
+            ({
+              password_hash: _ph,
+              salt: _sa,
+              last_action_label: _a,
+              last_action_at: _b,
+              cv_count: _c,
+              applications_count: _d,
+              ...rest
+            }) => rest
+          );
           await fetch(`${sb.url}/rest/v1/evolys_users?on_conflict=uid`, {
             method: 'POST',
             headers: {
@@ -1741,10 +2317,11 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
             },
             body: JSON.stringify(legacyUserRows),
           }).catch(() => null);
+        } else if (!usersRes || !usersRes.ok) {
+          errors.push(`Supabase users HTTP ${usersRes?.status || 'network'}`);
         }
       }
 
-      // Sync workspaces & real-time activity logs into dedicated v2 SQL tables (non-fatal if tables not created yet)
       const workspaceRows = Object.entries(store.workspaces || {})
         .filter(([wuid]) => Boolean(store.users[wuid]) && !isAutomatedTestUserRecord(store.users[wuid]))
         .slice(0, 400)
@@ -1870,29 +2447,181 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
           body: JSON.stringify(draftRows),
         }).catch(() => null);
       }
+    };
 
-      lastCloudHydratedMs = Date.now();
-      lastCloudFlushedAt = new Date(lastCloudHydratedMs).toISOString();
-      return;
-    }
+    const writeKv = async () => {
+      if (!kv.configured) return;
+      const commands: unknown[][] = [['SET', 'evolys:store:v1', encrypted]];
+      const targetUids =
+        priorityUserUids && priorityUserUids.length > 0
+          ? priorityUserUids
+          : Object.keys(store.users || {}).slice(0, 60);
 
-    if (kv.configured) {
-      const kvRes = await fetch(kv.url, {
+      const userHashArgs: string[] = [];
+      const wsHashArgs: string[] = [];
+      for (const uid of targetUids) {
+        const u = store.users[uid];
+        if (!u || isAutomatedTestUserRecord(u)) continue;
+        const cleanU: ServerUserRecord = {
+          ...u,
+          photoDataUrl: u.photoDataUrl && u.photoDataUrl.length <= 24000 ? u.photoDataUrl : '',
+        };
+        userHashArgs.push(uid, encryptCloudRecord(cleanU));
+        const ws = store.workspaces[uid];
+        if (ws && (ws.cvs.length > 0 || ws.applications.length > 0)) {
+          wsHashArgs.push(
+            uid,
+            encryptCloudRecord({
+              cvs: (Array.isArray(ws.cvs) ? ws.cvs : []).slice(0, 20),
+              applications: (Array.isArray(ws.applications) ? ws.applications : []).slice(0, 80),
+            })
+          );
+        }
+      }
+      if (userHashArgs.length > 0) {
+        commands.push(['HSET', 'evolys:users:v1', ...userHashArgs]);
+      }
+      if (wsHashArgs.length > 0) {
+        commands.push(['HSET', 'evolys:workspaces:v1', ...wsHashArgs]);
+      }
+
+      const pipeRes = await fetch(`${kv.url}/pipeline`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${kv.token}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify(['SET', 'evolys:store:v1', encrypted]),
+        body: JSON.stringify(commands),
       }).catch(() => null);
-      if (kvRes && !kvRes.ok) {
-        lastCloudSyncError = `KV HTTP ${kvRes.status}`;
-      } else if (kvRes?.ok) {
-        lastCloudSyncError = '';
+
+      if (!pipeRes || !pipeRes.ok) {
+        const kvRes = await fetch(kv.url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${kv.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(['SET', 'evolys:store:v1', encrypted]),
+        }).catch(() => null);
+        if (!kvRes || !kvRes.ok) {
+          errors.push(`KV HTTP ${kvRes?.status || 'network'}`);
+        }
       }
-      lastCloudHydratedMs = Date.now();
-      lastCloudFlushedAt = new Date(lastCloudHydratedMs).toISOString();
-    }
+    };
+
+    const writeMongo = async () => {
+      if (!mongo.configured) return;
+      try {
+        const db = await getMongoDb();
+        if (!db) return;
+        const nowIso = new Date().toISOString();
+
+        await db.collection<{ _id: string }>('evolys_store_snapshots').updateOne(
+          { _id: 'main' },
+          {
+            $set: {
+              payload_encrypted: encrypted,
+              users_count: Object.keys(store.users || {}).length,
+              updated_at: nowIso,
+            },
+          },
+          { upsert: true }
+        );
+
+        const prioritySet = new Set(priorityUserUids || []);
+        const allCleanUsers = Object.values(store.users || {}).filter((u) => !isAutomatedTestUserRecord(u));
+        const prioritizedUsers = [
+          ...allCleanUsers.filter((u) => prioritySet.has(u.uid)),
+          ...allCleanUsers.filter((u) => !prioritySet.has(u.uid)),
+        ].slice(0, 1000);
+
+        if (prioritizedUsers.length > 0) {
+          const userOps = prioritizedUsers.map((u) => {
+            const cleanU: ServerUserRecord = {
+              ...u,
+              photoDataUrl: u.photoDataUrl && u.photoDataUrl.length <= 24000 ? u.photoDataUrl : '',
+            };
+            const phoneDigits = String(u.phone || '').replace(/\D/g, '');
+            const lastDigits = phoneDigits.length >= 8 ? phoneDigits.slice(-8) : phoneDigits;
+            return {
+              updateOne: {
+                filter: { _id: u.uid },
+                update: {
+                  $set: {
+                    uid: u.uid,
+                    email: (u.email || '').toLowerCase(),
+                    phone: u.phone || '',
+                    identifier_key: (u.identifierKey || u.email || u.phone || u.uid).toLowerCase(),
+                    last_digits: lastDigits,
+                    plan: u.plan || 'trial',
+                    subscription_status: u.subscriptionStatus || 'trialing',
+                    payload_encrypted: encryptCloudRecord(cleanU),
+                    updated_at: nowIso,
+                  },
+                },
+                upsert: true,
+              },
+            };
+          });
+          await db.collection<{ _id: string }>('evolys_users').bulkWrite(userOps, { ordered: false });
+        }
+
+        const wsEntries = Object.entries(store.workspaces || {})
+          .filter(([wuid]) => Boolean(store.users[wuid]) && !isAutomatedTestUserRecord(store.users[wuid]))
+          .slice(0, 400);
+        if (wsEntries.length > 0) {
+          const wsOps = wsEntries.map(([wuid, ws]) => ({
+            updateOne: {
+              filter: { _id: wuid },
+              update: {
+                $set: {
+                  uid: wuid,
+                  payload_encrypted: encryptCloudRecord({
+                    cvs: (Array.isArray(ws.cvs) ? ws.cvs : []).slice(0, 20),
+                    applications: (Array.isArray(ws.applications) ? ws.applications : []).slice(0, 80),
+                    academy: store.academy[wuid] || undefined,
+                  }),
+                  updated_at: nowIso,
+                },
+              },
+              upsert: true,
+            },
+          }));
+          await db.collection<{ _id: string }>('evolys_workspaces').bulkWrite(wsOps, { ordered: false });
+        }
+
+        const recentActivities = (store.activityLogs || []).slice(0, 100);
+        if (recentActivities.length > 0) {
+          const actOps = recentActivities.map((a) => ({
+            updateOne: {
+              filter: { _id: a.id },
+              update: {
+                $set: {
+                  id: a.id,
+                  uid: a.uid,
+                  userName: a.userName,
+                  userEmail: a.userEmail || '',
+                  actionType: a.actionType,
+                  label: a.label,
+                  detail: a.detail || '',
+                  view: a.view || '',
+                  createdAt: a.createdAt,
+                },
+              },
+              upsert: true,
+            },
+          }));
+          await db.collection<{ _id: string }>('evolys_activity_logs').bulkWrite(actOps, { ordered: false });
+        }
+      } catch (err) {
+        errors.push(`MongoDB: ${err instanceof Error ? err.message : 'sync error'}`);
+      }
+    };
+
+    await Promise.all([writeMongo(), writeSupabase(), writeKv()]);
+    lastCloudSyncError = errors.join(' | ');
+    lastCloudHydratedMs = Date.now();
+    lastCloudFlushedAt = new Date(lastCloudHydratedMs).toISOString();
   } catch (err) {
     lastCloudSyncError = err instanceof Error ? err.message : 'Erreur cloud sync';
   }
@@ -1914,6 +2643,7 @@ function normalizeIdentifierVariants(raw: string): {
   canonicalKey: string;
   digitsOnly: string;
   localDigits: string;
+  localDigits10: string;
 } {
   const trimmed = String(raw || '')
     .replace(/[\u200B-\u200D\uFEFF]/g, '')
@@ -1925,16 +2655,19 @@ function normalizeIdentifierVariants(raw: string): {
       canonicalKey: trimmed.replace(/\s+/g, '').toLowerCase(),
       digitsOnly: '',
       localDigits: '',
+      localDigits10: '',
     };
   }
   const compact = trimmed.replace(/[\s().-]+/g, '').toLowerCase();
   const digitsOnly = compact.replace(/\D/g, '');
   const localDigits = digitsOnly.length >= 8 ? digitsOnly.slice(-8) : digitsOnly;
+  const localDigits10 = digitsOnly.length >= 10 ? digitsOnly.slice(-10) : digitsOnly;
   return {
     isEmail: false,
     canonicalKey: digitsOnly ? (compact.startsWith('+') ? `+${digitsOnly}` : digitsOnly) : compact,
     digitsOnly,
     localDigits,
+    localDigits10,
   };
 }
 
@@ -1951,7 +2684,7 @@ function findUserByIdentifier(store: StoreShape, rawIdentifier: string): ServerU
     );
   }
 
-  // Phone or non-email lookup: exact canonical match first, then normalized digits, then 8+ suffix
+  // Phone or non-email lookup: exact canonical match first, then normalized digits, then 10-digit/8-digit suffix
   const exact = users.find((u) => {
     const idNorm = normalizeIdentifierVariants(u.identifierKey);
     const phoneNorm = u.phone ? normalizeIdentifierVariants(u.phone) : null;
@@ -1963,6 +2696,21 @@ function findUserByIdentifier(store: StoreShape, rawIdentifier: string): ServerU
     );
   });
   if (exact) return exact;
+
+  if (norm.localDigits10.length >= 10) {
+    const matches10 = users.filter((u) => {
+      if (u.identifierKey.includes('@') && !u.phone) return false;
+      const idNorm = normalizeIdentifierVariants(u.identifierKey);
+      const phoneNorm = u.phone ? normalizeIdentifierVariants(u.phone) : null;
+      return (
+        (idNorm.digitsOnly.length >= 10 && idNorm.digitsOnly.endsWith(norm.localDigits10)) ||
+        (phoneNorm && phoneNorm.digitsOnly.length >= 10 && phoneNorm.digitsOnly.endsWith(norm.localDigits10))
+      );
+    });
+    if (matches10.length === 1) {
+      return matches10[0];
+    }
+  }
 
   if (norm.localDigits.length >= 8) {
     const suffixMatches = users.filter((u) => {
@@ -2201,7 +2949,11 @@ function encryptCloudStoreSnapshot(store: StoreShape): string {
     compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'));
   }
   const iv = crypto.randomBytes(12);
-  const cipher = crypto.createCipheriv('aes-256-gcm', getAccountVaultAesKey(SESSION_SECRET), iv);
+  const cipher = crypto.createCipheriv(
+    'aes-256-gcm',
+    getAccountVaultAesKey(CLOUD_SNAPSHOT_PRIMARY_KEY),
+    iv
+  );
   const encrypted = Buffer.concat([cipher.update(compressed), cipher.final()]);
   const tag = cipher.getAuthTag();
   return `v1.${iv.toString('base64url')}.${tag.toString('base64url')}.${encrypted.toString('base64url')}`;
@@ -2224,7 +2976,7 @@ function decryptCloudStoreSnapshot(token: string): Partial<StoreShape> | null {
     const tag = Buffer.from(parts[2], 'base64url');
     const encrypted = Buffer.from(parts[3], 'base64url');
     if (iv.length !== 12 || tag.length !== 16 || encrypted.length === 0) return null;
-    for (const secret of ACCEPTED_SESSION_SECRETS) {
+    for (const secret of CLOUD_SNAPSHOT_ACCEPTED_KEYS) {
       try {
         const decipher = crypto.createDecipheriv('aes-256-gcm', getAccountVaultAesKey(secret), iv);
         decipher.setAuthTag(tag);
@@ -2703,69 +3455,77 @@ function resolveOptionalAuthUid(req: AuthenticatedRequest): string | undefined {
   return undefined;
 }
 
-function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const { token, usedCookieAuth } = extractRequestToken(req);
+async function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  try {
+    const { token, usedCookieAuth } = extractRequestToken(req);
 
-  if (!token) {
-    res.status(401).json({ error: 'Authentification requise.' });
-    return;
-  }
-
-  if (
-    usedCookieAuth &&
-    req.method !== 'GET' &&
-    req.method !== 'HEAD' &&
-    !isSameOriginMutation(req)
-  ) {
-    res.status(403).json({ error: 'Requête cross-origin non autorisée.' });
-    return;
-  }
-
-  const decoded = verifyAuthToken(token);
-  if (!decoded) {
-    res.status(401).json({ error: 'Session expirée ou invalide.' });
-    return;
-  }
-
-  const store = readStore();
-  let user: ServerUserRecord | undefined = store.users[decoded.uid];
-
-  const ban = isIdentifierBanned(
-    store,
-    user?.identifierKey,
-    user?.email,
-    user?.phone,
-    decoded.identifierKey,
-    decoded.profile?.email,
-    decoded.profile?.phone
-  );
-
-  if (ban || user?.accountStatus === 'deleted' || user?.accountStatus === 'suspended') {
-    clearSessionCookie(req, res);
-    res.status(403).json({
-      error:
-        ban?.reason ||
-        'Votre compte a été suspendu ou supprimé par l’administration EVOLYS.',
-      code: 'ACCOUNT_BANNED',
-    });
-    return;
-  }
-
-  if (!user && decoded.profile) {
-    user = rehydrateUserFromVerifiedToken(store, decoded) || undefined;
-    if (user) {
-      req.wasRehydrated = true;
+    if (!token) {
+      res.status(401).json({ error: 'Authentification requise.' });
+      return;
     }
-  }
 
-  if (user && syncUserSubscriptionExpiration(store, user)) {
-    writeStore(store);
-    emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
-  }
+    if (
+      usedCookieAuth &&
+      req.method !== 'GET' &&
+      req.method !== 'HEAD' &&
+      !isSameOriginMutation(req)
+    ) {
+      res.status(403).json({ error: 'Requête cross-origin non autorisée.' });
+      return;
+    }
 
-  req.authUid = decoded.uid;
-  req.authProfile = user ? sanitizeUserResponse(user) : decoded.profile;
-  next();
+    const decoded = verifyAuthToken(token);
+    if (!decoded) {
+      res.status(401).json({ error: 'Session expirée ou invalide.' });
+      return;
+    }
+
+    if (!cloudHydrationDone) {
+      await ensureStoreHydrated().catch(() => {});
+    }
+
+    const store = readStore();
+    let user: ServerUserRecord | undefined = store.users[decoded.uid];
+
+    const ban = isIdentifierBanned(
+      store,
+      user?.identifierKey,
+      user?.email,
+      user?.phone,
+      decoded.identifierKey,
+      decoded.profile?.email,
+      decoded.profile?.phone
+    );
+
+    if (ban || user?.accountStatus === 'deleted' || user?.accountStatus === 'suspended') {
+      clearSessionCookie(req, res);
+      res.status(403).json({
+        error:
+          ban?.reason ||
+          'Votre compte a été suspendu ou supprimé par l’administration EVOLYS.',
+        code: 'ACCOUNT_BANNED',
+      });
+      return;
+    }
+
+    if (!user && decoded.profile) {
+      user = rehydrateUserFromVerifiedToken(store, decoded) || undefined;
+      if (user) {
+        req.wasRehydrated = true;
+      }
+    }
+
+    if (user && syncUserSubscriptionExpiration(store, user)) {
+      writeStore(store);
+      emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
+    }
+
+    req.authUid = decoded.uid;
+    req.authProfile = user ? sanitizeUserResponse(user) : decoded.profile;
+    next();
+  } catch (err) {
+    handleApiError(res, err);
+  }
 }
 
 function requireActiveSubscription(req: AuthenticatedRequest, res: Response, next: NextFunction) {
@@ -4145,9 +4905,26 @@ function getLinkedInConfig() {
 }
 
 function getSupabaseServerConfig() {
-  const url = (process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '').trim();
-  const anonKey = (process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY || '').trim();
-  const serviceRoleKey = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SECRET_KEY || '').trim();
+  const url = (
+    process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    process.env.VITE_SUPABASE_URL ||
+    process.env.STORAGE_SUPABASE_URL ||
+    ''
+  ).trim();
+  const anonKey = (
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.STORAGE_SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+  const serviceRoleKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.STORAGE_SUPABASE_SERVICE_ROLE_KEY ||
+    ''
+  ).trim();
   return {
     url,
     anonKey,
@@ -5045,7 +5822,7 @@ export function createApiApp() {
   // --- AUTH & OTP ENDPOINTS ---
   app.post('/api/auth/register', async (req: Request, res: Response) => {
     try {
-      await ensureStoreHydrated();
+      await ensureStoreHydrated(true);
       const {
         firstName = '',
         lastName = '',
@@ -5135,7 +5912,7 @@ export function createApiApp() {
         'import'
       );
       writeStore(store);
-      await flushStoreToCloud(store);
+      await flushStoreToCloud(store, [uid]);
 
       emitAdminEvent('admin_user_registered', {
         uid,
@@ -5157,8 +5934,9 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/verify-otp', (req: Request, res: Response) => {
+  app.post('/api/auth/verify-otp', async (req: Request, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const { pendingUid, code = '' } = req.body || {};
       const cleanCode = String(code || '').trim();
       const store = readStore();
@@ -5209,7 +5987,7 @@ export function createApiApp() {
       emitWelcomeNotificationOnce(store, user);
       recordUserActivity(store, user.uid, 'register', 'Compte vérifié par OTP', user.email || user.phone || user.uid, 'import');
       writeStore(store);
-      void flushStoreToCloud(store);
+      await flushStoreToCloud(store, [user.uid]);
 
       emitAdminEvent('admin_user_registered', { uid: user.uid });
 
@@ -5268,7 +6046,7 @@ export function createApiApp() {
         return;
       }
 
-      let user = findUserByIdentifier(store, cleanId);
+      let user = await hydrateMissingUserFromCloudByIdentifier(store, cleanId);
 
       // Gather candidate vault tokens sent by browser to recover account across restarts
       const candidateVaults: string[] = [];
@@ -5334,7 +6112,7 @@ export function createApiApp() {
               store.workspaces[restored.uid] = { cvs: [], applications: [] };
             }
             writeStore(store);
-            await flushStoreToCloud(store);
+            await flushStoreToCloud(store, [restored.uid]);
             emitAdminEvent('admin_users_update', { uid: restored.uid });
             user = restored;
             break;
@@ -5345,13 +6123,22 @@ export function createApiApp() {
       if (!user) {
         res.status(404).json({
           error:
-            'Aucun compte enregistré avec cet identifiant sur cet appareil. Créez votre accès en 1 clic ci-dessous.',
+            'Aucun compte trouvé avec cet identifiant. Vérifiez l’e-mail ou le numéro (avec l’indicatif pays si besoin).',
           code: 'ACCOUNT_NOT_FOUND',
         });
         return;
       }
 
-      if (!user.passwordHash || !verifyPassword(String(password), user.salt, user.passwordHash)) {
+      if (!user.passwordHash) {
+        res.status(409).json({
+          error:
+            'Ce compte a été créé sans mot de passe local (ou restauré sans empreinte). Cliquez sur « Mot de passe oublié ? » avec votre e-mail pour définir votre mot de passe.',
+          code: 'PASSWORD_NOT_SET',
+        });
+        return;
+      }
+
+      if (!verifyPassword(String(password), user.salt, user.passwordHash)) {
         res.status(401).json({ error: 'Mot de passe incorrect pour cet identifiant.' });
         return;
       }
@@ -5386,7 +6173,7 @@ export function createApiApp() {
       userDirty = true;
       if (userDirty) {
         writeStore(store);
-        await flushStoreToCloud(store);
+        await flushStoreToCloud(store, [user.uid]);
       }
 
       const token = signAuthToken(user);
@@ -6086,6 +6873,7 @@ export function createApiApp() {
 
   app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const { email = '' } = req.body || {};
       const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
       if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -6114,7 +6902,7 @@ export function createApiApp() {
         return;
       }
 
-      const user = findUserByIdentifier(store, cleanEmail);
+      const user = await hydrateMissingUserFromCloudByIdentifier(store, cleanEmail);
       if (!user) {
         res.status(404).json({
           error: 'Aucun compte EVOLYS trouvé avec cette adresse e-mail.',
@@ -6152,6 +6940,7 @@ export function createApiApp() {
       user.resetCodeLastSentAt = Date.now();
       store.users[user.uid] = user;
       writeStore(store);
+      await flushStoreToCloud(store, [user.uid]);
 
       const safeFirst = String(user.firstName || 'Membre').replace(/[<>&"']/g, '');
       const mailResp = await fetch('https://api.resend.com/emails', {
@@ -6193,7 +6982,7 @@ export function createApiApp() {
 
   app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     try {
-      await ensureStoreHydrated();
+      await ensureStoreHydrated(true);
       const { email = '', code = '', newPassword = '' } = req.body || {};
       const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
       const cleanCode = String(code).trim();
@@ -6213,7 +7002,7 @@ export function createApiApp() {
       }
 
       const store = readStore();
-      const user = findUserByIdentifier(store, cleanEmail);
+      const user = await hydrateMissingUserFromCloudByIdentifier(store, cleanEmail);
       if (!user) {
         res.status(404).json({ error: 'Compte introuvable.' });
         return;
@@ -6282,7 +7071,7 @@ export function createApiApp() {
         store.workspaces[user.uid] = { cvs: [], applications: [] };
       }
       writeStore(store);
-      await flushStoreToCloud(store);
+      await flushStoreToCloud(store, [user.uid]);
 
       const token = signAuthToken(user);
       const accountVaultToken = encryptAccountVault(user);
@@ -6775,7 +7564,7 @@ export function createApiApp() {
         'import'
       );
       writeStore(store);
-      await flushStoreToCloud(store);
+      await flushStoreToCloud(store, [uid]);
       emitAdminEvent('admin_user_registered', { uid });
       emitAdminEvent('admin_users_update', { uid });
 
@@ -6815,7 +7604,7 @@ export function createApiApp() {
       }
       if (changed) {
         writeStore(store);
-        await flushStoreToCloud(store);
+        await flushStoreToCloud(store, [user.uid]);
         if (req.wasRehydrated) {
           emitAdminEvent('admin_user_registered', {
             uid: user.uid,
@@ -7026,7 +7815,7 @@ export function createApiApp() {
     }
 
     writeStore(store);
-    await flushStoreToCloud(store);
+    await flushStoreToCloud(store, [uid]);
     emitAdminEvent('admin_users_update', { uid });
     res.json({ ok: true, applications: store.workspaces[uid].applications });
   });
@@ -7470,7 +8259,7 @@ export function createApiApp() {
         );
       }
       writeStore(store);
-      await flushStoreToCloud(store);
+      await flushStoreToCloud(store, targetUid ? [targetUid] : undefined);
 
       emitAdminEvent('admin_users_update', { uid: targetUid, plan: finalPlan });
 
@@ -7628,7 +8417,7 @@ export function createApiApp() {
             recordUserActivity(store, targetUid, 'subscription_activated', `Abonnement ${plan} activé (Paystack)`, ref, 'settings');
           }
           writeStore(store);
-          await flushStoreToCloud(store);
+          await flushStoreToCloud(store, targetUid ? [targetUid] : undefined);
         }
       }
 
@@ -14010,34 +14799,60 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
   // --- SCHOLARSHIPS DIRECTORY & INTERACTIVE APPLICATION SIMULATOR ---
   app.post('/api/scholarships/search', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const {
         query = '',
         country = '',
         studyLevel = '',
         scope = 'all',
         field = '',
+        cvText = '',
+        forProfile = false,
         language = 'fr',
         refreshLive = false,
       } = req.body || {};
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+
+      const store = readStore();
+      const uid = req.authUid || '';
+      const userRec = uid ? store.users[uid] : undefined;
+      const ws = uid ? store.workspaces[uid] : undefined;
+      let resolvedCvText = typeof cvText === 'string' ? cvText.trim() : '';
+      if (!resolvedCvText && ws && Array.isArray(ws.cvs) && ws.cvs.length > 0) {
+        const latestCv = ws.cvs[0] as Record<string, unknown>;
+        const extracted = typeof latestCv?.extractedText === 'string' ? latestCv.extractedText : '';
+        const rolePart = typeof latestCv?.targetRole === 'string' ? latestCv.targetRole : '';
+        resolvedCvText = `${rolePart}\n${extracted}`.trim().slice(0, 1800);
+      }
+
       const result = await searchScholarshipsAi({
-        query: String(query || '').slice(0, 120),
+        query: String(query || '').slice(0, 140),
         country: String(country || '').slice(0, 80),
         studyLevel: String(studyLevel || '').slice(0, 60),
         scope: scope === 'national' || scope === 'international' ? scope : 'all',
         field: String(field || '').slice(0, 80),
+        cvText: resolvedCvText.slice(0, 1800),
+        userProfile: userRec
+          ? {
+              fullName: `${userRec.firstName || ''} ${userRec.lastName || ''}`.trim(),
+              locality: userRec.locality,
+              targetRole: userRec.targetRole,
+              headline: userRec.headline,
+            }
+          : undefined,
+        forProfile: Boolean(forProfile),
         language: lang,
         refreshLive: Boolean(refreshLive),
       });
 
-      if (req.authUid && (query || refreshLive)) {
+      if (uid && (query || refreshLive || forProfile)) {
         const st = readStore();
         recordUserActivity(
           st,
-          req.authUid,
+          uid,
           'scholarship_search',
-          'Recherche de bourses d’études',
-          String(query || country || field || 'Actualisation').slice(0, 100),
+          forProfile ? 'Recommandation IA de bourses (profil)' : 'Recherche Google de bourses d’études',
+          String(query || country || field || userRec?.targetRole || 'Actualisation Google').slice(0, 100),
           'scholarships'
         );
         writeStore(st);

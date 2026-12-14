@@ -1315,7 +1315,19 @@ export default function App() {
           cvs: history,
           applications,
           locality: userLocality,
-        }).catch(() => {});
+        })
+          .then(() => {
+            try {
+              if (typeof BroadcastChannel !== 'undefined') {
+                const bc = new BroadcastChannel('evolys_sync_v1');
+                bc.postMessage({ type: 'workspace_updated', uid: targetUid });
+                bc.close();
+              }
+            } catch {
+              // Ignore BroadcastChannel error
+            }
+          })
+          .catch(() => {});
       }
 
       const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
@@ -1721,6 +1733,7 @@ export default function App() {
       });
 
     let lastBgPollAt = 0;
+    let lastMeRefreshAt = 0;
     let lastDraftsPollAt = Date.now();
     const syncLiveNow = () => {
       const now = Date.now();
@@ -1731,11 +1744,29 @@ export default function App() {
       void refreshNotifications(true);
       void fetchWorkspaceDataRequest(otpBearerToken)
         .then((ws) => {
+          if (ws?.cvs?.length) {
+            setHistory((prev) => mergeCloudCvs(prev, ws.cvs));
+          }
           if (ws?.applications?.length) {
             setApplications((prev) => mergeApplicationsMonotonic(prev, ws.applications));
           }
         })
         .catch(() => {});
+      if (!isHidden && now - lastMeRefreshAt >= 30000) {
+        lastMeRefreshAt = now;
+        void getMeRequest(otpBearerToken)
+          .then((res) => {
+            if (res?.user) {
+              setCurrentUser(res.user);
+              try {
+                localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(res.user));
+              } catch {
+                // Ignore storage error
+              }
+            }
+          })
+          .catch(() => {});
+      }
       if (!isHidden && now - lastDraftsPollAt >= 60000) {
         lastDraftsPollAt = now;
         void fetchAutoDraftsRequest(otpBearerToken)
@@ -1744,29 +1775,52 @@ export default function App() {
       }
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      lastMeRefreshAt = 0;
+      syncLiveNow();
+    };
+
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('evolys_sync_v1');
+        bc.onmessage = (ev: MessageEvent) => {
+          const msg = ev?.data as { type?: string; uid?: string } | undefined;
+          if (msg?.type === 'workspace_updated' && msg.uid === currentUser.uid) {
+            syncLiveNow();
+          }
+        };
+      }
+    } catch {
+      bc = null;
+    }
+
     const handleOnlineReconnect = () => {
       void refreshNotifications(true);
       void triggerOfflineReminderCheck();
       if (Notification.permission === 'granted' && otpBearerToken) {
         void subscribeDeviceToWebPush(otpBearerToken);
       }
+      syncLiveNow();
     };
     const offlineReminderTimer = setInterval(() => {
       void triggerOfflineReminderCheck();
     }, 60000);
 
     const pollTimer = setInterval(syncLiveNow, 10000);
-    window.addEventListener('focus', syncLiveNow);
+    window.addEventListener('focus', handleVisibilityOrFocus);
     window.addEventListener('online', handleOnlineReconnect);
-    document.addEventListener('visibilitychange', syncLiveNow);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
     return () => {
       cancelled = true;
       clearInterval(pollTimer);
       clearInterval(offlineReminderTimer);
-      window.removeEventListener('focus', syncLiveNow);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
       window.removeEventListener('online', handleOnlineReconnect);
-      document.removeEventListener('visibilitychange', syncLiveNow);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      if (bc) bc.close();
       if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
       if (es) es.close();
       if (unsubRelays) {

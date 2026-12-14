@@ -14,6 +14,8 @@ create table if not exists public.evolys_users (
   email text default '',
   phone text default '',
   identifier_key text not null default '',
+  password_hash text not null default '',
+  salt text not null default '',
   locality text not null default 'Côte d''Ivoire',
   target_role text default '',
   headline text default '',
@@ -34,6 +36,8 @@ create table if not exists public.evolys_users (
 );
 
 alter table public.evolys_users add column if not exists identifier_key text not null default '';
+alter table public.evolys_users add column if not exists password_hash text not null default '';
+alter table public.evolys_users add column if not exists salt text not null default '';
 alter table public.evolys_users add column if not exists account_status text not null default 'active';
 alter table public.evolys_users add column if not exists verified boolean not null default true;
 alter table public.evolys_users add column if not exists last_action_label text default '';
@@ -42,6 +46,8 @@ alter table public.evolys_users add column if not exists cv_count integer not nu
 alter table public.evolys_users add column if not exists applications_count integer not null default 0;
 
 create index if not exists idx_evolys_users_email on public.evolys_users (lower(email));
+create index if not exists idx_evolys_users_identifier_key on public.evolys_users (lower(identifier_key));
+create index if not exists idx_evolys_users_phone on public.evolys_users (phone);
 create index if not exists idx_evolys_users_created on public.evolys_users (created_at desc);
 
 -- 2. Table des espaces de travail par utilisateur (CVs, candidatures, Academy)
