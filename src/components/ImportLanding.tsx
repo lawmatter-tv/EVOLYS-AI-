@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Briefcase,
+  Camera,
   CheckCircle2,
   ChevronRight,
   FileText,
@@ -10,7 +11,10 @@ import {
   Linkedin,
   Loader2,
   Lock,
+  Mic,
   Plus,
+  RotateCcw,
+  Square,
   Target,
   Trash2,
   Upload,
@@ -54,6 +58,8 @@ interface ImportLandingProps {
   onAnalyzeFile: (file: File) => void;
   onAnalyzeText: (text: string, fileName: string) => void;
   onCreateCvFromScratch?: (payload: CreateCvFromScratchPayload) => void;
+  onCreateFromVoice?: (payload: { audioBase64: string; mimeType: string }) => void;
+  voiceTranscript?: string | null;
   history: SavedCvHistoryItem[];
   onSelectHistory: (item: SavedCvHistoryItem) => void;
   currentUser?: UserAccountProfile | null;
@@ -73,6 +79,8 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   onAnalyzeFile,
   onAnalyzeText,
   onCreateCvFromScratch,
+  onCreateFromVoice,
+  voiceTranscript,
   history,
   onSelectHistory,
   currentUser,
@@ -83,12 +91,36 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
   onOpenApplications,
 }) => {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const audioUploadInputRef = useRef<HTMLInputElement | null>(null);
   const liUrlInputRef = useRef<HTMLInputElement | null>(null);
-  const [inputMode, setInputMode] = useState<'file' | 'paste' | 'linkedin' | 'create'>('file');
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+
+  const [inputMode, setInputMode] = useState<'file' | 'photo' | 'voice' | 'paste' | 'linkedin' | 'create'>('file');
   const [pastedText, setPastedText] = useState('');
   const [pastedTitle, setPastedTitle] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [analysisStep, setAnalysisStep] = useState(0);
+
+  // Photo CV capture state
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [capturedPhotoUrl, setCapturedPhotoUrl] = useState<string | null>(null);
+  const [capturedPhotoFile, setCapturedPhotoFile] = useState<File | null>(null);
+
+  // Voice Note CV state
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
+  const [audioMimeType, setAudioMimeType] = useState<string>('audio/webm');
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
 
   // Create CV From Scratch state (for users without an existing CV)
   const [createSubMode, setCreateSubMode] = useState<'form' | 'qa' | 'text'>('form');
@@ -165,6 +197,279 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
         'Audit technique ATS sur 10 critères de structure...',
         'Analyse rédactionnelle et pistes sans rien inventer...',
       ];
+
+  const stopCameraStream = () => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => track.stop());
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  };
+
+  const stopVoiceRecordingTracks = () => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((track) => track.stop());
+      micStreamRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (inputMode !== 'photo') {
+      stopCameraStream();
+    }
+    if (inputMode !== 'voice' && isRecording) {
+      try {
+        mediaRecorderRef.current?.stop();
+      } catch {
+        // Ignore stop error
+      }
+      stopVoiceRecordingTracks();
+      setIsRecording(false);
+    }
+  }, [inputMode, isRecording]);
+
+  useEffect(() => {
+    return () => {
+      stopCameraStream();
+      stopVoiceRecordingTracks();
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (capturedPhotoUrl) URL.revokeObjectURL(capturedPhotoUrl);
+    };
+  }, [capturedPhotoUrl]);
+
+  useEffect(() => {
+    return () => {
+      if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+    };
+  }, [audioPreviewUrl]);
+
+  const startCamera = async () => {
+    setCameraError(null);
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia
+    ) {
+      setCameraError(
+        isEn
+          ? 'Live camera access is unavailable in this browser. Use the "Take / Choose Photo" button below.'
+          : 'L’accès direct à la caméra n’est pas disponible sur ce navigateur. Utilisez le bouton « Prendre photo / Galerie » ci-dessous.'
+      );
+      return;
+    }
+    try {
+      stopCameraStream();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1600 }, height: { ideal: 1200 } },
+        audio: false,
+      });
+      cameraStreamRef.current = stream;
+      setCameraActive(true);
+      requestAnimationFrame(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          void videoRef.current.play().catch(() => {});
+        }
+      });
+    } catch {
+      setCameraError(
+        isEn
+          ? 'Camera permission denied or unavailable. Use "Take / Choose Photo" to capture from your device.'
+          : 'Permission caméra refusée ou indisponible. Utilisez « Prendre photo / Galerie » ci-dessous.'
+      );
+      setCameraActive(false);
+    }
+  };
+
+  const handleCaptureCameraFrame = () => {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+    if (!video || !canvas) return;
+    const w = video.videoWidth || 1280;
+    const h = video.videoHeight || 960;
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, w, h);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) return;
+        const file = new File([blob], `Photo_CV_${Date.now()}.jpg`, { type: 'image/jpeg' });
+        if (capturedPhotoUrl) URL.revokeObjectURL(capturedPhotoUrl);
+        setCapturedPhotoFile(file);
+        setCapturedPhotoUrl(URL.createObjectURL(blob));
+        stopCameraStream();
+      },
+      'image/jpeg',
+      0.92
+    );
+  };
+
+  const handlePhotoFileChosen = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setCameraError(null);
+    if (!file.type.startsWith('image/')) {
+      setCameraError(
+        isEn ? 'Please select an image file (JPG, PNG, WEBP).' : 'Veuillez sélectionner une image (JPG, PNG, WEBP).'
+      );
+      return;
+    }
+    if (capturedPhotoUrl) URL.revokeObjectURL(capturedPhotoUrl);
+    setCapturedPhotoFile(file);
+    setCapturedPhotoUrl(URL.createObjectURL(file));
+    stopCameraStream();
+  };
+
+  const handleStartVoiceRecording = async () => {
+    setVoiceError(null);
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setVoiceError(
+        isEn
+          ? 'Microphone recording is unsupported here. Import an audio file below instead.'
+          : 'L’enregistrement micro n’est pas pris en charge ici. Importez un fichier audio ci-dessous.'
+      );
+      return;
+    }
+    try {
+      stopVoiceRecordingTracks();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+      const candidateMimes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+        'audio/ogg',
+      ];
+      const chosenMime =
+        candidateMimes.find((m) => {
+          try {
+            return MediaRecorder.isTypeSupported(m);
+          } catch {
+            return false;
+          }
+        }) || '';
+      const recorder = chosenMime
+        ? new MediaRecorder(stream, { mimeType: chosenMime })
+        : new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+      recorder.onstop = () => {
+        const finalMime = (recorder.mimeType || chosenMime || 'audio/webm').split(';')[0];
+        const blob = new Blob(audioChunksRef.current, { type: finalMime });
+        if (blob.size < 300) {
+          setVoiceError(
+            isEn
+              ? 'Recording too short. Speak clearly for a few seconds and try again.'
+              : 'Note vocale trop courte. Parlez quelques secondes puis réessayez.'
+          );
+        } else {
+          if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+          setAudioBlob(blob);
+          setAudioMimeType(finalMime);
+          setAudioPreviewUrl(URL.createObjectURL(blob));
+        }
+        stopVoiceRecordingTracks();
+        setIsRecording(false);
+      };
+      mediaRecorderRef.current = recorder;
+      recorder.start(250);
+      setAudioBlob(null);
+      setRecordingSeconds(0);
+      setIsRecording(true);
+      voiceTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((sec) => sec + 1);
+      }, 1000);
+    } catch {
+      setVoiceError(
+        isEn
+          ? 'Microphone permission denied or unavailable. You can import an audio file instead.'
+          : 'Accès au micro refusé ou indisponible. Vous pouvez importer un fichier audio ci-dessous.'
+      );
+      stopVoiceRecordingTracks();
+      setIsRecording(false);
+    }
+  };
+
+  const handleStopVoiceRecording = () => {
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+    } catch {
+      stopVoiceRecordingTracks();
+      setIsRecording(false);
+    }
+  };
+
+  const handleVoiceFileUpload = (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    setVoiceError(null);
+    if (file.size > 15 * 1024 * 1024) {
+      setVoiceError(
+        isEn ? 'Audio file must be under 15 MB.' : 'Le fichier audio doit faire moins de 15 Mo.'
+      );
+      return;
+    }
+    const cleanMime = (file.type || 'audio/mpeg').split(';')[0];
+    if (audioPreviewUrl) URL.revokeObjectURL(audioPreviewUrl);
+    setAudioBlob(file);
+    setAudioMimeType(cleanMime.startsWith('audio/') ? cleanMime : 'audio/mpeg');
+    setAudioPreviewUrl(URL.createObjectURL(file));
+  };
+
+  const handleSubmitVoiceNote = () => {
+    if (!audioBlob || !onCreateFromVoice) return;
+    setVoiceError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      const base64 = result.includes(',') ? result.split(',')[1] : result;
+      if (!base64) {
+        setVoiceError(
+          isEn ? 'Unable to read audio data.' : 'Impossible de lire les données audio.'
+        );
+        return;
+      }
+      onCreateFromVoice({
+        audioBase64: base64,
+        mimeType: audioMimeType || 'audio/webm',
+      });
+    };
+    reader.onerror = () => {
+      setVoiceError(isEn ? 'Failed to process audio file.' : 'Erreur de lecture du fichier audio.');
+    };
+    reader.readAsDataURL(audioBlob);
+  };
+
+  const formatTimer = (totalSec: number) => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  };
 
   const handleFiles = (files: FileList | null) => {
     if (!files || files.length === 0) return;
@@ -533,80 +838,127 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
           </div>
 
           {/* Segmented Input Mode + Direct Fetch LinkedIn Profile CTA */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit max-w-full overflow-x-auto no-scrollbar">
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-1 p-1.5 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl">
               <button
                 type="button"
                 onClick={() => setInputMode('file')}
-                className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'file'
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {isEn ? 'Import File' : 'Importer un fichier'}
+                {isEn ? 'Import File' : 'Importer fichier'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputMode('photo')}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  inputMode === 'photo'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5 shrink-0" />
+                {isEn ? 'Photo CV' : 'Photo CV'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputMode('voice')}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  inputMode === 'voice'
+                    ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5 shrink-0" />
+                {isEn ? 'Voice Note' : 'Note vocale'}
               </button>
               <button
                 type="button"
                 onClick={() => setInputMode('paste')}
-                className={`min-h-[34px] px-3.5 py-1 text-xs font-semibold rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'paste'
                     ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                {isEn ? 'Paste Text' : 'Coller le texte'}
+                {isEn ? 'Paste Text' : 'Coller texte'}
               </button>
               <button
                 type="button"
                 onClick={() => setInputMode('linkedin')}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1 text-xs font-semibold rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'linkedin'
                     ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <Linkedin className="w-3.5 h-3.5" />
+                <Linkedin className="w-3.5 h-3.5 shrink-0" />
                 LinkedIn
               </button>
               <button
                 type="button"
                 onClick={() => setInputMode('create')}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1 text-xs font-semibold rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1 text-xs font-semibold rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   inputMode === 'create'
                     ? 'bg-[var(--bg-surface)] text-[var(--accent-text)] shadow-xs'
                     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
-                <FileText className="w-3.5 h-3.5" />
-                {isEn ? 'Create New CV' : 'Créer un CV (0 CV)'}
+                <FileText className="w-3.5 h-3.5 shrink-0" />
+                {isEn ? 'Create (0 CV)' : 'Créer (0 CV)'}
               </button>
             </div>
 
-            <button
-              type="button"
-              disabled={liLoading}
-              onClick={handleConnectLinkedIn}
-              aria-label="Fetch LinkedIn Profile"
-              className="w-full sm:w-auto min-h-[38px] inline-flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60 rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {liLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Linkedin className="w-3.5 h-3.5" />
-              )}
-              {isEn ? 'Fetch LinkedIn Profile' : 'Récupérer profil LinkedIn'}
-            </button>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={liLoading}
+                onClick={handleConnectLinkedIn}
+                aria-label="Fetch LinkedIn Profile"
+                className="w-full sm:w-auto min-h-[36px] inline-flex items-center justify-center gap-2 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {liLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Linkedin className="w-3.5 h-3.5" />
+                )}
+                {isEn ? 'Fetch LinkedIn Profile' : 'Récupérer profil LinkedIn'}
+              </button>
+            </div>
           </div>
 
-          {/* Shared hidden file input so File tab & LinkedIn PDF 1-click button both work */}
+          {/* Shared hidden file inputs */}
           <input
             ref={fileInputRef}
             type="file"
-            accept=".pdf,.docx,.doc,.txt,.md,.png,.jpg,.jpeg"
+            accept=".pdf,.docx,.doc,.txt,.md,.png,.jpg,.jpeg,.webp"
             className="hidden"
             onChange={(e) => {
               handleFiles(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={photoUploadInputRef}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            className="hidden"
+            onChange={(e) => {
+              handlePhotoFileChosen(e.target.files);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={audioUploadInputRef}
+            type="file"
+            accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm"
+            className="hidden"
+            onChange={(e) => {
+              handleVoiceFileUpload(e.target.files);
               e.target.value = '';
             }}
           />
@@ -674,6 +1026,252 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                     {isEn ? 'Import CV' : 'Importer votre CV'}
                   </button>
                 </>
+              )}
+            </div>
+          ) : inputMode === 'photo' ? (
+            <div className="p-4 sm:p-5 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-4">
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn
+                    ? 'Take a photo of a printed or handwritten CV'
+                    : 'Prendre en photo un CV papier ou manuscrit'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  {isEn
+                    ? 'Place the page flat in good lighting. AI reads and converts it into a clean ATS CV.'
+                    : 'Placez le document bien à plat sous une bonne lumière. L’IA lit le texte et crée l’audit ATS.'}
+                </p>
+              </div>
+
+              <canvas ref={canvasRef} className="hidden" />
+
+              {cameraActive ? (
+                <div className="space-y-3">
+                  <div className="relative overflow-hidden rounded-[14px] border border-[var(--border-strong)] bg-black">
+                    <video
+                      ref={videoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className="w-full max-h-[340px] object-contain mx-auto"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={handleCaptureCameraFrame}
+                      className="min-h-[42px] inline-flex items-center gap-2 px-5 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                    >
+                      <Camera className="w-4 h-4" />
+                      {isEn ? 'Capture Photo' : 'Capturer le CV'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={stopCameraStream}
+                      className="min-h-[42px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl cursor-pointer"
+                    >
+                      {isEn ? 'Cancel' : 'Fermer la caméra'}
+                    </button>
+                  </div>
+                </div>
+              ) : capturedPhotoUrl && capturedPhotoFile ? (
+                <div className="space-y-3">
+                  <div className="overflow-hidden rounded-[14px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-2">
+                    <img
+                      src={capturedPhotoUrl}
+                      alt={isEn ? 'Captured CV preview' : 'Aperçu photo du CV'}
+                      className="w-full max-h-[320px] object-contain rounded-[10px]"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => onAnalyzeFile(capturedPhotoFile)}
+                      className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                    >
+                      {isAnalyzing ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ArrowRight className="w-4 h-4" />
+                      )}
+                      {isAnalyzing
+                        ? isEn
+                          ? 'Reading CV photo...'
+                          : 'Lecture de la photo...'
+                        : isEn
+                          ? 'Analyze CV Photo'
+                          : 'Analyser cette photo CV'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => {
+                        setCapturedPhotoFile(null);
+                        setCapturedPhotoUrl(null);
+                        void startCamera();
+                      }}
+                      className="min-h-[42px] inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl cursor-pointer"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      {isEn ? 'Retake' : 'Reprendre'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => void startCamera()}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4" />
+                    {isEn ? 'Open Live Camera' : 'Ouvrir la caméra'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => photoUploadInputRef.current?.click()}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4 text-[var(--accent-text)]" />
+                    {isEn ? 'Take / Choose Photo' : 'Prendre photo / Galerie'}
+                  </button>
+                </div>
+              )}
+
+              {cameraError && (
+                <p className="text-xs font-medium" style={{ color: 'var(--status-err)' }}>
+                  {cameraError}
+                </p>
+              )}
+            </div>
+          ) : inputMode === 'voice' ? (
+            <div className="p-4 sm:p-5 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-4">
+              <div>
+                <p className="text-sm font-semibold text-[var(--text-primary)]">
+                  {isEn
+                    ? 'Create your CV by speaking (Voice Note)'
+                    : 'Dicter vos informations par note vocale'}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  {isEn
+                    ? 'No CV file, camera, or typing needed — explain your background naturally and AI builds your ATS CV.'
+                    : 'Pas de fichier ni de clavier requis : racontez simplement votre parcours à voix haute, l’IA le transcrit et crée votre CV ATS.'}
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-1.5">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  {isEn ? 'What to mention in your voice note:' : 'Points utiles à mentionner dans votre audio :'}
+                </p>
+                <ul className="text-xs text-[var(--text-secondary)] space-y-1 list-disc pl-4">
+                  <li>{isEn ? 'Full name, city, phone number & e-mail' : 'Nom complet, ville/pays, téléphone et e-mail'}</li>
+                  <li>{isEn ? 'Target job or training field' : 'Poste ou domaine recherché'}</li>
+                  <li>{isEn ? 'Diplomas, schools & training years' : 'Diplômes, formations ou niveau scolaire'}</li>
+                  <li>{isEn ? 'Jobs, internships, odd jobs or community work' : 'Expériences, stages, petits boulots ou projets'}</li>
+                  <li>{isEn ? 'Key skills & spoken languages' : 'Compétences pratiques et langues parlées'}</li>
+                </ul>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                {!isRecording ? (
+                  <button
+                    type="button"
+                    disabled={isAnalyzing}
+                    onClick={() => void handleStartVoiceRecording()}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4" />
+                    {audioBlob
+                      ? isEn
+                        ? 'Record Again'
+                        : 'Réenregistrer une note'
+                      : isEn
+                        ? 'Start Voice Recording'
+                        : 'Démarrer la note vocale'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStopVoiceRecording}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#D92D20] hover:opacity-90 rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    {isEn ? 'Stop Recording' : 'Arrêter l’enregistrement'}
+                  </button>
+                )}
+
+                {!isRecording && (
+                  <button
+                    type="button"
+                    disabled={isAnalyzing}
+                    onClick={() => audioUploadInputRef.current?.click()}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                  >
+                    <Upload className="w-4 h-4 text-[var(--accent-text)]" />
+                    {isEn ? 'Import Audio File' : 'Importer un audio (.mp3, .m4a, .ogg)'}
+                  </button>
+                )}
+
+                {isRecording && (
+                  <span
+                    className="text-xs font-semibold font-mono-tabular"
+                    style={{ color: 'var(--status-err)' }}
+                  >
+                    ● {isEn ? 'Recording' : 'Enregistrement'} · {formatTimer(recordingSeconds)}
+                  </span>
+                )}
+              </div>
+
+              {audioPreviewUrl && audioBlob && !isRecording && (
+                <div className="p-3.5 rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] space-y-3">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {isEn ? 'Voice note ready' : 'Note vocale prête'}
+                    </span>
+                    <span className="font-mono-tabular text-[var(--text-secondary)]">
+                      {recordingSeconds > 0 ? `${formatTimer(recordingSeconds)} · ` : ''}
+                      {Math.max(1, Math.round(audioBlob.size / 1024))} Ko
+                    </span>
+                  </div>
+                  <audio controls src={audioPreviewUrl} className="w-full h-10" />
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={isAnalyzing || !onCreateFromVoice}
+                      onClick={handleSubmitVoiceNote}
+                      className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 rounded-xl transition-all whitespace-nowrap cursor-pointer"
+                    >
+                      {isAnalyzing ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <ArrowRight className="w-4 h-4" />
+                      )}
+                      {isAnalyzing
+                        ? isEn
+                          ? 'Transcribing & Building CV...'
+                          : 'Transcription & création du CV...'
+                        : isEn
+                          ? 'Transcribe & Build ATS CV'
+                          : 'Transcrire & Créer mon CV ATS'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {voiceTranscript && (
+                <div className="p-3 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs space-y-1">
+                  <p className="font-semibold text-[var(--text-primary)]">
+                    {isEn ? 'Last transcribed voice note:' : 'Dernière transcription vocale :'}
+                  </p>
+                  <p className="text-[var(--text-secondary)] line-clamp-3">{voiceTranscript}</p>
+                </div>
+              )}
+
+              {voiceError && (
+                <p className="text-xs font-medium" style={{ color: 'var(--status-err)' }}>
+                  {voiceError}
+                </p>
               )}
             </div>
           ) : inputMode === 'paste' ? (

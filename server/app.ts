@@ -17,6 +17,7 @@ import {
   coverLetterLocally,
   createCvFromScratchAi,
   discoverEducationalWebMediaAi,
+  evaluateScholarshipSimulationAi,
   extractExternalOfferWithUrlContext,
   extractLinkedInPublicProfile,
   extractTextFromUpload,
@@ -24,6 +25,7 @@ import {
   formatStructuredCvTextServer,
   generateAcademyCourseAi,
   generateAutoApplicationDraftsAgent,
+  generateScholarshipSimulationAi,
   HttpError,
   interviewPrepLocally,
   isPortalEmailAddress,
@@ -34,10 +36,15 @@ import {
   recreateCvLocally,
   runResilientJsonAi,
   sanitizeEmployerCompanyName,
+  ScholarshipCatalogRecord,
+  ScholarshipSimulationEvaluationServer,
   scrapeExternalOfferHtml,
   searchLocalizedJobsPipeline,
+  searchOnlineFreelanceJobsAi,
+  searchScholarshipsAi,
   StructuredCvData,
   summarizeAcademyDocumentAi,
+  transcribeVoiceNoteAi,
 } from './aiEngine.js';
 import {
   appendDraftToGmailImap,
@@ -111,6 +118,7 @@ function deriveDeterministicSecretVariants(): { primary: string; variants: strin
   const legacyNoDbParts = [anchor, projectId, appId, ...stableEnvHints];
   const minimalAppParts = [anchor, projectId, appId];
   const projectOnlyParts = [anchor, projectId];
+  const anchorOnlyParts = [anchor];
 
   const primary = buildHash(currentParts);
   const variants = Array.from(
@@ -119,6 +127,7 @@ function deriveDeterministicSecretVariants(): { primary: string; variants: strin
       buildHash(legacyNoDbParts),
       buildHash(minimalAppParts),
       buildHash(projectOnlyParts),
+      buildHash(anchorOnlyParts),
     ])
   );
   return { primary, variants };
@@ -256,7 +265,9 @@ interface SmartNotificationServer {
     | 'warning'
     | 'promo_reward'
     | 'academy'
-    | 'boutique';
+    | 'boutique'
+    | 'scholarship'
+    | 'freelance';
   read: boolean;
   createdAt: string;
   actionView?:
@@ -270,7 +281,9 @@ interface SmartNotificationServer {
     | 'admin'
     | 'academy'
     | 'missions'
-    | 'boutique';
+    | 'boutique'
+    | 'scholarships'
+    | 'freelance';
   meta?: Record<string, string>;
 }
 
@@ -431,6 +444,8 @@ interface ServerUserRecord {
   welcomeNotified?: boolean;
   authSource?: string;
   lastSeenAt?: string;
+  lastActionLabel?: string;
+  lastActionAt?: string;
   gmailIntegration?: {
     email: string;
     appPasswordEncrypted: string;
@@ -438,6 +453,18 @@ interface ServerUserRecord {
     lastTestedAt?: string;
     verified: boolean;
   };
+  createdAt: string;
+}
+
+interface UserActivityLogServer {
+  id: string;
+  uid: string;
+  userName: string;
+  userEmail: string;
+  actionType: string;
+  label: string;
+  detail?: string;
+  view?: string;
   createdAt: string;
 }
 
@@ -678,6 +705,64 @@ interface ApplicationDraftRecordServer extends Omit<AutoApplyAgentDraftOutput, '
   gmailDraftEmail?: string;
 }
 
+interface ScholarshipSimulationHistoryServer {
+  id: string;
+  userUid: string;
+  scholarshipId: string;
+  scholarshipTitle: string;
+  provider: string;
+  officialUrl?: string;
+  evaluation: ScholarshipSimulationEvaluationServer;
+  createdAt: string;
+}
+
+interface FreelancePostServer {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorEmail: string;
+  authorPhone?: string;
+  kind: 'talent_offer' | 'client_mission' | 'recruiter_gig';
+  title: string;
+  category: string;
+  description: string;
+  skills: string[];
+  budgetLabel: string;
+  durationLabel: string;
+  remote: boolean;
+  locality: string;
+  portfolioUrl?: string;
+  availabilityLabel?: string;
+  status: 'open' | 'paused' | 'closed';
+  applicationsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+interface FreelanceProposalServer {
+  id: string;
+  postId: string;
+  postTitle: string;
+  postKind: 'talent_offer' | 'client_mission' | 'recruiter_gig';
+  postOwnerUid: string;
+  postOwnerName: string;
+  postOwnerEmail?: string;
+  postOwnerPhone?: string;
+  proposerUid: string;
+  proposerName: string;
+  proposerEmail: string;
+  proposerPhone?: string;
+  proposerHeadline?: string;
+  message: string;
+  proposedRate?: string;
+  availability?: string;
+  portfolioUrl?: string;
+  status: 'pending' | 'in_discussion' | 'accepted' | 'declined';
+  ownerReply?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface StoreShape {
   users: Record<string, ServerUserRecord>;
   workspaces: Record<
@@ -715,6 +800,10 @@ interface StoreShape {
   registeredUsersHighWatermark?: number;
   vapidKeys?: VapidKeysPair;
   pushSubscriptions?: Record<string, PushSubscriptionRecord[]>;
+  activityLogs?: UserActivityLogServer[];
+  scholarshipSimulations?: Record<string, ScholarshipSimulationHistoryServer[]>;
+  freelancePosts?: Record<string, FreelancePostServer>;
+  freelanceProposals?: Record<string, FreelanceProposalServer>;
 }
 
 const LEGACY_DEMO_BOUTIQUE_IDS = new Set([
@@ -780,6 +869,10 @@ function createEmptyStore(): StoreShape {
     adminMailConfig: undefined,
     vapidKeys: undefined,
     pushSubscriptions: {},
+    activityLogs: [],
+    scholarshipSimulations: {},
+    freelancePosts: {},
+    freelanceProposals: {},
   };
 }
 
@@ -867,6 +960,10 @@ function parseStoreFromFile(storePath: string): { store: StoreShape; mtimeMs: nu
         registeredUsersHighWatermark: adjustedWatermark,
         vapidKeys: parsed.vapidKeys || undefined,
         pushSubscriptions: parsed.pushSubscriptions || {},
+        activityLogs: Array.isArray(parsed.activityLogs) ? parsed.activityLogs.slice(0, 400) : [],
+        scholarshipSimulations: parsed.scholarshipSimulations || {},
+        freelancePosts: parsed.freelancePosts || {},
+        freelanceProposals: parsed.freelanceProposals || {},
       },
     };
   } catch {
@@ -1009,8 +1106,11 @@ function writeStore(store: StoreShape, allowShrink = false): void {
 let cloudHydrationDone = false;
 let cloudHydrationPromise: Promise<void> | null = null;
 let lastCloudHydratedAt = '';
+let lastCloudHydratedMs = 0;
 let lastCloudFlushedAt = '';
+let lastCloudSyncError = '';
 let lastSupabaseAuthUsersCount = 0;
+const CLOUD_HYDRATION_TTL_MS = 10_000;
 
 function getKvRestConfig(): { url: string; token: string; configured: boolean } {
   const url = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').trim().replace(/\/+$/, '');
@@ -1059,6 +1159,8 @@ function mergeExternalStoreIntoLocal(store: StoreShape, remote: Partial<StoreSha
       store.users[uid] = {
         ...rec,
         ...existing,
+        passwordHash: existing.passwordHash || rec.passwordHash || '',
+        salt: existing.salt || rec.salt || '',
         plan: existing.plan && existing.plan !== 'trial' ? existing.plan : rec.plan || existing.plan,
         subscriptionStatus:
           existing.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
@@ -1068,6 +1170,14 @@ function mergeExternalStoreIntoLocal(store: StoreShape, remote: Partial<StoreSha
           String(existing.lastSeenAt || '').localeCompare(String(rec.lastSeenAt || '')) >= 0
             ? existing.lastSeenAt
             : rec.lastSeenAt,
+        lastActionLabel:
+          String(existing.lastActionAt || '').localeCompare(String(rec.lastActionAt || '')) >= 0
+            ? existing.lastActionLabel || rec.lastActionLabel
+            : rec.lastActionLabel || existing.lastActionLabel,
+        lastActionAt:
+          String(existing.lastActionAt || '').localeCompare(String(rec.lastActionAt || '')) >= 0
+            ? existing.lastActionAt
+            : rec.lastActionAt,
       };
     }
   }
@@ -1138,8 +1248,90 @@ function mergeExternalStoreIntoLocal(store: StoreShape, remote: Partial<StoreSha
       store.pushSubscriptions[uid] = mergedSubs.slice(-8);
     }
   }
+  for (const [uid, list] of Object.entries(remote.notifications || {})) {
+    const cur = store.notifications[uid] || [];
+    const seen = new Set(cur.map((n) => n.id));
+    store.notifications[uid] = [...cur, ...(list || []).filter((n) => n?.id && !seen.has(n.id))].slice(0, 60);
+  }
+  for (const [uid, list] of Object.entries(remote.businessClients || {})) {
+    const cur = store.businessClients[uid] || [];
+    const seen = new Set(cur.map((c) => c.id));
+    store.businessClients[uid] = [...cur, ...(list || []).filter((c) => c?.id && !seen.has(c.id))].slice(0, 150);
+  }
+  for (const [pid, task] of Object.entries(remote.promoTasks || {})) {
+    if (!store.promoTasks[pid]) store.promoTasks[pid] = task;
+  }
+  if ((store.boutiqueProducts || []).length === 0 && Array.isArray(remote.boutiqueProducts) && remote.boutiqueProducts.length > 0) {
+    store.boutiqueProducts = remote.boutiqueProducts;
+  }
+  if (Array.isArray(remote.boutiqueOrders) && remote.boutiqueOrders.length > 0) {
+    const curOrders = store.boutiqueOrders || [];
+    const seenOrders = new Set(curOrders.map((o) => o.id));
+    store.boutiqueOrders = [...curOrders, ...remote.boutiqueOrders.filter((o) => o?.id && !seenOrders.has(o.id))];
+  }
+  if (Array.isArray(remote.activityLogs) && remote.activityLogs.length > 0) {
+    const actMap = new Map<string, UserActivityLogServer>();
+    for (const item of [...(store.activityLogs || []), ...remote.activityLogs]) {
+      if (item?.id && !actMap.has(item.id)) actMap.set(item.id, item);
+    }
+    store.activityLogs = Array.from(actMap.values())
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 400);
+  }
+  for (const [uid, sims] of Object.entries(remote.scholarshipSimulations || {})) {
+    if (!store.scholarshipSimulations) store.scholarshipSimulations = {};
+    const cur = store.scholarshipSimulations[uid] || [];
+    const seenIds = new Set(cur.map((s) => s.id));
+    store.scholarshipSimulations[uid] = [...cur, ...(sims || []).filter((s) => s?.id && !seenIds.has(s.id))].slice(0, 30);
+  }
+  for (const [fid, post] of Object.entries(remote.freelancePosts || {})) {
+    if (!store.freelancePosts) store.freelancePosts = {};
+    if (!store.freelancePosts[fid]) store.freelancePosts[fid] = post;
+  }
+  for (const [pid, prop] of Object.entries(remote.freelanceProposals || {})) {
+    if (!store.freelanceProposals) store.freelanceProposals = {};
+    if (!store.freelanceProposals[pid]) store.freelanceProposals[pid] = prop;
+  }
   store.registeredUsersHighWatermark = getRegisteredUsersCount(store);
   return addedUsers;
+}
+
+function recordUserActivity(
+  store: StoreShape,
+  uid: string,
+  actionType: string,
+  label: string,
+  detail?: string,
+  view?: string
+): UserActivityLogServer | null {
+  if (!uid) return null;
+  const user = store.users[uid];
+  if (user && isAutomatedTestUserRecord(user)) return null;
+  const nowIso = new Date().toISOString();
+  if (user) {
+    user.lastSeenAt = nowIso;
+    user.lastActionLabel = label.slice(0, 160);
+    user.lastActionAt = nowIso;
+  }
+  const userName = user
+    ? `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || user.phone || uid
+    : uid;
+  const userEmail = user?.email || user?.phone || '';
+  const entry: UserActivityLogServer = {
+    id: `act_${crypto.randomBytes(6).toString('hex')}`,
+    uid,
+    userName: userName.slice(0, 120),
+    userEmail: userEmail.slice(0, 160),
+    actionType: actionType.slice(0, 60),
+    label: label.slice(0, 160),
+    detail: detail ? String(detail).trim().slice(0, 220) : undefined,
+    view: view ? String(view).trim().slice(0, 40) : undefined,
+    createdAt: nowIso,
+  };
+  if (!Array.isArray(store.activityLogs)) store.activityLogs = [];
+  store.activityLogs = [entry, ...store.activityLogs].slice(0, 400);
+  emitAdminEvent('admin_activity_logged', entry);
+  return entry;
 }
 
 async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<number> {
@@ -1201,10 +1393,16 @@ async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<num
             headline: r.headline ? String(r.headline) : undefined,
             authSource: String(r.auth_source || 'supabase_table'),
             lastSeenAt: r.last_seen_at ? String(r.last_seen_at) : undefined,
+            lastActionLabel: r.last_action_label ? String(r.last_action_label) : undefined,
+            lastActionAt: r.last_action_at ? String(r.last_action_at) : undefined,
             createdAt: String(r.created_at || nowIso),
           };
           if (!store.workspaces[uid]) store.workspaces[uid] = { cvs: [], applications: [] };
           mergedCount += 1;
+        } else {
+          if (!existing.lastSeenAt && r.last_seen_at) existing.lastSeenAt = String(r.last_seen_at);
+          if (!existing.lastActionLabel && r.last_action_label) existing.lastActionLabel = String(r.last_action_label);
+          if (!existing.lastActionAt && r.last_action_at) existing.lastActionAt = String(r.last_action_at);
         }
       }
     }
@@ -1294,7 +1492,9 @@ async function fetchSupabaseRegisteredUsersAudit(store: StoreShape): Promise<num
 }
 
 async function ensureStoreHydrated(forceAudit = false): Promise<void> {
-  if (cloudHydrationDone && !forceAudit) return;
+  const cloudConfigured = getCloudPersistenceDriverStatus() !== 'disk_only';
+  const cacheFresh = cloudHydrationDone && (!cloudConfigured || Date.now() - lastCloudHydratedMs < CLOUD_HYDRATION_TTL_MS);
+  if (cacheFresh && !forceAudit) return;
   if (cloudHydrationPromise && !forceAudit) {
     await cloudHydrationPromise;
     return;
@@ -1329,13 +1529,85 @@ async function ensureStoreHydrated(forceAudit = false): Promise<void> {
               if (added > 0) changed = true;
             }
           }
+          lastCloudSyncError = '';
+        } else {
+          lastCloudSyncError = `Supabase HTTP ${snapResp.status}`;
         }
-      } catch {
-        // Ignore if table not created yet
+      } catch (err) {
+        lastCloudSyncError = err instanceof Error ? err.message : 'Erreur Supabase';
       }
 
       const sbAuditAdded = await fetchSupabaseRegisteredUsersAudit(store);
       if (sbAuditAdded > 0) changed = true;
+
+      // Also hydrate evolys_workspaces & evolys_activity_logs if tables exist in Supabase v2 schema
+      try {
+        const wsResp = await fetch(`${sb.url}/rest/v1/evolys_workspaces?select=uid,cvs_json,applications_json,academy_json&limit=1000`, {
+          headers: { apikey: sb.serviceRoleKey, Authorization: `Bearer ${sb.serviceRoleKey}` },
+        });
+        if (wsResp.ok) {
+          const wsRows = (await wsResp.json().catch(() => [])) as Array<{
+            uid?: string;
+            cvs_json?: unknown[];
+            applications_json?: unknown[];
+            academy_json?: AcademyStateServer;
+          }>;
+          for (const row of wsRows) {
+            const wuid = String(row.uid || '').trim();
+            if (!wuid || !store.users[wuid]) continue;
+            const curWs = store.workspaces[wuid] || { cvs: [], applications: [] };
+            if (curWs.cvs.length === 0 && Array.isArray(row.cvs_json) && row.cvs_json.length > 0) {
+              curWs.cvs = row.cvs_json;
+              changed = true;
+            }
+            if (curWs.applications.length === 0 && Array.isArray(row.applications_json) && row.applications_json.length > 0) {
+              curWs.applications = row.applications_json;
+              changed = true;
+            }
+            store.workspaces[wuid] = curWs;
+            if ((!store.academy[wuid] || store.academy[wuid].courses.length === 0) && row.academy_json && Array.isArray(row.academy_json.courses) && row.academy_json.courses.length > 0) {
+              store.academy[wuid] = row.academy_json;
+              changed = true;
+            }
+          }
+        }
+      } catch {
+        // Non-fatal if table not created yet
+      }
+
+      try {
+        const actResp = await fetch(`${sb.url}/rest/v1/evolys_activity_logs?select=*&order=created_at.desc&limit=200`, {
+          headers: { apikey: sb.serviceRoleKey, Authorization: `Bearer ${sb.serviceRoleKey}` },
+        });
+        if (actResp.ok) {
+          const actRows = (await actResp.json().catch(() => [])) as Array<Record<string, unknown>>;
+          const actMap = new Map<string, UserActivityLogServer>();
+          for (const item of store.activityLogs || []) {
+            if (item?.id) actMap.set(item.id, item);
+          }
+          for (const r of actRows) {
+            const id = String(r.id || '').trim();
+            if (!id || actMap.has(id)) continue;
+            actMap.set(id, {
+              id,
+              uid: String(r.uid || ''),
+              userName: String(r.user_name || ''),
+              userEmail: String(r.user_email || ''),
+              actionType: String(r.action_type || 'activity'),
+              label: String(r.label || ''),
+              detail: r.detail ? String(r.detail) : undefined,
+              view: r.view ? String(r.view) : undefined,
+              createdAt: String(r.created_at || new Date().toISOString()),
+            });
+            changed = true;
+          }
+          store.activityLogs = Array.from(actMap.values())
+            .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+            .slice(0, 400);
+        }
+      } catch {
+        // Non-fatal if table not created yet
+      }
     } else {
       const kv = getKvRestConfig();
       if (kv.configured) {
@@ -1352,9 +1624,12 @@ async function ensureStoreHydrated(forceAudit = false): Promise<void> {
                 if (added > 0) changed = true;
               }
             }
+            lastCloudSyncError = '';
+          } else {
+            lastCloudSyncError = `KV HTTP ${kvResp.status}`;
           }
-        } catch {
-          // Non-fatal
+        } catch (err) {
+          lastCloudSyncError = err instanceof Error ? err.message : 'Erreur KV';
         }
       }
     }
@@ -1362,7 +1637,8 @@ async function ensureStoreHydrated(forceAudit = false): Promise<void> {
     if (changed) {
       writeStore(store);
     }
-    lastCloudHydratedAt = new Date().toISOString();
+    lastCloudHydratedMs = Date.now();
+    lastCloudHydratedAt = new Date(lastCloudHydratedMs).toISOString();
     cloudHydrationDone = true;
   };
 
@@ -1387,7 +1663,7 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
     const encrypted = encryptCloudStoreSnapshot(store);
 
     if (sb.configured) {
-      await fetch(`${sb.url}/rest/v1/evolys_store_snapshots?on_conflict=id`, {
+      const snapRes = await fetch(`${sb.url}/rest/v1/evolys_store_snapshots?on_conflict=id`, {
         method: 'POST',
         headers: {
           apikey: sb.serviceRoleKey,
@@ -1404,33 +1680,45 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
           },
         ]),
       }).catch(() => null);
+      if (snapRes && !snapRes.ok) {
+        lastCloudSyncError = `Supabase snapshot HTTP ${snapRes.status}`;
+      } else if (snapRes?.ok) {
+        lastCloudSyncError = '';
+      }
 
       const userRows = Object.values(store.users || {})
         .filter((u) => !isAutomatedTestUserRecord(u))
         .slice(0, 1000)
-        .map((u) => ({
-          uid: u.uid,
-          first_name: u.firstName,
-          last_name: u.lastName,
-          email: u.email || null,
-          phone: u.phone || null,
-          identifier_key: u.identifierKey,
-          locality: u.locality || "Côte d'Ivoire",
-          plan: u.plan || 'trial',
-          subscription_status: u.subscriptionStatus || 'trialing',
-          account_status: u.accountStatus || 'active',
-          verified: Boolean(u.verified),
-          target_role: u.targetRole || null,
-          headline: u.headline || null,
-          auth_source: u.authSource || (u.passwordHash ? 'password' : 'oauth'),
-          trial_ends_at: u.trialEndsAt || null,
-          last_seen_at: u.lastSeenAt || null,
-          created_at: u.createdAt || new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        }));
+        .map((u) => {
+          const ws = store.workspaces[u.uid] || { cvs: [], applications: [] };
+          return {
+            uid: u.uid,
+            first_name: u.firstName,
+            last_name: u.lastName,
+            email: u.email || null,
+            phone: u.phone || null,
+            identifier_key: u.identifierKey,
+            locality: u.locality || "Côte d'Ivoire",
+            plan: u.plan || 'trial',
+            subscription_status: u.subscriptionStatus || 'trialing',
+            account_status: u.accountStatus || 'active',
+            verified: Boolean(u.verified),
+            target_role: u.targetRole || null,
+            headline: u.headline || null,
+            auth_source: u.authSource || (u.passwordHash ? 'password' : 'oauth'),
+            trial_ends_at: u.trialEndsAt || null,
+            last_seen_at: u.lastSeenAt || null,
+            last_action_label: u.lastActionLabel || null,
+            last_action_at: u.lastActionAt || null,
+            cv_count: Array.isArray(ws.cvs) ? ws.cvs.length : 0,
+            applications_count: Array.isArray(ws.applications) ? ws.applications.length : 0,
+            created_at: u.createdAt || new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          };
+        });
 
       if (userRows.length > 0) {
-        await fetch(`${sb.url}/rest/v1/evolys_users?on_conflict=uid`, {
+        const usersRes = await fetch(`${sb.url}/rest/v1/evolys_users?on_conflict=uid`, {
           method: 'POST',
           headers: {
             apikey: sb.serviceRoleKey,
@@ -1439,6 +1727,68 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
             Prefer: 'resolution=merge-duplicates',
           },
           body: JSON.stringify(userRows),
+        }).catch(() => null);
+        // Fallback if Supabase table doesn't yet have the v2 columns
+        if (usersRes && usersRes.status === 400) {
+          const legacyUserRows = userRows.map(({ last_action_label: _a, last_action_at: _b, cv_count: _c, applications_count: _d, ...rest }) => rest);
+          await fetch(`${sb.url}/rest/v1/evolys_users?on_conflict=uid`, {
+            method: 'POST',
+            headers: {
+              apikey: sb.serviceRoleKey,
+              Authorization: `Bearer ${sb.serviceRoleKey}`,
+              'Content-Type': 'application/json',
+              Prefer: 'resolution=merge-duplicates',
+            },
+            body: JSON.stringify(legacyUserRows),
+          }).catch(() => null);
+        }
+      }
+
+      // Sync workspaces & real-time activity logs into dedicated v2 SQL tables (non-fatal if tables not created yet)
+      const workspaceRows = Object.entries(store.workspaces || {})
+        .filter(([wuid]) => Boolean(store.users[wuid]) && !isAutomatedTestUserRecord(store.users[wuid]))
+        .slice(0, 400)
+        .map(([wuid, ws]) => ({
+          uid: wuid,
+          cvs_json: (Array.isArray(ws.cvs) ? ws.cvs : []).slice(0, 20),
+          applications_json: (Array.isArray(ws.applications) ? ws.applications : []).slice(0, 80),
+          academy_json: store.academy[wuid] || {},
+          updated_at: new Date().toISOString(),
+        }));
+      if (workspaceRows.length > 0) {
+        await fetch(`${sb.url}/rest/v1/evolys_workspaces?on_conflict=uid`, {
+          method: 'POST',
+          headers: {
+            apikey: sb.serviceRoleKey,
+            Authorization: `Bearer ${sb.serviceRoleKey}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify(workspaceRows),
+        }).catch(() => null);
+      }
+
+      const activityRows = (store.activityLogs || []).slice(0, 100).map((a) => ({
+        id: a.id,
+        uid: a.uid,
+        user_name: a.userName,
+        user_email: a.userEmail || null,
+        action_type: a.actionType,
+        label: a.label,
+        detail: a.detail || null,
+        view: a.view || null,
+        created_at: a.createdAt,
+      }));
+      if (activityRows.length > 0) {
+        await fetch(`${sb.url}/rest/v1/evolys_activity_logs?on_conflict=id`, {
+          method: 'POST',
+          headers: {
+            apikey: sb.serviceRoleKey,
+            Authorization: `Bearer ${sb.serviceRoleKey}`,
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates',
+          },
+          body: JSON.stringify(activityRows),
         }).catch(() => null);
       }
 
@@ -1521,12 +1871,13 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
         }).catch(() => null);
       }
 
-      lastCloudFlushedAt = new Date().toISOString();
+      lastCloudHydratedMs = Date.now();
+      lastCloudFlushedAt = new Date(lastCloudHydratedMs).toISOString();
       return;
     }
 
     if (kv.configured) {
-      await fetch(kv.url, {
+      const kvRes = await fetch(kv.url, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${kv.token}`,
@@ -1534,10 +1885,16 @@ async function flushStoreToCloud(store: StoreShape): Promise<void> {
         },
         body: JSON.stringify(['SET', 'evolys:store:v1', encrypted]),
       }).catch(() => null);
-      lastCloudFlushedAt = new Date().toISOString();
+      if (kvRes && !kvRes.ok) {
+        lastCloudSyncError = `KV HTTP ${kvRes.status}`;
+      } else if (kvRes?.ok) {
+        lastCloudSyncError = '';
+      }
+      lastCloudHydratedMs = Date.now();
+      lastCloudFlushedAt = new Date(lastCloudHydratedMs).toISOString();
     }
-  } catch {
-    // Cloud sync errors must never crash local write operations
+  } catch (err) {
+    lastCloudSyncError = err instanceof Error ? err.message : 'Erreur cloud sync';
   }
 }
 
@@ -1817,6 +2174,10 @@ function encryptCloudStoreSnapshot(store: StoreShape): string {
     autoApplyPreferences: store.autoApplyPreferences || {},
     lastAutoApplyCronDate: store.lastAutoApplyCronDate,
     adminMailConfig: store.adminMailConfig,
+    activityLogs: (store.activityLogs || []).slice(0, 150),
+    scholarshipSimulations: store.scholarshipSimulations || {},
+    freelancePosts: store.freelancePosts || {},
+    freelanceProposals: store.freelanceProposals || {},
   };
   let compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(compact), 'utf8'));
   // If workspace extracted texts exceed Firestore 900KB doc limit, trim heavy extractedText fields
@@ -2164,6 +2525,7 @@ function sanitizeUserResponse(user: ServerUserRecord) {
 interface AuthenticatedRequest extends Request {
   authUid?: string;
   authProfile?: ReturnType<typeof sanitizeUserResponse>;
+  wasRehydrated?: boolean;
 }
 
 function parseCookiesHeader(cookieHeader: string | undefined): Record<string, string> {
@@ -2391,6 +2753,9 @@ function requireBearerAuth(req: AuthenticatedRequest, res: Response, next: NextF
 
   if (!user && decoded.profile) {
     user = rehydrateUserFromVerifiedToken(store, decoded) || undefined;
+    if (user) {
+      req.wasRehydrated = true;
+    }
   }
 
   if (user && syncUserSubscriptionExpiration(store, user)) {
@@ -4761,6 +5126,14 @@ export function createApiApp() {
         store.workspaces[uid] = { cvs: [], applications: [] };
       }
       emitWelcomeNotificationOnce(store, newUser);
+      recordUserActivity(
+        store,
+        uid,
+        'register',
+        'Nouveau compte créé',
+        `${newUser.email || newUser.phone || uid} (${newUser.locality})`,
+        'import'
+      );
       writeStore(store);
       await flushStoreToCloud(store);
 
@@ -4834,7 +5207,9 @@ export function createApiApp() {
         store.workspaces[user.uid] = { cvs: [], applications: [] };
       }
       emitWelcomeNotificationOnce(store, user);
+      recordUserActivity(store, user.uid, 'register', 'Compte vérifié par OTP', user.email || user.phone || user.uid, 'import');
       writeStore(store);
+      void flushStoreToCloud(store);
 
       emitAdminEvent('admin_user_registered', { uid: user.uid });
 
@@ -5000,6 +5375,14 @@ export function createApiApp() {
         userDirty = true;
       }
       user.lastSeenAt = new Date().toISOString();
+      recordUserActivity(
+        store,
+        user.uid,
+        'login',
+        'Connexion au compte',
+        user.email || user.phone || user.uid,
+        'import'
+      );
       userDirty = true;
       if (userDirty) {
         writeStore(store);
@@ -5808,8 +6191,9 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/reset-password', (req: Request, res: Response) => {
+  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const { email = '', code = '', newPassword = '' } = req.body || {};
       const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
       const cleanCode = String(code).trim();
@@ -5898,6 +6282,7 @@ export function createApiApp() {
         store.workspaces[user.uid] = { cvs: [], applications: [] };
       }
       writeStore(store);
+      await flushStoreToCloud(store);
 
       const token = signAuthToken(user);
       const accountVaultToken = encryptAccountVault(user);
@@ -6381,8 +6766,17 @@ export function createApiApp() {
         curWs.applications = applications.slice(0, 100);
       }
       store.workspaces[uid] = curWs;
+      recordUserActivity(
+        store,
+        uid,
+        'vault_restore',
+        'Session restaurée et compte récupéré',
+        `${restored.email || restored.phone || uid} · ${curWs.cvs.length} CV`,
+        'import'
+      );
       writeStore(store);
       await flushStoreToCloud(store);
+      emitAdminEvent('admin_user_registered', { uid });
       emitAdminEvent('admin_users_update', { uid });
 
       const token = signAuthToken(restored);
@@ -6405,13 +6799,30 @@ export function createApiApp() {
     if (user) {
       let changed = syncUserSubscriptionExpiration(store, user);
       const nowIso = new Date().toISOString();
-      if (!user.lastSeenAt || Date.now() - Date.parse(user.lastSeenAt) > 120000) {
+      if (req.wasRehydrated) {
+        recordUserActivity(
+          store,
+          user.uid,
+          'account_audit_recovered',
+          'Ancien compte actif audité et sauvegardé',
+          user.email || user.phone || user.uid,
+          'import'
+        );
+        changed = true;
+      } else if (!user.lastSeenAt || Date.now() - Date.parse(user.lastSeenAt) > 120000) {
         user.lastSeenAt = nowIso;
         changed = true;
       }
       if (changed) {
         writeStore(store);
         await flushStoreToCloud(store);
+        if (req.wasRehydrated) {
+          emitAdminEvent('admin_user_registered', {
+            uid: user.uid,
+            name: `${user.firstName} ${user.lastName}`.trim(),
+            email: user.email,
+          });
+        }
         emitAdminEvent('admin_users_update', { uid: user.uid, subscriptionStatus: user.subscriptionStatus });
       }
       const freshToken = signAuthToken(user);
@@ -6450,10 +6861,12 @@ export function createApiApp() {
 
   app.post('/api/workspace/sync', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     await ensureStoreHydrated();
-    const { cvs, applications, locality } = req.body || {};
+    const { cvs, applications, locality, accountVaultToken, academy } = req.body || {};
     const store = readStore();
     const uid = req.authUid!;
     const existingWs = store.workspaces[uid] || { cvs: [], applications: [] };
+    const prevCvCount = Array.isArray(existingWs.cvs) ? existingWs.cvs.length : 0;
+    const prevAppsCount = Array.isArray(existingWs.applications) ? existingWs.applications.length : 0;
 
     const appRank = (s: unknown): number =>
       s === 'offre' ? 5 : s === 'entretien' ? 4 : s === 'retenu' ? 3 : s === 'refus' ? 2 : s === 'envoye' ? 1 : 0;
@@ -6541,6 +6954,77 @@ export function createApiApp() {
     if (locality && store.users[uid]) {
       store.users[uid].locality = String(locality).slice(0, 120);
     }
+
+    // Recover passwordHash / salt / plan from client Account Vault Token if missing in fresh DB
+    const targetUser = store.users[uid];
+    if (targetUser && typeof accountVaultToken === 'string' && accountVaultToken.trim()) {
+      const decryptedVault = decryptAccountVault(accountVaultToken.trim());
+      if (decryptedVault) {
+        const matchesOwner =
+          decryptedVault.uid === uid ||
+          (targetUser.identifierKey && decryptedVault.identifierKey === targetUser.identifierKey) ||
+          (targetUser.email && decryptedVault.email && targetUser.email.toLowerCase() === decryptedVault.email.toLowerCase()) ||
+          (targetUser.phone && decryptedVault.phone && targetUser.phone === decryptedVault.phone);
+        if (matchesOwner) {
+          if (!targetUser.passwordHash && decryptedVault.passwordHash) {
+            targetUser.passwordHash = decryptedVault.passwordHash;
+          }
+          if (!targetUser.salt && decryptedVault.salt) {
+            targetUser.salt = decryptedVault.salt;
+          }
+          if (targetUser.plan === 'trial' && decryptedVault.plan && decryptedVault.plan !== 'trial') {
+            targetUser.plan = decryptedVault.plan;
+            targetUser.subscriptionStatus = decryptedVault.subscriptionStatus || 'active';
+          }
+          if (!targetUser.stripeCustomerId && decryptedVault.stripeCustomerId) {
+            targetUser.stripeCustomerId = decryptedVault.stripeCustomerId;
+          }
+          if (!targetUser.paystackReference && decryptedVault.paystackReference) {
+            targetUser.paystackReference = decryptedVault.paystackReference;
+          }
+        }
+      }
+    }
+
+    // Restore Academy progress if present locally and missing on fresh server
+    if (
+      academy &&
+      typeof academy === 'object' &&
+      Array.isArray((academy as AcademyStateServer).courses) &&
+      (!store.academy[uid] || store.academy[uid].courses.length === 0)
+    ) {
+      const incAc = academy as AcademyStateServer;
+      if (incAc.courses.length > 0 || (incAc.xpTotal || 0) > 0) {
+        store.academy[uid] = {
+          xpTotal: Number(incAc.xpTotal || 0),
+          streakDays: Number(incAc.streakDays || 0),
+          lastCompletedDate: incAc.lastCompletedDate,
+          courses: incAc.courses.slice(0, 12),
+        };
+      }
+    }
+
+    if (req.wasRehydrated) {
+      recordUserActivity(
+        store,
+        uid,
+        'account_audit_recovered',
+        'Compte & espace de travail restaurés dans la base',
+        `${nextCvs.length} CV · ${nextApps.length} candidature(s)`,
+        'import'
+      );
+      emitAdminEvent('admin_user_registered', { uid });
+    } else if (nextCvs.length > prevCvCount || nextApps.length > prevAppsCount) {
+      recordUserActivity(
+        store,
+        uid,
+        'workspace_synced',
+        'Espace de travail synchronisé',
+        `${nextCvs.length} CV · ${nextApps.length} candidature(s)`,
+        'applications'
+      );
+    }
+
     writeStore(store);
     await flushStoreToCloud(store);
     emitAdminEvent('admin_users_update', { uid });
@@ -6975,6 +7459,16 @@ export function createApiApp() {
           actionView: finalPlan === 'business' ? 'business' : 'analysis',
         });
       }
+      if (targetUid && store.users[targetUid]) {
+        recordUserActivity(
+          store,
+          targetUid,
+          'subscription_activated',
+          `Abonnement ${finalPlan === 'business' ? 'Business (2,99 $)' : 'Personnel (0,99 $)'} activé`,
+          resolvedRef || undefined,
+          finalPlan === 'business' ? 'business' : 'settings'
+        );
+      }
       writeStore(store);
       await flushStoreToCloud(store);
 
@@ -7074,7 +7568,9 @@ export function createApiApp() {
               category: 'boutique',
               actionView: 'admin',
             });
+            recordUserActivity(store, order.ownerUid, 'boutique_order', 'Commande Boutique payée (Paystack)', order.items.map((i) => i.title).join(', '), 'boutique');
             writeStore(store);
+            await flushStoreToCloud(store);
           }
           res.json({ received: true });
           return;
@@ -7128,7 +7624,11 @@ export function createApiApp() {
           if (matchingPending) {
             delete store.pendingCheckouts[matchingPending.sessionId];
           }
+          if (targetUid && store.users[targetUid]) {
+            recordUserActivity(store, targetUid, 'subscription_activated', `Abonnement ${plan} activé (Paystack)`, ref, 'settings');
+          }
           writeStore(store);
+          await flushStoreToCloud(store);
         }
       }
 
@@ -7246,6 +7746,24 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
         return;
       }
 
+      if (req.authUid) {
+        const st = readStore();
+        const isPhotoUpload =
+          typeof mimeType === 'string' && mimeType.toLowerCase().startsWith('image/');
+        recordUserActivity(
+          st,
+          req.authUid,
+          isPhotoUpload ? 'cv_photo' : 'cv_analyze',
+          isPhotoUpload
+            ? `Analyse photo CV (${parsed.formatScore ?? 0}%)`
+            : `Analyse ATS du CV (${parsed.formatScore ?? 0}%)`,
+          `${fileName}${targetRole ? ` · ${targetRole}` : ''}`,
+          'analysis'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
+
       res.json({
         fileName,
         analyzedAt: new Date().toISOString(),
@@ -7334,6 +7852,20 @@ Retourne EXCLUSIVEMENT un objet JSON valide respectant exactement ces clés :
               ],
       };
 
+      if (req.authUid) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'cv_create',
+          'Création de CV depuis zéro',
+          built.structuredCv.headline || built.structuredCv.fullName || String(targetRole || ''),
+          'recreate'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
+
       res.json({ analysis, recreated });
     } catch (err) {
       handleApiError(res, err);
@@ -7400,6 +7932,20 @@ CV original :\n"""\n${extractedText || JSON.stringify(structuredCv)}\n"""`;
               targetRole,
               lang,
             });
+
+      if (req.authUid) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'cv_recreate',
+          'Recréation & amélioration complète du CV',
+          targetRole || tone,
+          'recreate'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
 
       res.json(result);
     } catch (err) {
@@ -7468,6 +8014,20 @@ Retourne UNIQUEMENT un objet JSON :
               jobTitle,
               lang,
             });
+
+      if (req.authUid) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'cv_tailor',
+          `Adaptation du CV pour ${company || 'une offre'}`,
+          jobTitle || undefined,
+          'tools'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
 
       res.json({
         cv: parsed.cv,
@@ -7652,6 +8212,20 @@ ${jobOfferText ? `Offre:\n"""\n${jobOfferText}\n"""\n` : ''}CV:\n"""\n${effectiv
               lang,
             });
 
+      if (req.authUid) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'cover_letter',
+          `Lettre de motivation générée (${companyName || 'Entreprise'})`,
+          jobTitle || undefined,
+          'tools'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
+
       res.json(parsed);
     } catch (err) {
       handleApiError(res, err);
@@ -7804,8 +8378,20 @@ Retourne UNIQUEMENT un objet JSON :
           });
           if (saved) savedAny = true;
         }
+        if (searcherUid) {
+          recordUserActivity(
+            store,
+            searcherUid,
+            'job_search',
+            `Recherche d’offres IA (${cleanLocality})`,
+            cleanQuery,
+            'tools'
+          );
+          savedAny = true;
+        }
         if (savedAny) {
           writeStore(store);
+          void flushStoreToCloud(store);
           emitAdminEvent('admin_contacts_update', { count: pipelineRes.jobs.length });
         }
       } catch {
@@ -8598,12 +9184,14 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
     }
   });
 
-  app.delete('/api/notifications', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/notifications', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const uid = req.authUid!;
       store.notifications[uid] = [];
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true, notifications: [], unreadCount: 0 });
     } catch (err) {
       handleApiError(res, err);
@@ -8887,6 +9475,14 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         );
       }
 
+      recordUserActivity(
+        store,
+        uid,
+        'easy_apply',
+        `Candidature envoyée chez ${company}`,
+        jobTitle,
+        'applications'
+      );
       writeStore(store);
       await flushStoreToCloud(store);
 
@@ -9006,6 +9602,15 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         .filter((u) => !isAutomatedTestUserRecord(u))
         .map((u) => {
           const ws = store.workspaces[u.uid] || { cvs: [], applications: [] };
+          const ac = store.academy[u.uid];
+          const userDrafts = store.applicationDrafts?.[u.uid] || [];
+          const cvTitles = (Array.isArray(ws.cvs) ? ws.cvs : [])
+            .slice(0, 3)
+            .map((c) => {
+              const obj = c as Record<string, unknown>;
+              return String(obj?.targetRole || obj?.fileName || '').trim();
+            })
+            .filter(Boolean);
           const s = sanitizeUserResponse(u);
           return {
             uid: s.uid,
@@ -9032,6 +9637,12 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
             lastWarningMessage: s.lastWarningMessage,
             authSource: s.authSource,
             lastSeenAt: s.lastSeenAt,
+            lastActionLabel: u.lastActionLabel,
+            lastActionAt: u.lastActionAt,
+            academyCoursesCount: Array.isArray(ac?.courses) ? ac.courses.length : 0,
+            academyXp: ac?.xpTotal || 0,
+            draftsCount: Array.isArray(userDrafts) ? userDrafts.length : 0,
+            cvTitles,
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -9140,6 +9751,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         boutiqueOrders,
         academyDocuments,
         academyCommunityCourses,
+        activityLogs: (store.activityLogs || []).slice(0, 150),
         adminMailConfig: getMaskedAdminMailStatus(store),
         auditInfo: {
           totalRegisteredExact: users.length,
@@ -9147,6 +9759,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           supabaseAuthUsersCount: lastSupabaseAuthUsersCount,
           cloudStoreDriver: getCloudPersistenceDriverStatus(),
           isEphemeralVercelTmp: Boolean(process.env.VERCEL && getCloudPersistenceDriverStatus() === 'disk_only'),
+          cloudSyncError: lastCloudSyncError || undefined,
           lastHydratedAt: lastCloudHydratedAt || undefined,
           lastFlushedAt: lastCloudFlushedAt || undefined,
           lastAutoApplyCronDate: store.lastAutoApplyCronDate,
@@ -9430,6 +10043,29 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           for (const [puid, pref] of Object.entries(snapshot.autoApplyPreferences || {})) {
             if (!store.autoApplyPreferences) store.autoApplyPreferences = {};
             if (!store.autoApplyPreferences[puid]) store.autoApplyPreferences[puid] = pref;
+          }
+          if (Array.isArray(snapshot.activityLogs)) {
+            const actMap = new Map<string, UserActivityLogServer>();
+            for (const item of [...(store.activityLogs || []), ...snapshot.activityLogs]) {
+              if (item?.id && !actMap.has(item.id)) actMap.set(item.id, item);
+            }
+            store.activityLogs = Array.from(actMap.values())
+              .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+              .slice(0, 400);
+          }
+          for (const [suid, sims] of Object.entries(snapshot.scholarshipSimulations || {})) {
+            if (!store.scholarshipSimulations) store.scholarshipSimulations = {};
+            const cur = store.scholarshipSimulations[suid] || [];
+            const seen = new Set(cur.map((s) => s.id));
+            store.scholarshipSimulations[suid] = [...cur, ...(sims || []).filter((s) => s?.id && !seen.has(s.id))].slice(0, 30);
+          }
+          for (const [fid, post] of Object.entries(snapshot.freelancePosts || {})) {
+            if (!store.freelancePosts) store.freelancePosts = {};
+            if (!store.freelancePosts[fid]) store.freelancePosts[fid] = post;
+          }
+          for (const [pid, prop] of Object.entries(snapshot.freelanceProposals || {})) {
+            if (!store.freelanceProposals) store.freelanceProposals = {};
+            if (!store.freelanceProposals[pid]) store.freelanceProposals[pid] = prop;
           }
         }
       }
@@ -9942,8 +10578,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
   });
 
   // --- BUSINESS WORKSPACE ENDPOINTS ($2.99/mo Multi-Client Agency Portal) ---
-  app.get('/api/business/clients', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/business/clients', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const user = store.users[req.authUid!];
       if (!isBusinessPlanUser(user)) {
@@ -9962,8 +10599,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     }
   });
 
-  app.post('/api/business/clients', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/business/clients', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const user = store.users[req.authUid!];
       if (!isBusinessPlanUser(user)) {
@@ -10028,6 +10666,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
       store.businessClients[req.authUid!] = nextList.slice(0, 150);
       writeStore(store);
+      await flushStoreToCloud(store);
 
       res.json({ ok: true, client: record, clients: store.businessClients[req.authUid!] });
     } catch (err) {
@@ -10035,8 +10674,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     }
   });
 
-  app.delete('/api/business/clients/:id', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/business/clients/:id', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const user = store.users[req.authUid!];
       if (!isBusinessPlanUser(user)) {
@@ -10050,6 +10690,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       const existing = store.businessClients[req.authUid!] || [];
       store.businessClients[req.authUid!] = existing.filter((c) => c.id !== clientId);
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
@@ -11857,7 +12498,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         ].slice(0, 12),
       };
       store.academy[uid] = nextState;
+      recordUserActivity(
+        store,
+        uid,
+        'academy_course',
+        `Cours Academy généré : ${skillTopic}`,
+        level,
+        'academy'
+      );
       writeStore(store);
+      await flushStoreToCloud(store);
 
       res.json({ course, state: nextState });
     } catch (err) {
@@ -11865,8 +12515,9 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.post('/api/academy/complete-day', (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/complete-day', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const uid = resolveOptionalAuthUid(req);
       const courseId = String(req.body?.courseId || '').trim();
       const dayNumber = Number(req.body?.day || 0);
@@ -11917,7 +12568,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       }
 
       store.academy[uid] = state;
+      recordUserActivity(
+        store,
+        uid,
+        'academy_lesson',
+        `Module Academy validé (+${gainedXp} XP)`,
+        course.skillTopic,
+        'academy'
+      );
       writeStore(store);
+      await flushStoreToCloud(store);
 
       res.json({ ok: true, gainedXp, course, state });
     } catch (err) {
@@ -11925,8 +12585,9 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.delete('/api/academy/courses/:courseId', (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/academy/courses/:courseId', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const uid = resolveOptionalAuthUid(req);
       const courseId = String(req.params.courseId || '').trim();
       if (!uid) {
@@ -11941,14 +12602,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
       store.academy[uid] = nextState;
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true, state: nextState });
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  app.post('/api/academy/reset', (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/reset', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const uid = resolveOptionalAuthUid(req);
       if (!uid) {
         res.json({ ok: true, guest: true, state: { xpTotal: 0, streakDays: 0, courses: [] } });
@@ -11958,14 +12621,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       const nextState: AcademyStateServer = { xpTotal: 0, streakDays: 0, courses: [] };
       store.academy[uid] = nextState;
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true, state: nextState });
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  app.post('/api/academy/sync', (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/sync', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const uid = resolveOptionalAuthUid(req);
       if (!uid) {
         res.json({ ok: true, guest: true });
@@ -11992,6 +12657,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
           courses: incomingState.courses.slice(0, 15),
         };
         writeStore(store);
+        await flushStoreToCloud(store);
       }
       res.json({ ok: true, state: store.academy[uid] });
     } catch (err) {
@@ -12306,7 +12972,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         category: 'boutique',
         actionView: 'admin',
       });
+      recordUserActivity(
+        store,
+        uid,
+        'boutique_order',
+        'Commande Boutique confirmée',
+        order.items.map((i) => i.title).join(', '),
+        'boutique'
+      );
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_boutique_update', { orderId: order.id });
 
       res.json({ ok: true, order });
@@ -12391,14 +13066,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
     }
   });
 
-  app.delete('/api/admin/boutique/products/:id', requireBearerAuth, requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/admin/boutique/products/:id', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const pid = String(req.params.id || '').trim();
       store.boutiqueProducts = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).filter(
         (p) => p.id !== pid
       );
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_boutique_update', { deletedProductId: pid });
       res.json({ ok: true, products: store.boutiqueProducts });
     } catch (err) {
@@ -12913,6 +13590,14 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         actionView: 'drafts',
       });
 
+      recordUserActivity(
+        store,
+        uid,
+        'draft_approved',
+        `Brouillon IA validé (${draft.companyName})`,
+        draft.offerTitle,
+        'drafts'
+      );
       writeStore(store);
       await flushStoreToCloud(store);
       realtimeBus.emit('event', { targetUid: uid, type: 'workspace_update', data: { cvVersionId: draft.cvVersionId } });
@@ -13229,6 +13914,635 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
   app.get('/api/cron/daily-auto-apply', handleDailyAutoApplyCron);
   app.post('/api/cron/daily-auto-apply', handleDailyAutoApplyCron);
+
+  // --- VOICE NOTE CV TRANSCRIPTION + ATS CREATION ---
+  app.post('/api/cv/from-voice', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const {
+        audioBase64,
+        mimeType = 'audio/webm',
+        targetRole = '',
+        locality = '',
+        language = 'fr',
+      } = req.body || {};
+      const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+
+      const transcribed = await transcribeVoiceNoteAi({
+        audioBase64: typeof audioBase64 === 'string' ? audioBase64 : '',
+        mimeType: typeof mimeType === 'string' ? mimeType : 'audio/webm',
+        language: lang,
+      });
+
+      const built = await createCvFromScratchAi({
+        mode: 'text',
+        rawText: transcribed.transcript,
+        targetRole: String(targetRole || '').trim(),
+        locality: String(locality || '').trim(),
+        language: lang,
+      });
+
+      const guard = await evaluateCvCommercialAbuse({
+        req: req as AuthenticatedRequest,
+        action: 'recreate',
+        structuredCv: built.structuredCv as unknown as Record<string, unknown>,
+        cvText: built.extractedText,
+        targetRole: built.structuredCv.headline || String(targetRole || ''),
+        language: lang,
+      });
+      if (!guard.allowed) {
+        res.status(guard.status).json(guard.payload);
+        return;
+      }
+
+      const analysisBaseline = analyzeCvLocally(
+        built.extractedText,
+        built.structuredCv.headline || String(targetRole || ''),
+        lang
+      );
+      const analysis = {
+        fileName: `CV_Vocal_${buildSafeRelayFileSlug(built.structuredCv.fullName)}_EVOLYS.pdf`,
+        analyzedAt: new Date().toISOString(),
+        ...analysisBaseline,
+        extractedText: built.extractedText,
+        structuredCv: built.structuredCv,
+      };
+      const recreated = {
+        cv: built.structuredCv,
+        projectedFormatScore: Math.max(92, Number(analysisBaseline.formatScore || 90)),
+        projectedContentScore: Math.max(86, Number(analysisBaseline.contentScore || 84)),
+        improvementsSummary:
+          lang === 'en'
+            ? [
+                'Voice note accurately transcribed and structured into an ATS-ready EVOLYS CV',
+                'Ready for PDF export, live editing, and 1-click applications',
+              ]
+            : [
+                'Note vocale fidèlement transcrite et structurée en CV ATS EVOLYS complet',
+                'Prêt pour l’export PDF, la retouche fine et la candidature en 1 clic',
+              ],
+      };
+
+      if (req.authUid) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'cv_voice',
+          'Création de CV par note vocale',
+          built.structuredCv.headline || built.structuredCv.fullName || String(targetRole || ''),
+          'analysis'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
+
+      res.json({
+        transcript: transcribed.transcript,
+        engine: transcribed.engine,
+        analysis,
+        recreated,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- SCHOLARSHIPS DIRECTORY & INTERACTIVE APPLICATION SIMULATOR ---
+  app.post('/api/scholarships/search', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const {
+        query = '',
+        country = '',
+        studyLevel = '',
+        scope = 'all',
+        field = '',
+        language = 'fr',
+        refreshLive = false,
+      } = req.body || {};
+      const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const result = await searchScholarshipsAi({
+        query: String(query || '').slice(0, 120),
+        country: String(country || '').slice(0, 80),
+        studyLevel: String(studyLevel || '').slice(0, 60),
+        scope: scope === 'national' || scope === 'international' ? scope : 'all',
+        field: String(field || '').slice(0, 80),
+        language: lang,
+        refreshLive: Boolean(refreshLive),
+      });
+
+      if (req.authUid && (query || refreshLive)) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'scholarship_search',
+          'Recherche de bourses d’études',
+          String(query || country || field || 'Actualisation').slice(0, 100),
+          'scholarships'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
+
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.get('/api/scholarships/history', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const simulations = store.scholarshipSimulations?.[uid] || [];
+      res.json({ simulations });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/scholarships/simulate-start', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { scholarship, cvText = '', targetRole = '', language = 'fr' } = req.body || {};
+      if (!scholarship || typeof scholarship !== 'object' || !String(scholarship.title || '').trim()) {
+        res.status(400).json({ error: 'Bourse invalide pour la simulation.' });
+        return;
+      }
+      const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const pack = await generateScholarshipSimulationAi({
+        scholarship: scholarship as ScholarshipCatalogRecord,
+        cvText: typeof cvText === 'string' ? cvText : '',
+        targetRole: typeof targetRole === 'string' ? targetRole : '',
+        language: lang,
+      });
+      res.json({ pack });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/scholarships/simulate-evaluate', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const {
+        scholarshipId = '',
+        scholarshipTitle = '',
+        scholarshipProvider = '',
+        officialUrl = '',
+        eligibilityAnswers = {},
+        checkedDocs = [],
+        totalDocsCount = 0,
+        formResponses = {},
+        cvText = '',
+        language = 'fr',
+      } = req.body || {};
+
+      if (!String(scholarshipTitle || '').trim()) {
+        res.status(400).json({ error: 'Titre de la bourse requis pour l’évaluation.' });
+        return;
+      }
+
+      const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const candidateName = user
+        ? `${user.firstName || ''} ${user.lastName || ''}`.trim()
+        : '';
+
+      const cleanOfficialUrl = validateOptionalHttpLink(officialUrl);
+      const evaluation = await evaluateScholarshipSimulationAi({
+        scholarshipTitle: String(scholarshipTitle).slice(0, 180),
+        scholarshipProvider: String(scholarshipProvider || 'Organisme officiel').slice(0, 160),
+        officialUrl: cleanOfficialUrl,
+        eligibilityAnswers: (eligibilityAnswers || {}) as Record<string, 'yes' | 'unsure' | 'no'>,
+        checkedDocs: Array.isArray(checkedDocs) ? checkedDocs.map(String) : [],
+        totalDocsCount: Math.max(0, Number(totalDocsCount || 0)),
+        formResponses: (formResponses || {}) as Record<string, string>,
+        cvText: typeof cvText === 'string' ? cvText : '',
+        candidateName,
+        language: lang,
+      });
+
+      const record: ScholarshipSimulationHistoryServer = {
+        id: `schsim_${crypto.randomBytes(6).toString('hex')}`,
+        userUid: uid,
+        scholarshipId: String(scholarshipId || 'custom'),
+        scholarshipTitle: String(scholarshipTitle).slice(0, 180),
+        provider: String(scholarshipProvider || '').slice(0, 160),
+        officialUrl: cleanOfficialUrl,
+        evaluation,
+        createdAt: new Date().toISOString(),
+      };
+
+      if (!store.scholarshipSimulations) store.scholarshipSimulations = {};
+      const curList = store.scholarshipSimulations[uid] || [];
+      store.scholarshipSimulations[uid] = [record, ...curList].slice(0, 30);
+
+      recordUserActivity(
+        store,
+        uid,
+        'scholarship_sim',
+        `Simulation dossier bourse (${evaluation.readinessScore}/100)`,
+        record.scholarshipTitle,
+        'scholarships'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store);
+
+      res.json({ ok: true, simulation: record, simulations: store.scholarshipSimulations[uid] });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // --- FREELANCE & SHORT MISSIONS HUB (P2P + RECRUITERS + ONLINE GIGS) ---
+  app.get('/api/freelance/feed', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const allPosts = Object.values(store.freelancePosts || {})
+        .filter((p) => {
+          if (!p) return false;
+          const owner = store.users[p.ownerUid];
+          if (owner && (owner.accountStatus === 'deleted' || owner.accountStatus === 'suspended')) {
+            return false;
+          }
+          return true;
+        })
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+
+      const openPosts = allPosts.filter((p) => p.status === 'open');
+      const myPosts = allPosts.filter((p) => p.ownerUid === uid);
+      const allProposals = Object.values(store.freelanceProposals || {}).sort((a, b) =>
+        String(b.createdAt || '').localeCompare(String(a.createdAt || ''))
+      );
+
+      const receivedProposals = allProposals.filter((pr) => pr.postOwnerUid === uid);
+      const sentProposals = allProposals.filter((pr) => pr.proposerUid === uid);
+
+      // Hide raw owner email/phone on public feed unless proposer is accepted / in discussion (or post owner)
+      const acceptedPostIds = new Set(
+        sentProposals
+          .filter((pr) => pr.status === 'accepted' || pr.status === 'in_discussion')
+          .map((pr) => pr.postId)
+      );
+      const safePosts = openPosts.map((p) => {
+        const showDirectContact = p.ownerUid === uid || acceptedPostIds.has(p.id);
+        return {
+          ...p,
+          authorEmail: showDirectContact ? p.authorEmail : '',
+          authorPhone: showDirectContact ? p.authorPhone : '',
+        };
+      });
+
+      res.json({
+        posts: safePosts,
+        myPosts,
+        receivedProposals,
+        sentProposals,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/freelance/posts', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      if (!user) {
+        res.status(404).json({ error: 'Utilisateur introuvable.' });
+        return;
+      }
+
+      const {
+        kind = 'talent_offer',
+        title = '',
+        category = 'Numérique & Tech',
+        description = '',
+        skills = [],
+        budgetLabel = '',
+        durationLabel = '',
+        remote = true,
+        locality = '',
+        portfolioUrl = '',
+        availabilityLabel = '',
+      } = req.body || {};
+
+      const cleanTitle = String(title || '').trim();
+      const cleanDesc = String(description || '').trim();
+      if (cleanTitle.length < 4 || cleanDesc.length < 15) {
+        res.status(400).json({
+          error: 'Renseignez un titre clair (min 4 car.) et une description détaillée de votre service ou mission.',
+        });
+        return;
+      }
+
+      const resolvedKind: FreelancePostServer['kind'] =
+        kind === 'client_mission' || kind === 'recruiter_gig' ? kind : 'talent_offer';
+      const cleanSkills = Array.isArray(skills)
+        ? skills.map(String).map((s) => s.trim()).filter(Boolean).slice(0, 12)
+        : String(skills || '')
+            .split(/[,;]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(0, 12);
+      const cleanUrl = validateOptionalHttpLink(portfolioUrl);
+      const nowIso = new Date().toISOString();
+      const authorName =
+        `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email || 'Membre EVOLYS';
+
+      const post: FreelancePostServer = {
+        id: `flp_${crypto.randomBytes(6).toString('hex')}`,
+        ownerUid: uid,
+        authorName: authorName.slice(0, 100),
+        authorEmail: user.email || '',
+        authorPhone: user.phone || '',
+        kind: resolvedKind,
+        title: cleanTitle.slice(0, 140),
+        category: String(category || 'Polyvalent').trim().slice(0, 60),
+        description: cleanDesc.slice(0, 1800),
+        skills: cleanSkills,
+        budgetLabel: String(budgetLabel || 'À négocier').trim().slice(0, 80),
+        durationLabel: String(durationLabel || 'Flexible').trim().slice(0, 80),
+        remote: remote !== false,
+        locality: String(locality || user.locality || "Côte d'Ivoire").trim().slice(0, 80),
+        portfolioUrl: cleanUrl,
+        availabilityLabel: String(availabilityLabel || 'Disponible immédiatement').trim().slice(0, 80),
+        status: 'open',
+        applicationsCount: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (!store.freelancePosts) store.freelancePosts = {};
+      store.freelancePosts[post.id] = post;
+
+      recordUserActivity(
+        store,
+        uid,
+        'freelance_post',
+        resolvedKind === 'talent_offer'
+          ? 'Publication profil freelance EVOLYS'
+          : 'Publication mission freelance courte',
+        post.title,
+        'freelance'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store);
+      realtimeBus.emit('event', { targetUid: '*', type: 'freelance_update', data: { postId: post.id } });
+
+      res.json({ ok: true, post });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/freelance/posts/:id', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const post = store.freelancePosts?.[req.params.id];
+      if (!post) {
+        res.status(404).json({ error: 'Annonce freelance introuvable.' });
+        return;
+      }
+      const isAdmin = Boolean(user && isAdminEmail(user.email || user.identifierKey));
+      if (post.ownerUid !== uid && !isAdmin) {
+        res.status(403).json({ error: 'Vous ne pouvez modifier que vos propres annonces.' });
+        return;
+      }
+      const nextStatus = req.body?.status;
+      if (nextStatus === 'open' || nextStatus === 'paused' || nextStatus === 'closed') {
+        post.status = nextStatus;
+      }
+      if (typeof req.body?.title === 'string' && req.body.title.trim().length >= 4) {
+        post.title = req.body.title.trim().slice(0, 140);
+      }
+      if (typeof req.body?.description === 'string' && req.body.description.trim().length >= 15) {
+        post.description = req.body.description.trim().slice(0, 1800);
+      }
+      post.updatedAt = new Date().toISOString();
+      writeStore(store);
+      await flushStoreToCloud(store);
+      realtimeBus.emit('event', { targetUid: '*', type: 'freelance_update', data: { postId: post.id } });
+      res.json({ ok: true, post });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.delete('/api/freelance/posts/:id', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const user = store.users[uid];
+      const post = store.freelancePosts?.[req.params.id];
+      if (!post) {
+        res.status(404).json({ error: 'Annonce freelance introuvable.' });
+        return;
+      }
+      const isAdmin = Boolean(user && isAdminEmail(user.email || user.identifierKey));
+      if (post.ownerUid !== uid && !isAdmin) {
+        res.status(403).json({ error: 'Suppression non autorisée.' });
+        return;
+      }
+      delete store.freelancePosts![req.params.id];
+      writeStore(store);
+      await flushStoreToCloud(store);
+      realtimeBus.emit('event', { targetUid: '*', type: 'freelance_update', data: { postId: req.params.id } });
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/freelance/posts/:id/connect', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const proposer = store.users[uid];
+      const post = store.freelancePosts?.[req.params.id];
+      if (!post || post.status !== 'open') {
+        res.status(404).json({ error: 'Cette annonce freelance n’est plus active.' });
+        return;
+      }
+      if (post.ownerUid === uid) {
+        res.status(400).json({ error: 'Vous ne pouvez pas postuler à votre propre annonce.' });
+        return;
+      }
+      if (!proposer) {
+        res.status(404).json({ error: 'Profil utilisateur introuvable.' });
+        return;
+      }
+
+      const cleanMessage = String(req.body?.message || '').trim();
+      if (cleanMessage.length < 10) {
+        res.status(400).json({ error: 'Écrivez un message de présentation d’au moins 10 caractères.' });
+        return;
+      }
+
+      const existingSame = Object.values(store.freelanceProposals || {}).find(
+        (pr) => pr.postId === post.id && pr.proposerUid === uid && pr.status === 'pending'
+      );
+      if (existingSame) {
+        res.status(409).json({ error: 'Vous avez déjà une proposition en attente sur cette annonce.' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const proposerName =
+        `${proposer.firstName || ''} ${proposer.lastName || ''}`.trim() || proposer.email || 'Membre EVOLYS';
+      const proposal: FreelanceProposalServer = {
+        id: `flc_${crypto.randomBytes(6).toString('hex')}`,
+        postId: post.id,
+        postTitle: post.title,
+        postKind: post.kind,
+        postOwnerUid: post.ownerUid,
+        postOwnerName: post.authorName,
+        proposerUid: uid,
+        proposerName: proposerName.slice(0, 100),
+        proposerEmail: proposer.email || '',
+        proposerPhone: proposer.phone || '',
+        proposerHeadline: String(req.body?.proposerHeadline || proposer.headline || proposer.targetRole || '').trim().slice(0, 120),
+        message: cleanMessage.slice(0, 1600),
+        proposedRate: String(req.body?.proposedRate || '').trim().slice(0, 80),
+        availability: String(req.body?.availability || '').trim().slice(0, 80),
+        portfolioUrl: validateOptionalHttpLink(req.body?.portfolioUrl),
+        status: 'pending',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+
+      if (!store.freelanceProposals) store.freelanceProposals = {};
+      store.freelanceProposals[proposal.id] = proposal;
+      post.applicationsCount = Number(post.applicationsCount || 0) + 1;
+      post.updatedAt = nowIso;
+
+      pushNotificationInStore(
+        store,
+        post.ownerUid,
+        {
+          title: `Nouvelle proposition freelance : ${post.title}`,
+          body: `${proposerName} souhaite collaborer avec vous (${proposal.proposedRate || 'tarif à discuter'}). Ouvrez l’espace Freelance pour répondre.`,
+          category: 'freelance',
+          actionView: 'freelance',
+        },
+        { skipDedupe: true }
+      );
+
+      recordUserActivity(
+        store,
+        uid,
+        'freelance_connect',
+        'Mise en relation freelance envoyée',
+        `${post.title} → ${post.authorName}`,
+        'freelance'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store);
+      realtimeBus.emit('event', { targetUid: post.ownerUid, type: 'freelance_update', data: { proposalId: proposal.id } });
+      realtimeBus.emit('event', { targetUid: uid, type: 'freelance_update', data: { proposalId: proposal.id } });
+
+      res.json({ ok: true, proposal });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.patch('/api/freelance/proposals/:id/status', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const store = readStore();
+      const uid = req.authUid!;
+      const proposal = store.freelanceProposals?.[req.params.id];
+      if (!proposal) {
+        res.status(404).json({ error: 'Proposition introuvable.' });
+        return;
+      }
+      if (proposal.postOwnerUid !== uid) {
+        res.status(403).json({ error: 'Seul l’auteur de l’annonce peut répondre à cette proposition.' });
+        return;
+      }
+      const nextStatus = req.body?.status;
+      if (nextStatus !== 'in_discussion' && nextStatus !== 'accepted' && nextStatus !== 'declined') {
+        res.status(400).json({ error: 'Statut invalide.' });
+        return;
+      }
+      const owner = store.users[uid];
+      proposal.status = nextStatus;
+      if (typeof req.body?.ownerReply === 'string' && req.body.ownerReply.trim()) {
+        proposal.ownerReply = req.body.ownerReply.trim().slice(0, 1200);
+      }
+      if (nextStatus === 'accepted' || nextStatus === 'in_discussion') {
+        proposal.postOwnerEmail = owner?.email || proposal.postOwnerEmail || '';
+        proposal.postOwnerPhone = owner?.phone || proposal.postOwnerPhone || '';
+      }
+      proposal.updatedAt = new Date().toISOString();
+
+      const statusLabel =
+        nextStatus === 'accepted'
+          ? 'Proposition acceptée'
+          : nextStatus === 'in_discussion'
+            ? 'Échange ouvert'
+            : 'Proposition déclinée';
+      pushNotificationInStore(
+        store,
+        proposal.proposerUid,
+        {
+          title: `${statusLabel} — ${proposal.postTitle}`,
+          body:
+            nextStatus === 'accepted' || nextStatus === 'in_discussion'
+              ? `${proposal.postOwnerName} a répondu et partagé ses coordonnées de contact dans votre espace Freelance.`
+              : `${proposal.postOwnerName} a clôturé cette demande pour le moment.`,
+          category: 'freelance',
+          actionView: 'freelance',
+        },
+        { skipDedupe: true }
+      );
+
+      writeStore(store);
+      await flushStoreToCloud(store);
+      realtimeBus.emit('event', { targetUid: proposal.proposerUid, type: 'freelance_update', data: { proposalId: proposal.id } });
+      realtimeBus.emit('event', { targetUid: uid, type: 'freelance_update', data: { proposalId: proposal.id } });
+
+      res.json({ ok: true, proposal });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/freelance/search-online', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { query = '', skills = [], locality = '', language = 'fr' } = req.body || {};
+      const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
+      const result = await searchOnlineFreelanceJobsAi({
+        query: String(query || '').slice(0, 120),
+        skills: Array.isArray(skills) ? skills.map(String).slice(0, 8) : [],
+        locality: String(locality || '').slice(0, 80),
+        language: lang,
+      });
+
+      if (req.authUid && query) {
+        const st = readStore();
+        recordUserActivity(
+          st,
+          req.authUid,
+          'freelance_search',
+          'Recherche missions freelance en ligne',
+          String(query).slice(0, 100),
+          'freelance'
+        );
+        writeStore(st);
+        void flushStoreToCloud(st);
+      }
+
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
 
   app.get('/api/app-version', (_req: Request, res: Response) => {
     res.json({

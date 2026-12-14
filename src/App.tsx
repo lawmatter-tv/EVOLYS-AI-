@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AcademyState,
   ApplicationStatus,
   AppLanguage,
   AppThemeMode,
@@ -20,6 +21,7 @@ import {
   cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   createCvFromScratchRequest,
+  createCvFromVoiceRequest,
   deleteNotificationRequest,
   exchangeOAuthTicketRequest,
   fetchEventsTicketRequest,
@@ -33,6 +35,7 @@ import {
   LinkedInProfilePayload,
   logoutAccountRequest,
   markNotificationsReadRequest,
+  readAccountVaultToken,
   readAllAccountVaultTokens,
   redeemLinkedInTokenRequest,
   resolveApiUrl,
@@ -99,10 +102,13 @@ import { SkillAcademyView } from './components/SkillAcademyView';
 import { PromoTasksHub } from './components/PromoTasksHub';
 import { BoutiqueView } from './components/BoutiqueView';
 import { AutoDraftsView } from './components/AutoDraftsView';
+import { ScholarshipsView } from './components/ScholarshipsView';
+import { FreelanceHubView } from './components/FreelanceHubView';
 import { EvolysEmblem } from './components/EvolysEmblem';
 import { LogoSplashScreen } from './components/LogoSplashScreen';
 import {
   AlertTriangle,
+  Award,
   Bell,
   Briefcase,
   Building2,
@@ -115,6 +121,7 @@ import {
   Gauge,
   Gift,
   GraduationCap,
+  Laptop,
   Loader2,
   Lock,
   Menu,
@@ -138,6 +145,8 @@ type MainView =
   | 'applications'
   | 'drafts'
   | 'academy'
+  | 'scholarships'
+  | 'freelance'
   | 'missions'
   | 'boutique'
   | 'business'
@@ -270,6 +279,23 @@ function writeScopedSeenNotifIds(uid: string | null | undefined, ids: Set<string
     );
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+function readScopedAcademyState(uid?: string | null): AcademyState | undefined {
+  if (!uid) return undefined;
+  try {
+    const rawUser = localStorage.getItem(`evolys_academy_user_v2_${uid.trim()}`);
+    const rawGuest = !rawUser ? localStorage.getItem('evolys_academy_guest_v1') : null;
+    const raw = rawUser || rawGuest;
+    if (!raw) return undefined;
+    const parsed = JSON.parse(raw) as AcademyState;
+    if (parsed && Array.isArray(parsed.courses) && (parsed.courses.length > 0 || (parsed.xpTotal || 0) > 0)) {
+      return parsed;
+    }
+    return undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -458,6 +484,8 @@ export default function App() {
   const deletedAppIdsRef = useRef<Set<string>>(new Set());
   const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [adminRefreshTick, setAdminRefreshTick] = useState(0);
+  const [freelanceRefreshTick, setFreelanceRefreshTick] = useState(0);
+  const [lastVoiceTranscript, setLastVoiceTranscript] = useState<string | null>(null);
   const [cvMismatchNotice, setCvMismatchNotice] = useState<string | null>(null);
   const [openNavDropdown, setOpenNavDropdown] = useState<'cv' | 'more' | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -814,15 +842,24 @@ export default function App() {
       setHistory(mergedCvs);
       setApplications(mergedApps);
 
-      if (
-        effectiveToken &&
-        (mergedCvs.length > (ws?.cvs?.length || 0) ||
-          mergedApps.length > (ws?.applications?.length || 0))
-      ) {
+      const matchingVaultToken =
+        (user.email ? readAccountVaultToken(user.email) : undefined) ||
+        (user.phone ? readAccountVaultToken(user.phone) : undefined) ||
+        readAllAccountVaultTokens()[0];
+      const localAcademy = readScopedAcademyState(user.uid);
+      const needsBootCloudBackup =
+        mergedCvs.length > (ws?.cvs?.length || 0) ||
+        mergedApps.length > (ws?.applications?.length || 0) ||
+        Boolean(matchingVaultToken) ||
+        Boolean(localAcademy?.courses?.length);
+
+      if (effectiveToken && needsBootCloudBackup) {
         syncWorkspaceDataRequest(effectiveToken, {
           cvs: mergedCvs,
           applications: mergedApps,
           locality: user.locality || localLocality || "Côte d'Ivoire",
+          accountVaultToken: matchingVaultToken,
+          academy: localAcademy,
         }).catch(() => {});
       }
     };
@@ -891,6 +928,8 @@ export default function App() {
         'applications',
         'drafts',
         'academy',
+        'scholarships',
+        'freelance',
         'missions',
         'boutique',
         'business',
@@ -1595,11 +1634,17 @@ export default function App() {
             .catch(() => {});
           void refreshNotifications(true);
         });
+        es.addEventListener('freelance_update', () => {
+          setFreelanceRefreshTick((t) => t + 1);
+          void refreshNotifications(true);
+          setAdminRefreshTick((t) => t + 1);
+        });
         const adminLiveEvents = [
           'admin_new_application',
           'admin_relay_update',
           'admin_user_registered',
           'admin_users_update',
+          'admin_activity_logged',
           'admin_contacts_update',
           'admin_boutique_update',
           'admin_academy_update',
@@ -1817,15 +1862,22 @@ export default function App() {
         setHistory(mergedCvs);
         setApplications(mergedApps);
 
+        const matchingVaultToken =
+          (user.email ? readAccountVaultToken(user.email) : undefined) ||
+          (user.phone ? readAccountVaultToken(user.phone) : undefined);
+        const localAcademy = readScopedAcademyState(user.uid);
         if (
           token &&
           (mergedCvs.length > (ws?.cvs?.length || 0) ||
-            mergedApps.length > (ws?.applications?.length || 0))
+            mergedApps.length > (ws?.applications?.length || 0) ||
+            Boolean(localAcademy?.courses?.length))
         ) {
           syncWorkspaceDataRequest(token, {
             cvs: mergedCvs,
             applications: mergedApps,
             locality: user.locality || localLocality || "Côte d'Ivoire",
+            accountVaultToken: matchingVaultToken,
+            academy: localAcademy,
           }).catch(() => {});
         }
       })
@@ -2165,6 +2217,41 @@ export default function App() {
       setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
       setAnalyzeError(
         err instanceof Error ? err.message : 'Impossible de générer ce nouveau CV.'
+      );
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const handleCreateFromVoice = async (payload: { audioBase64: string; mimeType: string }) => {
+    setIsAnalyzing(true);
+    setAnalyzeError(null);
+    setAnalyzeNeedsBusiness(false);
+    try {
+      const res = await createCvFromVoiceRequest({
+        ...payload,
+        targetRole: targetRole.trim(),
+        locality: userLocality,
+        language,
+      });
+      setLastVoiceTranscript(res.transcript || null);
+      setCurrentAnalysis(res.analysis);
+      setCurrentRecreated(res.recreated);
+      saveSessionToHistory(res.analysis, res.recreated);
+      void applySmartAntiOverwriteProfileFill(res.analysis);
+      setActiveView('analysis');
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ACCOUNT_BANNED') {
+        setAccountStatusNotice(
+          err instanceof Error ? err.message : 'Votre compte a été désactivé par l’administrateur.'
+        );
+        void handleLogout();
+        return;
+      }
+      setAnalyzeNeedsBusiness(code === 'BUSINESS_PLAN_REQUIRED');
+      setAnalyzeError(
+        err instanceof Error ? err.message : 'Impossible de transcrire ou créer votre CV vocal.'
       );
     } finally {
       setIsAnalyzing(false);
@@ -2591,7 +2678,7 @@ export default function App() {
                   setOpenNavDropdown(null);
                   setActiveView('academy');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'academy'
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
@@ -2599,6 +2686,40 @@ export default function App() {
               >
                 <GraduationCap className="w-3.5 h-3.5 shrink-0" />
                 <span>{isEn ? 'Training' : 'Formation'}</span>
+              </button>
+
+              {/* Pillar 4: Bourses d'études & Simulateur */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  setActiveView('scholarships');
+                }}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'scholarships'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
+                }`}
+              >
+                <Award className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Scholarships' : 'Bourses'}</span>
+              </button>
+
+              {/* Pillar 5: Freelance & Missions Courtes */}
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  setActiveView('freelance');
+                }}
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'freelance'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
+                }`}
+              >
+                <Laptop className="w-3.5 h-3.5 shrink-0" />
+                <span>Freelance</span>
               </button>
 
               {/* Discreet Secondary Tools & Settings Dropdown */}
@@ -3263,6 +3384,8 @@ export default function App() {
                     onAnalyzeFile={handleAnalyzeFile}
                     onAnalyzeText={handleAnalyzeText}
                     onCreateCvFromScratch={handleCreateCvFromScratch}
+                    onCreateFromVoice={handleCreateFromVoice}
+                    voiceTranscript={lastVoiceTranscript}
                     history={history}
                     onSelectHistory={handleSelectHistory}
                     currentUser={currentUser}
@@ -3365,6 +3488,32 @@ export default function App() {
                     }
                     userId={currentUser.uid}
                     isAdmin={Boolean(currentUser.isAdmin)}
+                  />
+                )}
+
+                {activeView === 'scholarships' && (
+                  <ScholarshipsView
+                    key={`scholarships-${currentUser.uid}`}
+                    language={language}
+                    bearerToken={otpBearerToken}
+                    cvText={cvTextForTools}
+                    targetRole={targetRole}
+                    userLocality={userLocality}
+                    onOpenBilling={() => openBillingForPlan('standard')}
+                  />
+                )}
+
+                {activeView === 'freelance' && (
+                  <FreelanceHubView
+                    key={`freelance-${currentUser.uid}`}
+                    language={language}
+                    bearerToken={otpBearerToken}
+                    currentUser={currentUser}
+                    activeStructuredCv={activeStructuredCv || null}
+                    targetRole={targetRole}
+                    userLocality={userLocality}
+                    refreshTick={freelanceRefreshTick}
+                    onOpenBilling={() => openBillingForPlan('standard')}
                   />
                 )}
 
@@ -3568,6 +3717,8 @@ export default function App() {
                 badge: pendingDraftsCount,
                 active:
                   mobileDrawerOpen ||
+                  activeView === 'scholarships' ||
+                  activeView === 'freelance' ||
                   activeView === 'drafts' ||
                   activeView === 'missions' ||
                   activeView === 'boutique' ||
@@ -3650,6 +3801,20 @@ export default function App() {
                       color: '#5856D6',
                       badge: pendingDraftsCount > 0 ? String(pendingDraftsCount) : undefined,
                       run: () => setActiveView('drafts'),
+                    },
+                    {
+                      id: 'scholarships' as const,
+                      label: isEn ? 'Scholarships & Simulator' : 'Bourses & Simulateur',
+                      icon: Award,
+                      color: '#0A84FF',
+                      run: () => setActiveView('scholarships'),
+                    },
+                    {
+                      id: 'freelance' as const,
+                      label: isEn ? 'Freelance & Short Missions' : 'Freelance & Missions',
+                      icon: Laptop,
+                      color: '#30B0C7',
+                      run: () => setActiveView('freelance'),
                     },
                   ].map((item) => {
                     const Icon = item.icon;

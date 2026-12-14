@@ -32,6 +32,8 @@ interface NotificationsCenterProps {
       | 'applications'
       | 'drafts'
       | 'academy'
+      | 'scholarships'
+      | 'freelance'
       | 'missions'
       | 'boutique'
       | 'business'
@@ -96,6 +98,10 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
         return { label: 'EVOLYS', bg: 'var(--accent-soft)', color: 'var(--accent-text)' };
       case 'coach':
         return { label: isEn ? 'AI Coach' : 'Coach IA', bg: 'var(--accent-soft)', color: 'var(--accent-text)' };
+      case 'scholarship':
+        return { label: isEn ? 'Scholarship' : 'Bourses', bg: 'var(--accent-soft)', color: 'var(--accent-text)' };
+      case 'freelance':
+        return { label: 'Freelance', bg: 'var(--status-ok-bg)', color: 'var(--status-ok)' };
       case 'warning':
         return { label: isEn ? 'Account Alert' : 'Avertissement', bg: 'var(--status-err-bg)', color: 'var(--status-err)' };
       default:

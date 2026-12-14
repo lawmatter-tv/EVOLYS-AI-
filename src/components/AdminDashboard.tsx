@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   Ban,
   Bell,
@@ -40,6 +41,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AdminActivityLogEntry,
   AdminMailProvider,
   AdminOverviewPayload,
   AdminUserOverview,
@@ -415,11 +417,27 @@ function mergeAdminOverviews(
         targetRole: u.targetRole || prev.targetRole,
         headline: u.headline || prev.headline,
         authSource: u.authSource || prev.authSource,
-        lastSeenAt: u.lastSeenAt || prev.lastSeenAt,
+        lastSeenAt:
+          String(u.lastSeenAt || '').localeCompare(String(prev.lastSeenAt || '')) >= 0
+            ? u.lastSeenAt
+            : prev.lastSeenAt,
+        lastActionLabel:
+          String(u.lastActionAt || '').localeCompare(String(prev.lastActionAt || '')) >= 0
+            ? u.lastActionLabel || prev.lastActionLabel
+            : prev.lastActionLabel || u.lastActionLabel,
+        lastActionAt:
+          String(u.lastActionAt || '').localeCompare(String(prev.lastActionAt || '')) >= 0
+            ? u.lastActionAt
+            : prev.lastActionAt,
         plan: nextPlan,
         subscriptionStatus: nextSub,
         cvCount: Math.max(prev.cvCount || 0, u.cvCount || 0),
         applicationsCount: Math.max(prev.applicationsCount || 0, u.applicationsCount || 0),
+        academyCoursesCount: Math.max(prev.academyCoursesCount || 0, u.academyCoursesCount || 0),
+        academyXp: Math.max(prev.academyXp || 0, u.academyXp || 0),
+        draftsCount: Math.max(prev.draftsCount || 0, u.draftsCount || 0),
+        cvTitles:
+          Array.isArray(u.cvTitles) && u.cvTitles.length > 0 ? u.cvTitles : prev.cvTitles,
         warningCount: Math.max(prev.warningCount || 0, u.warningCount || 0),
         abuseRiskScore: Math.max(prev.abuseRiskScore || 0, u.abuseRiskScore || 0),
         distinctCvProfilesCount: Math.max(
@@ -497,6 +515,12 @@ function mergeAdminOverviews(
   );
   const mergedDocs = mergeById(base.academyDocuments, incoming.academyDocuments);
   const mergedCommunity = mergeById(base.academyCommunityCourses, incoming.academyCommunityCourses);
+  const mergedActivityLogs = mergeById<AdminActivityLogEntry>(
+    base.activityLogs,
+    incoming.activityLogs
+  )
+    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+    .slice(0, 150);
 
   return {
     ...base,
@@ -515,6 +539,7 @@ function mergeAdminOverviews(
     boutiqueOrders: mergedOrders,
     academyDocuments: mergedDocs,
     academyCommunityCourses: mergedCommunity,
+    activityLogs: mergedActivityLogs,
     adminMailConfig:
       incoming.adminMailConfig?.configured ? incoming.adminMailConfig : base.adminMailConfig || incoming.adminMailConfig,
     auditInfo:
@@ -533,6 +558,7 @@ function mergeAdminOverviews(
               incoming.auditInfo?.cloudStoreDriver ?? base.auditInfo?.cloudStoreDriver ?? 'disk_only',
             isEphemeralVercelTmp:
               incoming.auditInfo?.isEphemeralVercelTmp ?? base.auditInfo?.isEphemeralVercelTmp ?? false,
+            cloudSyncError: incoming.auditInfo?.cloudSyncError,
           }
         : undefined,
     stats: {
@@ -790,6 +816,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   const [runningAudit, setRunningAudit] = useState(false);
   const [runningBatchCron, setRunningBatchCron] = useState(false);
+  const [busyBackup, setBusyBackup] = useState(false);
 
   const loadOverview = async (silent = false, forceAudit = false) => {
     if (!silent && !overviewRef.current) setLoading(true);
@@ -912,6 +939,71 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
     } finally {
       setRunningAudit(false);
+    }
+  };
+
+  const handleDownloadJsonBackup = async () => {
+    setBusyBackup(true);
+    setError(null);
+    try {
+      const exp = await adminCloudExportStoreRequest(bearerToken);
+      const blob = new Blob(
+        [
+          JSON.stringify(
+            {
+              version: 'evolys-backup-v2',
+              exportedAt: new Date().toISOString(),
+              usersCount: exp.usersCount,
+              contactsCount: exp.contactsCount,
+              applicationsCount: exp.applicationsCount,
+              payloadJson: exp.payloadJson,
+            },
+            null,
+            2
+          ),
+        ],
+        { type: 'application/json' }
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `evolys-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setNotice(
+        `Sauvegarde téléchargée (${exp.usersCount} compte(s), ${exp.contactsCount} contact(s), ${exp.applicationsCount} candidature(s)).`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erreur lors de l’export de sauvegarde.');
+    } finally {
+      setBusyBackup(false);
+    }
+  };
+
+  const handleImportJsonBackup = async (file: File) => {
+    setBusyBackup(true);
+    setError(null);
+    try {
+      const text = await file.text();
+      let payloadJson = text.trim();
+      if (payloadJson.startsWith('{')) {
+        const parsed = JSON.parse(payloadJson) as { payloadJson?: string };
+        payloadJson = String(parsed.payloadJson || '').trim();
+      }
+      if (!payloadJson) {
+        throw new Error('Fichier de sauvegarde EVOLYS invalide.');
+      }
+      const res = await adminCloudRestoreStoreRequest(bearerToken, { payloadJson });
+      await loadOverview(false, true);
+      setNotice(
+        `Sauvegarde importée avec succès : ${res.usersCount} compte(s) et ${res.contactsCount} contact(s) actifs dans la base.`
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible d’importer cette sauvegarde.');
+    } finally {
+      setBusyBackup(false);
     }
   };
 
@@ -2902,6 +2994,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
                 <button
                   type="button"
+                  disabled={busyBackup}
+                  onClick={() => void handleDownloadJsonBackup()}
+                  className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)] transition-colors disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Sauvegarde (.json)</span>
+                </button>
+                <label className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer hover:border-[var(--accent)] transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Importer (.json)</span>
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleImportJsonBackup(f);
+                      e.currentTarget.value = '';
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
                   disabled={runningBatchCron}
                   onClick={() => void handleRunDailyBatchNow()}
                   className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
@@ -2916,9 +3031,105 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
+            {overview.auditInfo?.cloudSyncError && (
+              <div
+                className="rounded-[16px] p-3 text-xs leading-relaxed border border-red-300/60"
+                style={{ backgroundColor: 'var(--status-err-bg)', color: 'var(--status-err)' }}
+              >
+                <strong>Erreur de synchronisation base de données :</strong>{' '}
+                {overview.auditInfo.cloudSyncError}. Exécutez le script SQL propre{' '}
+                <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">
+                  supabase/migrations/20261214_clean_database_v2.sql
+                </code>{' '}
+                dans Supabase → SQL Editor.
+              </div>
+            )}
+
             {overview.auditInfo?.isEphemeralVercelTmp && (
-              <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 text-xs text-[var(--text-primary)] leading-relaxed">
-                <strong>Persistance permanente Vercel (sans Firebase) :</strong> actuellement, ce conteneur Vercel utilise le stockage temporaire <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">/tmp</code>. Pour conserver 100 % des comptes inscrits, CV et abonnements entre tous les redémarrages sans Firebase, ajoutez dans Vercel soit <strong>Vercel KV / Redis</strong> (<code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">KV_REST_API_URL</code> + <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">KV_REST_API_TOKEN</code>), soit <strong>Supabase</strong> (<code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">SUPABASE_URL</code> + <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">SUPABASE_SERVICE_ROLE_KEY</code>).
+              <div className="rounded-[16px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 p-3 text-xs text-[var(--text-primary)] leading-relaxed space-y-1">
+                <p>
+                  <strong>Configuration Base de données permanente sur Vercel (evolys-ai) :</strong>{' '}
+                  actuellement ce serveur utilise <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">/tmp</code> (temporaire entre redéploiements).
+                </p>
+                <p>
+                  1) Dans Vercel → <strong>Settings → Integrations</strong>, supprimez les anciennes intégrations Marketplace bloquées puis ajoutez soit <strong>Upstash Redis</strong> (onglet Storage), soit un projet <strong>Supabase</strong> propre avec <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">SUPABASE_URL</code> + <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">SUPABASE_SERVICE_ROLE_KEY</code> et le script <code className="px-1 py-0.5 rounded bg-[var(--bg-surface)]">20261214_clean_database_v2.sql</code>.
+                </p>
+                <p className="text-[var(--text-secondary)]">
+                  Tous les utilisateurs déjà inscrits ces 3 dernières semaines qui ouvrent l’application sont automatiquement audités, récupérés avec leurs CV et sauvegardés dans la nouvelle base dès leur visite sans recréer de compte.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Live User Activity Audit Feed */}
+          <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Activity className="w-4 h-4 text-[var(--accent)]" />
+                <h3 className="text-sm font-bold text-[var(--text-primary)]">
+                  Activité en temps réel dans l’application
+                </h3>
+              </div>
+              <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)]">
+                {(overview.activityLogs || []).length} événement(s) récent(s)
+              </span>
+            </div>
+
+            {!overview.activityLogs || overview.activityLogs.length === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)]">
+                Aucune activité enregistrée pour l’instant. Dès qu’un utilisateur s’inscrit, se connecte, analyse un CV, génère une lettre, postule ou suit un module Academy, l’action apparaît ici en direct.
+              </p>
+            ) : (
+              <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-hairline)] pr-1">
+                {overview.activityLogs.slice(0, 40).map((act) => (
+                  <div
+                    key={act.id}
+                    className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs"
+                  >
+                    <div className="min-w-0 flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[var(--accent-soft)] text-[var(--accent-text)] shrink-0">
+                        {act.actionType === 'account_audit_recovered'
+                          ? 'Audit récupéré'
+                          : act.actionType === 'register'
+                            ? 'Inscription'
+                            : act.actionType === 'login'
+                              ? 'Connexion'
+                              : act.actionType === 'easy_apply'
+                                ? 'Candidature'
+                                : act.actionType === 'cv_photo'
+                                  ? 'Photo CV'
+                                  : act.actionType === 'cv_voice'
+                                    ? 'Note vocale'
+                                    : act.actionType === 'cv_analyze' || act.actionType === 'cv_recreate' || act.actionType === 'cv_create' || act.actionType === 'cv_tailor'
+                                      ? 'CV / IA'
+                                      : act.actionType === 'academy_course' || act.actionType === 'academy_lesson'
+                                        ? 'Academy'
+                                        : act.actionType === 'scholarship_search' || act.actionType === 'scholarship_sim'
+                                          ? 'Bourses'
+                                          : act.actionType === 'freelance_post' || act.actionType === 'freelance_connect' || act.actionType === 'freelance_search'
+                                            ? 'Freelance'
+                                            : act.actionType === 'job_search'
+                                              ? 'Offres'
+                                              : 'Action'}
+                      </span>
+                      <span className="font-semibold text-[var(--text-primary)] truncate">
+                        {act.userName || act.userEmail || act.uid}
+                      </span>
+                      <span className="text-[var(--text-secondary)] truncate">
+                        — {act.label}
+                        {act.detail ? ` (${act.detail})` : ''}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono-tabular text-[var(--text-secondary)] shrink-0">
+                      {new Date(act.createdAt).toLocaleString('fr-FR', {
+                        day: '2-digit',
+                        month: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
           </div>
@@ -3036,13 +3247,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       </p>
                       <p className="text-[11px] font-mono-tabular text-[var(--text-secondary)] pt-0.5">
                         {u.cvCount} CV · {u.applicationsCount} candidature(s) ·{' '}
-                        {u.distinctCvProfilesCount || 0} profil(s) CV détectés
+                        {u.distinctCvProfilesCount || 0} profil(s) CV
+                        {(u.academyCoursesCount || 0) > 0 || (u.academyXp || 0) > 0
+                          ? ` · Academy: ${u.academyCoursesCount || 0} cours (${u.academyXp || 0} XP)`
+                          : ''}
+                        {(u.draftsCount || 0) > 0 ? ` · ${u.draftsCount} brouillon(s)` : ''}
                       </p>
+                      {u.cvTitles && u.cvTitles.length > 0 && (
+                        <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                          CV : {u.cvTitles.join(' · ')}
+                        </p>
+                      )}
+                      {u.lastActionLabel && (
+                        <p className="text-[11px] text-[var(--accent-text)] truncate">
+                          Dernière action : {u.lastActionLabel}
+                          {u.lastActionAt
+                            ? ` (${new Date(u.lastActionAt).toLocaleString('fr-FR', {
+                                day: '2-digit',
+                                month: '2-digit',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })})`
+                            : ''}
+                        </p>
+                      )}
                       <p className="text-[11px] text-[var(--text-secondary)]">
                         Inscrit le {new Date(u.createdAt).toLocaleDateString('fr-FR')}
                         {u.authSource ? ` (${u.authSource})` : ''}
                         {u.lastSeenAt
-                          ? ` · Dernière activité : ${new Date(u.lastSeenAt).toLocaleDateString('fr-FR')}`
+                          ? ` · Vu le : ${new Date(u.lastSeenAt).toLocaleString('fr-FR', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}`
                           : ' · Hors-ligne / Inactif'}
                       </p>
                     </div>

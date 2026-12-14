@@ -22,11 +22,15 @@ import {
   CoverLetterResult,
   CvAnalysisResult,
   CvTemplateStyle,
+  FreelancePostKind,
+  FreelancePostRecord,
+  FreelanceProposalRecord,
   InterviewPrepResult,
   JobMatchResult,
   JobSearchResult,
   LineFeedbackItem,
   NewsletterCampaign,
+  OnlineFreelanceJobItem,
   ParsedExternalOfferResult,
   PromoTaskSubmission,
   PromoTaskType,
@@ -34,6 +38,10 @@ import {
   RecruiterFeedbackPayload,
   RelayApplicationRecord,
   SavedCvHistoryItem,
+  ScholarshipItem,
+  ScholarshipSimulationEvaluation,
+  ScholarshipSimulationHistoryItem,
+  ScholarshipSimulationPack,
   SmartNotification,
   StructuredCvData,
   SubscriptionPlan,
@@ -676,6 +684,8 @@ export function syncWorkspaceDataRequest(
     cvs?: SavedCvHistoryItem[];
     applications?: CandidateApplication[];
     locality?: string;
+    accountVaultToken?: string;
+    academy?: AcademyState;
   }
 ): Promise<{ ok: boolean }> {
   return requestJson('/api/workspace/sync', { body: payload, bearerToken });
@@ -2022,5 +2032,213 @@ export function pushDraftToUserGmailRequest(
     bearerToken,
   });
 }
+
+// --- Voice Note CV Creation ---
+export async function createCvFromVoiceRequest(payload: {
+  audioBase64: string;
+  mimeType: string;
+  targetRole?: string;
+  locality?: string;
+  language: AppLanguage;
+}): Promise<{
+  transcript: string;
+  engine: string;
+  analysis: CvAnalysisResult;
+  recreated: RecreatedCvResult;
+}> {
+  const raw = await requestJson<{
+    transcript: string;
+    engine: string;
+    analysis: Record<string, unknown>;
+    recreated: RecreatedCvResult;
+  }>('/api/cv/from-voice', {
+    body: payload,
+    timeoutMs: 65000,
+  });
+
+  const normalizedAnalysis = normalizeAnalysisResult(raw.analysis, 'CV_Vocal_EVOLYS.pdf');
+  const normalizedRecreated: RecreatedCvResult = {
+    ...raw.recreated,
+    cv: normalizeStructuredCv(raw.recreated.cv),
+    improvementsSummary: Array.isArray(raw.recreated.improvementsSummary)
+      ? raw.recreated.improvementsSummary
+      : [],
+  };
+
+  return {
+    transcript: String(raw.transcript || ''),
+    engine: String(raw.engine || 'gemini-3.5-transcribe'),
+    analysis: normalizedAnalysis,
+    recreated: normalizedRecreated,
+  };
+}
+
+// --- Scholarships Directory & Interactive Application Simulator ---
+export function searchScholarshipsRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    query?: string;
+    country?: string;
+    studyLevel?: string;
+    scope?: 'all' | 'national' | 'international';
+    field?: string;
+    language: AppLanguage;
+    refreshLive?: boolean;
+  }
+): Promise<{
+  scholarships: ScholarshipItem[];
+  groundingLinks: Array<{ title: string; url: string }>;
+  refreshedAt: string;
+}> {
+  return requestJson('/api/scholarships/search', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function fetchScholarshipSimulationsHistoryRequest(
+  bearerToken?: string | null
+): Promise<{ simulations: ScholarshipSimulationHistoryItem[] }> {
+  return requestJson('/api/scholarships/history', { method: 'GET', bearerToken });
+}
+
+export function startScholarshipSimulationRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    scholarship: ScholarshipItem;
+    cvText?: string;
+    targetRole?: string;
+    language: AppLanguage;
+  }
+): Promise<{ pack: ScholarshipSimulationPack }> {
+  return requestJson('/api/scholarships/simulate-start', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function evaluateScholarshipSimulationRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    scholarshipId: string;
+    scholarshipTitle: string;
+    scholarshipProvider: string;
+    officialUrl?: string;
+    eligibilityAnswers: Record<string, 'yes' | 'unsure' | 'no'>;
+    checkedDocs: string[];
+    totalDocsCount: number;
+    formResponses: Record<string, string>;
+    cvText?: string;
+    language: AppLanguage;
+  }
+): Promise<{
+  ok: boolean;
+  simulation: ScholarshipSimulationHistoryItem;
+  simulations: ScholarshipSimulationHistoryItem[];
+  evaluation?: ScholarshipSimulationEvaluation;
+}> {
+  return requestJson('/api/scholarships/simulate-evaluate', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+// --- Freelance & Short Missions Hub ---
+export function fetchFreelanceFeedRequest(bearerToken?: string | null): Promise<{
+  posts: FreelancePostRecord[];
+  myPosts: FreelancePostRecord[];
+  receivedProposals: FreelanceProposalRecord[];
+  sentProposals: FreelanceProposalRecord[];
+}> {
+  return requestJson('/api/freelance/feed', { method: 'GET', bearerToken });
+}
+
+export function createFreelancePostRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    kind: FreelancePostKind;
+    title: string;
+    category: string;
+    description: string;
+    skills: string[] | string;
+    budgetLabel: string;
+    durationLabel: string;
+    remote: boolean;
+    locality: string;
+    portfolioUrl?: string;
+    availabilityLabel?: string;
+  }
+): Promise<{ ok: boolean; post: FreelancePostRecord }> {
+  return requestJson('/api/freelance/posts', {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function updateFreelancePostRequest(
+  bearerToken: string | null | undefined,
+  postId: string,
+  payload: { status?: 'open' | 'paused' | 'closed'; title?: string; description?: string }
+): Promise<{ ok: boolean; post: FreelancePostRecord }> {
+  return requestJson(`/api/freelance/posts/${encodeURIComponent(postId)}`, {
+    method: 'PATCH',
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function deleteFreelancePostRequest(
+  bearerToken: string | null | undefined,
+  postId: string
+): Promise<{ ok: boolean }> {
+  return requestJson(`/api/freelance/posts/${encodeURIComponent(postId)}`, {
+    method: 'DELETE',
+    bearerToken,
+  });
+}
+
+export function connectFreelancePostRequest(
+  bearerToken: string | null | undefined,
+  postId: string,
+  payload: {
+    message: string;
+    proposedRate?: string;
+    availability?: string;
+    portfolioUrl?: string;
+    proposerHeadline?: string;
+  }
+): Promise<{ ok: boolean; proposal: FreelanceProposalRecord }> {
+  return requestJson(`/api/freelance/posts/${encodeURIComponent(postId)}/connect`, {
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function updateFreelanceProposalStatusRequest(
+  bearerToken: string | null | undefined,
+  proposalId: string,
+  payload: { status: 'in_discussion' | 'accepted' | 'declined'; ownerReply?: string }
+): Promise<{ ok: boolean; proposal: FreelanceProposalRecord }> {
+  return requestJson(`/api/freelance/proposals/${encodeURIComponent(proposalId)}/status`, {
+    method: 'PATCH',
+    body: payload,
+    bearerToken,
+  });
+}
+
+export function searchOnlineFreelanceJobsRequest(
+  bearerToken: string | null | undefined,
+  payload: { query?: string; skills?: string[]; locality?: string; language: AppLanguage }
+): Promise<{ jobs: OnlineFreelanceJobItem[]; groundingLinks: Array<{ title: string; url: string }> }> {
+  return requestJson('/api/freelance/search-online', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
 
 

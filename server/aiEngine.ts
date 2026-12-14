@@ -422,7 +422,13 @@ export async function extractTextFromUpload(
     return { text: cleaned };
   }
 
-  // 5. Image CV upload
+  // 5. Image / Camera Photo CV upload
+  if (buffer.length > 12 * 1024 * 1024) {
+    throw new HttpError(
+      413,
+      'La photo du CV dépasse 12 Mo. Veuillez compresser l’image ou prendre une photo plus légère.'
+    );
+  }
   const allowedImageExts = ['.png', '.jpg', '.jpeg', '.webp'];
   const looksLikeImage =
     normalizedMime.startsWith('image/') ||
@@ -430,12 +436,18 @@ export async function extractTextFromUpload(
   if (!looksLikeImage) {
     throw new HttpError(
       400,
-      'Format de fichier non pris en charge. Utilisez un PDF, DOCX, TXT ou une image PNG/JPG/WEBP.'
+      'Format de fichier non pris en charge. Utilisez un PDF, DOCX, TXT ou une photo PNG/JPG/WEBP.'
     );
   }
 
-  const resolvedMime =
-    normalizedMime && normalizedMime.startsWith('image/') ? normalizedMime : 'image/png';
+  let resolvedMime = 'image/jpeg';
+  if (normalizedMime === 'image/png' || lowerName.endsWith('.png')) {
+    resolvedMime = 'image/png';
+  } else if (normalizedMime === 'image/webp' || lowerName.endsWith('.webp')) {
+    resolvedMime = 'image/webp';
+  } else if (normalizedMime === 'image/jpeg' || normalizedMime === 'image/jpg' || lowerName.endsWith('.jpg') || lowerName.endsWith('.jpeg')) {
+    resolvedMime = 'image/jpeg';
+  }
   return {
     inlinePart: {
       inlineData: {
@@ -8459,6 +8471,1182 @@ Détails : ${offerSummary}`;
     evaluatedCount: candidateOffers.length,
   };
 }
+
+// ============================================================================
+// VOICE NOTE TRANSCRIPTION FOR CV CREATION (GEMINI 3.5 TRANSCRIBE)
+// ============================================================================
+
+const ALLOWED_AUDIO_MIME_TYPES = new Set([
+  'audio/webm',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/ogg',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/aac',
+]);
+
+export async function transcribeVoiceNoteAi(params: {
+  audioBase64: string;
+  mimeType?: string;
+  language: 'fr' | 'en';
+}): Promise<{ transcript: string; engine: string }> {
+  const safeInput = typeof params.audioBase64 === 'string' ? params.audioBase64.trim() : '';
+  if (!safeInput) {
+    throw new HttpError(400, 'Aucune note vocale reçue. Veuillez enregistrer votre voix.');
+  }
+
+  const rawPayload = safeInput.includes(',') ? safeInput.split(',')[1] || '' : safeInput;
+  const cleanBase64 = rawPayload.replace(/\s+/g, '');
+  if (!cleanBase64 || !/^[A-Za-z0-9+/=_-]+$/.test(cleanBase64)) {
+    throw new HttpError(400, 'Le fichier audio envoyé est invalide ou mal encodé.');
+  }
+
+  const buffer = Buffer.from(cleanBase64, 'base64');
+  if (buffer.length < 300) {
+    throw new HttpError(400, 'La note vocale est trop courte ou vide. Parlez pendant au moins 3 secondes.');
+  }
+  if (buffer.length > 15 * 1024 * 1024) {
+    throw new HttpError(413, 'La note vocale dépasse 15 Mo. Essayez un enregistrement plus court.');
+  }
+
+  const baseMime = String(params.mimeType || 'audio/webm')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const cleanMime = ALLOWED_AUDIO_MIME_TYPES.has(baseMime)
+    ? baseMime === 'audio/m4a' || baseMime === 'audio/x-m4a'
+      ? 'audio/mp4'
+      : baseMime === 'audio/x-wav'
+        ? 'audio/wav'
+        : baseMime
+    : 'audio/webm';
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    throw new HttpError(
+      503,
+      params.language === 'en'
+        ? 'Voice transcription requires server AI configuration. Please paste or use the guided form.'
+        : 'La transcription vocale nécessite la clé IA serveur. Utilisez le formulaire ou le texte libre en attendant.'
+    );
+  }
+
+  const ai = new GoogleGenAI({
+    apiKey,
+    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  });
+
+  const audioPart = {
+    inlineData: {
+      mimeType: cleanMime,
+      data: cleanBase64,
+    },
+  };
+
+  const transcribePrompt =
+    params.language === 'en'
+      ? 'Transcribe this candidate voice note verbatim into clean, well-punctuated text preserving every name, phone number, email, city, degree, employer, date, and skill mentioned.'
+      : 'Transcris fidèlement et mot pour mot cette note vocale de candidat en français propre et bien ponctué, en préservant exactement les noms, numéros de téléphone, e-mails, villes, diplômes, entreprises, dates et compétences dictées.';
+
+  try {
+    const resp = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-3.5-transcribe',
+        contents: { parts: [audioPart, { text: transcribePrompt }] },
+      }),
+      25000,
+      'Gemini 3.5 Transcribe'
+    );
+    const text = String(resp.text || '').trim();
+    if (text.length >= 12) {
+      return { transcript: text, engine: 'gemini-3.5-transcribe' };
+    }
+  } catch (err) {
+    console.warn('[EVOLYS Voice Transcribe fallback]', err instanceof Error ? err.message : err);
+  }
+
+  try {
+    const fallbackResp = await withTimeout(
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: { parts: [audioPart, { text: transcribePrompt }] },
+      }),
+      25000,
+      'Gemini 4 Audio Transcribe Fallback'
+    );
+    const fallbackText = String(fallbackResp.text || '').trim();
+    if (fallbackText.length >= 12) {
+      return { transcript: fallbackText, engine: 'gemini-4-hydrogen' };
+    }
+  } catch {
+    // Throw clean user error below
+  }
+
+  throw new HttpError(
+    422,
+    params.language === 'en'
+      ? 'Could not detect clear speech in this voice note. Please speak closer to the microphone and retry.'
+      : 'Aucune parole exploitable détectée dans cette note vocale. Parlez clairement près du micro et réessayez.'
+  );
+}
+
+// ============================================================================
+// SCHOLARSHIPS CATALOG (VERIFIED BASE + LIVE GOOGLE SEARCH GROUNDING) & SIMULATOR
+// ============================================================================
+
+export interface ScholarshipCatalogRecord {
+  id: string;
+  title: string;
+  provider: string;
+  country: string;
+  scope: 'national' | 'international';
+  studyLevels: string[];
+  fields: string[];
+  fundingSummary: string;
+  eligibilityConditions: string[];
+  requiredDocuments: string[];
+  deadlineLabel: string;
+  applicationStepsSummary: string[];
+  officialUrl: string;
+  updatedAt: string;
+  isLiveGrounded?: boolean;
+}
+
+const CURATED_SCHOLARSHIPS: ScholarshipCatalogRecord[] = [
+  {
+    id: 'sch_ci_mesrs_excellence',
+    title: 'Bourses d’Études Nationales & d’Excellence MESRS (Côte d’Ivoire)',
+    provider: 'Ministère de l’Enseignement Supérieur et de la Recherche Scientifique (DOB / DOBI)',
+    country: "Côte d'Ivoire",
+    scope: 'national',
+    studyLevels: ['Licence', 'Master', 'Doctorat', 'BTS / Cycle Ingénieur'],
+    fields: ['Toutes filières', 'Sciences & Ingénierie', 'Économie & Gestion', 'Santé'],
+    fundingSummary: 'Prise en charge totale ou partielle de la scolarité + allocation trimestrielle de subsistance.',
+    eligibilityConditions: [
+      'Être de nationalité ivoirienne et titulaire du Baccalauréat ou d’un diplôme admis en équivalence',
+      'Respecter les critères d’âge et de moyenne exigés selon le cycle (Licence ≤ 22 ans, Master ≤ 26 ans)',
+      'Avoir une inscription ou préinscription académique validée pour l’année universitaire en cours',
+    ],
+    requiredDocuments: [
+      'Extrait d’acte de naissance et copie CNI / Passeport',
+      'Copie certifiée du Baccalauréat / relevés de notes ou attestation de réussite',
+      'Certificat de scolarité ou attestation de préinscription',
+      'Lettre de motivation adressée au Ministre et formulaire en ligne imprimé',
+    ],
+    deadlineLabel: 'Campagne annuelle (souvent Juillet – Octobre)',
+    applicationStepsSummary: [
+      'Créer son dossier étudiant sur le portail officiel bourses.enseignement.gouv.ci',
+      'Téléverser les pièces scannées certifiées conformes en format PDF lisible',
+      'Imprimer la fiche de dépôt et suivre la commission d’attribution',
+    ],
+    officialUrl: 'https://www.bourses.enseignement.gouv.ci/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_mastercard_foundation',
+    title: 'Mastercard Foundation Scholars Program (Afrique & International)',
+    provider: 'Mastercard Foundation & Universités partenaires (KNUST, UCT, Ashesi, UCAD, Sciences Po, McGill...)',
+    country: 'Afrique / International',
+    scope: 'international',
+    studyLevels: ['Licence', 'Master'],
+    fields: ['Leadership', 'Tech & Ingénierie', 'Agriculture', 'Politiques publiques', 'Gestion'],
+    fundingSummary: 'Bourse complète 100 % : frais de scolarité, logement, billet d’avion, ordinateur, assurance santé et mentorat.',
+    eligibilityConditions: [
+      'Démontrer un fort potentiel de leadership et d’engagement communautaire en Afrique',
+      'Justifier de résultats académiques solides et de besoins financiers réels',
+      'Être admis dans l’une des universités partenaires du programme',
+    ],
+    requiredDocuments: [
+      'Dossier académique complet (relevés des 3 dernières années et diplômes)',
+      'Essais de leadership et d’impact social (comment vous aiderez votre communauté)',
+      '2 lettres de recommandation (académique + engagement associatif)',
+      'Preuve de situation financière familiale et pièce d’identité',
+    ],
+    deadlineLabel: 'Selon université partenaire (Octobre – Février)',
+    applicationStepsSummary: [
+      'Choisir l’université partenaire éligible à votre filière (Master ou Licence)',
+      'Soumettre d’abord l’admission académique puis cocher l’option Mastercard Foundation Scholarship',
+      'Préparer des essais authentiques centrés sur des actions concrètes déjà réalisées',
+    ],
+    officialUrl: 'https://mastercardfdn.org/all/scholars/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_france_eiffel',
+    title: 'Bourse d’Excellence Eiffel (Campus France)',
+    provider: 'Ministère français de l’Europe et des Affaires étrangères / Campus France',
+    country: 'France',
+    scope: 'international',
+    studyLevels: ['Master', 'Doctorat'],
+    fields: ['Droit & Économie', 'Sciences de l’Ingénieur', 'Transitions écologiques', 'Numérique'],
+    fundingSummary: 'Allocation mensuelle (1 181 € Master / 1 800 € Doctorat) + billet A/R + protection sociale (hors frais de scolarité).',
+    eligibilityConditions: [
+      'Ne pas avoir la nationalité française (candidatures internationales uniquement)',
+      'Âge maximum : 27 ans pour le volet Master, 32 ans pour le volet Doctorat',
+      'Être impérativement présenté(e) par un établissement d’enseignement supérieur français',
+    ],
+    requiredDocuments: [
+      'CV détaillé orienté résultats académiques et projets',
+      'Relevés de notes certifiés et classement de promotion si disponible',
+      'Projet professionnel structuré expliquant l’apport pour votre pays',
+      'Test de langue (TCF / DELF B2-C1 ou IELTS selon programme) et lettres de recommandation',
+    ],
+    deadlineLabel: 'Dépôt universités : Novembre – Début Janvier',
+    applicationStepsSummary: [
+      'Contacter le service des relations internationales d’une université ou école française dès Octobre',
+      'Obtenir l’accord de l’établissement pour porter votre dossier Eiffel auprès de Campus France',
+      'Valider en parallèle la procédure Études en France si votre pays y est rattaché',
+    ],
+    officialUrl: 'https://www.campusfrance.org/fr/le-programme-de-bourses-france-excellence-eiffel',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_daad_epos',
+    title: 'Bourses DAAD EPOS — Développement Durable (Allemagne)',
+    provider: 'DAAD (Deutscher Akademischer Austauschdienst)',
+    country: 'Allemagne',
+    scope: 'international',
+    studyLevels: ['Master', 'Doctorat'],
+    fields: ['Ingénierie', 'Environnement', 'Santé publique', 'Économie du développement', 'Urbanisme'],
+    fundingSummary: '934 €/mois (Master) ou 1 300 €/mois (Doctorat), billet d’avion, assurance et cours d’allemand pris en charge.',
+    eligibilityConditions: [
+      'Diplôme de Licence / Bachelor (généralement avec mention bien / top tiers)',
+      'Minimum 2 ans d’expérience professionnelle pertinente après le premier diplôme',
+      'Certificat de langue exigé par le cursus (IELTS / TOEFL pour l’anglais ou DSH/TestDaF)',
+    ],
+    requiredDocuments: [
+      'Formulaire DAAD officiel rempli et signé à la main (daté)',
+      'CV au format Europass sans trou chronologique',
+      'Lettre de motivation (max 2 pages) reliée au développement de votre pays',
+      'Attestations de travail officielles prouvant les 2+ ans d’expérience + lettres de recommandation employeur',
+    ],
+    deadlineLabel: 'Août – Novembre selon le master choisi',
+    applicationStepsSummary: [
+      'Consulter la brochure officielle EPOS et sélectionner 1 à 3 masters cibles',
+      'Postuler directement sur le portail de chaque université allemande (pas au siège DAAD)',
+      'Inclure impérativement les preuves d’expérience professionnelle signées et datées',
+    ],
+    officialUrl: 'https://www.daad.de/en/studying-in-germany/scholarships/daad-funding-programmes/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_chevening_uk',
+    title: 'Chevening Scholarships (Royaume-Uni)',
+    provider: 'UK Foreign, Commonwealth & Development Office (FCDO)',
+    country: 'Royaume-Uni',
+    scope: 'international',
+    studyLevels: ['Master'],
+    fields: ['Toutes filières (Master 1 an)'],
+    fundingSummary: '100 % frais universitaires + allocation mensuelle de vie + vols A/R + frais de visa.',
+    eligibilityConditions: [
+      'Avoir au moins 2 ans (2 800 heures) d’expérience professionnelle (emplois, stages ou bénévolat qualifié)',
+      'Détenir un diplôme de niveau Bachelor/Licence donnant accès à un Master britannique',
+      'S’engager à retourner dans son pays au moins 2 ans après la fin des études',
+    ],
+    requiredDocuments: [
+      '4 essais obligatoires (Leadership, Networking, Studying in the UK, Career Plan)',
+      '3 choix de Masters britanniques éligibles',
+      'Diplômes & relevés traduits en anglais + 2 références nominatives',
+    ],
+    deadlineLabel: 'Août – Novembre chaque année',
+    applicationStepsSummary: [
+      'Préparer 4 essais narratifs précis (méthode STAR) sur le portail chevening.org',
+      'Soumettre séparément vos demandes d’admission dans 3 universités britanniques',
+      'Passer l’entretien à l’ambassade britannique si présélectionné(e)',
+    ],
+    officialUrl: 'https://www.chevening.org/scholarships/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_erasmus_mundus',
+    title: 'Erasmus Mundus Joint Masters (Union Européenne)',
+    provider: 'Commission Européenne (EACEA)',
+    country: 'Europe (Multi-pays)',
+    scope: 'international',
+    studyLevels: ['Master'],
+    fields: ['Data & IA', 'Énergies', 'Santé', 'Économie', 'Sciences sociales', 'Biotechnologie'],
+    fundingSummary: 'Exonération totale des frais + 1 400 €/mois pendant 24 mois + frais de voyage et installation.',
+    eligibilityConditions: [
+      'Être titulaire d’une Licence / Bachelor (ou en dernière année avant remise du diplôme)',
+      'Excellente maîtrise de l’anglais (IELTS / TOEFL selon le consortium)',
+      'Ouvert à toutes les nationalités sans limite d’âge stricte',
+    ],
+    requiredDocuments: [
+      'Passeport et formulaire en ligne du consortium choisi',
+      'Relevés de notes officiels traduits en anglais + copie certifiée du diplôme',
+      'Lettre de motivation adaptée au parcours multi-universités + 2 lettres de recommandation',
+    ],
+    deadlineLabel: 'Octobre – Février selon les programmes',
+    applicationStepsSummary: [
+      'Filtrer le catalogue officiel Erasmus Mundus par mot-clé de spécialité',
+      'Postuler sur le site propre de jusqu’à 3 consortiums différents (maximum autorisé)',
+      'Mettre en avant votre mobilité et votre projet de recherche de fin d’études',
+    ],
+    officialUrl: 'https://www.eacea.ec.europa.eu/scholarships/erasmus-mundus-catalogue_en',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_auf_francophonie',
+    title: 'Bourses & Allocations de Mobilité AUF (Francophonie)',
+    provider: 'Agence Universitaire de la Francophonie (AUF)',
+    country: 'Espace Francophone / Afrique / Canada / Europe',
+    scope: 'international',
+    studyLevels: ['Master', 'Doctorat', 'Post-doctorat'],
+    fields: ['Toutes disciplines francophones', 'Recherche appliquée', 'Numérique éducatif'],
+    fundingSummary: 'Allocation mensuelle de mobilité, prise en charge du voyage et assurance selon le programme régional.',
+    eligibilityConditions: [
+      'Être inscrit ou rattaché à un établissement membre de l’AUF (Afrique de l’Ouest, Centrale, Maghreb...)',
+      'Présenter un projet de recherche ou de formation validé par les universités d’origine et d’accueil',
+    ],
+    requiredDocuments: [
+      'CV académique complet et attestations d’inscription',
+      'Projet de recherche ou programme de stage signé par les directeurs/encadreurs',
+      'Lettre d’acceptation de l’établissement d’accueil francophone',
+    ],
+    deadlineLabel: 'Appels ouverts tout au long de l’année par région',
+    applicationStepsSummary: [
+      'Consulter les appels à candidatures sur le site officiel auf.org (filtre Afrique de l’Ouest / International)',
+      'Obtenir l’accord écrit d’un encadreur ou laboratoire d’accueil',
+      'Déposer le formulaire numérique complet avant la clôture de l’appel',
+    ],
+    officialUrl: 'https://www.auf.org/nos-appels-d-offres/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_amci_maroc',
+    title: 'Bourses de Coopération AMCI (Étudier au Maroc)',
+    provider: 'Agence Marocaine de Coopération Internationale (AMCI)',
+    country: 'Maroc (pour étudiants africains & partenaires)',
+    scope: 'international',
+    studyLevels: ['Licence', 'Master', 'Cycle Ingénieur', 'Médecine', 'Formation professionnelle'],
+    fields: ['Ingénierie', 'Commerce & Gestion', 'Médecine', 'Agronomie', 'Formation technique'],
+    fundingSummary: 'Exonération des frais d’inscription publique + bourse mensuelle AMCI + accès cité universitaire.',
+    eligibilityConditions: [
+      'Avoir obtenu le Baccalauréat ou Licence avec mention (souvent ≥ 12/20 ou Mention Assez Bien/Bien)',
+      'Passer obligatoirement par la sélection officielle du ministère / commission nationale des bourses de votre pays',
+    ],
+    requiredDocuments: [
+      'Copies légalisées du Baccalauréat et relevés de notes',
+      'Certificat médical complet + extrait de casier judiciaire + acte de naissance',
+      'Passeport valide et 4 photos d’identité récentes',
+    ],
+    deadlineLabel: 'Campagne nationale Mai – Août',
+    applicationStepsSummary: [
+      'Déposer votre dossier auprès du ministère de l’enseignement supérieur / direction des bourses de votre pays',
+      'Classer vos vœux de filières compatibles avec votre série de Bac ou Licence',
+      'Attendre la liste officielle de mise à disposition AMCI avant le départ',
+    ],
+    officialUrl: 'https://www.amci.ma/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_jica_abe_mext',
+    title: 'Bourses MEXT & Initiative ABE (Japon)',
+    provider: 'Gouvernement du Japon (MEXT / JICA)',
+    country: 'Japon',
+    scope: 'international',
+    studyLevels: ['Licence', 'Master', 'Doctorat', 'Formation Technique'],
+    fields: ['Sciences & Tech', 'Business & Industrie', 'IA', 'Gestion publique'],
+    fundingSummary: '100 % frais de scolarité + 117 000 à 145 000 JPY/mois + billet d’avion A/R.',
+    eligibilityConditions: [
+      'Excellents résultats scolaires et âge limite respecté (Licence < 25 ans, Recherche < 35 ans)',
+      'Passer par la présélection de l’Ambassade du Japon dans votre pays (MEXT) ou bureau JICA (ABE)',
+    ],
+    requiredDocuments: [
+      'Formulaire officiel MEXT + Plan de recherche détaillé (Field of Study)',
+      'Relevés de notes certifiés, diplômes et lettre de recommandation du doyen/directeur',
+      'Certificat médical officiel au format prescrit par l’ambassade',
+    ],
+    deadlineLabel: 'Avril – Juin (Ambassades du Japon)',
+    applicationStepsSummary: [
+      'Télécharger le dossier sur le site de l’Ambassade du Japon dans votre pays',
+      'Préparer les tests écrits (Anglais/Maths/Japonais selon catégorie) puis l’entretien',
+      'Solliciter ensuite l’acceptation provisoire d’une université japonaise',
+    ],
+    officialUrl: 'https://www.studyinjapan.go.jp/en/planning/scholarship/',
+    updatedAt: '2026-12-01',
+  },
+  {
+    id: 'sch_swiss_excellence',
+    title: 'Bourses d’Excellence de la Confédération Suisse (CFBE)',
+    provider: 'Secrétariat d’État à la formation, à la recherche et à l’innovation (SEFRI)',
+    country: 'Suisse',
+    scope: 'international',
+    studyLevels: ['Doctorat', 'Post-doctorat', 'Recherche', 'Master Arts'],
+    fields: ['Toutes disciplines', 'Sciences & Ingénierie', 'Économie & Gestion', 'Arts & Recherche'],
+    fundingSummary: '1 920 CHF/mois + exemption frais de scolarité + assurance maladie + allocation logement.',
+    eligibilityConditions: [
+      'Être titulaire d’un Master reconnu et avoir trouvé un(e) professeur(e) d’accueil dans une université suisse',
+      'Avoir moins de 35 ans pour le doctorat / bourse de recherche',
+    ],
+    requiredDocuments: [
+      'Lettre de soutien officielle d’un professeur hôte en Suisse',
+      'Proposition de recherche détaillée (max 5 pages) + CV académique + liste de publications',
+      '2 lettres de recommandation confidentielles + diplômes certifiés',
+    ],
+    deadlineLabel: 'Septembre – Novembre auprès de l’Ambassade de Suisse',
+    applicationStepsSummary: [
+      'Identifier et contacter un directeur de recherche suisse dès Juin – Août pour obtenir sa lettre d’invitation',
+      'Retirer le dossier spécifique auprès de l’Ambassade de Suisse de votre pays',
+      'Déposer les exemplaires papier/PDF complets avant la date limite locale',
+    ],
+    officialUrl: 'https://www.sbfi.admin.ch/sbfi/fr/home/formation/bourses/bourses-d-excellence-de-la-confederation-suisse-pour-chercheurs-.html',
+    updatedAt: '2026-12-01',
+  },
+];
+
+function sanitizeScholarshipUrl(raw: unknown): string {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
+
+export async function searchScholarshipsAi(params: {
+  query?: string;
+  country?: string;
+  studyLevel?: string;
+  scope?: 'all' | 'national' | 'international';
+  field?: string;
+  language: 'fr' | 'en';
+  refreshLive?: boolean;
+}): Promise<{ scholarships: ScholarshipCatalogRecord[]; groundingLinks: Array<{ title: string; url: string }>; refreshedAt: string }> {
+  const query = String(params.query || '').trim();
+  const country = String(params.country || '').trim();
+  const studyLevel = String(params.studyLevel || '').trim();
+  const scope = params.scope === 'national' || params.scope === 'international' ? params.scope : 'all';
+  const field = String(params.field || '').trim();
+  const isEn = params.language === 'en';
+
+  const filterCatalog = (items: ScholarshipCatalogRecord[]) =>
+    items.filter((item) => {
+      if (scope !== 'all' && item.scope !== scope) return false;
+      if (country && !`${item.country} ${item.title} ${item.provider}`.toLowerCase().includes(country.toLowerCase())) {
+        return false;
+      }
+      if (studyLevel && !item.studyLevels.some((l) => l.toLowerCase().includes(studyLevel.toLowerCase()))) {
+        return false;
+      }
+      if (field && !`${item.fields.join(' ')} ${item.title} ${item.fundingSummary}`.toLowerCase().includes(field.toLowerCase())) {
+        return false;
+      }
+      if (query) {
+        const hay = `${item.title} ${item.provider} ${item.country} ${item.fields.join(' ')} ${item.studyLevels.join(' ')} ${item.fundingSummary}`.toLowerCase();
+        const terms = query.toLowerCase().split(/\s+/).filter((t) => t.length >= 2);
+        if (terms.length > 0 && !terms.some((t) => hay.includes(t))) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+  let liveItems: ScholarshipCatalogRecord[] = [];
+  const groundingLinks: Array<{ title: string; url: string }> = [];
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  const shouldSearchLive = Boolean(
+    apiKey && apiKey !== 'MY_GEMINI_API_KEY' && (params.refreshLive || query || country || field)
+  );
+
+  if (shouldSearchLive && apiKey) {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const currentYear = new Date().getFullYear();
+      const searchPrompt = `${
+        isEn
+          ? `Use Google Search to find real, active academic scholarships (${currentYear}/${currentYear + 1}) matching:`
+          : `Utilise Google Search pour recenser des bourses d'études réelles et actives (${currentYear}/${currentYear + 1}) correspondant à :`
+      }
+- Recherche : ${query || 'Bourses d’études Licence Master Doctorat nationales et internationales'}
+- Zone / Pays : ${country || (scope === 'national' ? "Côte d'Ivoire / Afrique de l'Ouest" : 'National & International')}
+- Niveau : ${studyLevel || 'Licence, Master, Doctorat'}
+- Domaine : ${field || 'Toutes filières'}
+
+Retourne UNIQUEMENT un JSON valide avec au maximum 6 bourses réelles vérifiées :
+{
+  "scholarships": [
+    {
+      "title": string,
+      "provider": string,
+      "country": string,
+      "scope": "national" | "international",
+      "studyLevels": string[],
+      "fields": string[],
+      "fundingSummary": string,
+      "eligibilityConditions": string[],
+      "requiredDocuments": string[],
+      "deadlineLabel": string,
+      "applicationStepsSummary": string[],
+      "officialUrl": string
+    }
+  ]
+}`;
+
+      const resp = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: searchPrompt,
+          config: { tools: [{ googleSearch: {} }] },
+        }),
+        16000,
+        'Gemini Scholarships Grounding'
+      );
+
+      const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      if (Array.isArray(chunks)) {
+        for (const ch of chunks) {
+          const web = (ch as { web?: { uri?: string; title?: string } })?.web;
+          const cleanUrl = sanitizeScholarshipUrl(web?.uri);
+          if (cleanUrl) {
+            groundingLinks.push({
+              title: String(web?.title || cleanUrl).slice(0, 120),
+              url: cleanUrl,
+            });
+          }
+        }
+      }
+
+      const obj = extractJsonObject(resp.text ?? '{}');
+      const rawArr = Array.isArray(obj.scholarships) ? obj.scholarships : [];
+      liveItems = rawArr
+        .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
+        .map((s, idx) => {
+          const rec = s as Record<string, unknown>;
+          const safeUrl = sanitizeScholarshipUrl(rec.officialUrl);
+          return {
+            id: `sch_live_${Date.now()}_${idx}`,
+            title: String(rec.title || '').trim().slice(0, 180),
+            provider: String(rec.provider || 'Organisme officiel').trim().slice(0, 160),
+            country: String(rec.country || country || 'International').trim().slice(0, 80),
+            scope: rec.scope === 'national' ? 'national' : 'international',
+            studyLevels: Array.isArray(rec.studyLevels) && rec.studyLevels.length > 0
+              ? rec.studyLevels.map(String).slice(0, 5)
+              : [studyLevel || 'Master'],
+            fields: Array.isArray(rec.fields) && rec.fields.length > 0
+              ? rec.fields.map(String).slice(0, 5)
+              : [field || 'Toutes filières'],
+            fundingSummary: String(rec.fundingSummary || 'Voir conditions de financement sur le portail officiel.').trim().slice(0, 260),
+            eligibilityConditions: Array.isArray(rec.eligibilityConditions) && rec.eligibilityConditions.length > 0
+              ? rec.eligibilityConditions.map(String).slice(0, 5)
+              : ['Vérifier les critères académiques et d’âge sur le site officiel'],
+            requiredDocuments: Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
+              ? rec.requiredDocuments.map(String).slice(0, 6)
+              : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
+            deadlineLabel: String(rec.deadlineLabel || 'Consulter la date limite sur le portail officiel').trim().slice(0, 120),
+            applicationStepsSummary: Array.isArray(rec.applicationStepsSummary) && rec.applicationStepsSummary.length > 0
+              ? rec.applicationStepsSummary.map(String).slice(0, 4)
+              : ['Créer un dossier sur le portail officiel', 'Téléverser les pièces requises', 'Soumettre avant clôture'],
+            officialUrl: safeUrl || groundingLinks[0]?.url || '',
+            updatedAt: new Date().toISOString().slice(0, 10),
+            isLiveGrounded: true,
+          };
+        });
+    } catch (err) {
+      console.warn('[EVOLYS Scholarships search fallback]', err instanceof Error ? err.message : err);
+    }
+  }
+
+  const matchedCurated = filterCatalog(CURATED_SCHOLARSHIPS);
+  const seenTitles = new Set<string>();
+  const combined: ScholarshipCatalogRecord[] = [];
+  for (const item of [...liveItems, ...matchedCurated]) {
+    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 40);
+    if (!key || seenTitles.has(key)) continue;
+    seenTitles.add(key);
+    combined.push(item);
+  }
+
+  return {
+    scholarships: combined.length > 0 ? combined : CURATED_SCHOLARSHIPS.slice(0, 8),
+    groundingLinks: groundingLinks.slice(0, 6),
+    refreshedAt: new Date().toISOString(),
+  };
+}
+
+export interface ScholarshipSimulationPackServer {
+  scholarshipId: string;
+  scholarshipTitle: string;
+  provider: string;
+  officialUrl: string;
+  eligibilityQuestions: Array<{
+    id: string;
+    question: string;
+    criterionHint: string;
+    expectedPositiveAnswer: string;
+  }>;
+  dossierChecklist: Array<{
+    id: string;
+    label: string;
+    required: boolean;
+    preparationTip: string;
+  }>;
+  simulatedFormFields: Array<{
+    id: string;
+    label: string;
+    promptGuide: string;
+    placeholder: string;
+    recommendedMinWords: number;
+  }>;
+  portalWalkthroughSteps: string[];
+}
+
+export async function generateScholarshipSimulationAi(params: {
+  scholarship: ScholarshipCatalogRecord;
+  cvText?: string;
+  targetRole?: string;
+  language: 'fr' | 'en';
+}): Promise<ScholarshipSimulationPackServer> {
+  const s = params.scholarship;
+  const isEn = params.language === 'en';
+
+  const fallbackPack: ScholarshipSimulationPackServer = {
+    scholarshipId: s.id,
+    scholarshipTitle: s.title,
+    provider: s.provider,
+    officialUrl: s.officialUrl,
+    eligibilityQuestions: (s.eligibilityConditions.length > 0
+      ? s.eligibilityConditions
+      : [
+          isEn
+            ? 'Do you hold the required prior diploma / academic average?'
+            : 'Disposez-vous du diplôme requis et d’un bon dossier académique ?',
+          isEn
+            ? 'Do you meet the age and nationality requirements?'
+            : 'Respectez-vous les conditions d’âge, de nationalité et de langue ?',
+        ]
+    )
+      .slice(0, 4)
+      .map((cond, idx) => ({
+        id: `elig_${idx + 1}`,
+        question: isEn
+          ? `Condition ${idx + 1}: Do you satisfy this requirement — "${cond}"?`
+          : `Critère ${idx + 1} : Remplissez-vous cette condition — « ${cond} » ?`,
+        criterionHint: cond,
+        expectedPositiveAnswer: isEn ? 'Yes / Confirmed' : 'Oui / Confirmé',
+      })),
+    dossierChecklist: (s.requiredDocuments.length > 0
+      ? s.requiredDocuments
+      : [
+          'CV académique / professionnel à jour',
+          'Relevés de notes et dernier diplôme certifiés',
+          'Lettre de motivation / projet d’études',
+          'Pièce d’identité ou Passeport valide',
+        ]
+    ).map((doc, idx) => ({
+      id: `doc_${idx + 1}`,
+      label: doc,
+      required: true,
+      preparationTip: isEn
+        ? 'Scan cleanly as a single legible PDF (< 2 MB).'
+        : 'Numérisez en PDF propre et lisible (< 2 Mo), nom de fichier clair.',
+    })),
+    simulatedFormFields: [
+      {
+        id: 'study_project',
+        label: isEn
+          ? '1. Study Plan & Motivation for this specific scholarship'
+          : '1. Projet d’études & Motivation pour cette bourse précise',
+        promptGuide: isEn
+          ? `Explain why you are choosing ${s.title} (${s.country}) and how it aligns with your academic path.`
+          : `Expliquez pourquoi vous choisissez ${s.title} (${s.country}) et la cohérence avec votre parcours.`,
+        placeholder: isEn
+          ? 'My academic goal in applying to this program is...'
+          : 'Mon objectif académique en postulant à cette bourse est de...',
+        recommendedMinWords: 40,
+      },
+      {
+        id: 'impact_plan',
+        label: isEn
+          ? '2. Concrete Impact & Career Return Plan'
+          : '2. Impact concret & Projet professionnel après la bourse',
+        promptGuide: isEn
+          ? 'Committees favor candidates with a clear concrete impact plan in their country or field.'
+          : 'Les jurys sélectionnent en priorité les candidats ayant un projet d’impact concret pour leur secteur ou pays.',
+        placeholder: isEn
+          ? 'After completing these studies, I intend to contribute by...'
+          : 'À l’issue de cette formation, je compte mettre ces compétences au service de...',
+        recommendedMinWords: 35,
+      },
+      {
+        id: 'personal_proof',
+        label: isEn
+          ? '3. Key Academic/Leadership Proof from your CV'
+          : '3. Preuve forte issue de votre CV (résultat, projet, engagement)',
+        promptGuide: isEn
+          ? 'Cite one concrete project, grade, internship, or associative action proving your readiness.'
+          : 'Citez une réalisation concrète (stage, moyenne, projet, engagement associatif) prouvant votre sérieux.',
+        placeholder: isEn
+          ? 'During my recent experience / project, I achieved...'
+          : 'Lors de mon parcours / stage / projet, j’ai concrètement réalisé...',
+        recommendedMinWords: 25,
+      },
+    ],
+    portalWalkthroughSteps:
+      s.applicationStepsSummary.length > 0
+        ? s.applicationStepsSummary
+        : [
+            isEn
+              ? `Open the official portal (${s.officialUrl || s.provider}) and create your applicant account.`
+              : `Ouvrez le portail officiel (${s.officialUrl || s.provider}) et créez votre espace candidat.`,
+            isEn
+              ? 'Prepare all certified PDF documents before starting the final online upload.'
+              : 'Rassemblez toutes les pièces certifiées en PDF avant de démarrer le dépôt en ligne.',
+            isEn
+              ? 'Copy your refined motivation essay below, double-check deadlines, and submit at least 48h early.'
+              : 'Copiez votre texte validé ci-dessous, relisez chaque champ et validez 48h avant la date limite.',
+          ],
+  };
+
+  try {
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: isEn
+        ? 'You are an expert international scholarship advisor at EVOLYS. Build a realistic application simulator for the target scholarship. Return ONLY valid JSON matching the exact schema.'
+        : 'Tu es un conseiller expert en bourses d’études chez EVOLYS. Génère un simulateur réaliste de candidature pour cette bourse précise. Retourne UNIQUEMENT un JSON valide.',
+      userPrompt: `Bourse ciblée : ${s.title} (${s.provider} · ${s.country})
+Financement : ${s.fundingSummary}
+Conditions : ${s.eligibilityConditions.join(' ; ')}
+Pièces : ${s.requiredDocuments.join(' ; ')}
+${params.targetRole ? `Filière / objectif du candidat : ${params.targetRole}\n` : ''}${params.cvText ? `Extrait du CV du candidat :\n${params.cvText.slice(0, 2200)}` : ''}
+
+Retourne ce JSON exact :
+{
+  "eligibilityQuestions": [{ "id": string, "question": string, "criterionHint": string, "expectedPositiveAnswer": string }],
+  "dossierChecklist": [{ "id": string, "label": string, "required": boolean, "preparationTip": string }],
+  "simulatedFormFields": [{ "id": string, "label": string, "promptGuide": string, "placeholder": string, "recommendedMinWords": number }],
+  "portalWalkthroughSteps": string[]
+}`,
+    });
+
+    const d = aiResp?.data;
+    if (d && Array.isArray(d.simulatedFormFields) && d.simulatedFormFields.length >= 2) {
+      return {
+        ...fallbackPack,
+        eligibilityQuestions:
+          Array.isArray(d.eligibilityQuestions) && d.eligibilityQuestions.length >= 2
+            ? d.eligibilityQuestions.slice(0, 5).map((rawQ: unknown, i: number) => {
+                const q = (rawQ && typeof rawQ === 'object' ? rawQ : {}) as Record<string, unknown>;
+                return {
+                  id: String(q.id || `elig_${i + 1}`),
+                  question: String(q.question || ''),
+                  criterionHint: String(q.criterionHint || ''),
+                  expectedPositiveAnswer: String(q.expectedPositiveAnswer || (isEn ? 'Yes' : 'Oui')),
+                };
+              })
+            : fallbackPack.eligibilityQuestions,
+        dossierChecklist:
+          Array.isArray(d.dossierChecklist) && d.dossierChecklist.length >= 2
+            ? d.dossierChecklist.slice(0, 8).map((rawC: unknown, i: number) => {
+                const c = (rawC && typeof rawC === 'object' ? rawC : {}) as Record<string, unknown>;
+                return {
+                  id: String(c.id || `doc_${i + 1}`),
+                  label: String(c.label || ''),
+                  required: c.required !== false,
+                  preparationTip: String(c.preparationTip || ''),
+                };
+              })
+            : fallbackPack.dossierChecklist,
+        simulatedFormFields: d.simulatedFormFields.slice(0, 4).map((rawF: unknown, i: number) => {
+          const f = (rawF && typeof rawF === 'object' ? rawF : {}) as Record<string, unknown>;
+          return {
+            id: String(f.id || `field_${i + 1}`),
+            label: String(f.label || `Question ${i + 1}`),
+            promptGuide: String(f.promptGuide || ''),
+            placeholder: String(f.placeholder || ''),
+            recommendedMinWords: Number(f.recommendedMinWords || 35),
+          };
+        }),
+        portalWalkthroughSteps:
+          Array.isArray(d.portalWalkthroughSteps) && d.portalWalkthroughSteps.length >= 2
+            ? d.portalWalkthroughSteps.map(String).slice(0, 6)
+            : fallbackPack.portalWalkthroughSteps,
+      };
+    }
+  } catch {
+    // Use structured deterministic simulator pack
+  }
+
+  return fallbackPack;
+}
+
+export interface ScholarshipSimulationEvaluationServer {
+  readinessScore: number;
+  eligibilityVerdict: 'admissible' | 'a_renforcer' | 'incomplet';
+  verdictSummary: string;
+  strengths: string[];
+  missingOrWeakPoints: string[];
+  documentAlerts: string[];
+  rewrittenMotivationDraft: string;
+  nextRealSteps: string[];
+}
+
+export async function evaluateScholarshipSimulationAi(params: {
+  scholarshipTitle: string;
+  scholarshipProvider: string;
+  officialUrl?: string;
+  eligibilityAnswers: Record<string, 'yes' | 'unsure' | 'no'>;
+  checkedDocs: string[];
+  totalDocsCount: number;
+  formResponses: Record<string, string>;
+  cvText?: string;
+  candidateName?: string;
+  language: 'fr' | 'en';
+}): Promise<ScholarshipSimulationEvaluationServer> {
+  const isEn = params.language === 'en';
+  const eligVals = Object.values(params.eligibilityAnswers || {});
+  const yesCount = eligVals.filter((v) => v === 'yes').length;
+  const noCount = eligVals.filter((v) => v === 'no').length;
+  const docRatio =
+    params.totalDocsCount > 0 ? Math.min(1, params.checkedDocs.length / params.totalDocsCount) : 0.5;
+  const responseEntries = Object.entries(params.formResponses || {});
+  const totalWords = responseEntries
+    .map(([, v]) => String(v || '').trim().split(/\s+/).filter(Boolean).length)
+    .reduce((a, b) => a + b, 0);
+
+  let baselineScore = Math.round(
+    (eligVals.length > 0 ? (yesCount / eligVals.length) * 35 : 22) +
+      docRatio * 30 +
+      Math.min(35, Math.round((totalWords / 110) * 35))
+  );
+  if (noCount > 0) baselineScore = Math.min(baselineScore, 62);
+  baselineScore = Math.max(18, Math.min(98, baselineScore));
+
+  const verdict: 'admissible' | 'a_renforcer' | 'incomplet' =
+    noCount > 0 || baselineScore < 55
+      ? 'incomplet'
+      : baselineScore >= 76 && docRatio >= 0.7
+        ? 'admissible'
+        : 'a_renforcer';
+
+  const combinedUserEssays = responseEntries
+    .map(([k, v]) => `${k}: ${String(v || '').trim()}`)
+    .filter(Boolean)
+    .join('\n\n');
+
+  const fallbackEvaluation: ScholarshipSimulationEvaluationServer = {
+    readinessScore: baselineScore,
+    eligibilityVerdict: verdict,
+    verdictSummary: isEn
+      ? verdict === 'admissible'
+        ? `Strong simulation (${baselineScore}/100): your profile, documents, and answers align well with ${params.scholarshipTitle}.`
+        : verdict === 'a_renforcer'
+          ? `Promising simulation (${baselineScore}/100): reinforce your essay specifics and missing documents before submitting on the official portal.`
+          : `Incomplete readiness (${baselineScore}/100): key eligibility criteria or required documents need attention first.`
+      : verdict === 'admissible'
+        ? `Dossier simulé solide (${baselineScore}/100) : votre profil, vos pièces et votre projet sont alignés avec ${params.scholarshipTitle}.`
+        : verdict === 'a_renforcer'
+          ? `Simulation prometteuse (${baselineScore}/100) : précisez vos résultats chiffrés et finalisez les pièces manquantes avant le dépôt officiel.`
+          : `Dossier à compléter (${baselineScore}/100) : certains critères d’éligibilité ou justificatifs obligatoires restent à sécuriser.`,
+    strengths: [
+      ...(yesCount > 0
+        ? [
+            isEn
+              ? `${yesCount} eligibility condition(s) confirmed.`
+              : `${yesCount} critère(s) d’éligibilité déjà confirmé(s).`,
+          ]
+        : []),
+      ...(totalWords >= 50
+        ? [
+            isEn
+              ? 'Structured motivation answers provided with clear career direction.'
+              : 'Réponses argumentées démontrant une vraie intention de parcours.',
+          ]
+        : []),
+    ],
+    missingOrWeakPoints: [
+      ...(noCount > 0
+        ? [
+            isEn
+              ? `${noCount} strict eligibility criterion marked "No" — verify waiver rules or alternative programs.`
+              : `${noCount} critère(s) marqué(s) « Non » — vérifiez les conditions exactes sur le portail officiel avant de déposer.`,
+          ]
+        : []),
+      ...(totalWords < 70
+        ? [
+            isEn
+              ? 'Flesh out your study plan and community impact with concrete numbers and dates.'
+              : 'Développez davantage votre projet d’études et votre plan d’impact concret (ajoutez des exemples réels et chiffrés).',
+          ]
+        : []),
+    ],
+    documentAlerts:
+      params.checkedDocs.length < params.totalDocsCount
+        ? [
+            isEn
+              ? `${params.totalDocsCount - params.checkedDocs.length} required document(s) still unchecked — gather certified PDFs before opening the portal.`
+              : `Il vous reste ${params.totalDocsCount - params.checkedDocs.length} pièce(s) à réunir et certifier en PDF lisible.`,
+          ]
+        : [
+            isEn
+              ? 'All checklist documents marked ready!'
+              : 'Toutes les pièces de la checklist sont prêtes pour le dépôt !',
+          ],
+    rewrittenMotivationDraft: isEn
+      ? `Dear Selection Committee for ${params.scholarshipTitle},\n\nI am writing to submit my candidacy with ${params.scholarshipProvider}. Drawing on my academic background${params.candidateName ? ` (${params.candidateName})` : ''}, my study project focuses on deepening practical expertise that directly supports sustainable impact in my community.\n\n${combinedUserEssays || 'I have prepared my full academic records and clear professional objectives to succeed in this program and contribute actively upon graduation.'}\n\nThank you for considering my application.\nSincerely,\n${params.candidateName || 'Candidate'}`
+      : `Madame, Monsieur les Membres du Jury de ${params.scholarshipTitle},\n\nJ’ai l’honneur de vous soumettre ma candidature auprès de ${params.scholarshipProvider}. Fort(e) de mon parcours${params.candidateName ? ` (${params.candidateName})` : ''}, mon projet d’études vise à acquérir des compétences avancées directement applicables à des défis concrets dans mon secteur et mon pays.\n\n${combinedUserEssays || 'J’ai préparé l’ensemble de mes justificatifs académiques et défini un plan de carrière rigoureux garantissant ma réussite au sein de ce programme.'}\n\nJe vous prie d’agréer l’expression de ma haute considération.\n${params.candidateName || 'Le/La Candidat(e)'}`,
+    nextRealSteps: [
+      params.officialUrl
+        ? isEn
+          ? `Open official portal: ${params.officialUrl}`
+          : `Ouvrir le portail officiel : ${params.officialUrl}`
+        : isEn
+          ? `Visit ${params.scholarshipProvider} official website`
+          : `Accéder au site officiel de ${params.scholarshipProvider}`,
+      isEn
+        ? 'Name every PDF file clearly (e.g. LASTNAME_Transcripts.pdf) and submit 48 hours before deadline.'
+        : 'Nommez chaque PDF proprement (ex : NOM_Releves_Notes.pdf) et soumettez votre dossier au moins 48h avant la clôture.',
+    ],
+  };
+
+  try {
+    const aiResp = await runResilientJsonAi({
+      systemPrompt: isEn
+        ? 'You are a senior international scholarship committee reviewer at EVOLYS. Evaluate the candidate simulation honestly and craft a ready-to-paste motivation statement strictly grounded in their inputs and CV (never invent fake grades/awards). Return ONLY valid JSON.'
+        : 'Tu es un évaluateur expert de dossiers de bourses d’études chez EVOLYS. Évalue honnêtement cette simulation et rédige un texte de motivation prêt à copier fidèle aux informations réelles du candidat (n’invente aucune note ni aucun diplôme). Retourne UNIQUEMENT un JSON valide.',
+      userPrompt: `Bourse : ${params.scholarshipTitle} (${params.scholarshipProvider})
+Candidat : ${params.candidateName || 'Candidat'}
+Éligibilité déclarée : ${JSON.stringify(params.eligibilityAnswers)}
+Pièces prêtes : ${params.checkedDocs.length}/${params.totalDocsCount} (${params.checkedDocs.join(', ')})
+Réponses du candidat dans le simulateur :
+"""
+${combinedUserEssays.slice(0, 4500)}
+"""
+${params.cvText ? `CV du candidat :\n${params.cvText.slice(0, 2200)}` : ''}
+
+Retourne UNIQUEMENT ce JSON :
+{
+  "readinessScore": number (0-100),
+  "eligibilityVerdict": "admissible" | "a_renforcer" | "incomplet",
+  "verdictSummary": string,
+  "strengths": string[],
+  "missingOrWeakPoints": string[],
+  "documentAlerts": string[],
+  "rewrittenMotivationDraft": string,
+  "nextRealSteps": string[]
+}`,
+    });
+
+    const d = aiResp?.data;
+    if (d && typeof d.verdictSummary === 'string' && d.verdictSummary.trim()) {
+      const v = String(d.eligibilityVerdict || verdict);
+      return {
+        readinessScore: Math.max(15, Math.min(99, Number(d.readinessScore || baselineScore))),
+        eligibilityVerdict:
+          v === 'admissible' || v === 'incomplet' || v === 'a_renforcer' ? v : verdict,
+        verdictSummary: String(d.verdictSummary).trim(),
+        strengths: Array.isArray(d.strengths) && d.strengths.length > 0 ? d.strengths.map(String) : fallbackEvaluation.strengths,
+        missingOrWeakPoints:
+          Array.isArray(d.missingOrWeakPoints) && d.missingOrWeakPoints.length > 0
+            ? d.missingOrWeakPoints.map(String)
+            : fallbackEvaluation.missingOrWeakPoints,
+        documentAlerts:
+          Array.isArray(d.documentAlerts) && d.documentAlerts.length > 0
+            ? d.documentAlerts.map(String)
+            : fallbackEvaluation.documentAlerts,
+        rewrittenMotivationDraft:
+          typeof d.rewrittenMotivationDraft === 'string' && d.rewrittenMotivationDraft.trim().length >= 80
+            ? d.rewrittenMotivationDraft.trim()
+            : fallbackEvaluation.rewrittenMotivationDraft,
+        nextRealSteps:
+          Array.isArray(d.nextRealSteps) && d.nextRealSteps.length > 0
+            ? d.nextRealSteps.map(String)
+            : fallbackEvaluation.nextRealSteps,
+      };
+    }
+  } catch {
+    // Deterministic fallback evaluation above
+  }
+
+  return fallbackEvaluation;
+}
+
+// ============================================================================
+// ONLINE FREELANCE JOBS SEARCH (GROUNDED + REMOTE MISSIONS)
+// ============================================================================
+
+export interface OnlineFreelanceJobItem {
+  id: string;
+  title: string;
+  clientOrPlatform: string;
+  budgetLabel: string;
+  durationLabel: string;
+  skills: string[];
+  remote: boolean;
+  summary: string;
+  applyUrl: string;
+  source: string;
+}
+
+export async function searchOnlineFreelanceJobsAi(params: {
+  query?: string;
+  skills?: string[];
+  locality?: string;
+  language: 'fr' | 'en';
+}): Promise<{ jobs: OnlineFreelanceJobItem[]; groundingLinks: Array<{ title: string; url: string }> }> {
+  const query = String(params.query || '').trim();
+  const skills = Array.isArray(params.skills) ? params.skills.filter(Boolean).slice(0, 8) : [];
+  const locality = String(params.locality || "Côte d'Ivoire").trim();
+  const isEn = params.language === 'en';
+
+  const groundingLinks: Array<{ title: string; url: string }> = [];
+  const apiKey = process.env.GEMINI_API_KEY;
+
+  if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+    try {
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+      });
+      const prompt = `${
+        isEn
+          ? 'Use Google Search to find 6 real, current online freelance missions / remote contract opportunities matching:'
+          : 'Utilise Google Search pour trouver 6 vraies missions freelance en ligne / contrats courts à distance disponibles actuellement correspondant à :'
+      }
+- Métier / Requête : ${query || skills.join(', ') || 'Développeur, Designer, Rédacteur, Assistant virtuel, Marketing, Comptabilité'}
+- Compétences : ${skills.join(', ') || 'Polyvalent'}
+- Localisation / Fuseau : ${locality} / Remote International
+
+Retourne UNIQUEMENT un JSON valide :
+{
+  "jobs": [
+    {
+      "title": string,
+      "clientOrPlatform": string,
+      "budgetLabel": string,
+      "durationLabel": string,
+      "skills": string[],
+      "remote": boolean,
+      "summary": string,
+      "applyUrl": string,
+      "source": string
+    }
+  ]
+}`;
+
+      const resp = await withTimeout(
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: prompt,
+          config: { tools: [{ googleSearch: {} }] },
+        }),
+        16000,
+        'Gemini Online Freelance Search'
+      );
+
+      const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks;
+      if (Array.isArray(chunks)) {
+        for (const ch of chunks) {
+          const web = (ch as { web?: { uri?: string; title?: string } })?.web;
+          const cleanUrl = sanitizeScholarshipUrl(web?.uri);
+          if (cleanUrl) {
+            groundingLinks.push({
+              title: String(web?.title || cleanUrl).slice(0, 120),
+              url: cleanUrl,
+            });
+          }
+        }
+      }
+
+      const obj = extractJsonObject(resp.text ?? '{}');
+      const rawJobs = Array.isArray(obj.jobs) ? obj.jobs : [];
+      const mapped: OnlineFreelanceJobItem[] = rawJobs
+        .filter((j) => j && typeof j === 'object' && String((j as Record<string, unknown>).title || '').trim())
+        .slice(0, 8)
+        .map((j, idx) => {
+          const rec = j as Record<string, unknown>;
+          const safeUrl = sanitizeScholarshipUrl(rec.applyUrl);
+          return {
+            id: `fl_web_${Date.now()}_${idx}`,
+            title: String(rec.title || '').trim().slice(0, 160),
+            clientOrPlatform: String(rec.clientOrPlatform || rec.source || 'Plateforme Freelance').trim().slice(0, 120),
+            budgetLabel: String(rec.budgetLabel || (isEn ? 'Negotiable / Hourly' : 'Sur devis / TJM')).trim().slice(0, 80),
+            durationLabel: String(rec.durationLabel || (isEn ? 'Short contract' : 'Mission courte')).trim().slice(0, 80),
+            skills: Array.isArray(rec.skills) ? rec.skills.map(String).slice(0, 6) : skills.slice(0, 4),
+            remote: rec.remote !== false,
+            summary: String(rec.summary || '').trim().slice(0, 320),
+            applyUrl: safeUrl || groundingLinks[idx]?.url || groundingLinks[0]?.url || 'https://www.malt.fr/',
+            source: String(rec.source || 'Web Search').trim().slice(0, 60),
+          };
+        });
+
+      if (mapped.length > 0) {
+        return { jobs: mapped, groundingLinks: groundingLinks.slice(0, 6) };
+      }
+    } catch (err) {
+      console.warn('[EVOLYS Online Freelance Search fallback]', err instanceof Error ? err.message : err);
+    }
+  }
+
+  // Fallback to verified remote freelance boards tailored to the query so users always get actionable portals
+  const qEnc = encodeURIComponent(query || skills[0] || 'freelance');
+  return {
+    jobs: [
+      {
+        id: 'fl_board_malt',
+        title: isEn
+          ? `Remote Freelance Missions: ${query || skills[0] || 'Digital & Consulting'}`
+          : `Missions freelance actives : ${query || skills[0] || 'Numérique & Conseil'}`,
+        clientOrPlatform: 'Malt (Europe & Afrique Francophone Remote)',
+        budgetLabel: isEn ? 'Daily rate / Fixed fee' : 'TJM ou Forfait projet',
+        durationLabel: isEn ? '1 week to 6 months' : '1 semaine à 6 mois',
+        skills: skills.length > 0 ? skills.slice(0, 4) : ['Freelance', 'Remote'],
+        remote: true,
+        summary: isEn
+          ? 'Browse verified corporate remote freelance missions matching your exact skills.'
+          : 'Accédez directement aux missions d’entreprises compatibles avec votre profil sur Malt.',
+        applyUrl: `https://www.malt.fr/s?q=${qEnc}`,
+        source: 'Malt',
+      },
+      {
+        id: 'fl_board_upwork',
+        title: isEn
+          ? `International Remote Contracts: ${query || skills[0] || 'All Specialties'}`
+          : `Contrats internationaux en ligne : ${query || skills[0] || 'Toutes spécialités'}`,
+        clientOrPlatform: 'Upwork Global Remote',
+        budgetLabel: isEn ? 'Hourly / Milestone ($)' : 'Tarif horaire / Jalons ($)',
+        durationLabel: isEn ? 'Flexible short-term' : 'Court terme ou récurrent',
+        skills: skills.length > 0 ? skills.slice(0, 4) : ['Remote', 'International'],
+        remote: true,
+        summary: isEn
+          ? 'Global client briefs paid in USD with escrow milestone protection.'
+          : 'Missions internationales payées en USD avec paiement sécurisé par jalons.',
+        applyUrl: `https://www.upwork.com/nx/search/jobs/?q=${qEnc}`,
+        source: 'Upwork',
+      },
+      {
+        id: 'fl_board_comeup',
+        title: isEn
+          ? `Micro-services & Quick Gigs: ${query || skills[0] || 'Services'}`
+          : `Prestations courtes & Micro-services : ${query || skills[0] || 'Services en ligne'}`,
+        clientOrPlatform: 'ComeUp (Francophone)',
+        budgetLabel: isEn ? 'Fixed service packages' : 'Prestations à la tâche (€)',
+        durationLabel: isEn ? '2 to 7 days' : '2 à 7 jours',
+        skills: skills.length > 0 ? skills.slice(0, 4) : ['Service en ligne', 'Francophone'],
+        remote: true,
+        summary: isEn
+          ? 'Offer quick digital services (design, writing, admin, web, spreadsheets) to fast-moving clients.'
+          : 'Trouvez ou proposez des prestations rapides en français (gestion, rédaction, design, Excel, dev).',
+        applyUrl: `https://comeup.com/fr/search?q=${qEnc}`,
+        source: 'ComeUp',
+      },
+    ],
+    groundingLinks: [],
+  };
+}
+
 
 
 

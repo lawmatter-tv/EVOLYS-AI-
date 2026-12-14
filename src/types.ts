@@ -376,7 +376,9 @@ export type NotificationCategory =
   | 'warning'
   | 'promo_reward'
   | 'academy'
-  | 'boutique';
+  | 'boutique'
+  | 'scholarship'
+  | 'freelance';
 
 export interface SmartNotification {
   id: string;
@@ -395,6 +397,8 @@ export interface SmartNotification {
     | 'academy'
     | 'missions'
     | 'boutique'
+    | 'scholarships'
+    | 'freelance'
     | 'settings'
     | 'admin';
   meta?: {
@@ -523,6 +527,24 @@ export interface AdminUserOverview {
   isAdmin: boolean;
   authSource?: string;
   lastSeenAt?: string;
+  lastActionLabel?: string;
+  lastActionAt?: string;
+  academyCoursesCount?: number;
+  academyXp?: number;
+  draftsCount?: number;
+  cvTitles?: string[];
+}
+
+export interface AdminActivityLogEntry {
+  id: string;
+  uid: string;
+  userName: string;
+  userEmail: string;
+  actionType: string;
+  label: string;
+  detail?: string;
+  view?: string;
+  createdAt: string;
 }
 
 export type PromoTaskType = 'promo_video' | 'promo_poster' | 'social_share';
@@ -812,6 +834,7 @@ export interface AdminOverviewPayload {
   boutiqueOrders?: BoutiqueOrder[];
   academyDocuments?: AcademySourceDocument[];
   academyCommunityCourses?: CommunityAcademyCourse[];
+  activityLogs?: AdminActivityLogEntry[];
   adminMailConfig?: AdminMailConfigStatus;
   auditInfo?: {
     totalRegisteredExact: number;
@@ -820,6 +843,7 @@ export interface AdminOverviewPayload {
     supabaseAuthUsersCount: number;
     cloudStoreDriver: 'supabase' | 'kv' | 'disk_only';
     isEphemeralVercelTmp: boolean;
+    cloudSyncError?: string;
     lastHydratedAt?: string;
     lastFlushedAt?: string;
     lastAutoApplyCronDate?: string;
@@ -906,4 +930,134 @@ export interface AutoDraftsPayload {
     total: number;
   };
 }
+
+export interface ScholarshipItem {
+  id: string;
+  title: string;
+  provider: string;
+  country: string;
+  scope: 'national' | 'international';
+  studyLevels: string[];
+  fields: string[];
+  fundingSummary: string;
+  eligibilityConditions: string[];
+  requiredDocuments: string[];
+  deadlineLabel: string;
+  applicationStepsSummary: string[];
+  officialUrl: string;
+  updatedAt: string;
+  isLiveGrounded?: boolean;
+}
+
+export interface ScholarshipSimulationPack {
+  scholarshipId: string;
+  scholarshipTitle: string;
+  provider: string;
+  officialUrl: string;
+  eligibilityQuestions: Array<{
+    id: string;
+    question: string;
+    criterionHint: string;
+    expectedPositiveAnswer: string;
+  }>;
+  dossierChecklist: Array<{
+    id: string;
+    label: string;
+    required: boolean;
+    preparationTip: string;
+  }>;
+  simulatedFormFields: Array<{
+    id: string;
+    label: string;
+    promptGuide: string;
+    placeholder: string;
+    recommendedMinWords: number;
+  }>;
+  portalWalkthroughSteps: string[];
+}
+
+export interface ScholarshipSimulationEvaluation {
+  readinessScore: number;
+  eligibilityVerdict: 'admissible' | 'a_renforcer' | 'incomplet';
+  verdictSummary: string;
+  strengths: string[];
+  missingOrWeakPoints: string[];
+  documentAlerts: string[];
+  rewrittenMotivationDraft: string;
+  nextRealSteps: string[];
+}
+
+export interface ScholarshipSimulationHistoryItem {
+  id: string;
+  userUid: string;
+  scholarshipId: string;
+  scholarshipTitle: string;
+  provider: string;
+  officialUrl?: string;
+  evaluation: ScholarshipSimulationEvaluation;
+  createdAt: string;
+}
+
+export type FreelancePostKind = 'talent_offer' | 'client_mission' | 'recruiter_gig';
+
+export interface FreelancePostRecord {
+  id: string;
+  ownerUid: string;
+  authorName: string;
+  authorEmail: string;
+  authorPhone?: string;
+  kind: FreelancePostKind;
+  title: string;
+  category: string;
+  description: string;
+  skills: string[];
+  budgetLabel: string;
+  durationLabel: string;
+  remote: boolean;
+  locality: string;
+  portfolioUrl?: string;
+  availabilityLabel?: string;
+  status: 'open' | 'paused' | 'closed';
+  applicationsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FreelanceProposalRecord {
+  id: string;
+  postId: string;
+  postTitle: string;
+  postKind: FreelancePostKind;
+  postOwnerUid: string;
+  postOwnerName: string;
+  postOwnerEmail?: string;
+  postOwnerPhone?: string;
+  proposerUid: string;
+  proposerName: string;
+  proposerEmail: string;
+  proposerPhone?: string;
+  proposerHeadline?: string;
+  message: string;
+  proposedRate?: string;
+  availability?: string;
+  portfolioUrl?: string;
+  status: 'pending' | 'in_discussion' | 'accepted' | 'declined';
+  ownerReply?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OnlineFreelanceJobItem {
+  id: string;
+  title: string;
+  clientOrPlatform: string;
+  budgetLabel: string;
+  durationLabel: string;
+  skills: string[];
+  remote: boolean;
+  summary: string;
+  applyUrl: string;
+  source: string;
+}
+
 
