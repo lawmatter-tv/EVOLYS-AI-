@@ -999,8 +999,13 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                         <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
                           <span className="text-[var(--accent-text)]">
                             {item.provider}
-                            {item.isLiveGrounded ? (isEn ? ' · Live Google' : ' · Google Live') : ''}
+                            {item.isLiveGrounded ? (isEn ? ' · Live Web' : ' · Web en direct') : ''}
                           </span>
+                          {item.updatedAt && (
+                            <span className="font-mono-tabular text-[11px] text-[var(--text-secondary)]">
+                              · {isEn ? 'Published' : 'Publié le'} {item.updatedAt}
+                            </span>
+                          )}
                           {typeof item.matchScore === 'number' && (
                             <span className="font-mono-tabular text-[var(--status-ok)]">
                               · {isEn ? 'Profile Match:' : 'Pertinence profil :'} {item.matchScore}%

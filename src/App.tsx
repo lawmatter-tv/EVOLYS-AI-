@@ -3219,6 +3219,22 @@ export default function App() {
 
                 <PWAInstallButton variant="header" language={language} />
 
+                {currentUser.isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('admin')}
+                    title="Console Admin EVOLYS"
+                    aria-label="Console Admin EVOLYS"
+                    className={`md:hidden min-h-[34px] min-w-[34px] inline-flex items-center justify-center p-1.5 rounded-full tg-glass-pill active:scale-[0.97] transition-all shrink-0 cursor-pointer ${
+                      activeView === 'admin'
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'text-[var(--accent-text)]'
+                    }`}
+                  >
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => setActiveView('import')}
@@ -4044,6 +4060,36 @@ export default function App() {
                   </button>
                 </div>
 
+                {currentUser.isAdmin && (
+                  <div className="tg-group overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('admin');
+                        setMobileDrawerOpen(false);
+                      }}
+                      className="tg-row-btn"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="tg-icon-tile bg-[var(--accent)]">
+                          <ShieldCheck className="w-4 h-4" />
+                        </span>
+                        <div className="text-left min-w-0">
+                          <span className="block text-sm font-bold text-[var(--accent-text)] truncate">
+                            Console Admin EVOLYS
+                          </span>
+                          <span className="block text-[11px] text-[var(--text-secondary)] truncate">
+                            {isEn
+                              ? 'Users, SMTP, Vault, Push, Boutique & Academy'
+                              : 'Utilisateurs, SMTP, Coffre, Push, Boutique & Academy'}
+                          </span>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                    </button>
+                  </div>
+                )}
+
                 {/* Group 1: Outils CV & IA */}
                 <div className="tg-group overflow-hidden divide-y divide-[var(--border-hairline)]">
                   {[
@@ -4159,17 +4205,6 @@ export default function App() {
                       color: '#8E8E93',
                       run: () => setActiveView('settings'),
                     },
-                    ...(currentUser.isAdmin
-                      ? [
-                          {
-                            id: 'admin' as const,
-                            label: 'Console Admin EVOLYS',
-                            icon: ShieldCheck,
-                            color: '#1C1C1E',
-                            run: () => setActiveView('admin'),
-                          },
-                        ]
-                      : []),
                   ].map((item) => {
                     const Icon = item.icon;
                     return (

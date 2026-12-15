@@ -2041,7 +2041,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full lg:w-auto shrink-0">
             <button
               type="button"
               onClick={() => void handleManualCloudBackup()}
@@ -2051,22 +2051,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ? `Dernière sauvegarde cloud à ${lastCloudSyncAt}`
                   : 'Sauvegarder comptes, contacts et candidatures dans le coffre cloud'
               }
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl sm:rounded-full hover:border-[var(--accent)] whitespace-nowrap cursor-pointer transition-colors"
             >
-              {syncingVault ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
-              <span>{isEn ? 'Cloud Vault' : 'Coffre Cloud'}</span>
+              {syncingVault ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Cloud className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />}
+              <span className="truncate">{isEn ? 'Cloud Vault' : 'Coffre Cloud'}</span>
             </button>
             <button
               type="button"
               onClick={() => setMailPanelOpen((o) => !o)}
-              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl sm:rounded-full border whitespace-nowrap cursor-pointer transition-colors ${
                 overview?.adminMailConfig?.configured
                   ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/50 text-[var(--status-ok)]'
                   : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
               }`}
             >
-              <KeyRound className="w-3.5 h-3.5" />
-              <span>
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">
                 {overview?.adminMailConfig?.configured
                   ? `${overview.adminMailConfig.provider.toUpperCase()} Auto`
                   : 'Gmail / iCloud'}
@@ -2074,18 +2074,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
             <button
               type="button"
+              onClick={() => setSection('users')}
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl sm:rounded-full hover:border-[var(--accent)] whitespace-nowrap cursor-pointer transition-colors"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0" />
+              <span className="truncate">{isEn ? 'Audit & Batch' : 'Audit & Batch'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => void loadOverview(false)}
               disabled={loading}
-              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+              className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-xl sm:rounded-full hover:border-[var(--accent)] whitespace-nowrap cursor-pointer transition-colors"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              {isEn ? 'Refresh' : 'Actualiser'}
+              <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${loading ? 'animate-spin' : ''}`} />
+              <span className="truncate">{isEn ? 'Refresh' : 'Actualiser'}</span>
             </button>
           </div>
         </div>
 
         <div className="pt-2 border-t border-[var(--border-hairline)]">
-          <div className="flex items-center md:flex-wrap gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl overflow-x-auto md:overflow-visible no-scrollbar w-full">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 p-1.5 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl w-full">
             {(
               [
                 {
@@ -2165,25 +2173,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   key={tab.id}
                   type="button"
                   onClick={() => setSection(tab.id)}
-                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-full whitespace-nowrap cursor-pointer transition-colors ${
+                  className={`min-h-[38px] w-full sm:w-auto inline-flex items-center justify-between sm:justify-start gap-1.5 px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-xl sm:rounded-full cursor-pointer transition-colors ${
                     section === tab.id
                       ? 'bg-[var(--accent)] text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-surface)] sm:bg-transparent'
                   }`}
                 >
-                  <Icon
-                    className="w-3.5 h-3.5"
-                    style={
-                      section === tab.id
-                        ? { color: '#ffffff' }
-                        : tab.id === 'moderation' && tab.alert
-                          ? { color: 'var(--status-err)' }
-                          : { color: 'var(--accent-text)' }
-                    }
-                  />
-                  <span>{tab.label}</span>
+                  <span className="inline-flex items-center gap-1.5 min-w-0">
+                    <Icon
+                      className="w-3.5 h-3.5 shrink-0"
+                      style={
+                        section === tab.id
+                          ? { color: '#ffffff' }
+                          : tab.id === 'moderation' && tab.alert
+                            ? { color: 'var(--status-err)' }
+                            : { color: 'var(--accent-text)' }
+                      }
+                    />
+                    <span className="truncate">{tab.label}</span>
+                  </span>
                   <span
-                    className={`font-mono-tabular text-[10px] px-1.5 py-0.5 rounded-full ${
+                    className={`font-mono-tabular text-[10px] px-1.5 py-0.5 rounded-full shrink-0 ${
                       section === tab.id ? 'bg-white/20 text-white' : 'bg-[var(--bg-elevated)]'
                     }`}
                     style={
@@ -2578,7 +2588,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </section>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl sm:rounded-full w-full sm:w-fit">
               {(
                 [
                   { id: 'all', label: 'Toutes' },
@@ -3005,7 +3015,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     : ''}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto shrink-0">
                 {isFirebaseCloudEnabled() && !canRunAdminFirestoreRealtime() && (
                   <button
                     type="button"
@@ -3169,7 +3179,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full w-fit">
+            <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-2xl sm:rounded-full w-full sm:w-fit">
               {(
                 [
                   { id: 'all', label: `Tous (${overview.stats.totalUsers})` },
@@ -3495,7 +3505,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-5 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit">
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl sm:rounded-full w-full sm:w-fit">
                 {(
                   [
                     { id: 'all', label: `Tous (${overview.companyContacts.length})` },
@@ -3999,7 +4009,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 Destinataires
               </label>
-              <div className="flex flex-wrap gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full w-fit">
+              <div className="flex flex-wrap gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl sm:rounded-full w-full sm:w-fit">
                 {(
                   [
                     { id: 'all', label: `Tous (${overview.users.length})` },

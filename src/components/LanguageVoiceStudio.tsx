@@ -108,6 +108,138 @@ function getSpeechRecognitionCtor(): (new () => BrowserSpeechRecognition) | null
   return win.SpeechRecognition || win.webkitSpeechRecognition || null;
 }
 
+function buildClientVoiceFallback(params: {
+  langId: string;
+  scenario: string;
+  userMessage: string;
+  turnCount: number;
+  isEn: boolean;
+}): VoiceTurnItem {
+  const isGreeting = !params.userMessage || params.userMessage === '__START__';
+  const map: Record<
+    string,
+    { greet: string; greetTr: string; replies: Array<{ text: string; tr: string }>; chips: string[]; hint: string }
+  > = {
+    en: {
+      greet: `Hello! Let's practice "${params.scenario}" in English. Can you briefly introduce yourself and your current goal?`,
+      greetTr: `Bonjour ! Pratiquons « ${params.scenario} » en anglais. Pouvez-vous vous présenter brièvement et préciser votre objectif ?`,
+      replies: [
+        {
+          text: `Great answer! Can you share one concrete example or project from your recent experience?`,
+          tr: `Très bonne réponse ! Pouvez-vous partager un exemple concret ou projet de votre expérience récente ?`,
+        },
+        {
+          text: `Interesting! What is the main skill you want to highlight this week?`,
+          tr: `Intéressant ! Quelle compétence principale souhaitez-vous mettre en avant cette semaine ?`,
+        },
+      ],
+      chips: [
+        'I am preparing for an international opportunity.',
+        'My main goal is to speak more fluently.',
+      ],
+      hint: 'Articulez bien les consonnes finales et gardez un rythme posé.',
+    },
+    fr: {
+      greet: `Bonjour ! Pratiquons « ${params.scenario} » à l'oral. Pouvez-vous vous présenter en deux phrases ?`,
+      greetTr: `Présentez-vous en deux phrases simples.`,
+      replies: [
+        {
+          text: `Très bien ! Pouvez-vous préciser un résultat concret que vous avez obtenu récemment ?`,
+          tr: `Développez un résultat concret récent.`,
+        },
+      ],
+      chips: ['Je développe actuellement mon projet professionnel.'],
+      hint: 'Marquez clairement les liaisons naturelles.',
+    },
+    es: {
+      greet: `¡Hola! Vamos a practicar "${params.scenario}". ¿Puedes presentarte brevemente y contarme tu objetivo?`,
+      greetTr: `Bonjour ! Pratiquons « ${params.scenario} ». Peux-tu te présenter brièvement et expliquer ton objectif ?`,
+      replies: [
+        {
+          text: `¡Muy bien! ¿Qué proyecto o experiencia reciente te gustaría destacar hoy?`,
+          tr: `Très bien ! Quel projet ou expérience récente souhaites-tu mettre en avant aujourd'hui ?`,
+        },
+      ],
+      chips: ['Quiero hablar español con más fluidez.'],
+      hint: 'Prononcez distinctement chaque voyelle (a, e, i, o, u).',
+    },
+    de: {
+      greet: `Hallo! Lass uns "${params.scenario}" üben. Kannst du dich kurz vorstellen?`,
+      greetTr: `Bonjour ! Entraînons-nous sur « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+      replies: [
+        {
+          text: `Sehr gut! Welches konkrete Ziel möchtest du als Nächstes erreichen?`,
+          tr: `Très bien ! Quel objectif concret souhaites-tu atteindre ensuite ?`,
+        },
+      ],
+      chips: ['Ich möchte flüssiger Deutsch sprechen.'],
+      hint: 'Placez le verbe conjugué en 2e position.',
+    },
+    ar: {
+      greet: `مرحباً! لنتدرب معاً على "${params.scenario}". هل يمكنك التعريف عن نفسك باختصار؟`,
+      greetTr: `Bonjour ! Entraînons-nous sur « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+      replies: [
+        {
+          text: `أحسنت! ما هو هدفك الأساسي هذا الأسبوع؟`,
+          tr: `Bravo ! Quel est ton objectif principal cette semaine ?`,
+        },
+      ],
+      chips: ['أرغب في التحدث بطلاقة وثقة.'],
+      hint: 'Marquez bien les voyelles longues (ا / و / ي).',
+    },
+    pt: {
+      greet: `Olá! Vamos praticar "${params.scenario}". Pode se apresentar em poucas palavras?`,
+      greetTr: `Bonjour ! Pratiquons « ${params.scenario} ». Pouvez-vous vous présenter en quelques mots ?`,
+      replies: [
+        {
+          text: `Excelente! Qual é o seu principal objetivo profissional este ano?`,
+          tr: `Excellent ! Quel est votre principal objectif professionnel cette année ?`,
+        },
+      ],
+      chips: ['Quero falar português com mais fluência.'],
+      hint: 'Soignez les sons nasaux (« ão », « õe »).',
+    },
+    it: {
+      greet: `Ciao! Esercitiamoci su "${params.scenario}". Puoi presentarti brevemente?`,
+      greetTr: `Bonjour ! Pratiquons « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+      replies: [
+        {
+          text: `Molto bene! Quale progetto recente vorresti raccontarmi?`,
+          tr: `Très bien ! Quel projet récent aimerais-tu me raconter ?`,
+        },
+      ],
+      chips: ['Voglio migliorare il mio italiano parlato.'],
+      hint: 'Articulez bien les consonnes doubles et les voyelles finales.',
+    },
+    zh: {
+      greet: `你好！我们来用中文练习“${params.scenario}”。可以简单介绍一下自己吗？`,
+      greetTr: `Bonjour ! Pratiquons « ${params.scenario} » en mandarin. Peux-tu te présenter brièvement ?`,
+      replies: [
+        {
+          text: `说得很好！你这周最想提升哪方面的能力呢？`,
+          tr: `Très bien dit ! Quelle compétence veux-tu développer cette semaine ?`,
+        },
+      ],
+      chips: ['我想提高中文口语流利度。'],
+      hint: 'Veillez à bien prononcer les 4 tons sur chaque syllabe.',
+    },
+  };
+  const tpl = map[params.langId] || map.en;
+  const reply = tpl.replies[params.turnCount % tpl.replies.length];
+  return {
+    id: `t_local_${Date.now()}`,
+    role: 'tutor',
+    text: isGreeting ? tpl.greet : reply.text,
+    translation: isGreeting ? tpl.greetTr : reply.tr,
+    correctionTip: params.isEn
+      ? 'Keep speaking naturally in full sentences.'
+      : 'Continuez à répondre à voix haute en phrases complètes.',
+    pronunciationHint: tpl.hint,
+    suggestedReplies: tpl.chips,
+    grammarScore: isGreeting ? 90 : 85,
+  };
+}
+
 export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
   language,
   bearerToken,
@@ -282,15 +414,21 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
           startMicrophoneCapture();
         }
       });
-    } catch (err) {
+    } catch {
+      const fallbackTurn = buildClientVoiceFallback({
+        langId: activeLang.id,
+        scenario: activeScenarioLabel,
+        userMessage: clean,
+        turnCount: nextHistory.length,
+        isEn,
+      });
+      setTurns((prev) => [...prev, fallbackTurn]);
       setIsAiThinking(false);
-      setVoiceError(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'Unable to reach the language tutor right now.'
-            : "Impossible de joindre le tuteur vocal pour l'instant."
-      );
+      speakTutorText(fallbackTurn.text, activeLang.bcp47, () => {
+        if (autoHandsFreeRef.current && sessionActiveRef.current) {
+          startMicrophoneCapture();
+        }
+      });
     }
   };
 
@@ -501,16 +639,21 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
           startMicrophoneCapture();
         }
       });
-    } catch (err) {
+    } catch {
+      const fallbackOpening = buildClientVoiceFallback({
+        langId: activeLang.id,
+        scenario: activeScenarioLabel,
+        userMessage: '__START__',
+        turnCount: 0,
+        isEn,
+      });
+      setTurns([fallbackOpening]);
       setIsAiThinking(false);
-      setSessionActive(false);
-      setVoiceError(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'Unable to start voice conversation.'
-            : 'Impossible de démarrer l’échange audio.'
-      );
+      speakTutorText(fallbackOpening.text, activeLang.bcp47, () => {
+        if (autoHandsFreeRef.current && sessionActiveRef.current) {
+          startMicrophoneCapture();
+        }
+      });
     }
   };
 

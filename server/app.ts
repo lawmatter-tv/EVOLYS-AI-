@@ -13936,35 +13936,45 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
   });
 
   app.post('/api/academy/language-chat', async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      await ensureStoreHydrated();
-      const uid = resolveOptionalAuthUid(req);
-      const store = readStore();
-      const user = uid ? store.users[uid] : undefined;
+    const targetLanguage = String(req.body?.targetLanguage || 'English').trim().slice(0, 40);
+    const targetLanguageCode = String(req.body?.targetLanguageCode || 'en-US').trim().slice(0, 16);
+    const level: 'beginner' | 'intermediate' | 'advanced' =
+      req.body?.level === 'advanced'
+        ? 'advanced'
+        : req.body?.level === 'intermediate'
+          ? 'intermediate'
+          : 'beginner';
+    const scenario = String(
+      req.body?.scenario || 'Entretien & Conversation quotidienne'
+    )
+      .trim()
+      .slice(0, 120);
+    const userMessage = String(req.body?.userMessage || '').trim().slice(0, 900);
+    const uiLanguage: 'fr' | 'en' = req.body?.uiLanguage === 'en' ? 'en' : 'fr';
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+    const history = rawHistory
+      .slice(-8)
+      .filter((h: unknown) => h && typeof h === 'object')
+      .map((h: Record<string, unknown>) => ({
+        role: (h.role === 'tutor' ? 'tutor' : 'user') as 'user' | 'tutor',
+        text: String(h.text || '').slice(0, 260),
+      }));
 
-      const targetLanguage = String(req.body?.targetLanguage || 'English').trim().slice(0, 40);
-      const targetLanguageCode = String(req.body?.targetLanguageCode || 'en-US').trim().slice(0, 16);
-      const level =
-        req.body?.level === 'advanced'
-          ? 'advanced'
-          : req.body?.level === 'intermediate'
-            ? 'intermediate'
-            : 'beginner';
-      const scenario = String(
-        req.body?.scenario || 'Entretien & Conversation quotidienne'
-      )
-        .trim()
-        .slice(0, 120);
-      const userMessage = String(req.body?.userMessage || '').trim().slice(0, 900);
-      const uiLanguage: 'fr' | 'en' = req.body?.uiLanguage === 'en' ? 'en' : 'fr';
-      const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
-      const history = rawHistory
-        .slice(-8)
-        .filter((h: unknown) => h && typeof h === 'object')
-        .map((h: Record<string, unknown>) => ({
-          role: (h.role === 'tutor' ? 'tutor' : 'user') as 'user' | 'tutor',
-          text: String(h.text || '').slice(0, 260),
-        }));
+    try {
+      let uid = resolveOptionalAuthUid(req);
+      let store = readStore();
+      let user = uid ? store.users[uid] : undefined;
+
+      // Only race a quick non-blocking hydration if caller has a token and profile isn't hydrated yet
+      if (!user && req.headers.authorization) {
+        await Promise.race([
+          ensureStoreHydrated().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 1100)),
+        ]);
+        uid = resolveOptionalAuthUid(req);
+        store = readStore();
+        user = uid ? store.users[uid] : undefined;
+      }
 
       const result = await languageVoiceChatTurnAi({
         targetLanguage,
@@ -13980,7 +13990,21 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
 
       res.json(result);
     } catch (err) {
-      handleApiError(res, err);
+      console.warn('[EVOLYS language-chat route recovery]', err instanceof Error ? err.message : err);
+      try {
+        const safeFallback = await languageVoiceChatTurnAi({
+          targetLanguage,
+          targetLanguageCode,
+          level,
+          scenario,
+          userMessage,
+          history,
+          uiLanguage,
+        });
+        res.json(safeFallback);
+      } catch (innerErr) {
+        handleApiError(res, innerErr);
+      }
     }
   });
 

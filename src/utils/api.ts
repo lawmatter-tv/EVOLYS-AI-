@@ -221,6 +221,9 @@ async function requestJson<T>(
       } else if (res.status === 404 && !data.error) {
         serverMsg =
           'Route API introuvable (404). Vérifiez que le backend Vercel (/api/index.ts) est bien déployé.';
+      } else if ((res.status === 502 || res.status === 503 || res.status === 504) && !data.error) {
+        serverMsg =
+          'Le serveur cloud met trop de temps à répondre (502). Réessayez dans un instant.';
       }
       const err = new Error(serverMsg) as Error & {
         data?: Record<string, unknown>;
@@ -2355,7 +2358,7 @@ export function languageVoiceChatTurnRequest(
   return requestJson('/api/academy/language-chat', {
     body: payload,
     bearerToken,
-    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+    timeoutMs: 12000,
   });
 }
 
@@ -2370,7 +2373,7 @@ export function transcribeLanguageAudioRequest(
   return requestJson('/api/academy/language-transcribe', {
     body: payload,
     bearerToken,
-    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+    timeoutMs: 14000,
   });
 }
 

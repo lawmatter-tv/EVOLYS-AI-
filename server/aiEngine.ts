@@ -624,10 +624,12 @@ async function tryGeminiFallback(
   systemPrompt: string,
   userPrompt: string,
   inlinePart?: { inlineData: { mimeType: string; data: string } },
-  temperature?: number
+  temperature?: number,
+  timeoutMs = 15000
 ): Promise<Record<string, unknown> | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
+  if (timeoutMs < 1500) return null;
 
   try {
     const ai = new GoogleGenAI({
@@ -649,7 +651,7 @@ async function tryGeminiFallback(
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       }),
-      15000,
+      timeoutMs,
       'Gemini JSON fallback'
     );
     return extractJsonObject(response.text ?? '{}');
@@ -663,21 +665,40 @@ export async function runResilientJsonAi(options: {
   userPrompt: string;
   inlinePart?: { inlineData: { mimeType: string; data: string } };
   temperature?: number;
+  timeoutMs?: number;
+  maxTotalMs?: number;
+  maxAttemptsPerProvider?: number;
 }): Promise<{ data: Record<string, unknown>; engine: string } | null> {
   const endpoints = getConfiguredOpenSourceEndpoints();
   const temp = typeof options.temperature === 'number' ? options.temperature : 0.25;
+  const deadline =
+    typeof options.maxTotalMs === 'number' && options.maxTotalMs > 0
+      ? Date.now() + options.maxTotalMs
+      : null;
 
   // 1. Open-source models (built-in zero-key GPT-OSS-20B or configured Ollama/Groq/HF/OpenRouter)
   if (!options.inlinePart) {
     for (const ep of endpoints) {
-      for (const model of ep.models) {
+      const modelsToTry =
+        typeof options.maxAttemptsPerProvider === 'number' && options.maxAttemptsPerProvider > 0
+          ? ep.models.slice(0, options.maxAttemptsPerProvider)
+          : ep.models;
+      for (const model of modelsToTry) {
+        if (deadline !== null) {
+          const remaining = deadline - Date.now();
+          if (remaining < 1400) break;
+        }
+        const perCallTimeout =
+          deadline !== null
+            ? Math.min(options.timeoutMs ?? 6000, Math.max(1400, deadline - Date.now() - 300))
+            : options.timeoutMs;
         try {
           const parsed = await callOpenAiCompatibleEndpoint(
             ep,
             model,
             options.systemPrompt,
             options.userPrompt,
-            undefined,
+            perCallTimeout,
             temp
           );
           return { data: parsed, engine: `${ep.name}:${model}` };
@@ -685,18 +706,26 @@ export async function runResilientJsonAi(options: {
           // Silently rotate to next provider or deterministic engine
         }
       }
+      if (deadline !== null && deadline - Date.now() < 1400) {
+        break;
+      }
     }
   }
 
-  // 2. Optional server cloud fallback (only if configured and under quota)
-  const geminiResult = await tryGeminiFallback(
-    options.systemPrompt,
-    options.userPrompt,
-    options.inlinePart,
-    options.temperature
-  );
-  if (geminiResult) {
-    return { data: geminiResult, engine: 'cloud-fallback' };
+  // 2. Optional server cloud fallback (only if configured, under quota, and within latency budget)
+  const geminiRemaining =
+    deadline !== null ? Math.min(15000, Math.max(0, deadline - Date.now())) : 15000;
+  if (geminiRemaining >= 2200) {
+    const geminiResult = await tryGeminiFallback(
+      options.systemPrompt,
+      options.userPrompt,
+      options.inlinePart,
+      options.temperature,
+      geminiRemaining
+    );
+    if (geminiResult) {
+      return { data: geminiResult, engine: 'cloud-fallback' };
+    }
   }
 
   // 3. Built-in zero-quota deterministic EVOLYS NLP/ATS engine
@@ -4625,7 +4654,15 @@ export async function searchWebJobsFallback(
       `${candidate.title} ${candidate.summary} ${candidate.description}`,
       lang
     );
-    if (deadlineInfo.deadlineStatus === 'expired') {
+    if (
+      deadlineInfo.deadlineStatus === 'expired' ||
+      isOutdatedOpportunityRecord(
+        candidate.title,
+        candidate.summary,
+        candidate.url,
+        candidate.publishedAt
+      )
+    ) {
       expiredSkipped += 1;
       return;
     }
@@ -9240,6 +9277,83 @@ function sanitizeScholarshipUrl(raw: unknown): string {
   }
 }
 
+function isOutdatedOpportunityRecord(
+  titleRaw: string,
+  snippetRaw: string,
+  urlRaw: string,
+  publishedDateRaw?: string | number | null
+): boolean {
+  const nowMs = Date.now();
+  const currentYear = new Date(nowMs).getFullYear();
+  const cutoffMs = nowMs - 400 * 86400 * 1000; // ~13 months rolling freshness window
+
+  // 1. Check authoritative publication timestamp when provided (WP date, RSS pubDate, Remotive/RemoteOK/Arbeitnow)
+  if (typeof publishedDateRaw === 'number' && Number.isFinite(publishedDateRaw)) {
+    const ms = publishedDateRaw > 1e12 ? publishedDateRaw : publishedDateRaw * 1000;
+    if (ms > 0 && ms < cutoffMs) return true;
+  } else if (typeof publishedDateRaw === 'string' && publishedDateRaw.trim()) {
+    const trimmedDate = publishedDateRaw.trim();
+    if (/^\d{4}[-/]\d{2}|[A-Za-z]{3},\s+\d{1,2}\s+[A-Za-z]{3}\s+\d{4}/.test(trimmedDate)) {
+      const parsedMs = Date.parse(trimmedDate);
+      if (Number.isFinite(parsedMs) && parsedMs > 0 && parsedMs < cutoffMs) {
+        return true;
+      }
+    }
+  }
+
+  // 2. Reject archive URL date slugs (/2016/, /2019/04/, etc.) unless URL/title explicitly carries current/next year
+  const titleAndUrl = `${titleRaw || ''} ${urlRaw || ''}`;
+  const hasCurrentOrFutureYear = (text: string): boolean => {
+    const yrs = (text.match(/\b(20\d{2})\b/g) || []).map(Number);
+    return yrs.some((y) => y >= currentYear && y <= currentYear + 3);
+  };
+  const urlYearMatches = [...String(urlRaw || '').matchAll(/\/(20\d{2})(?:\/|-|_|\b)/g)].map((m) =>
+    Number(m[1])
+  );
+  if (
+    urlYearMatches.some((y) => y >= 2005 && y <= currentYear - 2) &&
+    !hasCurrentOrFutureYear(titleAndUrl)
+  ) {
+    return true;
+  }
+
+  // 3. Reject titles explicitly targeting an archived cycle (e.g. 2016, 2018, 2021-2022)
+  const titleYears = (String(titleRaw || '').match(/\b(20\d{2})\b/g) || [])
+    .map(Number)
+    .filter((y) => y >= 2005 && y <= currentYear + 4);
+  if (titleYears.length > 0 && !titleYears.some((y) => y >= currentYear - 1)) {
+    return true;
+  }
+
+  // 4. For un-timestamped web snippets, reject if snippet references old years without current/next year
+  if (!publishedDateRaw) {
+    const combinedYears = (`${titleRaw || ''} ${snippetRaw || ''}`.match(/\b(20\d{2})\b/g) || [])
+      .map(Number)
+      .filter((y) => y >= 2005 && y <= currentYear + 4);
+    if (
+      combinedYears.some((y) => y <= currentYear - 2) &&
+      !combinedYears.some((y) => y >= currentYear)
+    ) {
+      return true;
+    }
+  }
+
+  // 5. Reject if deadline explicitly parsed as already expired
+  const deadlineCheck = parseOfferDeadline('', `${titleRaw || ''} ${snippetRaw || ''}`, 'fr');
+  if (deadlineCheck.deadlineStatus === 'expired') {
+    return true;
+  }
+
+  return false;
+}
+
+function formatPublishedBadgeDate(raw?: string): string {
+  if (!raw) return '';
+  const ms = Date.parse(raw);
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
 function pickBestGroundingUrl(
   recTitle: string,
   recProvider: string,
@@ -9388,20 +9502,42 @@ export async function searchScholarshipsAi(params: {
 
   const fetchFreeWebScholarships = async () => {
     const currentYear = new Date().getFullYear();
-    const collectedWeb: Array<{ title: string; url: string; snippet: string; source: string }> = [];
+    const afterIso = new Date(Date.now() - 365 * 86400 * 1000).toISOString().slice(0, 19);
+    const excludeOldYears = Array.from({ length: 10 }, (_, idx) => `-${currentYear - 2 - idx}`).join(' ');
+    const collectedWeb: Array<{
+      title: string;
+      url: string;
+      snippet: string;
+      source: string;
+      publishedAt: string;
+      publishedMs: number;
+    }> = [];
     const seenUrls = new Set<string>();
-    const pushWeb = (titleRaw: string, urlRaw: string, snippetRaw: string, source: string) => {
+    const pushWeb = (
+      titleRaw: string,
+      urlRaw: string,
+      snippetRaw: string,
+      source: string,
+      publishedRaw?: string
+    ) => {
       const cleanUrl = sanitizeScholarshipUrl(urlRaw);
       const cleanTitle = decodeHtmlEntities(titleRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
       const cleanSnippet = decodeHtmlEntities(snippetRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
       if (!cleanUrl || !cleanTitle || seenUrls.has(cleanUrl)) return;
       if (cleanUrl.includes('duckduckgo.com')) return;
+      if (isOutdatedOpportunityRecord(cleanTitle, cleanSnippet, cleanUrl, publishedRaw)) {
+        return;
+      }
+      const isoPub = formatPublishedBadgeDate(publishedRaw) || new Date().toISOString().slice(0, 10);
+      const parsedMs = publishedRaw ? Date.parse(publishedRaw) : Date.now() - 86400 * 1000;
       seenUrls.add(cleanUrl);
       collectedWeb.push({
         title: cleanTitle.slice(0, 180),
         url: cleanUrl,
         snippet: cleanSnippet.slice(0, 380),
         source,
+        publishedAt: isoPub,
+        publishedMs: Number.isFinite(parsedMs) ? parsedMs : Date.now() - 86400 * 1000,
       });
     };
 
@@ -9409,23 +9545,24 @@ export async function searchScholarshipsAi(params: {
     const baseKeywords = [query, field, studyLevel, country].filter(Boolean).join(' ').trim();
     ddgQueries.push(
       baseKeywords
-        ? `bourse d'études OR scholarship ${baseKeywords} ${currentYear} ${currentYear + 1}`
-        : `bourses d'études internationales ouvertes ${profileLocality || 'Afrique'} ${currentYear} ${currentYear + 1}`
+        ? `(bourse d'études OR scholarship) ${baseKeywords} (${currentYear} OR ${currentYear + 1}) ${excludeOldYears}`
+        : `bourses d'études internationales ouvertes ${profileLocality || 'Afrique'} ${currentYear} ${currentYear + 1} ${excludeOldYears}`
     );
     if (profileRole && !baseKeywords.toLowerCase().includes(profileRole.toLowerCase())) {
-      ddgQueries.push(`scholarship ${profileRole} ${studyLevel || 'Master'} ${currentYear}`);
+      ddgQueries.push(`scholarship ${profileRole} ${studyLevel || 'Master'} ${currentYear} ${excludeOldYears}`);
     }
 
     const browserHeaders = {
       'User-Agent':
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-      Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
+      Accept: 'text/html,application/json,application/rss+xml;q=0.9,*/*;q=0.8',
     };
 
+    // 1. DuckDuckGo live web search with strict past-year freshness filter (df=y)
     const ddgTasks = ddgQueries.map(async (qStr) => {
       try {
-        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(qStr)}`;
-        const resp = await safeExternalFetch(ddgUrl, { headers: browserHeaders }, 5500);
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(qStr)}&df=y`;
+        const resp = await safeExternalFetch(ddgUrl, { headers: browserHeaders }, 4500);
         if (!resp.ok) return;
         const html = await resp.text();
         const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,900}?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>)?/gi;
@@ -9449,36 +9586,106 @@ export async function searchScholarshipsAi(params: {
       }
     });
 
-    const wpTerms = encodeURIComponent([query, field, studyLevel].filter(Boolean).join(' ') || 'scholarship');
+    // 2. Authoritative Scholarship WordPress APIs strictly filtered to past 12 months & sorted newest-first
+    const wpSearchRaw = [query, field, studyLevel].filter(Boolean).join(' ').trim();
+    const wpQueryParam = wpSearchRaw ? `&search=${encodeURIComponent(wpSearchRaw)}` : '';
+    const wpBaseParams = `per_page=8&after=${encodeURIComponent(afterIso)}&orderby=date&order=desc&_fields=link,title,excerpt,date${wpQueryParam}`;
     const wpFeeds = [
       {
         name: 'OpportunitiesForAfricans',
-        url: `https://www.opportunitiesforafricans.com/wp-json/wp/v2/posts?per_page=8&search=${wpTerms}`,
+        url: `https://www.opportunitiesforafricans.com/wp-json/wp/v2/posts?${wpBaseParams}`,
       },
       {
         name: 'ScholarshipPositions',
-        url: `https://scholarship-positions.com/wp-json/wp/v2/posts?per_page=8&search=${wpTerms}`,
+        url: `https://scholarship-positions.com/wp-json/wp/v2/posts?${wpBaseParams}`,
+      },
+      {
+        name: 'OpportunitiesCorners',
+        url: `https://opportunitiescorners.com/wp-json/wp/v2/posts?${wpBaseParams}`,
+      },
+      {
+        name: 'AfterSchoolAfrica',
+        url: `https://www.afterschoolafrica.com/wp-json/wp/v2/posts?${wpBaseParams}`,
       },
     ];
     const wpTasks = wpFeeds.map(async (feed) => {
       try {
-        const resp = await safeExternalFetch(feed.url, { headers: browserHeaders }, 5000);
+        const resp = await safeExternalFetch(feed.url, { headers: browserHeaders }, 4500);
         if (!resp.ok) return;
         const posts = (await resp.json()) as Array<{
           link?: string;
+          date?: string;
           title?: { rendered?: string };
           excerpt?: { rendered?: string };
         }>;
         if (!Array.isArray(posts)) return;
         for (const p of posts) {
-          pushWeb(p.title?.rendered || '', p.link || '', p.excerpt?.rendered || '', feed.name);
+          pushWeb(
+            p.title?.rendered || '',
+            p.link || '',
+            p.excerpt?.rendered || '',
+            feed.name,
+            p.date || ''
+          );
         }
       } catch {
         // Ignore feed timeout
       }
     });
 
-    await Promise.allSettled([...ddgTasks, ...wpTasks]);
+    // 3. Google News RSS live feed (strictly last 180 days with authoritative <pubDate> timestamps)
+    const newsQueries = [
+      {
+        label: 'Actualités Bourses',
+        url: `https://news.google.com/rss/search?q=${encodeURIComponent(
+          `("bourse d'études" OR "bourses d'études" OR bourse) ${baseKeywords || profileLocality || ''} ${currentYear} when:180d`
+        )}&hl=fr&gl=FR&ceid=FR:fr`,
+      },
+      {
+        label: 'Google News Scholarships',
+        url: `https://news.google.com/rss/search?q=${encodeURIComponent(
+          `scholarship ${baseKeywords || profileRole || ''} ${currentYear} ${currentYear + 1} when:180d`
+        )}&hl=en&gl=US&ceid=US:en`,
+      },
+    ];
+    const newsTasks = newsQueries.map(async (nq) => {
+      try {
+        const resp = await safeExternalFetch(nq.url, { headers: browserHeaders }, 4500);
+        if (!resp.ok) return;
+        const xml = await resp.text();
+        for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
+          const block = m[1];
+          const title = decodeHtmlEntities(
+            (block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || '')
+              .replace(/<!\[CDATA\[|\]\]>/g, '')
+              .replace(/\s-\s[^-]{2,50}$/, '')
+              .trim()
+          );
+          const link = decodeHtmlEntities(
+            (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || '').trim()
+          );
+          const pubDate = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || '').trim();
+          const sourceName =
+            decodeHtmlEntities(
+              (block.match(/<source[^>]*>([\s\S]*?)<\/source>/i)?.[1] || '').trim()
+            ) || nq.label;
+          const desc = decodeHtmlEntities(
+            (block.match(/<description>([\s\S]*?)<\/description>/i)?.[1] || '')
+              .replace(/<!\[CDATA\[|\]\]>/g, '')
+              .replace(/<[^>]+>/g, ' ')
+              .replace(/\s+/g, ' ')
+              .trim()
+          );
+          pushWeb(title, link, desc || title, sourceName, pubDate);
+          if (collectedWeb.length >= 22) break;
+        }
+      } catch {
+        // Ignore RSS timeout
+      }
+    });
+
+    await Promise.allSettled([...ddgTasks, ...wpTasks, ...newsTasks]);
+    collectedWeb.sort((a, b) => b.publishedMs - a.publishedMs);
     return collectedWeb;
   };
 
@@ -9492,12 +9699,12 @@ export async function searchScholarshipsAi(params: {
       .filter(Boolean)
       .join('\n');
 
-    // Step 1: Zero-cost live internet search (DuckDuckGo + public scholarship APIs)
+    // Step 1: Zero-cost live internet search (Google News RSS + fresh WordPress APIs + DuckDuckGo past year)
     const freeWebResults = await fetchFreeWebScholarships();
     for (const w of freeWebResults) {
       if (!seenGroundingUrls.has(w.url)) {
         seenGroundingUrls.add(w.url);
-        groundingLinks.push({ title: `${w.source} — ${w.title}`.slice(0, 120), url: w.url });
+        groundingLinks.push({ title: `${w.source} (${w.publishedAt}) — ${w.title}`.slice(0, 120), url: w.url });
       }
     }
 
@@ -9506,8 +9713,8 @@ export async function searchScholarshipsAi(params: {
       try {
         const ossPrompt = `${
           isEn
-            ? `Analyze these REAL live web scholarship results fetched right now (${currentYear}/${currentYear + 1}) and structure the 6 best active scholarships matching the candidate:`
-            : `Analyse ces résultats RÉELS de bourses d'études trouvés en direct sur Internet (${currentYear}/${currentYear + 1}) et structure les 6 meilleures bourses actives adaptées au candidat :`
+            ? `Analyze these REAL recent web scholarship results fetched right now (${currentYear}/${currentYear + 1}) and structure ONLY currently open or upcoming ${currentYear}/${currentYear + 1} scholarships matching the candidate. STRICTLY EXCLUDE any old or archived call from ${currentYear - 2} or earlier (e.g. 2016-2024):`
+            : `Analyse ces résultats RÉELS et RÉCENTS de bourses d'études trouvés en direct sur Internet (${currentYear}/${currentYear + 1}) et structure UNIQUEMENT les bourses actives ou à venir pour ${currentYear}/${currentYear + 1}. REJETTE STRICTEMENT toute archive antérieure à ${currentYear - 1} (ex. 2016-2024) :`
         }
 
 ${isEn ? 'Filters:' : 'Critères :'}
@@ -9519,7 +9726,7 @@ ${profileBlock ? `\n${isEn ? 'Candidate Profile:' : 'Profil du candidat :'}\n${p
 Live Web Results (use these exact real URLs!):
 ${freeWebResults
   .slice(0, 12)
-  .map((w, i) => `${i + 1}. Title: ${w.title}\n   URL: ${w.url}\n   Excerpt: ${w.snippet}`)
+  .map((w, i) => `${i + 1}. [${w.publishedAt}] Title: ${w.title}\n   URL: ${w.url}\n   Excerpt: ${w.snippet}`)
   .join('\n')}
 
 Retourne UNIQUEMENT un objet JSON valide :
@@ -9546,9 +9753,12 @@ Retourne UNIQUEMENT un objet JSON valide :
   ]
 }`;
         const aiRes = await runResilientJsonAi({
+          timeoutMs: 3800,
+          maxTotalMs: 4600,
+          maxAttemptsPerProvider: 1,
           systemPrompt: isEn
-            ? 'You are an expert international scholarship advisor at EVOLYS. Convert live web findings into accurate structured scholarship records in JSON. Keep officialUrl from the provided web results.'
-            : 'Tu es un conseiller expert en bourses d’études chez EVOLYS. Transforme les résultats web en direct en fiches de bourses structurées et exactes en JSON, en conservant les vraies URLs fournies.',
+            ? `You are an expert international scholarship advisor at EVOLYS. Convert live recent (${currentYear}/${currentYear + 1}) web findings into accurate structured scholarship records in JSON. Keep officialUrl from the provided web results and discard any old archive.`
+            : `Tu es un conseiller expert en bourses d’études chez EVOLYS. Transforme les résultats web récents (${currentYear}/${currentYear + 1}) en fiches de bourses structurées et exactes en JSON, en conservant les vraies URLs fournies et en excluant toute archive ancienne.`,
           userPrompt: ossPrompt,
         });
 
@@ -9557,7 +9767,15 @@ Retourne UNIQUEMENT un objet JSON valide :
           usedGoogleSearch = true;
           liveEngine = `${aiRes?.engine || 'opensource-oss'}+live-web`;
           liveItems = rawArr
-            .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
+            .filter((s) => {
+              if (!s || typeof s !== 'object') return false;
+              const r = s as Record<string, unknown>;
+              const t = String(r.title || '').trim();
+              const sum = String(r.fundingSummary || '').trim();
+              const u = String(r.officialUrl || '').trim();
+              if (!t) return false;
+              return !isOutdatedOpportunityRecord(t, `${sum} ${String(r.deadlineLabel || '')}`, u);
+            })
             .slice(0, 8)
             .map((s, idx) => {
               const rec = s as Record<string, unknown>;
@@ -9566,6 +9784,7 @@ Retourne UNIQUEMENT un objet JSON valide :
               const safeUrl =
                 sanitizeScholarshipUrl(rec.officialUrl) ||
                 pickBestGroundingUrl(recTitle, recProvider, groundingLinks, idx);
+              const matchedSource = freeWebResults.find((w) => w.url === safeUrl) || freeWebResults[idx];
               const rawScore = Number(rec.matchScore);
               const parsedScore =
                 Number.isFinite(rawScore) && rawScore > 0
@@ -9586,7 +9805,7 @@ Retourne UNIQUEMENT un objet JSON valide :
                   Array.isArray(rec.fields) && rec.fields.length > 0
                     ? rec.fields.map(String).slice(0, 5)
                     : [field || profileRole || 'Toutes filières'],
-                fundingSummary: String(rec.fundingSummary || freeWebResults[idx]?.snippet || 'Voir détails sur le portail officiel.')
+                fundingSummary: String(rec.fundingSummary || matchedSource?.snippet || 'Voir détails sur le portail officiel.')
                   .trim()
                   .slice(0, 320),
                 eligibilityConditions:
@@ -9597,7 +9816,12 @@ Retourne UNIQUEMENT un objet JSON valide :
                   Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
                     ? rec.requiredDocuments.map(String).slice(0, 7)
                     : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
-                deadlineLabel: String(rec.deadlineLabel || 'Consulter la date limite sur le portail officiel')
+                deadlineLabel: String(
+                  rec.deadlineLabel ||
+                    (matchedSource?.publishedAt
+                      ? `Actualisé le ${matchedSource.publishedAt} · Campagne ${currentYear}/${currentYear + 1}`
+                      : `Campagne ${currentYear}/${currentYear + 1}`)
+                )
                   .trim()
                   .slice(0, 140),
                 applicationStepsSummary:
@@ -9605,7 +9829,7 @@ Retourne UNIQUEMENT un objet JSON valide :
                     ? rec.applicationStepsSummary.map(String).slice(0, 5)
                     : ['Ouvrir la page officielle', 'Préparer les pièces PDF requises', 'Soumettre la candidature en ligne'],
                 officialUrl: safeUrl,
-                updatedAt: new Date().toISOString().slice(0, 10),
+                updatedAt: matchedSource?.publishedAt || new Date().toISOString().slice(0, 10),
                 isLiveGrounded: true,
                 matchScore: parsedScore,
                 matchReason: rec.matchReason ? String(rec.matchReason).trim().slice(0, 240) : undefined,
@@ -9645,14 +9869,16 @@ Retourne UNIQUEMENT un objet JSON valide :
               isEn ? 'Motivation / Study plan letter' : 'Lettre de motivation / Projet d’études',
               isEn ? 'Valid ID / Passport' : 'Pièce d’identité / Passeport',
             ],
-            deadlineLabel: isEn ? 'Check official link for current deadline' : 'Voir date limite actuelle sur le lien officiel',
+            deadlineLabel: isEn
+              ? `Published ${w.publishedAt} · Verify ${currentYear}/${currentYear + 1} deadline`
+              : `Publié le ${w.publishedAt} · Campagne ${currentYear}/${currentYear + 1}`,
             applicationStepsSummary: [
               isEn ? 'Open the official program page' : 'Ouvrir la page officielle du programme',
               isEn ? 'Run the EVOLYS simulator to prepare your essay & documents' : 'Utiliser le simulateur EVOLYS pour préparer vos pièces et votre texte',
               isEn ? 'Submit online before closing date' : 'Déposer le dossier en ligne avant clôture',
             ],
             officialUrl: w.url,
-            updatedAt: new Date().toISOString().slice(0, 10),
+            updatedAt: w.publishedAt || new Date().toISOString().slice(0, 10),
             isLiveGrounded: true,
           };
           const scored = scoreScholarshipForProfile(
@@ -9667,10 +9893,10 @@ Retourne UNIQUEMENT un objet JSON valide :
       }
     }
 
-    // Step 3: Optional bonus Gemini Google Search grounding ONLY if key is configured AND we got < 3 live results
+    // Step 3: Optional bonus Gemini Google Search grounding ONLY if key is configured AND we got < 4 fresh results
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     const hasRealGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
-    if (hasRealGeminiKey && liveItems.length < 3) {
+    if (hasRealGeminiKey && liveItems.length < 4) {
       try {
         const ai = new GoogleGenAI({
           apiKey,
@@ -9678,8 +9904,8 @@ Retourne UNIQUEMENT un objet JSON valide :
         });
         const searchPrompt = `${
           isEn
-            ? `Use Google Search right now to find 6 to 8 REAL, currently open or upcoming academic scholarships (${currentYear}/${currentYear + 1}) matching the user's request and candidate profile.`
-            : `Utilise Google Search en direct pour rechercher sur Internet 6 à 8 bourses d'études RÉELLES, ouvertes ou à venir (${currentYear}/${currentYear + 1}), adaptées à la demande et au profil du candidat.`
+            ? `Use Google Search right now to find 6 to 8 REAL, currently open or upcoming academic scholarships for ${currentYear}/${currentYear + 1} matching the user's request and candidate profile. NEVER return archived scholarships from ${currentYear - 2} or earlier.`
+            : `Utilise Google Search en direct pour rechercher sur Internet 6 à 8 bourses d'études RÉELLES, ouvertes ou à venir en ${currentYear}/${currentYear + 1}, adaptées à la demande et au profil du candidat. NE RETOURNE JAMAIS d'anciens appels antérieurs à ${currentYear - 1}.`
         }
 
 ${isEn ? 'Search Filters & Request:' : 'Critères & Demande utilisateur :'}
@@ -9719,7 +9945,7 @@ Retourne UNIQUEMENT un JSON valide avec cette structure :
             contents: searchPrompt,
             config: { tools: [{ googleSearch: {} }] },
           }),
-          22000,
+          8000,
           'Gemini Scholarships Google Search'
         );
 
@@ -9731,10 +9957,15 @@ Retourne UNIQUEMENT un JSON valide avec cette structure :
           for (const ch of chunks) {
             const web = (ch as { web?: { uri?: string; title?: string } })?.web;
             const cleanUrl = sanitizeScholarshipUrl(web?.uri);
-            if (cleanUrl && !seenGroundingUrls.has(cleanUrl)) {
+            const webTitle = String(web?.title || cleanUrl).slice(0, 120);
+            if (
+              cleanUrl &&
+              !seenGroundingUrls.has(cleanUrl) &&
+              !isOutdatedOpportunityRecord(webTitle, '', cleanUrl)
+            ) {
               seenGroundingUrls.add(cleanUrl);
               groundingLinks.push({
-                title: String(web?.title || cleanUrl).slice(0, 120),
+                title: webTitle,
                 url: cleanUrl,
               });
             }
@@ -9755,7 +9986,14 @@ Retourne UNIQUEMENT un JSON valide avec cette structure :
         }
 
         const geminiItems: ScholarshipCatalogRecord[] = rawArr
-          .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
+          .filter((s) => {
+            if (!s || typeof s !== 'object') return false;
+            const r = s as Record<string, unknown>;
+            const t = String(r.title || '').trim();
+            const sum = String(r.fundingSummary || '').trim();
+            const u = String(r.officialUrl || '').trim();
+            return Boolean(t) && !isOutdatedOpportunityRecord(t, `${sum} ${String(r.deadlineLabel || '')}`, u);
+          })
           .map((s, idx) => {
             const rec = s as Record<string, unknown>;
             const recTitle = String(rec.title || '').trim().slice(0, 180);
@@ -9797,7 +10035,7 @@ Retourne UNIQUEMENT un JSON valide avec cette structure :
                   ? rec.requiredDocuments.map(String).slice(0, 7)
                   : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
               deadlineLabel: String(
-                rec.deadlineLabel || 'Consulter la date limite sur le portail officiel'
+                rec.deadlineLabel || `Campagne ${currentYear}/${currentYear + 1} · Vérifier date limite`
               )
                 .trim()
                 .slice(0, 140),
@@ -10307,9 +10545,12 @@ export async function searchOnlineFreelanceJobsAi(params: {
 
   const livePool: RawOnlineGig[] = [];
   const seenUrls = new Set<string>();
-  const pushGig = (gig: RawOnlineGig) => {
+  const pushGig = (gig: RawOnlineGig, publishedRaw?: string | number | null) => {
     const cleanUrl = sanitizeScholarshipUrl(gig.applyUrl);
     if (!cleanUrl || seenUrls.has(cleanUrl) || !gig.title.trim()) return;
+    if (isOutdatedOpportunityRecord(gig.title, gig.summary, cleanUrl, publishedRaw)) {
+      return;
+    }
     seenUrls.add(cleanUrl);
     livePool.push({ ...gig, applyUrl: cleanUrl });
     groundingLinks.push({ title: `${gig.source} — ${gig.title}`.slice(0, 120), url: cleanUrl });
@@ -10321,7 +10562,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
     (async () => {
       try {
         const u = `https://remotive.com/api/remote-jobs?limit=15&search=${encodeURIComponent(searchKeyword)}`;
-        const r = await safeExternalFetch(u, { headers: browserHeaders }, 5000);
+        const r = await safeExternalFetch(u, { headers: browserHeaders }, 4500);
         if (!r.ok) return;
         const json = (await r.json()) as {
           jobs?: Array<{
@@ -10329,6 +10570,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
             company_name?: string;
             salary?: string;
             job_type?: string;
+            publication_date?: string;
             tags?: string[];
             description?: string;
             url?: string;
@@ -10336,17 +10578,20 @@ export async function searchOnlineFreelanceJobsAi(params: {
         };
         for (const j of (json.jobs || []).slice(0, 8)) {
           const cleanDesc = decodeHtmlEntities(String(j.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-          pushGig({
-            title: String(j.title || '').slice(0, 150),
-            clientOrPlatform: String(j.company_name || 'Remotive Remote').slice(0, 110),
-            budgetLabel: String(j.salary || (isEn ? 'Competitive remote rate' : 'Rémunération télétravail')),
-            durationLabel: String(j.job_type || (isEn ? 'Remote Contract / Full-time' : 'Contrat Remote / Temps plein')),
-            skills: Array.isArray(j.tags) && j.tags.length > 0 ? j.tags.slice(0, 5) : skills.slice(0, 4),
-            remote: true,
-            summary: cleanDesc.slice(0, 260) || String(j.title || ''),
-            applyUrl: String(j.url || ''),
-            source: 'Remotive',
-          });
+          pushGig(
+            {
+              title: String(j.title || '').slice(0, 150),
+              clientOrPlatform: String(j.company_name || 'Remotive Remote').slice(0, 110),
+              budgetLabel: String(j.salary || (isEn ? 'Competitive remote rate' : 'Rémunération télétravail')),
+              durationLabel: String(j.job_type || (isEn ? 'Remote Contract / Full-time' : 'Contrat Remote / Temps plein')),
+              skills: Array.isArray(j.tags) && j.tags.length > 0 ? j.tags.slice(0, 5) : skills.slice(0, 4),
+              remote: true,
+              summary: cleanDesc.slice(0, 260) || String(j.title || ''),
+              applyUrl: String(j.url || ''),
+              source: 'Remotive',
+            },
+            j.publication_date
+          );
         }
       } catch {
         // Ignore timeout
@@ -10356,7 +10601,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
     // 2. Arbeitnow Public API
     (async () => {
       try {
-        const r = await safeExternalFetch('https://www.arbeitnow.com/api/job-board-api', { headers: browserHeaders }, 5000);
+        const r = await safeExternalFetch('https://www.arbeitnow.com/api/job-board-api', { headers: browserHeaders }, 4500);
         if (!r.ok) return;
         const json = (await r.json()) as {
           data?: Array<{
@@ -10367,6 +10612,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
             description?: string;
             url?: string;
             job_types?: string[];
+            created_at?: number;
           }>;
         };
         const kwTokens = searchKeyword.toLowerCase().split(/\s+/).filter((t) => t.length >= 3);
@@ -10379,17 +10625,20 @@ export async function searchOnlineFreelanceJobsAi(params: {
           .slice(0, 6);
         for (const item of matches) {
           const cleanDesc = decodeHtmlEntities(String(item.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
-          pushGig({
-            title: String(item.title || '').slice(0, 150),
-            clientOrPlatform: String(item.company_name || 'Arbeitnow').slice(0, 110),
-            budgetLabel: isEn ? 'Contract / Salary posted' : 'Rémunération selon profil',
-            durationLabel: item.job_types?.[0] || (item.remote ? 'Remote' : 'Hybride'),
-            skills: Array.isArray(item.tags) && item.tags.length > 0 ? item.tags.slice(0, 5) : skills.slice(0, 4),
-            remote: item.remote !== false,
-            summary: cleanDesc.slice(0, 260) || String(item.title || ''),
-            applyUrl: String(item.url || ''),
-            source: 'Arbeitnow',
-          });
+          pushGig(
+            {
+              title: String(item.title || '').slice(0, 150),
+              clientOrPlatform: String(item.company_name || 'Arbeitnow').slice(0, 110),
+              budgetLabel: isEn ? 'Contract / Salary posted' : 'Rémunération selon profil',
+              durationLabel: item.job_types?.[0] || (item.remote ? 'Remote' : 'Hybride'),
+              skills: Array.isArray(item.tags) && item.tags.length > 0 ? item.tags.slice(0, 5) : skills.slice(0, 4),
+              remote: item.remote !== false,
+              summary: cleanDesc.slice(0, 260) || String(item.title || ''),
+              applyUrl: String(item.url || ''),
+              source: 'Arbeitnow',
+            },
+            item.created_at
+          );
         }
       } catch {
         // Ignore timeout
@@ -10399,7 +10648,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
     // 3. RemoteOK Public API
     (async () => {
       try {
-        const r = await safeExternalFetch('https://remoteok.com/api', { headers: browserHeaders }, 5000);
+        const r = await safeExternalFetch('https://remoteok.com/api', { headers: browserHeaders }, 4500);
         if (!r.ok) return;
         const arr = (await r.json()) as Array<{
           position?: string;
@@ -10407,6 +10656,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
           tags?: string[];
           description?: string;
           url?: string;
+          date?: string;
           salary_min?: number;
           salary_max?: number;
         }>;
@@ -10427,30 +10677,35 @@ export async function searchOnlineFreelanceJobsAi(params: {
               : isEn
                 ? 'Remote compensation'
                 : 'Tarif Remote ($)';
-          pushGig({
-            title: String(row.position || '').slice(0, 150),
-            clientOrPlatform: String(row.company || 'RemoteOK').slice(0, 110),
-            budgetLabel: salaryText,
-            durationLabel: isEn ? 'Remote Contract' : 'Mission / Contrat Remote',
-            skills: Array.isArray(row.tags) && row.tags.length > 0 ? row.tags.slice(0, 5) : skills.slice(0, 4),
-            remote: true,
-            summary: cleanDesc.slice(0, 260) || String(row.position || ''),
-            applyUrl: String(row.url || ''),
-            source: 'RemoteOK',
-          });
+          pushGig(
+            {
+              title: String(row.position || '').slice(0, 150),
+              clientOrPlatform: String(row.company || 'RemoteOK').slice(0, 110),
+              budgetLabel: salaryText,
+              durationLabel: isEn ? 'Remote Contract' : 'Mission / Contrat Remote',
+              skills: Array.isArray(row.tags) && row.tags.length > 0 ? row.tags.slice(0, 5) : skills.slice(0, 4),
+              remote: true,
+              summary: cleanDesc.slice(0, 260) || String(row.position || ''),
+              applyUrl: String(row.url || ''),
+              source: 'RemoteOK',
+            },
+            row.date
+          );
         }
       } catch {
         // Ignore timeout
       }
     })(),
 
-    // 4. DuckDuckGo live web search for French/African/Global freelance missions
+    // 4. DuckDuckGo live web search (past year df=y & stale years excluded)
     (async () => {
       try {
+        const currentYear = new Date().getFullYear();
+        const excludeOldYears = Array.from({ length: 10 }, (_, idx) => `-${currentYear - 2 - idx}`).join(' ');
         const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(
-          `mission freelance remote "${query || skills[0] || 'digital'}" site:malt.fr OR site:comeup.com OR site:codeur.com OR site:upwork.com`
-        )}`;
-        const r = await safeExternalFetch(ddgUrl, { headers: browserHeaders }, 5000);
+          `mission freelance remote "${query || skills[0] || 'digital'}" ${currentYear} ${excludeOldYears} site:malt.fr OR site:comeup.com OR site:codeur.com OR site:upwork.com`
+        )}&df=y`;
+        const r = await safeExternalFetch(ddgUrl, { headers: browserHeaders }, 4500);
         if (!r.ok) return;
         const html = await r.text();
         const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,800}?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>)?/gi;
@@ -10491,9 +10746,12 @@ export async function searchOnlineFreelanceJobsAi(params: {
   if (livePool.length > 0) {
     try {
       const aiRank = await runResilientJsonAi({
+        timeoutMs: 3600,
+        maxTotalMs: 4400,
+        maxAttemptsPerProvider: 1,
         systemPrompt: isEn
-          ? 'You are an expert freelance career advisor. Select and polish the 6 best remote freelance/contract opportunities from these live fetched listings for the user. Return ONLY valid JSON.'
-          : 'Tu es un conseiller freelance chez EVOLYS. Sélectionne et reformule proprement en français les 6 meilleures opportunités freelance/remote parmi ces offres récupérées en direct sur Internet. Conserve exactement les URLs d’origine. Retourne UNIQUEMENT un JSON valide.',
+          ? 'You are an expert freelance career advisor. Select and polish the 6 best active remote freelance/contract opportunities from these live fetched listings for the user. Return ONLY valid JSON.'
+          : 'Tu es un conseiller freelance chez EVOLYS. Sélectionne et reformule proprement en français les 6 meilleures opportunités freelance/remote récentes parmi ces offres récupérées en direct sur Internet. Conserve exactement les URLs d’origine. Retourne UNIQUEMENT un JSON valide.',
         userPrompt: `Requête utilisateur : ${query || 'Missions freelance en ligne'}
 Compétences : ${skills.join(', ') || 'Polyvalent'}
 Localité : ${locality}
@@ -10527,7 +10785,14 @@ JSON attendu :
 
       const rawJobs = Array.isArray(aiRank?.data?.jobs) ? aiRank.data.jobs : [];
       const mapped: OnlineFreelanceJobItem[] = rawJobs
-        .filter((j) => j && typeof j === 'object' && String((j as Record<string, unknown>).title || '').trim())
+        .filter((j) => {
+          if (!j || typeof j !== 'object') return false;
+          const r = j as Record<string, unknown>;
+          const t = String(r.title || '').trim();
+          const s = String(r.summary || '').trim();
+          const u = String(r.applyUrl || '').trim();
+          return Boolean(t) && !isOutdatedOpportunityRecord(t, s, u);
+        })
         .slice(0, 8)
         .map((j, idx) => {
           const rec = j as Record<string, unknown>;
@@ -10663,10 +10928,19 @@ export async function languageVoiceChatTurnAi(params: {
     : '';
 
   const isGreeting = !userMessage || userMessage === '__START__';
+  const turnIndex = Array.isArray(params.history)
+    ? params.history.filter((m) => m.role === 'user').length
+    : 0;
 
   try {
-    const aiRes = await runResilientJsonAi({
-      systemPrompt: `You are a warm, attentive, patient human-like spoken language tutor helping ${params.learnerName || 'a learner'} practice speaking "${targetLang}" at ${levelLabel} level.
+    // Keep strictly under Vercel's 10s gateway limit (max 5.2s total AI wait) so 502 never triggers
+    const aiRes = await withTimeout(
+      runResilientJsonAi({
+        timeoutMs: 3600,
+        maxTotalMs: 5000,
+        maxAttemptsPerProvider: 1,
+        temperature: 0.7,
+        systemPrompt: `You are a warm, attentive, patient human-like spoken language tutor helping ${params.learnerName || 'a learner'} practice speaking "${targetLang}" at ${levelLabel} level.
 Scenario: ${scenario}${params.targetRole ? ` (Learner career focus: ${params.targetRole})` : ''}.
 Coaching notes language (${isUiEn ? 'English' : 'French'}) is used ONLY for "translation", "correctionTip", and "pronunciationHint".
 "replyText" and "suggestedReplies" MUST be written in natural spoken "${targetLang}".
@@ -10680,10 +10954,13 @@ Return ONLY valid JSON with this exact schema:
   "suggestedReplies": string[],
   "grammarScore": number
 }`,
-      userPrompt: isGreeting
-        ? `Start the spoken conversation in "${targetLang}" on the topic "${scenario}". Greet the learner warmly and ask your first simple, engaging question.`
-        : `Recent conversation:\n${recentHistory || '(none)'}\n\nThe learner just spoke:\n"${userMessage}"\n\nRespond naturally in "${targetLang}" to continue the dialogue, provide an accurate translation in ${isUiEn ? 'English' : 'French'}, gently correct any mistake (or praise if accurate), give 1 short pronunciation tip, and suggest 2-3 natural spoken replies in "${targetLang}".`,
-    });
+        userPrompt: isGreeting
+          ? `Start the spoken conversation in "${targetLang}" on the topic "${scenario}". Greet the learner warmly and ask your first simple, engaging question.`
+          : `Recent conversation:\n${recentHistory || '(none)'}\n\nThe learner just spoke:\n"${userMessage}"\n\nRespond naturally in "${targetLang}" to continue the dialogue, provide an accurate translation in ${isUiEn ? 'English' : 'French'}, gently correct any mistake (or praise if accurate), give 1 short pronunciation tip, and suggest 2-3 natural spoken replies in "${targetLang}".`,
+      }),
+      5400,
+      'LanguageVoiceChat'
+    );
 
     const d = aiRes?.data;
     if (d && typeof d.replyText === 'string' && d.replyText.trim().length >= 4) {
@@ -10708,29 +10985,50 @@ Return ONLY valid JSON with this exact schema:
     console.warn('[EVOLYS Language Voice Tutor fallback]', err instanceof Error ? err.message : err);
   }
 
-  // Deterministic multilingual fallback so spoken practice NEVER fails even offline
+  // Deterministic multilingual fallback so spoken practice NEVER fails even offline or when free providers are slow
   const langLower = targetLang.toLowerCase();
+  const safeSnippet = userMessage.replace(/["<>]/g, '').trim().slice(0, 55);
   const templates: Record<
     string,
-    { greet: string; greetTrFr: string; reply: string; replyTrFr: string; chips: string[]; hint: string }
+    { greet: string; greetTrFr: string; replies: Array<{ text: string; trFr: string }>; chips: string[]; hint: string }
   > = {
     english: {
       greet: `Hello ${params.learnerName || ''}! Nice to talk with you today. Let's practice "${scenario}". Can you tell me what you do and what your main goal is right now?`,
       greetTrFr: `Bonjour ! Ravi de discuter avec vous aujourd'hui. Pratiquons « ${scenario} ». Pouvez-vous me présenter ce que vous faites et votre objectif principal ?`,
-      reply: `That is very clear, thank you for sharing! What specific challenge or project are you focusing on this week?`,
-      replyTrFr: `C'est très clair, merci pour ce partage ! Sur quel défi ou projet précis vous concentrez-vous cette semaine ?`,
+      replies: [
+        {
+          text: `Thank you for sharing${safeSnippet ? ` about "${safeSnippet}"` : ''}! What specific skill or project are you focusing on most this week?`,
+          trFr: `Merci pour ce partage ! Sur quelle compétence ou quel projet précis vous concentrez-vous le plus cette semaine ?`,
+        },
+        {
+          text: `That sounds really interesting! Can you tell me about a concrete achievement you are proud of recently?`,
+          trFr: `C'est très intéressant ! Pouvez-vous me parler d'une réussite concrète dont vous êtes fier(ère) récemment ?`,
+        },
+        {
+          text: `Great point! And how do you see yourself using English in your next professional step?`,
+          trFr: `Très bon point ! Comment imaginez-vous utiliser l'anglais dans votre prochaine étape professionnelle ?`,
+        },
+      ],
       chips: [
         'I am currently preparing for an international opportunity.',
         'My main goal is to improve my speaking fluency.',
-        'Could you ask me a follow-up question?',
+        'Could you give me a practical role-play question?',
       ],
       hint: 'Articulez bien les consonnes finales (ex. "goal", "work", "project") sans précipitation.',
     },
     french: {
       greet: `Bonjour ${params.learnerName || ''} ! Je suis ravi d'échanger avec vous à l'oral sur « ${scenario} ». Pouvez-vous vous présenter en deux phrases ?`,
       greetTrFr: `Accueil oral en français : présentez-vous en deux phrases simples.`,
-      reply: `Très bien exprimé ! Pouvez-vous me donner un exemple concret tiré de votre expérience récente ?`,
-      replyTrFr: `Encouragement à développer un exemple concret de votre parcours.`,
+      replies: [
+        {
+          text: `Très bien exprimé ! Pouvez-vous me donner un exemple concret tiré de votre expérience récente ?`,
+          trFr: `Encouragement à développer un exemple concret de votre parcours.`,
+        },
+        {
+          text: `C'est une belle approche. Quel est le principal défi que vous souhaitez relever ce mois-ci ?`,
+          trFr: `Question de relance sur votre objectif prioritaire du mois.`,
+        },
+      ],
       chips: [
         'Je travaille actuellement sur mon parcours professionnel.',
         'Mon objectif est de gagner en aisance à l’oral.',
@@ -10741,8 +11039,16 @@ Return ONLY valid JSON with this exact schema:
     spanish: {
       greet: `¡Hola! Qué gusto hablar contigo hoy. Vamos a practicar "${scenario}". ¿Puedes contarme brevemente a qué te dedicas y cuál es tu meta?`,
       greetTrFr: `Bonjour ! Quel plaisir de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu me dire brièvement ce que tu fais et ton objectif ?`,
-      reply: `¡Muy bien dicho! ¿Qué experiencia o proyecto reciente te gustaría destacar hoy?`,
-      replyTrFr: `Très bien dit ! Quelle expérience ou quel projet récent aimerais-tu mettre en avant aujourd'hui ?`,
+      replies: [
+        {
+          text: `¡Muy bien dicho! ¿Qué experiencia o proyecto reciente te gustaría destacar hoy?`,
+          trFr: `Très bien dit ! Quelle expérience ou quel projet récent aimerais-tu mettre en avant aujourd'hui ?`,
+        },
+        {
+          text: `¡Excelente! ¿Y qué te motiva más de esta oportunidad o meta profesional?`,
+          trFr: `Excellent ! Et qu'est-ce qui te motive le plus dans cette opportunité ou cet objectif professionnel ?`,
+        },
+      ],
       chips: [
         'Estoy buscando nuevas oportunidades profesionales.',
         'Quiero hablar español con más fluidez.',
@@ -10753,8 +11059,16 @@ Return ONLY valid JSON with this exact schema:
     german: {
       greet: `Hallo! Schön, heute mit dir zu sprechen. Lass uns "${scenario}" üben. Kannst du dich kurz vorstellen und dein Ziel erklären?`,
       greetTrFr: `Bonjour ! Ravi de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu te présenter brièvement et expliquer ton objectif ?`,
-      reply: `Das klingt sehr gut! Welches konkrete Projekt möchtest du als Nächstes umsetzen?`,
-      replyTrFr: `Cela sonne très bien ! Quel projet concret souhaites-tu réaliser ensuite ?`,
+      replies: [
+        {
+          text: `Das klingt sehr gut! Welches konkrete Projekt möchtest du als Nächstes umsetzen?`,
+          trFr: `Cela sonne très bien ! Quel projet concret souhaites-tu réaliser ensuite ?`,
+        },
+        {
+          text: `Sehr gut erklärt! Was motiviert dich dabei besonders?`,
+          trFr: `Très bien expliqué ! Qu'est-ce qui te motive particulièrement dans ce projet ?`,
+        },
+      ],
       chips: [
         'Ich arbeite an meiner beruflichen Weiterentwicklung.',
         'Ich möchte flüssiger Deutsch sprechen.',
@@ -10765,8 +11079,16 @@ Return ONLY valid JSON with this exact schema:
     arabic: {
       greet: `مرحباً! يسعدني التحدث معك اليوم. لنتدرب معاً على "${scenario}". هل يمكنك أن تعرّف عن نفسك وعن هدفك باختصار؟`,
       greetTrFr: `Bonjour ! Je suis ravi de parler avec toi aujourd'hui. Entraînons-nous sur « ${scenario} ». Peux-tu te présenter et préciser ton objectif brièvement ?`,
-      reply: `أحسنت التعبير! ما هي الخطوة أو المهارة التي تركز عليها هذا الأسبوع؟`,
-      replyTrFr: `Très bien exprimé ! Quelle est l'étape ou la compétence sur laquelle tu te concentres cette semaine ?`,
+      replies: [
+        {
+          text: `أحسنت التعبير! ما هي الخطوة أو المهارة التي تركز عليها هذا الأسبوع؟`,
+          trFr: `Très bien exprimé ! Quelle est l'étape ou la compétence sur laquelle tu te concentres cette semaine ?`,
+        },
+        {
+          text: `ممتاز! هل يمكنك إعطائي مثالاً عملياً من تجربتك الأخيرة؟`,
+          trFr: `Excellent ! Peux-tu me donner un exemple pratique de ton expérience récente ?`,
+        },
+      ],
       chips: [
         'أرغب في تطوير مهاراتي المهنية والتواصل بطلاقة.',
         'أستعد حالياً لمقابلة عمل أو منحة دراسية.',
@@ -10776,13 +11098,59 @@ Return ONLY valid JSON with this exact schema:
     portuguese: {
       greet: `Olá! Que bom conversar com você hoje. Vamos praticar "${scenario}". Pode se apresentar em poucas palavras?`,
       greetTrFr: `Bonjour ! Quel plaisir d'échanger avec vous aujourd'hui. Pratiquons « ${scenario} ». Pouvez-vous vous présenter en quelques mots ?`,
-      reply: `Excelente! Qual é o seu principal objetivo profissional ou acadêmico este ano?`,
-      replyTrFr: `Excellent ! Quel est votre principal objectif professionnel ou académique cette année ?`,
+      replies: [
+        {
+          text: `Excelente! Qual é o seu principal objetivo profissional ou acadêmico este ano?`,
+          trFr: `Excellent ! Quel est votre principal objectif professionnel ou académique cette année ?`,
+        },
+        {
+          text: `Muito bem! Pode me contar um projeto importante que você realizou recentemente?`,
+          trFr: `Très bien ! Pouvez-vous me parler d'un projet important réalisé récemment ?`,
+        },
+      ],
       chips: [
         'Estou buscando novas oportunidades e quero falar com fluência.',
         'Podemos simular uma entrevista profissional?',
       ],
       hint: 'Soignez les sons nasaux (« ão », « õe ») en gardant une intonation fluide.',
+    },
+    italian: {
+      greet: `Ciao! Che piacere parlare con te oggi. Esercitiamoci su "${scenario}". Puoi presentarti brevemente e dirmi qual è il tuo obiettivo?`,
+      greetTrFr: `Bonjour ! Quel plaisir de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu te présenter brièvement et me dire ton objectif ?`,
+      replies: [
+        {
+          text: `Molto bene! Quale progetto o esperienza recente vorresti raccontarmi oggi?`,
+          trFr: `Très bien ! Quel projet ou quelle expérience récente aimerais-tu me raconter aujourd'hui ?`,
+        },
+        {
+          text: `Ottima risposta! Cosa ti appassiona di più nel tuo percorso?`,
+          trFr: `Excellente réponse ! Qu'est-ce qui te passionne le plus dans ton parcours ?`,
+        },
+      ],
+      chips: [
+        'Sto preparando un colloquio professionale.',
+        'Voglio migliorare la mia fluidità in italiano.',
+      ],
+      hint: 'Articulez nettement les consonnes doubles (ex. "colloquio", "progetto") et les voyelles finales.',
+    },
+    chinese: {
+      greet: `你好！很高兴今天能和你用中文练习“${scenario}”。你可以简单介绍一下自己和你的目标吗？`,
+      greetTrFr: `Bonjour ! Ravi de pratiquer « ${scenario} » en mandarin avec toi aujourd'hui. Peux-tu te présenter brièvement et indiquer ton objectif ?`,
+      replies: [
+        {
+          text: `说得很好！你这周最想提升哪方面的能力或者项目呢？`,
+          trFr: `Très bien dit ! Quelle compétence ou quel projet souhaites-tu le plus développer cette semaine ?`,
+        },
+        {
+          text: `太棒了！能分享一个你最近完成的重要经历吗？`,
+          trFr: `Super ! Peux-tu partager une expérience importante que tu as réalisée récemment ?`,
+        },
+      ],
+      chips: [
+        '我正在准备一个新的职业机会。',
+        '我想提高我的中文口语流利度。',
+      ],
+      hint: 'Respectez les 4 tons principaux (ex. mā / má / mǎ / mà) sur les mots clés.',
     },
   };
 
@@ -10797,12 +11165,17 @@ Return ONLY valid JSON with this exact schema:
             ? 'arabic'
             : langLower.includes('pt') || langLower.includes('port')
               ? 'portuguese'
-              : 'english';
+              : langLower.includes('it')
+                ? 'italian'
+                : langLower.includes('zh') || langLower.includes('chin') || langLower.includes('mand')
+                  ? 'chinese'
+                  : 'english';
   const tpl = templates[bucketKey];
+  const pickReply = tpl.replies[turnIndex % tpl.replies.length];
 
   return {
-    replyText: isGreeting ? tpl.greet : tpl.reply,
-    translation: isGreeting ? tpl.greetTrFr : tpl.replyTrFr,
+    replyText: isGreeting ? tpl.greet : pickReply.text,
+    translation: isGreeting ? tpl.greetTrFr : pickReply.trFr,
     correctionTip: isGreeting
       ? isUiEn
         ? 'Speak naturally using the microphone button whenever you are ready.'
@@ -10839,6 +11212,7 @@ export async function transcribeLanguageAudioAi(params: {
       : safeMime.includes('wav')
         ? 'wav'
         : 'webm';
+  const deadline = Date.now() + 7500;
 
   // 1. Open-Source Whisper via Groq if configured
   if (process.env.GROQ_API_KEY) {
@@ -10854,7 +11228,7 @@ export async function transcribeLanguageAudioAi(params: {
           headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
           body: form,
         },
-        12000
+        Math.min(5200, Math.max(2000, deadline - Date.now()))
       );
       if (r.ok) {
         const json = (await r.json()) as { text?: string };
@@ -10869,7 +11243,7 @@ export async function transcribeLanguageAudioAi(params: {
 
   // 2. Open-Source Whisper via HuggingFace Inference Router if configured
   const hfKey = process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN;
-  if (hfKey) {
+  if (hfKey && deadline - Date.now() > 1800) {
     try {
       const r = await safeExternalFetch(
         'https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo',
@@ -10881,7 +11255,7 @@ export async function transcribeLanguageAudioAi(params: {
           },
           body: buffer,
         },
-        15000
+        Math.min(5200, Math.max(1800, deadline - Date.now()))
       );
       if (r.ok) {
         const json = (await r.json()) as { text?: string };
@@ -10894,14 +11268,19 @@ export async function transcribeLanguageAudioAi(params: {
     }
   }
 
-  // 3. Optional Gemini fallback if configured
-  const geminiRes = await tryGeminiFallback(
-    'Transcribe the exact spoken speech verbatim into JSON {"transcript": "..."}.',
-    `Target spoken language code: ${langIso}. Return ONLY JSON {"transcript": string}.`,
-    { inlineData: { mimeType: safeMime, data: cleanB64 } }
-  );
-  if (geminiRes && typeof geminiRes.transcript === 'string' && geminiRes.transcript.trim()) {
-    return { transcript: geminiRes.transcript.trim(), engine: 'gemini-audio-fallback' };
+  // 3. Optional Gemini fallback if configured and budget remains
+  const geminiRemaining = deadline - Date.now();
+  if (geminiRemaining >= 2000) {
+    const geminiRes = await tryGeminiFallback(
+      'Transcribe the exact spoken speech verbatim into JSON {"transcript": "..."}.',
+      `Target spoken language code: ${langIso}. Return ONLY JSON {"transcript": string}.`,
+      { inlineData: { mimeType: safeMime, data: cleanB64 } },
+      undefined,
+      Math.min(5500, geminiRemaining)
+    );
+    if (geminiRes && typeof geminiRes.transcript === 'string' && geminiRes.transcript.trim()) {
+      return { transcript: geminiRes.transcript.trim(), engine: 'gemini-audio-fallback' };
+    }
   }
 
   throw new HttpError(
