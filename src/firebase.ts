@@ -17,6 +17,7 @@ import {
 import {
   collection,
   deleteDoc,
+  disableNetwork,
   doc,
   getDoc,
   getDocFromServer,
@@ -74,6 +75,110 @@ export const auth = getAuth(app);
 
 export const FIREBASE_CONSOLE_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
 export const FIREBASE_AUTH_SETTINGS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
+export const FIRESTORE_QUOTA_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${resolvedDbId}/data?openUpgradeDialog=true`;
+export const FIRESTORE_PRICING_URL = 'https://firebase.google.com/pricing#cloud-firestore';
+
+const QUOTA_COOLDOWN_STORAGE_KEY = `evolys_fs_write_quota_until_${resolvedDbId}`;
+let firestoreQuotaCircuitTripped = false;
+const writtenDocFingerprints = new Map<string, string>();
+const ensuredProfileCache = new Map<
+  string,
+  { profile: UserAccountProfile; seedSig: string }
+>();
+
+function computeWriteFingerprint(value: unknown): string {
+  let raw = '';
+  try {
+    raw = JSON.stringify(value) || '';
+  } catch {
+    raw = String(value || '');
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${raw.length}:${(hash >>> 0).toString(16)}`;
+}
+
+function shouldSkipFirestoreWrite(path: string, fingerprint: string): boolean {
+  return writtenDocFingerprints.get(path) === fingerprint;
+}
+
+function rememberFirestoreWrite(path: string, fingerprint: string): void {
+  if (writtenDocFingerprints.size > 500) {
+    const firstKey = writtenDocFingerprints.keys().next().value;
+    if (firstKey) writtenDocFingerprints.delete(firstKey);
+  }
+  writtenDocFingerprints.set(path, fingerprint);
+}
+
+function computeNextPacificMidnightMs(): number {
+  const now = Date.now();
+  try {
+    const ptNow = new Date(
+      new Date(now).toLocaleString('en-US', { timeZone: 'America/Los_Angeles' })
+    );
+    const msIntoPtDay =
+      ((ptNow.getHours() * 60 + ptNow.getMinutes()) * 60 + ptNow.getSeconds()) * 1000 +
+      ptNow.getMilliseconds();
+    const remaining = 24 * 60 * 60 * 1000 - msIntoPtDay;
+    if (Number.isFinite(remaining) && remaining > 60_000 && remaining <= 25 * 60 * 60 * 1000) {
+      return now + remaining + 60_000;
+    }
+  } catch {
+    // Fallback if ICU timezone data is unavailable
+  }
+  return now + 12 * 60 * 60 * 1000;
+}
+
+export function isFirestoreQuotaExhaustedError(error: unknown): boolean {
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error || '')).toLowerCase();
+  return (
+    code === 'resource-exhausted' ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded') ||
+    msg.includes('free daily write units')
+  );
+}
+
+export function markFirestoreQuotaExhausted(error?: unknown): void {
+  if (error !== undefined && !isFirestoreQuotaExhaustedError(error)) return;
+  firestoreQuotaCircuitTripped = true;
+  if (isBrowserEnv) {
+    try {
+      const resetAt = computeNextPacificMidnightMs();
+      localStorage.setItem(QUOTA_COOLDOWN_STORAGE_KEY, String(resetAt));
+    } catch {
+      // Ignore storage error
+    }
+  }
+  try {
+    void disableNetwork(db).catch(() => {});
+  } catch {
+    // Ignore disableNetwork error
+  }
+}
+
+export function isFirestoreWriteQuotaExhausted(): boolean {
+  if (firestoreQuotaCircuitTripped) return true;
+  if (!isBrowserEnv) return false;
+  try {
+    const raw = localStorage.getItem(QUOTA_COOLDOWN_STORAGE_KEY);
+    if (!raw) return false;
+    const resetAt = Number(raw);
+    if (Number.isFinite(resetAt) && Date.now() < resetAt) {
+      firestoreQuotaCircuitTripped = true;
+      return true;
+    }
+    localStorage.removeItem(QUOTA_COOLDOWN_STORAGE_KEY);
+  } catch {
+    // Ignore storage error
+  }
+  return false;
+}
 
 export function isFirebaseCloudEnabled(): boolean {
   try {
@@ -97,6 +202,10 @@ async function testConnection() {
     }
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
+    if (isFirestoreQuotaExhaustedError(error)) {
+      markFirestoreQuotaExhausted(error);
+      return;
+    }
     const code = (error as { code?: string })?.code || '';
     const msg = error instanceof Error ? error.message : String(error || '');
     if (
@@ -143,6 +252,9 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  if (isFirestoreQuotaExhaustedError(error)) {
+    markFirestoreQuotaExhausted(error);
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -365,18 +477,65 @@ function sanitizeDocId(raw: string): string {
   return cleaned || `id_${Date.now()}`;
 }
 
+function buildLocalFallbackProfile(
+  fbUser: User,
+  seed?: Partial<UserAccountProfile>,
+  defaultLocality = "Côte d'Ivoire"
+): UserAccountProfile {
+  const displayName = (fbUser.displayName || '').trim();
+  const parts = displayName.split(/\s+/).filter(Boolean);
+  const firstName = clampStr(seed?.firstName || parts[0] || 'Membre', 100);
+  const lastName = clampStr(seed?.lastName || parts.slice(1).join(' ') || 'EVOLYS', 100);
+  const now = new Date();
+  const trialEnds = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+  const rawEmail = seed?.email || fbUser.email || `${fbUser.uid}@evolys.local`;
+  const isSyntheticPhoneEmail = rawEmail.endsWith('@phone.evolys.app');
+  return {
+    uid: fbUser.uid,
+    firstName,
+    lastName,
+    email: clampStr(isSyntheticPhoneEmail ? '' : rawEmail, 200) || `${fbUser.uid}@evolys.local`,
+    phone: clampStr(seed?.phone || fbUser.phoneNumber || '', 40),
+    authMethod: (seed?.authMethod || 'password') as 'password' | 'google' | 'apple' | 'email_otp',
+    locality: clampStr(seed?.locality || defaultLocality, 120),
+    plan: seed?.plan || 'trial',
+    subscriptionStatus: seed?.subscriptionStatus || 'trialing',
+    trialStartedAt: seed?.trialStartedAt || now.toISOString(),
+    trialEndsAt: seed?.trialEndsAt || trialEnds.toISOString(),
+    stripeCustomerId: seed?.stripeCustomerId,
+  };
+}
+
 export async function ensureFirestoreUserProfile(
   fbUser: User,
   seed?: Partial<UserAccountProfile>,
   defaultLocality = "Côte d'Ivoire"
 ): Promise<UserAccountProfile> {
+  const seedSig = computeWriteFingerprint({
+    plan: seed?.plan || '',
+    subscriptionStatus: seed?.subscriptionStatus || '',
+    locality: seed?.locality || defaultLocality,
+    firstName: seed?.firstName || '',
+    lastName: seed?.lastName || '',
+    phone: seed?.phone || '',
+  });
+  const cached = ensuredProfileCache.get(fbUser.uid);
+  if (cached && cached.seedSig === seedSig) {
+    return cached.profile;
+  }
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) {
+    const fallback = cached?.profile || buildLocalFallbackProfile(fbUser, seed, defaultLocality);
+    ensuredProfileCache.set(fbUser.uid, { profile: fallback, seedSig });
+    return fallback;
+  }
+
   const path = `users/${fbUser.uid}`;
   const ref = doc(db, 'users', fbUser.uid);
   try {
     const snap = await getDoc(ref);
     if (snap.exists()) {
       const data = snap.data();
-      return {
+      const existingProfile: UserAccountProfile = {
         uid: String(data.uid || fbUser.uid),
         firstName: String(data.firstName || seed?.firstName || ''),
         lastName: String(data.lastName || seed?.lastName || ''),
@@ -390,26 +549,23 @@ export async function ensureFirestoreUserProfile(
         trialEndsAt: String(data.trialEndsAt || new Date(Date.now() + 3 * 86400000).toISOString()),
         stripeCustomerId: data.stripeCustomerId ? String(data.stripeCustomerId) : undefined,
       };
+      ensuredProfileCache.set(fbUser.uid, { profile: existingProfile, seedSig });
+      return existingProfile;
     }
 
-    const displayName = (fbUser.displayName || '').trim();
-    const parts = displayName.split(/\s+/).filter(Boolean);
-    const firstName = clampStr(seed?.firstName || parts[0] || 'Membre', 100);
-    const lastName = clampStr(seed?.lastName || parts.slice(1).join(' ') || 'EVOLYS', 100);
+    const fallback = buildLocalFallbackProfile(fbUser, seed, defaultLocality);
     const now = new Date();
     const trialEnds = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
-    const rawEmail = seed?.email || fbUser.email || `${fbUser.uid}@evolys.local`;
-    const isSyntheticPhoneEmail = rawEmail.endsWith('@phone.evolys.app');
 
     // Create rule requires initial plan='trial' & subscriptionStatus='trialing'
     const profilePayload = {
       uid: fbUser.uid,
-      firstName,
-      lastName,
-      email: clampStr(isSyntheticPhoneEmail ? '' : rawEmail, 200) || `${fbUser.uid}@evolys.local`,
-      phone: clampStr(seed?.phone || fbUser.phoneNumber || '', 40),
-      authMethod: (seed?.authMethod || 'password') as 'password' | 'google' | 'apple' | 'email_otp',
-      locality: clampStr(seed?.locality || defaultLocality, 120),
+      firstName: fallback.firstName,
+      lastName: fallback.lastName,
+      email: fallback.email,
+      phone: fallback.phone,
+      authMethod: fallback.authMethod,
+      locality: fallback.locality,
       plan: 'trial' as const,
       subscriptionStatus: 'trialing' as const,
       trialStartedAt: seed?.trialStartedAt || now.toISOString(),
@@ -432,20 +588,8 @@ export async function ensureFirestoreUserProfile(
       });
     }
 
-    return {
-      uid: fbUser.uid,
-      firstName,
-      lastName,
-      email: profilePayload.email,
-      phone: profilePayload.phone,
-      authMethod: profilePayload.authMethod,
-      locality: profilePayload.locality,
-      plan: seed?.plan || 'trial',
-      subscriptionStatus: seed?.subscriptionStatus || 'trialing',
-      trialStartedAt: profilePayload.trialStartedAt,
-      trialEndsAt: profilePayload.trialEndsAt,
-      stripeCustomerId: seed?.stripeCustomerId,
-    };
+    ensuredProfileCache.set(fbUser.uid, { profile: fallback, seedSig });
+    return fallback;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -463,7 +607,10 @@ export async function updateFirestoreUserProfileDetails(
   uid: string,
   details: { firstName?: string; lastName?: string; phone?: string; locality?: string }
 ): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const path = `users/${uid}`;
+  const fp = computeWriteFingerprint({ op: 'profile_details', details });
+  if (shouldSkipFirestoreWrite(`${path}#details`, fp)) return;
   try {
     const updateData: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
@@ -473,6 +620,7 @@ export async function updateFirestoreUserProfileDetails(
     if (details.phone !== undefined) updateData.phone = clampStr(details.phone, 40);
     if (details.locality !== undefined) updateData.locality = clampStr(details.locality, 120);
     await updateDoc(doc(db, 'users', uid), updateData);
+    rememberFirestoreWrite(`${path}#details`, fp);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -484,7 +632,10 @@ export async function updateFirestoreUserPlan(
   subscriptionStatus: SubscriptionStatus,
   stripeCustomerId?: string
 ): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const path = `users/${uid}`;
+  const fp = computeWriteFingerprint({ op: 'plan', plan, subscriptionStatus, stripeCustomerId });
+  if (shouldSkipFirestoreWrite(`${path}#plan`, fp)) return;
   try {
     const updateData: Record<string, unknown> = {
       plan,
@@ -495,6 +646,7 @@ export async function updateFirestoreUserPlan(
       updateData.stripeCustomerId = clampStr(stripeCustomerId, 120);
     }
     await updateDoc(doc(db, 'users', uid), updateData);
+    rememberFirestoreWrite(`${path}#plan`, fp);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -508,15 +660,25 @@ export async function saveCvToFirestore(
   uid: string,
   item: SavedCvHistoryItem
 ): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const cvId = sanitizeDocId(item.id);
   const path = `users/${uid}/cvs/${cvId}`;
+  const sanitizedAnalysis = sanitizeForFirestore<CvAnalysisResult>(item.analysis);
+  const sanitizedRecreated = item.recreated
+    ? sanitizeForFirestore<RecreatedCvResult>(item.recreated)
+    : undefined;
+  const fp = computeWriteFingerprint({
+    targetRole: clampStr(item.targetRole, 160),
+    formatScore: Math.max(0, Math.min(100, Math.round(item.formatScore))),
+    contentScore: Math.max(0, Math.min(100, Math.round(item.contentScore))),
+    analyzedAt: clampStr(item.analyzedAt, 50),
+    analysis: sanitizedAnalysis,
+    recreated: sanitizedRecreated,
+  });
+  if (shouldSkipFirestoreWrite(path, fp)) return;
   try {
     const ref = doc(db, 'users', uid, 'cvs', cvId);
     const existingSnap = await getDoc(ref);
-    const sanitizedAnalysis = sanitizeForFirestore<CvAnalysisResult>(item.analysis);
-    const sanitizedRecreated = item.recreated
-      ? sanitizeForFirestore<RecreatedCvResult>(item.recreated)
-      : undefined;
 
     if (existingSnap.exists()) {
       const updatePayload: Record<string, unknown> = {
@@ -550,6 +712,7 @@ export async function saveCvToFirestore(
       }
       await setDoc(ref, createPayload);
     }
+    rememberFirestoreWrite(path, fp);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -588,8 +751,17 @@ export async function saveApplicationToFirestore(
   uid: string,
   appItem: CandidateApplication
 ): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const appId = sanitizeDocId(appItem.id);
   const path = `users/${uid}/applications/${appId}`;
+  const fp = computeWriteFingerprint({
+    status: appItem.status,
+    notes: clampStr(appItem.notes || '', 1000),
+    recipientEmail: clampStr(appItem.recipientEmail, 200),
+    coverLetterSnapshot: clampStr(appItem.coverLetterSnapshot, 15000),
+    gmailMessageId: clampStr(appItem.gmailMessageId, 160),
+  });
+  if (shouldSkipFirestoreWrite(path, fp)) return;
   try {
     const ref = doc(db, 'users', uid, 'applications', appId);
     const existingSnap = await getDoc(ref);
@@ -635,6 +807,7 @@ export async function saveApplicationToFirestore(
       }
       await setDoc(ref, payload);
     }
+    rememberFirestoreWrite(path, fp);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -646,8 +819,11 @@ export async function updateApplicationStatusInFirestore(
   status: ApplicationStatus,
   notes?: string
 ): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const cleanId = sanitizeDocId(appId);
   const path = `users/${uid}/applications/${cleanId}`;
+  const fp = computeWriteFingerprint({ status, notes: notes !== undefined ? clampStr(notes, 1000) : undefined });
+  if (shouldSkipFirestoreWrite(`${path}#status`, fp)) return;
   try {
     const updatePayload: Record<string, unknown> = {
       status,
@@ -657,16 +833,19 @@ export async function updateApplicationStatusInFirestore(
       updatePayload.notes = clampStr(notes, 1000);
     }
     await updateDoc(doc(db, 'users', uid, 'applications', cleanId), updatePayload);
+    rememberFirestoreWrite(`${path}#status`, fp);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
 export async function deleteApplicationFromFirestore(uid: string, appId: string): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const cleanId = sanitizeDocId(appId);
   const path = `users/${uid}/applications/${cleanId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'applications', cleanId));
+    writtenDocFingerprints.delete(path);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -709,17 +888,20 @@ export async function saveAcademyStateToFirestore(
   uid: string,
   academyState: AcademyState
 ): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const stateId = 'state';
   const path = `users/${uid}/academy/${stateId}`;
+  const boundedCourses = sanitizeForFirestore((academyState.courses || []).slice(0, 15));
+  const xpTotal = Math.max(0, Math.min(1000000, Math.round(academyState.xpTotal || 0)));
+  const streakDays = Math.max(0, Math.min(36500, Math.round(academyState.streakDays || 0)));
+  const lastCompletedDate = academyState.lastCompletedDate
+    ? clampStr(academyState.lastCompletedDate, 40)
+    : undefined;
+  const fp = computeWriteFingerprint({ xpTotal, streakDays, lastCompletedDate, courses: boundedCourses });
+  if (shouldSkipFirestoreWrite(path, fp)) return;
   try {
     const ref = doc(db, 'users', uid, 'academy', stateId);
     const snap = await getDoc(ref);
-    const boundedCourses = sanitizeForFirestore((academyState.courses || []).slice(0, 15));
-    const xpTotal = Math.max(0, Math.min(1000000, Math.round(academyState.xpTotal || 0)));
-    const streakDays = Math.max(0, Math.min(36500, Math.round(academyState.streakDays || 0)));
-    const lastCompletedDate = academyState.lastCompletedDate
-      ? clampStr(academyState.lastCompletedDate, 40)
-      : undefined;
 
     if (snap.exists()) {
       const updatePayload: Record<string, unknown> = {
@@ -747,6 +929,7 @@ export async function saveAcademyStateToFirestore(
       }
       await setDoc(ref, createPayload);
     }
+    rememberFirestoreWrite(path, fp);
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -950,8 +1133,24 @@ export async function syncAdminCloudBackupToFirestore(params: {
   allowShrink?: boolean;
 }): Promise<boolean> {
   const currentUser = auth.currentUser;
-  if (!currentUser || !currentUser.email || !canRunAdminFirestoreRealtime()) return false;
+  if (
+    !currentUser ||
+    !currentUser.email ||
+    !canRunAdminFirestoreRealtime() ||
+    isFirestoreWriteQuotaExhausted()
+  ) {
+    return false;
+  }
   if (!params.payloadJson || params.payloadJson.length > 895000) return false;
+
+  const backupPath = `admin_backups/${ADMIN_BACKUP_DOC_ID}`;
+  const fp = computeWriteFingerprint({
+    payloadJson: params.payloadJson,
+    usersCount: Math.max(0, Math.round(params.usersCount)),
+    contactsCount: Math.max(0, Math.round(params.contactsCount)),
+    applicationsCount: Math.max(0, Math.round(params.applicationsCount)),
+  });
+  if (shouldSkipFirestoreWrite(backupPath, fp)) return true;
 
   try {
     const ref = doc(db, 'admin_backups', ADMIN_BACKUP_DOC_ID);
@@ -974,6 +1173,11 @@ export async function syncAdminCloudBackupToFirestore(params: {
         return false;
       }
 
+      if (String(existingData.payloadJson || '') === params.payloadJson) {
+        rememberFirestoreWrite(backupPath, fp);
+        return true;
+      }
+
       await updateDoc(ref, {
         ownerEmail,
         payloadJson: params.payloadJson,
@@ -994,8 +1198,12 @@ export async function syncAdminCloudBackupToFirestore(params: {
         updatedAt: serverTimestamp(),
       });
     }
+    rememberFirestoreWrite(backupPath, fp);
     return true;
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreQuotaExhausted(err);
+    }
     return false;
   }
 }
@@ -1047,7 +1255,7 @@ export async function listAllFirestoreUsersForAdmin(): Promise<UserAccountProfil
 }
 
 export async function deleteFirestoreUserByAdmin(uid: string): Promise<void> {
-  if (!canRunAdminFirestoreRealtime()) return;
+  if (!canRunAdminFirestoreRealtime() || isFirestoreWriteQuotaExhausted()) return;
   const cleanUid = sanitizeDocId(uid);
   const path = `users/${cleanUid}`;
   try {
@@ -1079,17 +1287,29 @@ export async function saveLiveContactToFirestore(params: {
   discoveredByEmail?: string;
   interaction?: ContactUserInteraction;
 }): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const fbUser = auth.currentUser;
   if (!fbUser) return;
   const docId = params.id
     ? sanitizeDocId(params.id)
     : buildLiveContactDocId(params.email, params.companyName, params.jobUrl);
   const path = `live_contacts/${docId}`;
+  const cleanEmail = clampStr((params.email || '').toLowerCase(), 200);
+  const cleanCompany = clampStr(params.companyName || 'Entreprise', 160) || 'Entreprise';
+  const fp = computeWriteFingerprint({
+    docId,
+    cleanEmail,
+    cleanCompany,
+    phone: clampStr(params.phone, 60),
+    lastJobTitle: clampStr(params.lastJobTitle, 160),
+    action: params.interaction?.action || 'none',
+    actor: params.interaction?.uid || fbUser.uid,
+  });
+  if (shouldSkipFirestoreWrite(path, fp)) return;
+
   try {
     const ref = doc(db, 'live_contacts', docId);
     const snap = await getDoc(ref).catch(() => null);
-    const cleanEmail = clampStr((params.email || '').toLowerCase(), 200);
-    const cleanCompany = clampStr(params.companyName || 'Entreprise', 160) || 'Entreprise';
 
     if (snap && snap.exists()) {
       const existing = snap.data();
@@ -1175,23 +1395,29 @@ export async function saveLiveContactToFirestore(params: {
       }
       await setDoc(ref, createPayload);
     }
-  } catch {
+    rememberFirestoreWrite(path, fp);
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreQuotaExhausted(err);
+    }
     // Non-blocking cloud mirror when user token is backend-only
   }
 }
 
 export async function deleteLiveContactFromFirestore(contactId: string): Promise<void> {
-  if (!canRunAdminFirestoreRealtime()) return;
+  if (!canRunAdminFirestoreRealtime() || isFirestoreWriteQuotaExhausted()) return;
   const cleanId = sanitizeDocId(contactId);
   const path = `live_contacts/${cleanId}`;
   try {
     await deleteDoc(doc(db, 'live_contacts', cleanId));
+    writtenDocFingerprints.delete(path);
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
 export async function saveLiveRelayToFirestore(relay: RelayApplicationRecord): Promise<void> {
+  if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
   const fbUser = auth.currentUser;
   if (!fbUser || fbUser.uid !== relay.ownerUid) return;
   const relayId = sanitizeDocId(relay.id);
@@ -1238,9 +1464,8 @@ export async function updateLiveRelayInFirestore(
   relayId: string,
   patch: Partial<RelayApplicationRecord>
 ): Promise<void> {
-  if (!canRunAdminFirestoreRealtime()) return;
+  if (!canRunAdminFirestoreRealtime() || isFirestoreWriteQuotaExhausted()) return;
   const cleanId = sanitizeDocId(relayId);
-  const path = `live_relays/${cleanId}`;
   try {
     const updatePayload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
@@ -1265,17 +1490,23 @@ export async function updateLiveRelayInFirestore(
       updatePayload.aiCandidateMessage = clampStr(patch.aiCandidateMessage, 2000);
     }
     await updateDoc(doc(db, 'live_relays', cleanId), updatePayload);
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreQuotaExhausted(err);
+    }
     // Doc may have been created on backend-only session
   }
 }
 
 export async function deleteLiveRelayFromFirestore(relayId: string): Promise<void> {
-  if (!canRunAdminFirestoreRealtime()) return;
+  if (!canRunAdminFirestoreRealtime() || isFirestoreWriteQuotaExhausted()) return;
   const cleanId = sanitizeDocId(relayId);
   try {
     await deleteDoc(doc(db, 'live_relays', cleanId));
-  } catch {
+  } catch (err) {
+    if (isFirestoreQuotaExhaustedError(err)) {
+      markFirestoreQuotaExhausted(err);
+    }
     // Ignore if relay wasn't in Firestore
   }
 }

@@ -114,9 +114,9 @@ export function exportCvToPdf(
 
   const pageWidth = 210;
   const pageHeight = 297;
-  const marginX = template === 'minimalist' ? 18 : 16;
-  const topMargin = template === 'minimalist' ? 20 : 18;
-  const bottomMargin = 16;
+  const marginX = template === 'minimalist' ? 16 : 14;
+  const topMargin = template === 'minimalist' ? 16 : 14;
+  const bottomMargin = 14;
   const maxPageY = pageHeight - bottomMargin;
   const maxPrintableHeight = maxPageY - topMargin;
   const contentWidth = pageWidth - marginX * 2;
@@ -133,8 +133,8 @@ export function exportCvToPdf(
   const mutedColor: [number, number, number] = [82, 88, 96];
   const bodyColor: [number, number, number] = [17, 24, 39];
 
-  const sectionTopPad = isMinimalist ? 4 : 3;
-  const sectionAfterPad = isMinimalist ? 5.5 : 5;
+  const sectionTopPad = isMinimalist ? 3.2 : 2.6;
+  const sectionAfterPad = isMinimalist ? 4.8 : 4.4;
   const sectionHeaderHeight = sectionTopPad + 2 + sectionAfterPad;
 
   const startNewPageIfNeeded = (blockHeight: number) => {
@@ -199,286 +199,286 @@ export function exportCvToPdf(
   // --- Candidate Header ---
   if (isModern) {
     doc.setFillColor(...accentColor);
-    doc.rect(marginX, 12, contentWidth, 1.5, 'F');
-    y = 20;
+    doc.rect(marginX, 9.5, contentWidth, 1.4, 'F');
+    y = 16;
   }
 
   doc.setFont(fontFamily, 'bold');
-  doc.setFontSize(isMinimalist ? 18 : 19);
+  doc.setFontSize(isMinimalist ? 17.5 : 18.5);
   doc.setTextColor(...accentColor);
   const nameLines = measureLines(
     cv.fullName || 'Candidat',
     contentWidth,
-    isMinimalist ? 18 : 19,
+    isMinimalist ? 17.5 : 18.5,
     'bold'
   );
   doc.text(nameLines, marginX, y);
-  y += nameLines.length * 6.5;
+  y += nameLines.length * 6.0;
 
   if (cv.headline) {
-    const headlineLines = measureLines(cv.headline, contentWidth, 11.5, 'normal');
+    const headlineLines = measureLines(cv.headline, contentWidth, 11, 'normal');
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(11.5);
+    doc.setFontSize(11);
     doc.setTextColor(...bodyColor);
     doc.text(headlineLines, marginX, y);
-    y += headlineLines.length * 5;
+    y += headlineLines.length * 4.6;
   }
 
   const contactParts = [cv.email, cv.phone, cv.location, ...(cv.links || [])].filter(Boolean);
   if (contactParts.length > 0) {
     const contactText = contactParts.join('  •  ');
-    const contactLines = measureLines(contactText, contentWidth, 9.2, 'normal');
+    const contactLines = measureLines(contactText, contentWidth, 9.0, 'normal');
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.2);
+    doc.setFontSize(9.0);
     doc.setTextColor(...mutedColor);
     doc.text(contactLines, marginX, y);
-    y += contactLines.length * 4.2 + 2;
+    y += contactLines.length * 4.0 + 1.5;
   }
 
-  // --- 1. Summary (Atomic Section) ---
+  // --- 1. Summary (Flows continuously to maximize Page 1 density) ---
   if (cv.summary?.trim()) {
-    const sumLines = measureLines(cv.summary.trim(), contentWidth, 9.8, 'normal');
-    const summaryHeight = sectionHeaderHeight + sumLines.length * 4.6 + 2;
-    startNewPageIfNeeded(summaryHeight);
+    const sumLines = measureLines(cv.summary.trim(), contentWidth, 9.6, 'normal');
+    startNewPageIfNeeded(sectionHeaderHeight + Math.min(sumLines.length, 2) * 4.3);
 
     drawSectionHeader(labels.summary);
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.8);
+    doc.setFontSize(9.6);
     doc.setTextColor(...bodyColor);
-    doc.text(sumLines, marginX, y);
-    y += sumLines.length * 4.6 + 2;
+    for (const line of sumLines) {
+      startNewPageIfNeeded(4.5);
+      doc.text(line, marginX, y);
+      y += 4.3;
+    }
+    y += 1.5;
   }
 
-  // --- 2. Professional Experience (Section-Atomic if <= 1 page, Entry-Atomic always) ---
+  // --- 2. Professional Experience (Fills Page 1 completely; never pushes entire section to Page 2) ---
   const validExperiences = (cv.experiences || []).filter(
     (exp) => exp.role?.trim() || exp.company?.trim() || (exp.bullets && exp.bullets.length > 0)
   );
   if (validExperiences.length > 0) {
     const measuredExps = validExperiences.map((exp) => {
       const roleMaxWidth = exp.period ? contentWidth - 44 : contentWidth;
-      const roleLines = measureLines(exp.role || '', roleMaxWidth, 10.5, 'bold');
+      const roleLines = measureLines(exp.role || '', roleMaxWidth, 10.2, 'bold');
       const subLine = [exp.company, exp.location].filter(Boolean).join(' — ');
-      const subLines = subLine ? measureLines(subLine, contentWidth, 9.5, 'bold') : [];
+      const subLines = subLine ? measureLines(subLine, contentWidth, 9.3, 'bold') : [];
       const bulletBlocks = (exp.bullets || [])
         .map((b) => b.trim())
         .filter(Boolean)
-        .map((b) => measureLines(b, contentWidth - 5, 9.5, 'normal'));
+        .map((b) => measureLines(b, contentWidth - 5, 9.3, 'normal'));
 
-      const roleHeight = Math.max(1, roleLines.length) * 4.5;
-      const subHeight = subLines.length > 0 ? subLines.length * 4.6 + 0.4 : 0;
-      const bulletsHeight = bulletBlocks.reduce((acc, lines) => acc + lines.length * 4.4 + 1, 0);
-      const totalHeight = roleHeight + subHeight + bulletsHeight + 2.5;
+      const roleHeight = Math.max(1, roleLines.length) * 4.3;
+      const subHeight = subLines.length > 0 ? subLines.length * 4.3 + 0.4 : 0;
+      const firstBulletHeight = bulletBlocks[0] ? bulletBlocks[0].length * 4.2 + 0.8 : 0;
+      const bulletsHeight = bulletBlocks.reduce((acc, lines) => acc + lines.length * 4.2 + 0.8, 0);
+      const minEntryStartHeight = roleHeight + subHeight + firstBulletHeight + 2;
+      const totalHeight = roleHeight + subHeight + bulletsHeight + 2;
 
       return {
         exp,
         roleLines,
         subLines,
         bulletBlocks,
+        roleHeight,
+        subHeight,
+        minEntryStartHeight,
         totalHeight,
       };
     });
 
-    const entireExpSectionHeight =
-      sectionHeaderHeight + measuredExps.reduce((sum, item) => sum + item.totalHeight, 0);
-
-    if (entireExpSectionHeight <= maxPrintableHeight) {
-      startNewPageIfNeeded(entireExpSectionHeight);
-    } else {
-      startNewPageIfNeeded(sectionHeaderHeight + measuredExps[0].totalHeight);
-    }
-
+    // Only ensure the header + at least the start of the 1st experience fit on current page
+    startNewPageIfNeeded(sectionHeaderHeight + measuredExps[0].minEntryStartHeight);
     drawSectionHeader(labels.experience);
 
     for (const item of measuredExps) {
-      startNewPageIfNeeded(item.totalHeight);
+      // If a compact entry (<= 48mm) fits cleanly or needs a fresh page, protect the whole compact block;
+      // for longer entries, ensure role + company + first bullet start together then flow bullets across pages!
+      if (item.totalHeight <= 48) {
+        startNewPageIfNeeded(item.totalHeight);
+      } else {
+        startNewPageIfNeeded(item.minEntryStartHeight);
+      }
 
       doc.setFont(fontFamily, 'bold');
-      doc.setFontSize(10.5);
+      doc.setFontSize(10.2);
       doc.setTextColor(...bodyColor);
       doc.text(item.roleLines, marginX, y);
 
       if (item.exp.period) {
         doc.setFont(fontFamily, 'normal');
-        doc.setFontSize(9.2);
+        doc.setFontSize(9.0);
         doc.setTextColor(...mutedColor);
         doc.text(item.exp.period, pageWidth - marginX, y, { align: 'right' });
       }
-      y += Math.max(1, item.roleLines.length) * 4.5;
+      y += item.roleHeight;
 
       if (item.subLines.length > 0) {
         doc.setFont(fontFamily, 'bold');
-        doc.setFontSize(9.5);
+        doc.setFontSize(9.3);
         doc.setTextColor(...accentColor);
         doc.text(item.subLines, marginX, y);
-        y += item.subLines.length * 4.6 + 0.4;
+        y += item.subHeight;
       }
 
       doc.setFont(fontFamily, 'normal');
-      doc.setFontSize(9.5);
+      doc.setFontSize(9.3);
       doc.setTextColor(...bodyColor);
       for (const bulletLines of item.bulletBlocks) {
-        if (item.totalHeight > maxPrintableHeight) {
-          startNewPageIfNeeded(bulletLines.length * 4.4 + 2);
-        }
+        startNewPageIfNeeded(bulletLines.length * 4.2 + 1.2);
         doc.text('•', marginX + 1, y);
         doc.text(bulletLines, marginX + 5, y);
-        y += bulletLines.length * 4.4 + 1;
+        y += bulletLines.length * 4.2 + 0.8;
       }
-      y += 2.5;
+      y += 2;
     }
   }
 
-  // --- 3. Education (Section-Atomic & Entry-Atomic) ---
+  // --- 3. Education (Fills Page 1 completely, entry-atomic only) ---
   const validEducation = (cv.education || []).filter(
     (edu) => edu.degree?.trim() || edu.school?.trim()
   );
   if (validEducation.length > 0) {
     const measuredEdus = validEducation.map((edu) => {
       const degMaxWidth = edu.period ? contentWidth - 42 : contentWidth;
-      const degLines = measureLines(edu.degree || '', degMaxWidth, 10, 'bold');
-      const schoolLines = edu.school ? measureLines(edu.school, contentWidth, 9.4, 'normal') : [];
-      const detLines = edu.details ? measureLines(edu.details, contentWidth, 9.2, 'normal') : [];
+      const degLines = measureLines(edu.degree || '', degMaxWidth, 9.8, 'bold');
+      const schoolLines = edu.school ? measureLines(edu.school, contentWidth, 9.2, 'normal') : [];
+      const detLines = edu.details ? measureLines(edu.details, contentWidth, 9.0, 'normal') : [];
       const totalHeight =
-        Math.max(1, degLines.length) * 4.5 +
-        (schoolLines.length > 0 ? schoolLines.length * 4.4 : 0) +
-        (detLines.length > 0 ? detLines.length * 4.2 : 0) +
-        2;
+        Math.max(1, degLines.length) * 4.3 +
+        (schoolLines.length > 0 ? schoolLines.length * 4.2 : 0) +
+        (detLines.length > 0 ? detLines.length * 4.0 : 0) +
+        1.8;
       return { edu, degLines, schoolLines, detLines, totalHeight };
     });
 
-    const entireEduHeight =
-      sectionHeaderHeight + measuredEdus.reduce((sum, item) => sum + item.totalHeight, 0);
-
-    if (entireEduHeight <= maxPrintableHeight) {
-      startNewPageIfNeeded(entireEduHeight);
-    } else {
-      startNewPageIfNeeded(sectionHeaderHeight + measuredEdus[0].totalHeight);
-    }
-
+    // Only ensure section header + 1st diploma fit on current page
+    startNewPageIfNeeded(sectionHeaderHeight + measuredEdus[0].totalHeight);
     drawSectionHeader(labels.education);
 
     for (const item of measuredEdus) {
       startNewPageIfNeeded(item.totalHeight);
 
       doc.setFont(fontFamily, 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(9.8);
       doc.setTextColor(...bodyColor);
       doc.text(item.degLines, marginX, y);
 
       if (item.edu.period) {
         doc.setFont(fontFamily, 'normal');
-        doc.setFontSize(9);
+        doc.setFontSize(8.8);
         doc.setTextColor(...mutedColor);
         doc.text(item.edu.period, pageWidth - marginX, y, { align: 'right' });
       }
-      y += Math.max(1, item.degLines.length) * 4.5;
+      y += Math.max(1, item.degLines.length) * 4.3;
 
       if (item.schoolLines.length > 0) {
         doc.setFont(fontFamily, 'normal');
-        doc.setFontSize(9.4);
+        doc.setFontSize(9.2);
         doc.setTextColor(...mutedColor);
         doc.text(item.schoolLines, marginX, y);
-        y += item.schoolLines.length * 4.4;
+        y += item.schoolLines.length * 4.2;
       }
 
       if (item.detLines.length > 0) {
         doc.setFont(fontFamily, 'normal');
-        doc.setFontSize(9.2);
+        doc.setFontSize(9.0);
         doc.setTextColor(...bodyColor);
         doc.text(item.detLines, marginX, y);
-        y += item.detLines.length * 4.2;
+        y += item.detLines.length * 4.0;
       }
-      y += 2;
+      y += 1.8;
     }
   }
 
-  // --- 4. Skills (Strictly Atomic Section) ---
+  // --- 4. Skills (Flows line-by-line after header so Page 1 stays packed) ---
   const validSkills = (cv.skills || []).map((s) => s.trim()).filter(Boolean);
   if (validSkills.length > 0) {
     const skillsText = validSkills.join('  •  ');
-    const skillLines = measureLines(skillsText, contentWidth, 9.5, 'normal');
-    const skillsSectionHeight = sectionHeaderHeight + skillLines.length * 4.5 + 2;
-
-    startNewPageIfNeeded(skillsSectionHeight);
+    const skillLines = measureLines(skillsText, contentWidth, 9.3, 'normal');
+    startNewPageIfNeeded(sectionHeaderHeight + Math.min(skillLines.length, 2) * 4.2);
 
     drawSectionHeader(labels.skills);
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.3);
     doc.setTextColor(...bodyColor);
-    doc.text(skillLines, marginX, y);
-    y += skillLines.length * 4.5 + 2;
+    for (const line of skillLines) {
+      startNewPageIfNeeded(4.4);
+      doc.text(line, marginX, y);
+      y += 4.2;
+    }
+    y += 1.5;
   }
 
-  // --- 5. Languages (Strictly Atomic Section) ---
+  // --- 5. Languages ---
   const validLangs = (cv.languages || []).map((l) => l.trim()).filter(Boolean);
   if (validLangs.length > 0) {
-    const langLines = measureLines(validLangs.join('  •  '), contentWidth, 9.5, 'normal');
-    const langSectionHeight = sectionHeaderHeight + langLines.length * 4.5 + 2;
-
-    startNewPageIfNeeded(langSectionHeight);
+    const langLines = measureLines(validLangs.join('  •  '), contentWidth, 9.3, 'normal');
+    startNewPageIfNeeded(sectionHeaderHeight + Math.min(langLines.length, 2) * 4.2);
 
     drawSectionHeader(labels.languages);
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.3);
     doc.setTextColor(...bodyColor);
-    doc.text(langLines, marginX, y);
-    y += langLines.length * 4.5 + 2;
+    for (const line of langLines) {
+      startNewPageIfNeeded(4.4);
+      doc.text(line, marginX, y);
+      y += 4.2;
+    }
+    y += 1.5;
   }
 
-  // --- 6. Certifications (Strictly Atomic Section when <= 1 page) ---
+  // --- 6. Certifications (Entry-by-entry page fill) ---
   const validCerts = (cv.certifications || []).map((c) => c.trim()).filter(Boolean);
   if (validCerts.length > 0) {
     const certBlocks = validCerts.map((cert) =>
-      measureLines(`•  ${cert}`, contentWidth, 9.5, 'normal')
+      measureLines(`•  ${cert}`, contentWidth, 9.3, 'normal')
     );
-    const totalCertHeight =
-      sectionHeaderHeight + certBlocks.reduce((acc, lines) => acc + lines.length * 4.4 + 1, 0);
-
-    if (totalCertHeight <= maxPrintableHeight) {
-      startNewPageIfNeeded(totalCertHeight);
-    } else {
-      startNewPageIfNeeded(sectionHeaderHeight + certBlocks[0].length * 4.4 + 2);
-    }
+    startNewPageIfNeeded(sectionHeaderHeight + certBlocks[0].length * 4.2 + 1.5);
 
     drawSectionHeader(labels.certifications);
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.3);
     doc.setTextColor(...bodyColor);
     for (const cLines of certBlocks) {
-      if (totalCertHeight > maxPrintableHeight) {
-        startNewPageIfNeeded(cLines.length * 4.4 + 1);
-      }
+      startNewPageIfNeeded(cLines.length * 4.2 + 1);
       doc.text(cLines, marginX, y);
-      y += cLines.length * 4.4 + 1;
+      y += cLines.length * 4.2 + 0.8;
     }
+    y += 1.2;
   }
 
   // --- 7. Interests ---
   const validInterests = (cv.interests || []).map((i) => i.trim()).filter(Boolean);
   if (validInterests.length > 0) {
-    const intLines = measureLines(validInterests.join('  •  '), contentWidth, 9.5, 'normal');
-    const intSectionHeight = sectionHeaderHeight + intLines.length * 4.5 + 2;
-    startNewPageIfNeeded(intSectionHeight);
+    const intLines = measureLines(validInterests.join('  •  '), contentWidth, 9.3, 'normal');
+    startNewPageIfNeeded(sectionHeaderHeight + Math.min(intLines.length, 2) * 4.2);
     drawSectionHeader(labels.interests);
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.3);
     doc.setTextColor(...bodyColor);
-    doc.text(intLines, marginX, y);
-    y += intLines.length * 4.5 + 2;
+    for (const line of intLines) {
+      startNewPageIfNeeded(4.4);
+      doc.text(line, marginX, y);
+      y += 4.2;
+    }
+    y += 1.5;
   }
 
   // --- 8. Additional Information ---
   const cleanExtra = String(cv.additionalInfo || '').trim();
   if (cleanExtra) {
-    const extraLines = measureLines(cleanExtra, contentWidth, 9.5, 'normal');
-    const extraSectionHeight = sectionHeaderHeight + extraLines.length * 4.5 + 2;
-    startNewPageIfNeeded(extraSectionHeight);
+    const extraLines = measureLines(cleanExtra, contentWidth, 9.3, 'normal');
+    startNewPageIfNeeded(sectionHeaderHeight + Math.min(extraLines.length, 2) * 4.2);
     drawSectionHeader(labels.additionalInfo);
     doc.setFont(fontFamily, 'normal');
-    doc.setFontSize(9.5);
+    doc.setFontSize(9.3);
     doc.setTextColor(...bodyColor);
-    doc.text(extraLines, marginX, y);
-    y += extraLines.length * 4.5 + 2;
+    for (const line of extraLines) {
+      startNewPageIfNeeded(4.4);
+      doc.text(line, marginX, y);
+      y += 4.2;
+    }
+    y += 1.5;
   }
 
   // Subtle ATS page indicator on multi-page resumes

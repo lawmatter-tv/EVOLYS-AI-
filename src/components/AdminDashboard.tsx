@@ -92,7 +92,10 @@ import {
   canRunAdminFirestoreRealtime,
   connectAdminGoogleSync,
   deleteFirestoreUserByAdmin,
+  FIRESTORE_PRICING_URL,
+  FIRESTORE_QUOTA_UPGRADE_URL,
   isFirebaseCloudEnabled,
+  isFirestoreWriteQuotaExhausted,
   listAllFirestoreUsersForAdmin,
   loadAdminCloudBackupFromFirestore,
   saveLiveContactToFirestore,
@@ -794,7 +797,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               : 'password'
           ) as UserAccountProfile['authMethod'],
         }));
-      const restored = await adminCloudRestoreStoreRequest(bearerToken, {
+      await adminCloudRestoreStoreRequest(bearerToken, {
         payloadJson: latestCloudBackupRef.current?.payloadJson,
         firestoreUsers:
           firestoreUsersSnapshotRef.current.length > 0
@@ -804,18 +807,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         liveContacts: merged.companyContacts.slice(0, 200),
         liveRelays: merged.relayApplications.slice(0, 120),
       });
-      if (restored?.restoredUsersCount > 0 && canRunAdminFirestoreRealtime()) {
-        const exp = await adminCloudExportStoreRequest(bearerToken).catch(() => null);
-        if (exp && exp.usersCount >= merged.users.length) {
-          const ok = await syncAdminCloudBackupToFirestore({
-            payloadJson: exp.payloadJson,
-            usersCount: exp.usersCount,
-            contactsCount: exp.contactsCount,
-            applicationsCount: exp.applicationsCount,
-          }).catch(() => false);
-          if (ok) setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
-        }
-      }
     } catch {
       // Non-blocking lambda hydration
     }
@@ -1230,43 +1221,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     };
   }, [bearerToken, currentUser.uid]);
 
-  // Debounced auto-backup of full store into Firestore Admin Cloud Vault (never shrinks unless explicitly triggered after delete)
-  useEffect(() => {
-    if (!overview || !canRunAdminFirestoreRealtime()) return;
-    const timer = window.setTimeout(() => {
-      void adminCloudExportStoreRequest(bearerToken)
-        .then((exp) => {
-          const cur = overviewRef.current;
-          if (
-            cur &&
-            (exp.usersCount < cur.users.length ||
-              exp.contactsCount < cur.companyContacts.length ||
-              exp.applicationsCount < cur.relayApplications.length)
-          ) {
-            // Do not overwrite vault from a stale cold Vercel container; hydrate it instead
-            void hydrateStaleServerLambda(cur);
-            return false;
-          }
-          return syncAdminCloudBackupToFirestore({
-            payloadJson: exp.payloadJson,
-            usersCount: exp.usersCount,
-            contactsCount: exp.contactsCount,
-            applicationsCount: exp.applicationsCount,
-          });
-        })
-        .then((ok) => {
-          if (ok) setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
-        })
-        .catch(() => {});
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [
-    overview?.stats.totalUsers,
-    overview?.stats.totalApplications,
-    overview?.stats.companyContactsCount,
-    overview?.adminMailConfig?.updatedAt,
-    bearerToken,
-  ]);
+  // MongoDB is already durable primary storage; manual Firestore snapshot backup remains available via button click only.
 
   const originUrl = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -1658,19 +1613,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         };
         commitMergedOverview(pruned);
       }
-      if (canRunAdminFirestoreRealtime()) {
+      if (canRunAdminFirestoreRealtime() && !isFirestoreWriteQuotaExhausted()) {
         await deleteFirestoreUserByAdmin(uid).catch(() => {});
-        void adminCloudExportStoreRequest(bearerToken)
-          .then((exp) =>
-            syncAdminCloudBackupToFirestore({
-              payloadJson: exp.payloadJson,
-              usersCount: exp.usersCount,
-              contactsCount: exp.contactsCount,
-              applicationsCount: exp.applicationsCount,
-              allowShrink: true,
-            })
-          )
-          .catch(() => {});
       }
       setConfirmDeleteUid(null);
       setNotice(`Compte de ${label} supprimé définitivement et identifiants bannis.`);
@@ -1795,6 +1739,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       setError('Connectez-vous avec votre compte Google/Firebase Admin pour synchroniser le coffre cloud.');
       return;
     }
+    if (isFirestoreWriteQuotaExhausted()) {
+      setError(
+        `Quota d’écriture gratuit Firestore atteint pour aujourd’hui (réinitialisation à minuit heure Pacifique). Vos données restent sauvegardées sur MongoDB. Console Firebase : ${FIRESTORE_QUOTA_UPGRADE_URL} · Tarifs : ${FIRESTORE_PRICING_URL}`
+      );
+      return;
+    }
     setSyncingVault(true);
     setError(null);
     try {
@@ -1806,6 +1756,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         applicationsCount: exp.applicationsCount,
       });
       if (!ok) {
+        if (isFirestoreWriteQuotaExhausted()) {
+          throw new Error(
+            `Quota d’écriture gratuit Firestore atteint pour aujourd’hui (réinitialisation à minuit heure Pacifique). MongoDB reste actif. Console Firebase : ${FIRESTORE_QUOTA_UPGRADE_URL}`
+          );
+        }
         throw new Error('Sauvegarde cloud refusée par les règles Firestore ou taille limite atteinte.');
       }
       setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));

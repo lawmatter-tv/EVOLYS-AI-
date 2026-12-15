@@ -63,6 +63,7 @@ import {
   firebaseSignOut,
   getAcademyStateFromFirestore,
   isFirebaseCloudEnabled,
+  isFirestoreWriteQuotaExhausted,
   listApplicationsFromFirestore,
   listCvsFromFirestore,
   saveApplicationToFirestore,
@@ -352,9 +353,40 @@ function mergeCloudApplications(
   );
 }
 
+function computeCvSyncSig(cvItem: SavedCvHistoryItem): string {
+  return `${cvItem.analyzedAt}|${cvItem.formatScore}|${cvItem.contentScore}|${Boolean(cvItem.recreated)}|${cvItem.targetRole}|${cvItem.analysis?.summaryBanner?.length || 0}|${cvItem.recreated?.cv?.summary?.length || 0}`;
+}
+
+function computeAppSyncSig(appItem: CandidateApplication): string {
+  return `${appItem.status}|${appItem.notes || ''}|${appItem.recipientEmail || ''}|${appItem.gmailMessageId || ''}|${appItem.coverLetterSnapshot?.length || 0}`;
+}
+
 export default function App() {
   const initialCachedUser = useMemo(() => readInitialCachedUser(), []);
   const hydratedUidRef = useRef<string | null>(initialCachedUser?.uid || null);
+  const ensuredFirestoreUidRef = useRef<string | null>(null);
+  const syncedFirestoreCvSigsRef = useRef<Map<string, string>>(
+    new Map(
+      readScopedHistory(initialCachedUser?.uid).map((c) => [c.id, computeCvSyncSig(c)])
+    )
+  );
+  const syncedFirestoreAppSigsRef = useRef<Map<string, string>>(
+    new Map(
+      readScopedApps(initialCachedUser?.uid).map((a) => [a.id, computeAppSyncSig(a)])
+    )
+  );
+
+  const seedHydratedFirestoreSignatures = (
+    cvs: SavedCvHistoryItem[],
+    apps: CandidateApplication[]
+  ) => {
+    for (const c of cvs) {
+      syncedFirestoreCvSigsRef.current.set(c.id, computeCvSyncSig(c));
+    }
+    for (const a of apps) {
+      syncedFirestoreAppSigsRef.current.set(a.id, computeAppSyncSig(a));
+    }
+  };
 
   const [language, setLanguage] = useState<AppLanguage>(() => {
     const saved = localStorage.getItem(STORAGE_LANG_KEY);
@@ -817,6 +849,7 @@ export default function App() {
       seenNotifIdsRef.current = readScopedSeenNotifIds(user.uid);
 
       hydratedUidRef.current = user.uid;
+      seedHydratedFirestoreSignatures(localCvs, localApps);
       setCurrentUser(user);
       setHistory(localCvs);
       setApplications(localApps);
@@ -846,6 +879,7 @@ export default function App() {
 
       writeScopedHistory(user.uid, mergedCvs);
       writeScopedApps(user.uid, mergedApps);
+      seedHydratedFirestoreSignatures(mergedCvs, mergedApps);
       setHistory(mergedCvs);
       setApplications(mergedApps);
 
@@ -1309,7 +1343,7 @@ export default function App() {
     }
   }, [authChecking, currentUser?.uid, nativeDeepLinkTick]);
 
-  // Sync workspace to server + matching Firestore whenever THIS user's history/apps/locality change
+  // Sync workspace to MongoDB + deduplicated Firestore delta sync (never rewrites unchanged docs or loops on quota errors)
   useEffect(() => {
     if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) {
       return;
@@ -1341,21 +1375,64 @@ export default function App() {
       if (
         fbUser &&
         isMatchingFirebaseUser(fbUser, currentUser) &&
+        !isFirestoreWriteQuotaExhausted() &&
         (history.length > 0 || applications.length > 0)
       ) {
-        ensureFirestoreUserProfile(fbUser, currentUser, userLocality)
+        const changedCvs: Array<{ item: SavedCvHistoryItem; sig: string }> = [];
+        for (const cvItem of history.slice(0, 4)) {
+          const sig = computeCvSyncSig(cvItem);
+          if (syncedFirestoreCvSigsRef.current.get(cvItem.id) !== sig) {
+            changedCvs.push({ item: cvItem, sig });
+          }
+          if (changedCvs.length >= 3) break;
+        }
+
+        const changedApps: Array<{ item: CandidateApplication; sig: string }> = [];
+        for (const appItem of applications.slice(0, 12)) {
+          const sig = computeAppSyncSig(appItem);
+          if (syncedFirestoreAppSigsRef.current.get(appItem.id) !== sig) {
+            changedApps.push({ item: appItem, sig });
+          }
+          if (changedApps.length >= 4) break;
+        }
+
+        if (changedCvs.length === 0 && changedApps.length === 0) {
+          return;
+        }
+
+        const ensurePromise =
+          ensuredFirestoreUidRef.current === fbUser.uid
+            ? Promise.resolve(null)
+            : ensureFirestoreUserProfile(fbUser, currentUser, userLocality).then((p) => {
+                ensuredFirestoreUidRef.current = fbUser.uid;
+                return p;
+              });
+
+        ensurePromise
           .then(async () => {
-            if (hydratedUidRef.current !== targetUid) return;
-            for (const cvItem of history.slice(0, 6)) {
-              await saveCvToFirestore(fbUser.uid, cvItem).catch(() => {});
+            if (hydratedUidRef.current !== targetUid || isFirestoreWriteQuotaExhausted()) return;
+            for (const { item, sig } of changedCvs) {
+              if (isFirestoreWriteQuotaExhausted()) break;
+              try {
+                await saveCvToFirestore(fbUser.uid, item);
+                syncedFirestoreCvSigsRef.current.set(item.id, sig);
+              } catch {
+                if (isFirestoreWriteQuotaExhausted()) break;
+              }
             }
-            for (const appItem of applications.slice(0, 20)) {
-              await saveApplicationToFirestore(fbUser.uid, appItem).catch(() => {});
+            for (const { item, sig } of changedApps) {
+              if (isFirestoreWriteQuotaExhausted()) break;
+              try {
+                await saveApplicationToFirestore(fbUser.uid, item);
+                syncedFirestoreAppSigsRef.current.set(item.id, sig);
+              } catch {
+                if (isFirestoreWriteQuotaExhausted()) break;
+              }
             }
           })
           .catch(() => {});
       }
-    }, 850);
+    }, 2500);
     return () => window.clearTimeout(timer);
   }, [history, applications, userLocality, otpBearerToken, currentUser]);
 
@@ -1887,6 +1964,7 @@ export default function App() {
     seenNotifIdsRef.current = readScopedSeenNotifIds(user.uid);
 
     hydratedUidRef.current = user.uid;
+    seedHydratedFirestoreSignatures(localCvs, localApps);
     setCurrentUser(user);
     setHistory(localCvs);
     setApplications(localApps);
@@ -1920,6 +1998,7 @@ export default function App() {
 
         writeScopedHistory(user.uid, mergedCvs);
         writeScopedApps(user.uid, mergedApps);
+        seedHydratedFirestoreSignatures(mergedCvs, mergedApps);
         setHistory(mergedCvs);
         setApplications(mergedApps);
 
@@ -1964,16 +2043,17 @@ export default function App() {
       }
     }
     const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
-    if (fbUser && isMatchingFirebaseUser(fbUser, updatedUser)) {
+    if (fbUser && isMatchingFirebaseUser(fbUser, updatedUser) && !isFirestoreWriteQuotaExhausted()) {
       ensureFirestoreUserProfile(fbUser, updatedUser, updatedUser.locality || userLocality)
-        .then(() =>
-          updateFirestoreUserProfileDetails(fbUser.uid, {
+        .then(() => {
+          ensuredFirestoreUidRef.current = fbUser.uid;
+          return updateFirestoreUserProfileDetails(fbUser.uid, {
             firstName: updatedUser.firstName,
             lastName: updatedUser.lastName,
             phone: updatedUser.phone,
             locality: updatedUser.locality,
-          })
-        )
+          });
+        })
         .catch(() => {});
     }
   };
@@ -2008,15 +2088,21 @@ export default function App() {
     });
     setAnalyzeNeedsBusiness(false);
     const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
-    if (fbUser && isMatchingFirebaseUser(fbUser, nextUser)) {
+    if (fbUser && isMatchingFirebaseUser(fbUser, nextUser) && !isFirestoreWriteQuotaExhausted()) {
       ensureFirestoreUserProfile(fbUser, nextUser, userLocality)
-        .then(() => updateFirestoreUserPlan(fbUser.uid, plan, 'active', stripeCustomerId))
+        .then(() => {
+          ensuredFirestoreUidRef.current = fbUser.uid;
+          return updateFirestoreUserPlan(fbUser.uid, plan, 'active', stripeCustomerId);
+        })
         .catch(() => {});
     }
   };
 
   const handleLogout = async () => {
     hydratedUidRef.current = null;
+    ensuredFirestoreUidRef.current = null;
+    syncedFirestoreCvSigsRef.current.clear();
+    syncedFirestoreAppSigsRef.current.clear();
     try {
       localStorage.setItem(STORAGE_EXPLICIT_LOGOUT_KEY, '1');
       localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);

@@ -32,6 +32,7 @@ import {
   interviewPrepLocally,
   isPortalEmailAddress,
   isPrivateOrLocalIpOrHost,
+  languageVoiceChatTurnAi,
   parseCvLocally,
   pickUniqueCourseCoverFromMedia,
   recommendAcademyFromCvAi,
@@ -46,6 +47,7 @@ import {
   searchScholarshipsAi,
   StructuredCvData,
   summarizeAcademyDocumentAi,
+  transcribeLanguageAudioAi,
   transcribeVoiceNoteAi,
 } from './aiEngine.js';
 import {
@@ -13759,6 +13761,75 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       await flushStoreToCloud(store);
 
       res.json({ course, state: nextState });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/language-chat', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const uid = resolveOptionalAuthUid(req);
+      const store = readStore();
+      const user = uid ? store.users[uid] : undefined;
+
+      const targetLanguage = String(req.body?.targetLanguage || 'English').trim().slice(0, 40);
+      const targetLanguageCode = String(req.body?.targetLanguageCode || 'en-US').trim().slice(0, 16);
+      const level =
+        req.body?.level === 'advanced'
+          ? 'advanced'
+          : req.body?.level === 'intermediate'
+            ? 'intermediate'
+            : 'beginner';
+      const scenario = String(
+        req.body?.scenario || 'Entretien & Conversation quotidienne'
+      )
+        .trim()
+        .slice(0, 120);
+      const userMessage = String(req.body?.userMessage || '').trim().slice(0, 900);
+      const uiLanguage: 'fr' | 'en' = req.body?.uiLanguage === 'en' ? 'en' : 'fr';
+      const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+      const history = rawHistory
+        .slice(-8)
+        .filter((h: unknown) => h && typeof h === 'object')
+        .map((h: Record<string, unknown>) => ({
+          role: (h.role === 'tutor' ? 'tutor' : 'user') as 'user' | 'tutor',
+          text: String(h.text || '').slice(0, 260),
+        }));
+
+      const result = await languageVoiceChatTurnAi({
+        targetLanguage,
+        targetLanguageCode,
+        level,
+        scenario,
+        userMessage,
+        history,
+        learnerName: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : undefined,
+        targetRole: user?.targetRole || undefined,
+        uiLanguage,
+      });
+
+      res.json(result);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/academy/language-transcribe', async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const audioBase64 = String(req.body?.audioBase64 || '');
+      const mimeType = String(req.body?.mimeType || 'audio/webm');
+      const targetLanguageCode = String(req.body?.targetLanguageCode || 'en-US');
+      if (!audioBase64) {
+        res.status(400).json({ error: 'Flux audio requis.' });
+        return;
+      }
+      const result = await transcribeLanguageAudioAi({
+        audioBase64,
+        mimeType,
+        targetLanguageCode,
+      });
+      res.json(result);
     } catch (err) {
       handleApiError(res, err);
     }

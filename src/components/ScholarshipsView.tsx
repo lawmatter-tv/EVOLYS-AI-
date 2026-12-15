@@ -15,7 +15,6 @@ import {
   Loader2,
   RefreshCw,
   Search,
-  Sparkles,
 } from 'lucide-react';
 import {
   AppLanguage,
@@ -558,7 +557,7 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                 {isEvaluatingSim ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
                 ) : (
-                  <Sparkles className="w-4 h-4" />
+                  <CheckCircle2 className="w-4 h-4" />
                 )}
                 {isEvaluatingSim
                   ? isEn
@@ -849,7 +848,7 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                   ) : (
                     <Globe className="w-3.5 h-3.5" />
                   )}
-                  {isEn ? 'Google Search' : 'Chercher sur Google'}
+                  {isEn ? 'Live Web Search' : 'Chercher en direct'}
                 </button>
               </div>
             </div>
@@ -861,10 +860,10 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                 onClick={() => void loadCatalog(true, true)}
                 className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] border border-[var(--accent)]/30 hover:border-[var(--accent)] disabled:opacity-60 rounded-xl transition-all cursor-pointer whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <GraduationCap className="w-3.5 h-3.5" />
                 {isEn
                   ? 'Recommend Scholarships for My Profile (Live Web)'
-                  : 'Recommander selon mon profil / CV (Google Live)'}
+                  : 'Recommander selon mon profil / CV (Web en direct)'}
               </button>
 
               <button
@@ -928,8 +927,8 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
                   <span className="inline-flex items-center gap-1 text-[var(--accent-text)] font-semibold">
                     <Globe className="w-3 h-3" />
                     {isEn
-                      ? `Live Google Search (${liveMeta.totalLiveFound} online)`
-                      : `Google Search en direct (${liveMeta.totalLiveFound} en ligne)`}
+                      ? `Live Web + Open-Source (${liveMeta.totalLiveFound} online)`
+                      : `Web & IA Open Source en direct (${liveMeta.totalLiveFound} en ligne)`}
                   </span>
                 )}
                 {liveMeta?.error && (

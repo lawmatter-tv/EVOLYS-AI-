@@ -62,35 +62,35 @@ export function computeOptimisticRadarScores(
 export function buildCvPdfBuffer(cv: StructuredCvData, lang: 'fr' | 'en' = 'fr'): Buffer {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
   const pageWidth = 210;
-  const marginX = 16;
+  const marginX = 14;
   const contentWidth = pageWidth - marginX * 2;
-  let y = 18;
+  let y = 15;
 
   const ensureSpace = (needed: number) => {
-    if (y + needed > 276) {
+    if (y + needed > 280) {
       doc.addPage();
-      y = 18;
+      y = 15;
     }
   };
 
   // Top accent strip
   doc.setFillColor(10, 77, 48);
-  doc.rect(marginX, 11, contentWidth, 1.6, 'F');
+  doc.rect(marginX, 10, contentWidth, 1.4, 'F');
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(18);
+  doc.setFontSize(17.5);
   doc.setTextColor(17, 24, 39);
   const nameLines = doc.splitTextToSize(cv.fullName || 'Candidat EVOLYS', contentWidth) as string[];
   doc.text(nameLines, marginX, y);
-  y += nameLines.length * 6.5;
+  y += nameLines.length * 6.0;
 
   if (cv.headline) {
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(11);
+    doc.setFontSize(10.8);
     doc.setTextColor(10, 77, 48);
     const hlLines = doc.splitTextToSize(cv.headline, contentWidth) as string[];
     doc.text(hlLines, marginX, y);
-    y += hlLines.length * 5;
+    y += hlLines.length * 4.6;
   }
 
   const contact = [cv.email, cv.phone, cv.location, ...(cv.links || [])].filter(Boolean).join('  •  ');
@@ -100,11 +100,11 @@ export function buildCvPdfBuffer(cv: StructuredCvData, lang: 'fr' | 'en' = 'fr')
     doc.setTextColor(82, 88, 96);
     const cLines = doc.splitTextToSize(contact, contentWidth) as string[];
     doc.text(cLines, marginX, y);
-    y += cLines.length * 4.2 + 3;
+    y += cLines.length * 4.0 + 2;
   }
 
   const drawHeader = (label: string) => {
-    ensureSpace(14);
+    ensureSpace(16);
     y += 2;
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
@@ -114,82 +114,82 @@ export function buildCvPdfBuffer(cv: StructuredCvData, lang: 'fr' | 'en' = 'fr')
     doc.setDrawColor(10, 77, 48);
     doc.setLineWidth(0.4);
     doc.line(marginX, y, pageWidth - marginX, y);
-    y += 5;
+    y += 4.5;
   };
 
   if (cv.summary?.trim()) {
     drawHeader(lang === 'en' ? 'PROFESSIONAL SUMMARY' : 'PROFIL PROFESSIONNEL');
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.6);
+    doc.setFontSize(9.5);
     doc.setTextColor(17, 24, 39);
     const lines = doc.splitTextToSize(cv.summary.trim(), contentWidth) as string[];
     for (const line of lines) {
-      ensureSpace(5);
+      ensureSpace(4.6);
       doc.text(line, marginX, y);
-      y += 4.5;
+      y += 4.3;
     }
-    y += 2;
+    y += 1.5;
   }
 
   if (cv.experiences?.length > 0) {
     drawHeader(lang === 'en' ? 'WORK EXPERIENCE' : 'EXPÉRIENCE PROFESSIONNELLE');
     for (const exp of cv.experiences) {
-      ensureSpace(16);
+      ensureSpace(15);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10.2);
+      doc.setFontSize(10);
       doc.setTextColor(17, 24, 39);
       doc.text(exp.role || 'Poste', marginX, y);
       if (exp.period) {
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
+        doc.setFontSize(8.8);
         doc.setTextColor(82, 88, 96);
         doc.text(exp.period, pageWidth - marginX, y, { align: 'right' });
       }
-      y += 4.6;
+      y += 4.4;
       const org = [exp.company, exp.location].filter(Boolean).join(' — ');
       if (org) {
         doc.setFont('helvetica', 'bold');
-        doc.setFontSize(9.4);
+        doc.setFontSize(9.2);
         doc.setTextColor(10, 77, 48);
         doc.text(org, marginX, y);
-        y += 4.4;
+        y += 4.2;
       }
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(9.4);
+      doc.setFontSize(9.2);
       doc.setTextColor(17, 24, 39);
       for (const b of exp.bullets || []) {
         const bLines = doc.splitTextToSize(String(b || '').trim(), contentWidth - 5) as string[];
         if (bLines.length === 0) continue;
-        ensureSpace(bLines.length * 4.4 + 2);
+        ensureSpace(bLines.length * 4.2 + 1.5);
         doc.text('•', marginX + 1, y);
         doc.text(bLines, marginX + 5, y);
-        y += bLines.length * 4.4 + 0.8;
+        y += bLines.length * 4.2 + 0.8;
       }
-      y += 2.2;
+      y += 2;
     }
   }
 
   if (cv.education?.length > 0) {
     drawHeader(lang === 'en' ? 'EDUCATION' : 'FORMATION');
     for (const edu of cv.education) {
-      ensureSpace(12);
+      ensureSpace(11);
       doc.setFont('helvetica', 'bold');
-      doc.setFontSize(10);
+      doc.setFontSize(9.8);
       doc.setTextColor(17, 24, 39);
       doc.text(edu.degree || 'Formation', marginX, y);
       if (edu.period) {
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9);
+        doc.setFontSize(8.8);
         doc.setTextColor(82, 88, 96);
         doc.text(edu.period, pageWidth - marginX, y, { align: 'right' });
       }
-      y += 4.4;
+      y += 4.2;
       if (edu.school) {
         doc.setFont('helvetica', 'normal');
-        doc.setFontSize(9.3);
+        doc.setFontSize(9.1);
         doc.setTextColor(82, 88, 96);
         doc.text(edu.school, marginX, y);
-        y += 4.4;
+        y += 4.2;
       }
       y += 1.5;
     }
@@ -198,23 +198,29 @@ export function buildCvPdfBuffer(cv: StructuredCvData, lang: 'fr' | 'en' = 'fr')
   if (cv.skills?.length > 0) {
     drawHeader(lang === 'en' ? 'SKILLS' : 'COMPÉTENCES');
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.4);
+    doc.setFontSize(9.2);
     doc.setTextColor(17, 24, 39);
     const lines = doc.splitTextToSize(cv.skills.join('  •  '), contentWidth) as string[];
     for (const line of lines) {
-      ensureSpace(5);
+      ensureSpace(4.6);
       doc.text(line, marginX, y);
-      y += 4.4;
+      y += 4.2;
     }
+    y += 1.2;
   }
 
   if (cv.languages?.length > 0) {
     drawHeader(lang === 'en' ? 'LANGUAGES' : 'LANGUES');
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(9.4);
+    doc.setFontSize(9.2);
     doc.setTextColor(17, 24, 39);
-    doc.text(cv.languages.join('  •  '), marginX, y);
-    y += 5;
+    const lLines = doc.splitTextToSize(cv.languages.join('  •  '), contentWidth) as string[];
+    for (const line of lLines) {
+      ensureSpace(4.6);
+      doc.text(line, marginX, y);
+      y += 4.2;
+    }
+    y += 1.2;
   }
 
   // Footer attribution

@@ -11,7 +11,6 @@ import {
   Plus,
   Search,
   Send,
-  Sparkles,
   Trash2,
   UserCheck,
   Users,
@@ -1195,7 +1194,7 @@ export const FreelanceHubView: React.FC<FreelanceHubViewProps> = ({
                   onClick={handlePrefillFromCv}
                   className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-xl cursor-pointer"
                 >
-                  <Sparkles className="w-3.5 h-3.5" />
+                  <Briefcase className="w-3.5 h-3.5" />
                   {isEn ? 'Prefill from my active CV' : 'Pré-remplir depuis mon CV actif'}
                 </button>
               )}

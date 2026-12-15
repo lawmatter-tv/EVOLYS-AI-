@@ -529,12 +529,12 @@ function getConfiguredOpenSourceEndpoints(): OpenSourceEndpoint[] {
     });
   }
 
-  // Zero-Key Open-Source Endpoint (GPT-OSS 20B on OVH via Pollinations) when cooldown permits
+  // Zero-Key Open-Source Endpoints (GPT-OSS / Mistral via Pollinations) when cooldown permits
   if (Date.now() > anonymousOssCooldownUntil) {
     endpoints.push({
       name: 'gpt-oss-20b-free',
       url: 'https://text.pollinations.ai/openai',
-      models: ['openai-fast'],
+      models: ['openai-fast', 'mistral'],
     });
   }
 
@@ -548,7 +548,7 @@ async function callOpenAiCompatibleEndpoint(
   userPrompt: string,
   timeoutMs?: number
 ): Promise<Record<string, unknown>> {
-  const effectiveTimeout = timeoutMs ?? (endpoint.name === 'gpt-oss-20b-free' ? 4500 : 12000);
+  const effectiveTimeout = timeoutMs ?? (endpoint.name === 'gpt-oss-20b-free' ? 7500 : 12000);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
@@ -563,7 +563,7 @@ async function callOpenAiCompatibleEndpoint(
 
     const bodyPayload: Record<string, unknown> = {
       model,
-      temperature: 0.2,
+      temperature: 0.25,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -584,7 +584,7 @@ async function callOpenAiCompatibleEndpoint(
 
     if (res.status === 402 || res.status === 429) {
       if (endpoint.name === 'gpt-oss-20b-free') {
-        anonymousOssCooldownUntil = Date.now() + 180000;
+        anonymousOssCooldownUntil = Date.now() + 45000;
       }
       throw new Error(`${endpoint.name}/${model} rate-limited (${res.status})`);
     }
@@ -602,7 +602,7 @@ async function callOpenAiCompatibleEndpoint(
       throw new Error(`${endpoint.name}/${model} returned empty content`);
     }
     if (endpoint.name === 'gpt-oss-20b-free') {
-      anonymousOssCooldownUntil = Date.now() + 46000;
+      anonymousOssCooldownUntil = 0;
     }
     return extractJsonObject(content);
   };
@@ -611,7 +611,7 @@ async function callOpenAiCompatibleEndpoint(
     return await withTimeout(runFetch(), effectiveTimeout + 250, `${endpoint.name}/${model}`);
   } catch (err) {
     if (endpoint.name === 'gpt-oss-20b-free') {
-      anonymousOssCooldownUntil = Date.now() + 180000;
+      anonymousOssCooldownUntil = Date.now() + 25000;
     }
     throw err;
   } finally {
@@ -9059,33 +9059,305 @@ export async function searchScholarshipsAi(params: {
   let liveEngine = 'catalog';
   let liveError = '';
 
-  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
-  const hasRealGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
   const shouldSearchLive = Boolean(
-    hasRealGeminiKey &&
-      (params.refreshLive || params.forProfile || query || country || field || cvSnippet)
+    params.refreshLive || params.forProfile || query || country || field || cvSnippet
   );
 
-  if (shouldSearchLive) {
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+  const fetchFreeWebScholarships = async () => {
+    const currentYear = new Date().getFullYear();
+    const collectedWeb: Array<{ title: string; url: string; snippet: string; source: string }> = [];
+    const seenUrls = new Set<string>();
+    const pushWeb = (titleRaw: string, urlRaw: string, snippetRaw: string, source: string) => {
+      const cleanUrl = sanitizeScholarshipUrl(urlRaw);
+      const cleanTitle = decodeHtmlEntities(titleRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
+      const cleanSnippet = decodeHtmlEntities(snippetRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
+      if (!cleanUrl || !cleanTitle || seenUrls.has(cleanUrl)) return;
+      if (cleanUrl.includes('duckduckgo.com')) return;
+      seenUrls.add(cleanUrl);
+      collectedWeb.push({
+        title: cleanTitle.slice(0, 180),
+        url: cleanUrl,
+        snippet: cleanSnippet.slice(0, 380),
+        source,
       });
-      const currentYear = new Date().getFullYear();
-      const profileBlock = [
-        profileLocality ? `- Pays / Résidence du candidat : ${profileLocality}` : '',
-        profileRole ? `- Objectif / Filière visée par le candidat : ${profileRole}` : '',
-        cvSnippet ? `- Résumé CV / Parcours académique & compétences : ${cvSnippet}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n');
+    };
 
-      const searchPrompt = `${
-        isEn
-          ? `Use Google Search right now to find 6 to 8 REAL, currently open or upcoming academic scholarships (${currentYear}/${currentYear + 1}) matching the user's request and candidate profile.`
-          : `Utilise Google Search en direct pour rechercher sur Internet 6 à 8 bourses d'études RÉELLES, ouvertes ou à venir (${currentYear}/${currentYear + 1}), adaptées à la demande et au profil du candidat.`
+    const ddgQueries: string[] = [];
+    const baseKeywords = [query, field, studyLevel, country].filter(Boolean).join(' ').trim();
+    ddgQueries.push(
+      baseKeywords
+        ? `bourse d'études OR scholarship ${baseKeywords} ${currentYear} ${currentYear + 1}`
+        : `bourses d'études internationales ouvertes ${profileLocality || 'Afrique'} ${currentYear} ${currentYear + 1}`
+    );
+    if (profileRole && !baseKeywords.toLowerCase().includes(profileRole.toLowerCase())) {
+      ddgQueries.push(`scholarship ${profileRole} ${studyLevel || 'Master'} ${currentYear}`);
+    }
+
+    const browserHeaders = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      Accept: 'text/html,application/json;q=0.9,*/*;q=0.8',
+    };
+
+    const ddgTasks = ddgQueries.map(async (qStr) => {
+      try {
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(qStr)}`;
+        const resp = await safeExternalFetch(ddgUrl, { headers: browserHeaders }, 5500);
+        if (!resp.ok) return;
+        const html = await resp.text();
+        const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,900}?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>)?/gi;
+        for (const m of html.matchAll(blockRegex)) {
+          let rawHref = decodeHtmlEntities(m[1] || '');
+          if (rawHref.startsWith('//')) rawHref = `https:${rawHref}`;
+          if (rawHref.includes('duckduckgo.com/l/?') || rawHref.includes('uddg=')) {
+            try {
+              const u = new URL(rawHref.startsWith('http') ? rawHref : `https://duckduckgo.com${rawHref}`);
+              const uddg = u.searchParams.get('uddg');
+              if (uddg) rawHref = uddg;
+            } catch {
+              // keep rawHref
+            }
+          }
+          pushWeb(m[2] || '', rawHref, m[3] || '', 'Web Search');
+          if (collectedWeb.length >= 14) break;
+        }
+      } catch {
+        // Ignore individual DDG timeout
       }
+    });
+
+    const wpTerms = encodeURIComponent([query, field, studyLevel].filter(Boolean).join(' ') || 'scholarship');
+    const wpFeeds = [
+      {
+        name: 'OpportunitiesForAfricans',
+        url: `https://www.opportunitiesforafricans.com/wp-json/wp/v2/posts?per_page=8&search=${wpTerms}`,
+      },
+      {
+        name: 'ScholarshipPositions',
+        url: `https://scholarship-positions.com/wp-json/wp/v2/posts?per_page=8&search=${wpTerms}`,
+      },
+    ];
+    const wpTasks = wpFeeds.map(async (feed) => {
+      try {
+        const resp = await safeExternalFetch(feed.url, { headers: browserHeaders }, 5000);
+        if (!resp.ok) return;
+        const posts = (await resp.json()) as Array<{
+          link?: string;
+          title?: { rendered?: string };
+          excerpt?: { rendered?: string };
+        }>;
+        if (!Array.isArray(posts)) return;
+        for (const p of posts) {
+          pushWeb(p.title?.rendered || '', p.link || '', p.excerpt?.rendered || '', feed.name);
+        }
+      } catch {
+        // Ignore feed timeout
+      }
+    });
+
+    await Promise.allSettled([...ddgTasks, ...wpTasks]);
+    return collectedWeb;
+  };
+
+  if (shouldSearchLive) {
+    const currentYear = new Date().getFullYear();
+    const profileBlock = [
+      profileLocality ? `- Pays / Résidence du candidat : ${profileLocality}` : '',
+      profileRole ? `- Objectif / Filière visée par le candidat : ${profileRole}` : '',
+      cvSnippet ? `- Résumé CV / Parcours académique & compétences : ${cvSnippet}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    // Step 1: Zero-cost live internet search (DuckDuckGo + public scholarship APIs)
+    const freeWebResults = await fetchFreeWebScholarships();
+    for (const w of freeWebResults) {
+      if (!seenGroundingUrls.has(w.url)) {
+        seenGroundingUrls.add(w.url);
+        groundingLinks.push({ title: `${w.source} — ${w.title}`.slice(0, 120), url: w.url });
+      }
+    }
+
+    // Step 2: Try Open-Source AI models FIRST on live scraped results + candidate profile (zero credits required)
+    if (freeWebResults.length > 0) {
+      try {
+        const ossPrompt = `${
+          isEn
+            ? `Analyze these REAL live web scholarship results fetched right now (${currentYear}/${currentYear + 1}) and structure the 6 best active scholarships matching the candidate:`
+            : `Analyse ces résultats RÉELS de bourses d'études trouvés en direct sur Internet (${currentYear}/${currentYear + 1}) et structure les 6 meilleures bourses actives adaptées au candidat :`
+        }
+
+${isEn ? 'Filters:' : 'Critères :'}
+- ${isEn ? 'Query' : 'Recherche'} : ${query || field || profileRole || 'Bourses Licence Master Doctorat'}
+- ${isEn ? 'Country / Zone' : 'Pays / Zone'} : ${country || (scope === 'national' ? profileLocality || "Côte d'Ivoire" : 'National & International')}
+- ${isEn ? 'Study level' : 'Niveau'} : ${studyLevel || 'Licence, Master, Doctorat'}
+${profileBlock ? `\n${isEn ? 'Candidate Profile:' : 'Profil du candidat :'}\n${profileBlock}` : ''}
+
+Live Web Results (use these exact real URLs!):
+${freeWebResults
+  .slice(0, 12)
+  .map((w, i) => `${i + 1}. Title: ${w.title}\n   URL: ${w.url}\n   Excerpt: ${w.snippet}`)
+  .join('\n')}
+
+Retourne UNIQUEMENT un objet JSON valide :
+{
+  "scholarships": [
+    {
+      "title": string,
+      "provider": string,
+      "country": string,
+      "scope": "national" | "international",
+      "studyLevels": string[],
+      "fields": string[],
+      "fundingSummary": string,
+      "eligibilityConditions": string[],
+      "requiredDocuments": string[],
+      "deadlineLabel": string,
+      "applicationStepsSummary": string[],
+      "officialUrl": string,
+      "languageRequirements": string,
+      "ageLimit": string,
+      "matchScore": number,
+      "matchReason": string
+    }
+  ]
+}`;
+        const aiRes = await runResilientJsonAi({
+          systemPrompt: isEn
+            ? 'You are an expert international scholarship advisor at EVOLYS. Convert live web findings into accurate structured scholarship records in JSON. Keep officialUrl from the provided web results.'
+            : 'Tu es un conseiller expert en bourses d’études chez EVOLYS. Transforme les résultats web en direct en fiches de bourses structurées et exactes en JSON, en conservant les vraies URLs fournies.',
+          userPrompt: ossPrompt,
+        });
+
+        const rawArr = Array.isArray(aiRes?.data?.scholarships) ? aiRes.data.scholarships : [];
+        if (rawArr.length > 0) {
+          usedGoogleSearch = true;
+          liveEngine = `${aiRes?.engine || 'opensource-oss'}+live-web`;
+          liveItems = rawArr
+            .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
+            .slice(0, 8)
+            .map((s, idx) => {
+              const rec = s as Record<string, unknown>;
+              const recTitle = String(rec.title || '').trim().slice(0, 180);
+              const recProvider = String(rec.provider || 'Organisme officiel').trim().slice(0, 160);
+              const safeUrl =
+                sanitizeScholarshipUrl(rec.officialUrl) ||
+                pickBestGroundingUrl(recTitle, recProvider, groundingLinks, idx);
+              const rawScore = Number(rec.matchScore);
+              const parsedScore =
+                Number.isFinite(rawScore) && rawScore > 0
+                  ? Math.max(45, Math.min(99, Math.round(rawScore)))
+                  : undefined;
+
+              return {
+                id: `sch_oss_${Date.now()}_${idx}`,
+                title: recTitle,
+                provider: recProvider,
+                country: String(rec.country || country || 'International').trim().slice(0, 80),
+                scope: rec.scope === 'national' ? 'national' : 'international',
+                studyLevels:
+                  Array.isArray(rec.studyLevels) && rec.studyLevels.length > 0
+                    ? rec.studyLevels.map(String).slice(0, 5)
+                    : [studyLevel || 'Master'],
+                fields:
+                  Array.isArray(rec.fields) && rec.fields.length > 0
+                    ? rec.fields.map(String).slice(0, 5)
+                    : [field || profileRole || 'Toutes filières'],
+                fundingSummary: String(rec.fundingSummary || freeWebResults[idx]?.snippet || 'Voir détails sur le portail officiel.')
+                  .trim()
+                  .slice(0, 320),
+                eligibilityConditions:
+                  Array.isArray(rec.eligibilityConditions) && rec.eligibilityConditions.length > 0
+                    ? rec.eligibilityConditions.map(String).slice(0, 6)
+                    : ['Vérifier les critères académiques et d’âge sur le site officiel'],
+                requiredDocuments:
+                  Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
+                    ? rec.requiredDocuments.map(String).slice(0, 7)
+                    : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
+                deadlineLabel: String(rec.deadlineLabel || 'Consulter la date limite sur le portail officiel')
+                  .trim()
+                  .slice(0, 140),
+                applicationStepsSummary:
+                  Array.isArray(rec.applicationStepsSummary) && rec.applicationStepsSummary.length > 0
+                    ? rec.applicationStepsSummary.map(String).slice(0, 5)
+                    : ['Ouvrir la page officielle', 'Préparer les pièces PDF requises', 'Soumettre la candidature en ligne'],
+                officialUrl: safeUrl,
+                updatedAt: new Date().toISOString().slice(0, 10),
+                isLiveGrounded: true,
+                matchScore: parsedScore,
+                matchReason: rec.matchReason ? String(rec.matchReason).trim().slice(0, 240) : undefined,
+                languageRequirements: rec.languageRequirements
+                  ? String(rec.languageRequirements).trim().slice(0, 160)
+                  : undefined,
+                ageLimit: rec.ageLimit ? String(rec.ageLimit).trim().slice(0, 100) : undefined,
+              };
+            });
+        }
+      } catch (err) {
+        console.warn('[EVOLYS Scholarships Open-Source synthesis fallback]', err instanceof Error ? err.message : err);
+      }
+
+      // Deterministic structuring directly from live web results if all remote LLMs timed out (still $0!)
+      if (liveItems.length === 0) {
+        usedGoogleSearch = true;
+        liveEngine = 'evolys-live-web';
+        liveItems = freeWebResults.slice(0, 8).map((w, idx) => {
+          const item: ScholarshipCatalogRecord = {
+            id: `sch_web_${Date.now()}_${idx}`,
+            title: w.title,
+            provider: w.source,
+            country: country || 'International',
+            scope: scope === 'national' ? 'national' : 'international',
+            studyLevels: [studyLevel || 'Licence / Master / Doctorat'],
+            fields: [field || profileRole || 'Toutes filières'],
+            fundingSummary: w.snippet || (isEn ? 'View full scholarship details on the official portal.' : 'Consultez les détails complets de financement sur la page officielle.'),
+            eligibilityConditions: [
+              isEn
+                ? 'Verify academic excellence, age, and nationality criteria on the official page.'
+                : 'Vérifier les conditions académiques, d’âge et de nationalité sur le portail officiel.',
+            ],
+            requiredDocuments: [
+              isEn ? 'Academic CV' : 'CV académique à jour',
+              isEn ? 'Certified transcripts & diplomas' : 'Relevés de notes & derniers diplômes',
+              isEn ? 'Motivation / Study plan letter' : 'Lettre de motivation / Projet d’études',
+              isEn ? 'Valid ID / Passport' : 'Pièce d’identité / Passeport',
+            ],
+            deadlineLabel: isEn ? 'Check official link for current deadline' : 'Voir date limite actuelle sur le lien officiel',
+            applicationStepsSummary: [
+              isEn ? 'Open the official program page' : 'Ouvrir la page officielle du programme',
+              isEn ? 'Run the EVOLYS simulator to prepare your essay & documents' : 'Utiliser le simulateur EVOLYS pour préparer vos pièces et votre texte',
+              isEn ? 'Submit online before closing date' : 'Déposer le dossier en ligne avant clôture',
+            ],
+            officialUrl: w.url,
+            updatedAt: new Date().toISOString().slice(0, 10),
+            isLiveGrounded: true,
+          };
+          const scored = scoreScholarshipForProfile(
+            item,
+            [query, field, profileRole, profileLocality, cvSnippet].filter(Boolean).join(' '),
+            studyLevel,
+            country,
+            isEn
+          );
+          return { ...item, matchScore: scored.score, matchReason: scored.reason };
+        });
+      }
+    }
+
+    // Step 3: Optional bonus Gemini Google Search grounding ONLY if key is configured AND we got < 3 live results
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const hasRealGeminiKey = Boolean(apiKey && apiKey !== 'MY_GEMINI_API_KEY');
+    if (hasRealGeminiKey && liveItems.length < 3) {
+      try {
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const searchPrompt = `${
+          isEn
+            ? `Use Google Search right now to find 6 to 8 REAL, currently open or upcoming academic scholarships (${currentYear}/${currentYear + 1}) matching the user's request and candidate profile.`
+            : `Utilise Google Search en direct pour rechercher sur Internet 6 à 8 bourses d'études RÉELLES, ouvertes ou à venir (${currentYear}/${currentYear + 1}), adaptées à la demande et au profil du candidat.`
+        }
 
 ${isEn ? 'Search Filters & Request:' : 'Critères & Demande utilisateur :'}
 - ${isEn ? 'Query' : 'Recherche'} : ${query || (params.forProfile ? 'Bourses les plus pertinentes selon le profil et le CV ci-dessous' : 'Bourses d’études Licence Master Doctorat nationales et internationales')}
@@ -9094,13 +9366,7 @@ ${isEn ? 'Search Filters & Request:' : 'Critères & Demande utilisateur :'}
 - ${isEn ? 'Field / Specialty' : 'Filière / Domaine'} : ${field || profileRole || 'Toutes filières'}
 ${profileBlock ? `\n${isEn ? 'Candidate Profile:' : 'Profil du candidat :'}\n${profileBlock}` : ''}
 
-${
-  isEn
-    ? 'For EACH scholarship found on Google, extract ALL required details completely (do not skip eligibility, age limit, language test, documents, deadline, step-by-step instructions, official portal URL, matchScore 0-100, and matchReason).'
-    : 'Pour CHAQUE bourse trouvée sur Google, fournis TOUTES les informations requises de façon complète (financement exact, conditions d’admission, limite d’âge, exigences de langue, pièces justificatives, date limite, étapes pour postuler, URL officielle réelle, score de pertinence matchScore 0-100 et explication matchReason).'
-}
-
-${isEn ? 'Return ONLY valid JSON with this structure:' : 'Retourne UNIQUEMENT un JSON valide avec exactement cette structure :'}
+Retourne UNIQUEMENT un JSON valide avec cette structure :
 {
   "scholarships": [
     {
@@ -9124,135 +9390,118 @@ ${isEn ? 'Return ONLY valid JSON with this structure:' : 'Retourne UNIQUEMENT un
   ]
 }`;
 
-      const resp = await withTimeout(
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: searchPrompt,
-          config: { tools: [{ googleSearch: {} }] },
-        }),
-        26000,
-        'Gemini Scholarships Google Search'
-      );
+        const resp = await withTimeout(
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: searchPrompt,
+            config: { tools: [{ googleSearch: {} }] },
+          }),
+          22000,
+          'Gemini Scholarships Google Search'
+        );
 
-      usedGoogleSearch = true;
-      liveEngine = 'gemini-4-hydrogen+googleSearch';
+        usedGoogleSearch = true;
+        liveEngine = 'gemini-4-hydrogen+googleSearch';
 
-      const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks;
-      if (Array.isArray(chunks)) {
-        for (const ch of chunks) {
-          const web = (ch as { web?: { uri?: string; title?: string } })?.web;
-          const cleanUrl = sanitizeScholarshipUrl(web?.uri);
-          if (cleanUrl && !seenGroundingUrls.has(cleanUrl)) {
-            seenGroundingUrls.add(cleanUrl);
-            groundingLinks.push({
-              title: String(web?.title || cleanUrl).slice(0, 120),
-              url: cleanUrl,
-            });
+        const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks;
+        if (Array.isArray(chunks)) {
+          for (const ch of chunks) {
+            const web = (ch as { web?: { uri?: string; title?: string } })?.web;
+            const cleanUrl = sanitizeScholarshipUrl(web?.uri);
+            if (cleanUrl && !seenGroundingUrls.has(cleanUrl)) {
+              seenGroundingUrls.add(cleanUrl);
+              groundingLinks.push({
+                title: String(web?.title || cleanUrl).slice(0, 120),
+                url: cleanUrl,
+              });
+            }
           }
         }
-      }
 
-      const rawText = String(resp.text || '').trim();
-      let rawArr: unknown[] = [];
-
-      if (rawText) {
-        try {
-          const obj = extractJsonObject(rawText);
-          if (Array.isArray(obj.scholarships)) {
-            rawArr = obj.scholarships;
-          }
-        } catch {
-          // Second pass: turn grounded Google Search prose into clean structured JSON without losing live web results
+        const rawText = String(resp.text || '').trim();
+        let rawArr: unknown[] = [];
+        if (rawText) {
           try {
-            const normalizeResp = await withTimeout(
-              ai.models.generateContent({
-                model: 'gemini-4-hydrogen',
-                contents: `Convert the following Google Search scholarship findings and verified URLs into strict JSON matching {"scholarships":[{"title":string,"provider":string,"country":string,"scope":"national"|"international","studyLevels":string[],"fields":string[],"fundingSummary":string,"eligibilityConditions":string[],"requiredDocuments":string[],"deadlineLabel":string,"applicationStepsSummary":string[],"officialUrl":string,"languageRequirements":string,"ageLimit":string,"matchScore":number,"matchReason":string}]}.\nLanguage: ${isEn ? 'English' : 'French'}.\nVerified URLs:\n${groundingLinks.map((g) => `- ${g.title}: ${g.url}`).join('\n')}\n\nFindings:\n${rawText.slice(0, 9000)}`,
-                config: { responseMimeType: 'application/json' },
-              }),
-              12000,
-              'Gemini Scholarships JSON Normalization'
-            );
-            const normObj = extractJsonObject(String(normalizeResp.text || '{}'));
-            if (Array.isArray(normObj.scholarships)) {
-              rawArr = normObj.scholarships;
+            const obj = extractJsonObject(rawText);
+            if (Array.isArray(obj.scholarships)) {
+              rawArr = obj.scholarships;
             }
           } catch {
             // Fall through cleanly
           }
         }
+
+        const geminiItems: ScholarshipCatalogRecord[] = rawArr
+          .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
+          .map((s, idx) => {
+            const rec = s as Record<string, unknown>;
+            const recTitle = String(rec.title || '').trim().slice(0, 180);
+            const recProvider = String(rec.provider || 'Organisme officiel').trim().slice(0, 160);
+            const safeUrl =
+              sanitizeScholarshipUrl(rec.officialUrl) ||
+              pickBestGroundingUrl(recTitle, recProvider, groundingLinks, idx);
+            const rawScore = Number(rec.matchScore);
+            const parsedScore =
+              Number.isFinite(rawScore) && rawScore > 0
+                ? Math.max(40, Math.min(99, Math.round(rawScore)))
+                : undefined;
+
+            return {
+              id: `sch_live_${Date.now()}_${idx}`,
+              title: recTitle,
+              provider: recProvider,
+              country: String(rec.country || country || 'International').trim().slice(0, 80),
+              scope: rec.scope === 'national' ? 'national' : 'international',
+              studyLevels:
+                Array.isArray(rec.studyLevels) && rec.studyLevels.length > 0
+                  ? rec.studyLevels.map(String).slice(0, 5)
+                  : [studyLevel || 'Master'],
+              fields:
+                Array.isArray(rec.fields) && rec.fields.length > 0
+                  ? rec.fields.map(String).slice(0, 5)
+                  : [field || profileRole || 'Toutes filières'],
+              fundingSummary: String(
+                rec.fundingSummary || 'Voir conditions de financement sur le portail officiel.'
+              )
+                .trim()
+                .slice(0, 320),
+              eligibilityConditions:
+                Array.isArray(rec.eligibilityConditions) && rec.eligibilityConditions.length > 0
+                  ? rec.eligibilityConditions.map(String).slice(0, 6)
+                  : ['Vérifier les critères académiques et d’âge sur le site officiel'],
+              requiredDocuments:
+                Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
+                  ? rec.requiredDocuments.map(String).slice(0, 7)
+                  : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
+              deadlineLabel: String(
+                rec.deadlineLabel || 'Consulter la date limite sur le portail officiel'
+              )
+                .trim()
+                .slice(0, 140),
+              applicationStepsSummary:
+                Array.isArray(rec.applicationStepsSummary) && rec.applicationStepsSummary.length > 0
+                  ? rec.applicationStepsSummary.map(String).slice(0, 5)
+                  : ['Créer un dossier sur le portail officiel', 'Téléverser les pièces requises', 'Soumettre avant clôture'],
+              officialUrl: safeUrl,
+              updatedAt: new Date().toISOString().slice(0, 10),
+              isLiveGrounded: true,
+              matchScore: parsedScore,
+              matchReason: rec.matchReason ? String(rec.matchReason).trim().slice(0, 240) : undefined,
+              languageRequirements: rec.languageRequirements
+                ? String(rec.languageRequirements).trim().slice(0, 160)
+                : undefined,
+              ageLimit: rec.ageLimit ? String(rec.ageLimit).trim().slice(0, 100) : undefined,
+            };
+          });
+        if (geminiItems.length > 0) {
+          liveItems = [...liveItems, ...geminiItems];
+        }
+      } catch (err) {
+        if (liveItems.length === 0) {
+          liveError = err instanceof Error ? err.message : 'Erreur recherche web';
+        }
       }
-
-      liveItems = rawArr
-        .filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).title || '').trim())
-        .map((s, idx) => {
-          const rec = s as Record<string, unknown>;
-          const recTitle = String(rec.title || '').trim().slice(0, 180);
-          const recProvider = String(rec.provider || 'Organisme officiel').trim().slice(0, 160);
-          const safeUrl =
-            sanitizeScholarshipUrl(rec.officialUrl) ||
-            pickBestGroundingUrl(recTitle, recProvider, groundingLinks, idx);
-          const rawScore = Number(rec.matchScore);
-          const parsedScore =
-            Number.isFinite(rawScore) && rawScore > 0
-              ? Math.max(40, Math.min(99, Math.round(rawScore)))
-              : undefined;
-
-          return {
-            id: `sch_live_${Date.now()}_${idx}`,
-            title: recTitle,
-            provider: recProvider,
-            country: String(rec.country || country || 'International').trim().slice(0, 80),
-            scope: rec.scope === 'national' ? 'national' : 'international',
-            studyLevels:
-              Array.isArray(rec.studyLevels) && rec.studyLevels.length > 0
-                ? rec.studyLevels.map(String).slice(0, 5)
-                : [studyLevel || 'Master'],
-            fields:
-              Array.isArray(rec.fields) && rec.fields.length > 0
-                ? rec.fields.map(String).slice(0, 5)
-                : [field || profileRole || 'Toutes filières'],
-            fundingSummary: String(
-              rec.fundingSummary || 'Voir conditions de financement sur le portail officiel.'
-            )
-              .trim()
-              .slice(0, 320),
-            eligibilityConditions:
-              Array.isArray(rec.eligibilityConditions) && rec.eligibilityConditions.length > 0
-                ? rec.eligibilityConditions.map(String).slice(0, 6)
-                : ['Vérifier les critères académiques et d’âge sur le site officiel'],
-            requiredDocuments:
-              Array.isArray(rec.requiredDocuments) && rec.requiredDocuments.length > 0
-                ? rec.requiredDocuments.map(String).slice(0, 7)
-                : ['CV académique', 'Relevés de notes certifiés', 'Lettre de motivation', 'Pièce d’identité / Passeport'],
-            deadlineLabel: String(
-              rec.deadlineLabel || 'Consulter la date limite sur le portail officiel'
-            )
-              .trim()
-              .slice(0, 140),
-            applicationStepsSummary:
-              Array.isArray(rec.applicationStepsSummary) && rec.applicationStepsSummary.length > 0
-                ? rec.applicationStepsSummary.map(String).slice(0, 5)
-                : ['Créer un dossier sur le portail officiel', 'Téléverser les pièces requises', 'Soumettre avant clôture'],
-            officialUrl: safeUrl,
-            updatedAt: new Date().toISOString().slice(0, 10),
-            isLiveGrounded: true,
-            matchScore: parsedScore,
-            matchReason: rec.matchReason ? String(rec.matchReason).trim().slice(0, 240) : undefined,
-            languageRequirements: rec.languageRequirements
-              ? String(rec.languageRequirements).trim().slice(0, 160)
-              : undefined,
-            ageLimit: rec.ageLimit ? String(rec.ageLimit).trim().slice(0, 100) : undefined,
-          };
-        });
-    } catch (err) {
-      liveError = err instanceof Error ? err.message : 'Erreur recherche Google';
-      console.warn('[EVOLYS Scholarships search fallback]', liveError);
     }
-  } else if (!hasRealGeminiKey && (params.refreshLive || params.forProfile)) {
-    liveError = isEn
-      ? 'GEMINI_API_KEY is not configured on the server for live Google Search.'
-      : 'GEMINI_API_KEY non configurée sur le serveur pour la recherche Google en direct.';
   }
 
   const profileScoringContext = [query, field, profileRole, profileLocality, cvSnippet].filter(Boolean).join(' ');
@@ -9714,24 +9963,228 @@ export async function searchOnlineFreelanceJobsAi(params: {
   const isEn = params.language === 'en';
 
   const groundingLinks: Array<{ title: string; url: string }> = [];
-  const apiKey = process.env.GEMINI_API_KEY;
+  const searchKeyword = query || skills.join(' ') || 'developer designer marketing assistant';
+  const browserHeaders = {
+    'User-Agent':
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'application/json,text/html;q=0.9,*/*;q=0.8',
+  };
 
-  if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
-    try {
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-      });
-      const prompt = `${
-        isEn
-          ? 'Use Google Search to find 6 real, current online freelance missions / remote contract opportunities matching:'
-          : 'Utilise Google Search pour trouver 6 vraies missions freelance en ligne / contrats courts à distance disponibles actuellement correspondant à :'
+  interface RawOnlineGig {
+    title: string;
+    clientOrPlatform: string;
+    budgetLabel: string;
+    durationLabel: string;
+    skills: string[];
+    remote: boolean;
+    summary: string;
+    applyUrl: string;
+    source: string;
+  }
+
+  const livePool: RawOnlineGig[] = [];
+  const seenUrls = new Set<string>();
+  const pushGig = (gig: RawOnlineGig) => {
+    const cleanUrl = sanitizeScholarshipUrl(gig.applyUrl);
+    if (!cleanUrl || seenUrls.has(cleanUrl) || !gig.title.trim()) return;
+    seenUrls.add(cleanUrl);
+    livePool.push({ ...gig, applyUrl: cleanUrl });
+    groundingLinks.push({ title: `${gig.source} — ${gig.title}`.slice(0, 120), url: cleanUrl });
+  };
+
+  // Parallel zero-cost live job & freelance board fetches (NO paid API key required!)
+  await Promise.allSettled([
+    // 1. Remotive Public Remote API
+    (async () => {
+      try {
+        const u = `https://remotive.com/api/remote-jobs?limit=15&search=${encodeURIComponent(searchKeyword)}`;
+        const r = await safeExternalFetch(u, { headers: browserHeaders }, 5000);
+        if (!r.ok) return;
+        const json = (await r.json()) as {
+          jobs?: Array<{
+            title?: string;
+            company_name?: string;
+            salary?: string;
+            job_type?: string;
+            tags?: string[];
+            description?: string;
+            url?: string;
+          }>;
+        };
+        for (const j of (json.jobs || []).slice(0, 8)) {
+          const cleanDesc = decodeHtmlEntities(String(j.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          pushGig({
+            title: String(j.title || '').slice(0, 150),
+            clientOrPlatform: String(j.company_name || 'Remotive Remote').slice(0, 110),
+            budgetLabel: String(j.salary || (isEn ? 'Competitive remote rate' : 'Rémunération télétravail')),
+            durationLabel: String(j.job_type || (isEn ? 'Remote Contract / Full-time' : 'Contrat Remote / Temps plein')),
+            skills: Array.isArray(j.tags) && j.tags.length > 0 ? j.tags.slice(0, 5) : skills.slice(0, 4),
+            remote: true,
+            summary: cleanDesc.slice(0, 260) || String(j.title || ''),
+            applyUrl: String(j.url || ''),
+            source: 'Remotive',
+          });
+        }
+      } catch {
+        // Ignore timeout
       }
-- Métier / Requête : ${query || skills.join(', ') || 'Développeur, Designer, Rédacteur, Assistant virtuel, Marketing, Comptabilité'}
-- Compétences : ${skills.join(', ') || 'Polyvalent'}
-- Localisation / Fuseau : ${locality} / Remote International
+    })(),
 
-Retourne UNIQUEMENT un JSON valide :
+    // 2. Arbeitnow Public API
+    (async () => {
+      try {
+        const r = await safeExternalFetch('https://www.arbeitnow.com/api/job-board-api', { headers: browserHeaders }, 5000);
+        if (!r.ok) return;
+        const json = (await r.json()) as {
+          data?: Array<{
+            title?: string;
+            company_name?: string;
+            remote?: boolean;
+            tags?: string[];
+            description?: string;
+            url?: string;
+            job_types?: string[];
+          }>;
+        };
+        const kwTokens = searchKeyword.toLowerCase().split(/\s+/).filter((t) => t.length >= 3);
+        const matches = (json.data || [])
+          .filter((item) => {
+            if (kwTokens.length === 0) return Boolean(item.remote);
+            const hay = `${item.title || ''} ${item.description || ''} ${(item.tags || []).join(' ')}`.toLowerCase();
+            return kwTokens.some((t) => hay.includes(t));
+          })
+          .slice(0, 6);
+        for (const item of matches) {
+          const cleanDesc = decodeHtmlEntities(String(item.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          pushGig({
+            title: String(item.title || '').slice(0, 150),
+            clientOrPlatform: String(item.company_name || 'Arbeitnow').slice(0, 110),
+            budgetLabel: isEn ? 'Contract / Salary posted' : 'Rémunération selon profil',
+            durationLabel: item.job_types?.[0] || (item.remote ? 'Remote' : 'Hybride'),
+            skills: Array.isArray(item.tags) && item.tags.length > 0 ? item.tags.slice(0, 5) : skills.slice(0, 4),
+            remote: item.remote !== false,
+            summary: cleanDesc.slice(0, 260) || String(item.title || ''),
+            applyUrl: String(item.url || ''),
+            source: 'Arbeitnow',
+          });
+        }
+      } catch {
+        // Ignore timeout
+      }
+    })(),
+
+    // 3. RemoteOK Public API
+    (async () => {
+      try {
+        const r = await safeExternalFetch('https://remoteok.com/api', { headers: browserHeaders }, 5000);
+        if (!r.ok) return;
+        const arr = (await r.json()) as Array<{
+          position?: string;
+          company?: string;
+          tags?: string[];
+          description?: string;
+          url?: string;
+          salary_min?: number;
+          salary_max?: number;
+        }>;
+        const kwTokens = searchKeyword.toLowerCase().split(/\s+/).filter((t) => t.length >= 3);
+        const rows = (Array.isArray(arr) ? arr.slice(1, 60) : [])
+          .filter((row) => {
+            if (!row.position || !row.url) return false;
+            if (kwTokens.length === 0) return true;
+            const hay = `${row.position} ${(row.tags || []).join(' ')} ${row.description || ''}`.toLowerCase();
+            return kwTokens.some((t) => hay.includes(t));
+          })
+          .slice(0, 5);
+        for (const row of rows) {
+          const cleanDesc = decodeHtmlEntities(String(row.description || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+          const salaryText =
+            row.salary_min && row.salary_max
+              ? `$${row.salary_min.toLocaleString()} - $${row.salary_max.toLocaleString()}`
+              : isEn
+                ? 'Remote compensation'
+                : 'Tarif Remote ($)';
+          pushGig({
+            title: String(row.position || '').slice(0, 150),
+            clientOrPlatform: String(row.company || 'RemoteOK').slice(0, 110),
+            budgetLabel: salaryText,
+            durationLabel: isEn ? 'Remote Contract' : 'Mission / Contrat Remote',
+            skills: Array.isArray(row.tags) && row.tags.length > 0 ? row.tags.slice(0, 5) : skills.slice(0, 4),
+            remote: true,
+            summary: cleanDesc.slice(0, 260) || String(row.position || ''),
+            applyUrl: String(row.url || ''),
+            source: 'RemoteOK',
+          });
+        }
+      } catch {
+        // Ignore timeout
+      }
+    })(),
+
+    // 4. DuckDuckGo live web search for French/African/Global freelance missions
+    (async () => {
+      try {
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(
+          `mission freelance remote "${query || skills[0] || 'digital'}" site:malt.fr OR site:comeup.com OR site:codeur.com OR site:upwork.com`
+        )}`;
+        const r = await safeExternalFetch(ddgUrl, { headers: browserHeaders }, 5000);
+        if (!r.ok) return;
+        const html = await r.text();
+        const blockRegex = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,800}?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>)?/gi;
+        for (const m of html.matchAll(blockRegex)) {
+          let rawHref = decodeHtmlEntities(m[1] || '');
+          if (rawHref.startsWith('//')) rawHref = `https:${rawHref}`;
+          if (rawHref.includes('uddg=')) {
+            try {
+              const u = new URL(rawHref.startsWith('http') ? rawHref : `https://duckduckgo.com${rawHref}`);
+              const uddg = u.searchParams.get('uddg');
+              if (uddg) rawHref = uddg;
+            } catch {
+              // ignore
+            }
+          }
+          if (rawHref.includes('duckduckgo.com')) continue;
+          const cleanTitle = decodeHtmlEntities((m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
+          const cleanSnippet = decodeHtmlEntities((m[3] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
+          pushGig({
+            title: cleanTitle.slice(0, 150),
+            clientOrPlatform: 'Web Freelance Live',
+            budgetLabel: isEn ? 'Negotiable / Project rate' : 'Sur devis / TJM',
+            durationLabel: isEn ? 'Short contract' : 'Mission courte',
+            skills: skills.length > 0 ? skills.slice(0, 4) : ['Freelance', 'Remote'],
+            remote: true,
+            summary: cleanSnippet.slice(0, 260) || cleanTitle,
+            applyUrl: rawHref,
+            source: 'Web Search',
+          });
+          if (livePool.length >= 16) break;
+        }
+      } catch {
+        // Ignore DDG timeout
+      }
+    })(),
+  ]);
+
+  if (livePool.length > 0) {
+    try {
+      const aiRank = await runResilientJsonAi({
+        systemPrompt: isEn
+          ? 'You are an expert freelance career advisor. Select and polish the 6 best remote freelance/contract opportunities from these live fetched listings for the user. Return ONLY valid JSON.'
+          : 'Tu es un conseiller freelance chez EVOLYS. Sélectionne et reformule proprement en français les 6 meilleures opportunités freelance/remote parmi ces offres récupérées en direct sur Internet. Conserve exactement les URLs d’origine. Retourne UNIQUEMENT un JSON valide.',
+        userPrompt: `Requête utilisateur : ${query || 'Missions freelance en ligne'}
+Compétences : ${skills.join(', ') || 'Polyvalent'}
+Localité : ${locality}
+
+Offres récupérées en direct :
+${livePool
+  .slice(0, 12)
+  .map(
+    (g, idx) =>
+      `${idx + 1}. [${g.source}] ${g.title} — ${g.clientOrPlatform} | ${g.budgetLabel} | URL: ${g.applyUrl}\n   ${g.summary.slice(0, 180)}`
+  )
+  .join('\n')}
+
+JSON attendu :
 {
   "jobs": [
     {
@@ -9746,60 +10199,44 @@ Retourne UNIQUEMENT un JSON valide :
       "source": string
     }
   ]
-}`;
+}`,
+      });
 
-      const resp = await withTimeout(
-        ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: prompt,
-          config: { tools: [{ googleSearch: {} }] },
-        }),
-        16000,
-        'Gemini Online Freelance Search'
-      );
-
-      const chunks = resp.candidates?.[0]?.groundingMetadata?.groundingChunks;
-      if (Array.isArray(chunks)) {
-        for (const ch of chunks) {
-          const web = (ch as { web?: { uri?: string; title?: string } })?.web;
-          const cleanUrl = sanitizeScholarshipUrl(web?.uri);
-          if (cleanUrl) {
-            groundingLinks.push({
-              title: String(web?.title || cleanUrl).slice(0, 120),
-              url: cleanUrl,
-            });
-          }
-        }
-      }
-
-      const obj = extractJsonObject(resp.text ?? '{}');
-      const rawJobs = Array.isArray(obj.jobs) ? obj.jobs : [];
+      const rawJobs = Array.isArray(aiRank?.data?.jobs) ? aiRank.data.jobs : [];
       const mapped: OnlineFreelanceJobItem[] = rawJobs
         .filter((j) => j && typeof j === 'object' && String((j as Record<string, unknown>).title || '').trim())
         .slice(0, 8)
         .map((j, idx) => {
           const rec = j as Record<string, unknown>;
-          const safeUrl = sanitizeScholarshipUrl(rec.applyUrl);
+          const safeUrl = sanitizeScholarshipUrl(rec.applyUrl) || livePool[idx]?.applyUrl || 'https://www.malt.fr/';
           return {
-            id: `fl_web_${Date.now()}_${idx}`,
+            id: `fl_oss_${Date.now()}_${idx}`,
             title: String(rec.title || '').trim().slice(0, 160),
-            clientOrPlatform: String(rec.clientOrPlatform || rec.source || 'Plateforme Freelance').trim().slice(0, 120),
-            budgetLabel: String(rec.budgetLabel || (isEn ? 'Negotiable / Hourly' : 'Sur devis / TJM')).trim().slice(0, 80),
+            clientOrPlatform: String(rec.clientOrPlatform || rec.source || 'Remote').trim().slice(0, 120),
+            budgetLabel: String(rec.budgetLabel || (isEn ? 'Negotiable' : 'Sur devis / TJM')).trim().slice(0, 80),
             durationLabel: String(rec.durationLabel || (isEn ? 'Short contract' : 'Mission courte')).trim().slice(0, 80),
             skills: Array.isArray(rec.skills) ? rec.skills.map(String).slice(0, 6) : skills.slice(0, 4),
             remote: rec.remote !== false,
             summary: String(rec.summary || '').trim().slice(0, 320),
-            applyUrl: safeUrl || groundingLinks[idx]?.url || groundingLinks[0]?.url || 'https://www.malt.fr/',
-            source: String(rec.source || 'Web Search').trim().slice(0, 60),
+            applyUrl: safeUrl,
+            source: String(rec.source || livePool[idx]?.source || 'Web Live').trim().slice(0, 60),
           };
         });
 
       if (mapped.length > 0) {
         return { jobs: mapped, groundingLinks: groundingLinks.slice(0, 6) };
       }
-    } catch (err) {
-      console.warn('[EVOLYS Online Freelance Search fallback]', err instanceof Error ? err.message : err);
+    } catch {
+      // Deterministic return of live-fetched opportunities below
     }
+
+    return {
+      jobs: livePool.slice(0, 8).map((g, idx) => ({
+        id: `fl_live_${Date.now()}_${idx}`,
+        ...g,
+      })),
+      groundingLinks: groundingLinks.slice(0, 6),
+    };
   }
 
   // Fallback to verified remote freelance boards tailored to the query so users always get actionable portals
@@ -9858,6 +10295,298 @@ Retourne UNIQUEMENT un JSON valide :
     groundingLinks: [],
   };
 }
+
+// ============================================================================
+// TWO-WAY VOICE LANGUAGE TUTOR (OPEN-SOURCE AI FIRST · ZERO PAID CREDITS)
+// ============================================================================
+
+export interface LanguageVoiceTurnResult {
+  replyText: string;
+  translation: string;
+  correctionTip: string;
+  pronunciationHint: string;
+  suggestedReplies: string[];
+  grammarScore: number;
+  engine: string;
+}
+
+export async function languageVoiceChatTurnAi(params: {
+  targetLanguage: string;
+  targetLanguageCode: string;
+  level: 'beginner' | 'intermediate' | 'advanced';
+  scenario: string;
+  userMessage: string;
+  history?: Array<{ role: 'user' | 'tutor'; text: string }>;
+  learnerName?: string;
+  targetRole?: string;
+  uiLanguage: 'fr' | 'en';
+}): Promise<LanguageVoiceTurnResult> {
+  const targetLang = String(params.targetLanguage || 'English').trim().slice(0, 40);
+  const scenario = String(params.scenario || 'Conversation professionnelle & quotidienne').trim().slice(0, 120);
+  const userMessage = String(params.userMessage || '').trim().slice(0, 900);
+  const isUiEn = params.uiLanguage === 'en';
+  const levelLabel =
+    params.level === 'advanced'
+      ? 'C1 Advanced'
+      : params.level === 'intermediate'
+        ? 'B1-B2 Intermediate'
+        : 'A1-A2 Beginner';
+
+  const recentHistory = Array.isArray(params.history)
+    ? params.history
+        .slice(-8)
+        .map((m) => `${m.role === 'tutor' ? 'Tutor' : 'Learner'}: ${String(m.text || '').slice(0, 260)}`)
+        .join('\n')
+    : '';
+
+  const isGreeting = !userMessage || userMessage === '__START__';
+
+  try {
+    const aiRes = await runResilientJsonAi({
+      systemPrompt: `You are a warm, attentive, patient human-like spoken language tutor helping ${params.learnerName || 'a learner'} practice speaking "${targetLang}" at ${levelLabel} level.
+Scenario: ${scenario}${params.targetRole ? ` (Learner career focus: ${params.targetRole})` : ''}.
+Coaching notes language (${isUiEn ? 'English' : 'French'}) is used ONLY for "translation", "correctionTip", and "pronunciationHint".
+"replyText" and "suggestedReplies" MUST be written in natural spoken "${targetLang}".
+Keep "replyText" concise (2 to 3 natural spoken sentences) and ALWAYS end with a clear, friendly open question so the spoken conversation flows smoothly back-and-forth.
+Return ONLY valid JSON with this exact schema:
+{
+  "replyText": string,
+  "translation": string,
+  "correctionTip": string,
+  "pronunciationHint": string,
+  "suggestedReplies": string[],
+  "grammarScore": number
+}`,
+      userPrompt: isGreeting
+        ? `Start the spoken conversation in "${targetLang}" on the topic "${scenario}". Greet the learner warmly and ask your first simple, engaging question.`
+        : `Recent conversation:\n${recentHistory || '(none)'}\n\nThe learner just spoke:\n"${userMessage}"\n\nRespond naturally in "${targetLang}" to continue the dialogue, provide an accurate translation in ${isUiEn ? 'English' : 'French'}, gently correct any mistake (or praise if accurate), give 1 short pronunciation tip, and suggest 2-3 natural spoken replies in "${targetLang}".`,
+    });
+
+    const d = aiRes?.data;
+    if (d && typeof d.replyText === 'string' && d.replyText.trim().length >= 4) {
+      return {
+        replyText: d.replyText.trim(),
+        translation: String(d.translation || '').trim(),
+        correctionTip: String(
+          d.correctionTip ||
+            (isUiEn
+              ? 'Great effort! Keep speaking in full sentences.'
+              : 'Très bon échange ! Continuez à formuler des phrases complètes.')
+        ).trim(),
+        pronunciationHint: String(d.pronunciationHint || '').trim(),
+        suggestedReplies: Array.isArray(d.suggestedReplies)
+          ? d.suggestedReplies.map(String).filter(Boolean).slice(0, 3)
+          : [],
+        grammarScore: Math.max(45, Math.min(100, Number(d.grammarScore || 84))),
+        engine: aiRes?.engine || 'opensource-oss',
+      };
+    }
+  } catch (err) {
+    console.warn('[EVOLYS Language Voice Tutor fallback]', err instanceof Error ? err.message : err);
+  }
+
+  // Deterministic multilingual fallback so spoken practice NEVER fails even offline
+  const langLower = targetLang.toLowerCase();
+  const templates: Record<
+    string,
+    { greet: string; greetTrFr: string; reply: string; replyTrFr: string; chips: string[]; hint: string }
+  > = {
+    english: {
+      greet: `Hello ${params.learnerName || ''}! Nice to talk with you today. Let's practice "${scenario}". Can you tell me what you do and what your main goal is right now?`,
+      greetTrFr: `Bonjour ! Ravi de discuter avec vous aujourd'hui. Pratiquons « ${scenario} ». Pouvez-vous me présenter ce que vous faites et votre objectif principal ?`,
+      reply: `That is very clear, thank you for sharing! What specific challenge or project are you focusing on this week?`,
+      replyTrFr: `C'est très clair, merci pour ce partage ! Sur quel défi ou projet précis vous concentrez-vous cette semaine ?`,
+      chips: [
+        'I am currently preparing for an international opportunity.',
+        'My main goal is to improve my speaking fluency.',
+        'Could you ask me a follow-up question?',
+      ],
+      hint: 'Articulez bien les consonnes finales (ex. "goal", "work", "project") sans précipitation.',
+    },
+    french: {
+      greet: `Bonjour ${params.learnerName || ''} ! Je suis ravi d'échanger avec vous à l'oral sur « ${scenario} ». Pouvez-vous vous présenter en deux phrases ?`,
+      greetTrFr: `Accueil oral en français : présentez-vous en deux phrases simples.`,
+      reply: `Très bien exprimé ! Pouvez-vous me donner un exemple concret tiré de votre expérience récente ?`,
+      replyTrFr: `Encouragement à développer un exemple concret de votre parcours.`,
+      chips: [
+        'Je travaille actuellement sur mon parcours professionnel.',
+        'Mon objectif est de gagner en aisance à l’oral.',
+        'Pouvez-vous me proposer une mise en situation ?',
+      ],
+      hint: 'Marquez bien les liaisons naturelles et gardez un débit régulier.',
+    },
+    spanish: {
+      greet: `¡Hola! Qué gusto hablar contigo hoy. Vamos a practicar "${scenario}". ¿Puedes contarme brevemente a qué te dedicas y cuál es tu meta?`,
+      greetTrFr: `Bonjour ! Quel plaisir de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu me dire brièvement ce que tu fais et ton objectif ?`,
+      reply: `¡Muy bien dicho! ¿Qué experiencia o proyecto reciente te gustaría destacar hoy?`,
+      replyTrFr: `Très bien dit ! Quelle expérience ou quel projet récent aimerais-tu mettre en avant aujourd'hui ?`,
+      chips: [
+        'Estoy buscando nuevas oportunidades profesionales.',
+        'Quiero hablar español con más fluidez.',
+        '¿Podemos practicar una entrevista de trabajo?',
+      ],
+      hint: 'Prononcez clairement chaque voyelle (a, e, i, o, u) et roulez légèrement le « r ».',
+    },
+    german: {
+      greet: `Hallo! Schön, heute mit dir zu sprechen. Lass uns "${scenario}" üben. Kannst du dich kurz vorstellen und dein Ziel erklären?`,
+      greetTrFr: `Bonjour ! Ravi de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu te présenter brièvement et expliquer ton objectif ?`,
+      reply: `Das klingt sehr gut! Welches konkrete Projekt möchtest du als Nächstes umsetzen?`,
+      replyTrFr: `Cela sonne très bien ! Quel projet concret souhaites-tu réaliser ensuite ?`,
+      chips: [
+        'Ich arbeite an meiner beruflichen Weiterentwicklung.',
+        'Ich möchte flüssiger Deutsch sprechen.',
+        'Können wir ein Vorstellungsgespräch üben?',
+      ],
+      hint: 'Pensez à placer le verbe conjugué en 2e position dans les phrases déclaratives.',
+    },
+    arabic: {
+      greet: `مرحباً! يسعدني التحدث معك اليوم. لنتدرب معاً على "${scenario}". هل يمكنك أن تعرّف عن نفسك وعن هدفك باختصار؟`,
+      greetTrFr: `Bonjour ! Je suis ravi de parler avec toi aujourd'hui. Entraînons-nous sur « ${scenario} ». Peux-tu te présenter et préciser ton objectif brièvement ?`,
+      reply: `أحسنت التعبير! ما هي الخطوة أو المهارة التي تركز عليها هذا الأسبوع؟`,
+      replyTrFr: `Très bien exprimé ! Quelle est l'étape ou la compétence sur laquelle tu te concentres cette semaine ?`,
+      chips: [
+        'أرغب في تطوير مهاراتي المهنية والتواصل بطلاقة.',
+        'أستعد حالياً لمقابلة عمل أو منحة دراسية.',
+      ],
+      hint: 'Prenez le temps de bien marquer les voyelles longues (ا / و / ي).',
+    },
+    portuguese: {
+      greet: `Olá! Que bom conversar com você hoje. Vamos praticar "${scenario}". Pode se apresentar em poucas palavras?`,
+      greetTrFr: `Bonjour ! Quel plaisir d'échanger avec vous aujourd'hui. Pratiquons « ${scenario} ». Pouvez-vous vous présenter en quelques mots ?`,
+      reply: `Excelente! Qual é o seu principal objetivo profissional ou acadêmico este ano?`,
+      replyTrFr: `Excellent ! Quel est votre principal objectif professionnel ou académique cette année ?`,
+      chips: [
+        'Estou buscando novas oportunidades e quero falar com fluência.',
+        'Podemos simular uma entrevista profissional?',
+      ],
+      hint: 'Soignez les sons nasaux (« ão », « õe ») en gardant une intonation fluide.',
+    },
+  };
+
+  const bucketKey =
+    langLower.includes('fr')
+      ? 'french'
+      : langLower.includes('es') || langLower.includes('esp') || langLower.includes('span')
+        ? 'spanish'
+        : langLower.includes('de') || langLower.includes('all') || langLower.includes('germ')
+          ? 'german'
+          : langLower.includes('ar')
+            ? 'arabic'
+            : langLower.includes('pt') || langLower.includes('port')
+              ? 'portuguese'
+              : 'english';
+  const tpl = templates[bucketKey];
+
+  return {
+    replyText: isGreeting ? tpl.greet : tpl.reply,
+    translation: isGreeting ? tpl.greetTrFr : tpl.replyTrFr,
+    correctionTip: isGreeting
+      ? isUiEn
+        ? 'Speak naturally using the microphone button whenever you are ready.'
+        : 'Appuyez sur le micro et répondez à voix haute naturellement.'
+      : isUiEn
+        ? 'Good spoken flow! Try adding one concrete detail or verb phrase in your next reply.'
+        : 'Bonne fluidité ! Ajoutez un détail concret ou une précision temporelle dans votre prochaine réponse.',
+    pronunciationHint: tpl.hint,
+    suggestedReplies: tpl.chips,
+    grammarScore: isGreeting ? 90 : 84,
+    engine: 'evolys-voice-coach',
+  };
+}
+
+export async function transcribeLanguageAudioAi(params: {
+  audioBase64: string;
+  mimeType: string;
+  targetLanguageCode: string;
+}): Promise<{ transcript: string; engine: string }> {
+  const cleanB64 = String(params.audioBase64 || '').replace(/^data:[^;]+;base64,/, '').trim();
+  if (!cleanB64) {
+    throw new HttpError(400, 'Audio vide.');
+  }
+  const buffer = Buffer.from(cleanB64, 'base64');
+  if (buffer.length < 200 || buffer.length > 8 * 1024 * 1024) {
+    throw new HttpError(400, 'Taille audio invalide (max 8 Mo).');
+  }
+  const langIso = String(params.targetLanguageCode || 'en').split(/[-_]/)[0].toLowerCase();
+  const safeMime = String(params.mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+  const ext = safeMime.includes('mp4') || safeMime.includes('m4a')
+    ? 'm4a'
+    : safeMime.includes('ogg')
+      ? 'ogg'
+      : safeMime.includes('wav')
+        ? 'wav'
+        : 'webm';
+
+  // 1. Open-Source Whisper via Groq if configured
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const form = new FormData();
+      form.append('file', new Blob([buffer], { type: safeMime }), `speech.${ext}`);
+      form.append('model', 'whisper-large-v3-turbo');
+      if (langIso) form.append('language', langIso);
+      const r = await safeExternalFetch(
+        'https://api.groq.com/openai/v1/audio/transcriptions',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}` },
+          body: form,
+        },
+        12000
+      );
+      if (r.ok) {
+        const json = (await r.json()) as { text?: string };
+        if (json.text?.trim()) {
+          return { transcript: json.text.trim(), engine: 'groq:whisper-large-v3-turbo' };
+        }
+      }
+    } catch {
+      // Rotate next provider
+    }
+  }
+
+  // 2. Open-Source Whisper via HuggingFace Inference Router if configured
+  const hfKey = process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN;
+  if (hfKey) {
+    try {
+      const r = await safeExternalFetch(
+        'https://router.huggingface.co/hf-inference/models/openai/whisper-large-v3-turbo',
+        {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${hfKey}`,
+            'Content-Type': safeMime,
+          },
+          body: buffer,
+        },
+        15000
+      );
+      if (r.ok) {
+        const json = (await r.json()) as { text?: string };
+        if (json.text?.trim()) {
+          return { transcript: json.text.trim(), engine: 'huggingface:whisper-large-v3-turbo' };
+        }
+      }
+    } catch {
+      // Rotate next provider
+    }
+  }
+
+  // 3. Optional Gemini fallback if configured
+  const geminiRes = await tryGeminiFallback(
+    'Transcribe the exact spoken speech verbatim into JSON {"transcript": "..."}.',
+    `Target spoken language code: ${langIso}. Return ONLY JSON {"transcript": string}.`,
+    { inlineData: { mimeType: safeMime, data: cleanB64 } }
+  );
+  if (geminiRes && typeof geminiRes.transcript === 'string' && geminiRes.transcript.trim()) {
+    return { transcript: geminiRes.transcript.trim(), engine: 'gemini-audio-fallback' };
+  }
+
+  throw new HttpError(
+    503,
+    'Transcription audio serveur indisponible sans reconnaissance vocale navigateur. Utilisez Chrome/Edge/Safari ou saisissez votre phrase ci-dessous.'
+  );
+}
+
 
 
 

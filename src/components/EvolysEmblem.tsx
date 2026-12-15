@@ -34,10 +34,9 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
           </linearGradient>
         </defs>
         <circle cx="32" cy="32" r="28" fill="url(#evolysTgOrb)" />
-        <path
-          d="M32 12C33.8 25.5 39 30.2 52 32C39 33.8 33.8 38.5 32 52C30.2 38.5 25 33.8 12 32C25 30.2 30.2 25.5 32 12Z"
-          fill="#FFFFFF"
-        />
+        <rect x="19" y="34" width="6" height="12" rx="3" fill="#FFFFFF" />
+        <rect x="29" y="26" width="6" height="20" rx="3" fill="#FFFFFF" />
+        <rect x="39" y="18" width="6" height="28" rx="3" fill="#FFFFFF" />
       </svg>
     </div>
   );

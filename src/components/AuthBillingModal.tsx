@@ -824,7 +824,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       if (provider === 'google' && isFirebaseCloudEnabled()) {
         const { user: fbUser } = await signInWithGoogleAccount();
         const [profile, cloudCvs, cloudApps, cloudAcademy, idToken] = await Promise.all([
-          ensureFirestoreUserProfile(fbUser, { authMethod: 'google', locality: targetLocality }, targetLocality),
+          ensureFirestoreUserProfile(
+            fbUser,
+            { authMethod: 'google', locality: targetLocality },
+            targetLocality
+          ).catch(() => undefined),
           listCvsFromFirestore(fbUser.uid).catch(() => []),
           listApplicationsFromFirestore(fbUser.uid).catch(() => []),
           getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
@@ -832,7 +836,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         ]);
         const restored = await cloudRestoreSessionRequest({
           idToken,
-          identifier: profile.email || fbUser.email || undefined,
+          identifier: profile?.email || fbUser.email || undefined,
           profile,
           cvs: cloudCvs,
           applications: cloudApps,

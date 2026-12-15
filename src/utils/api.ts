@@ -2309,5 +2309,50 @@ export function searchOnlineFreelanceJobsRequest(
   });
 }
 
+export interface LanguageVoiceTurnResponse {
+  replyText: string;
+  translation: string;
+  correctionTip: string;
+  pronunciationHint: string;
+  suggestedReplies: string[];
+  grammarScore: number;
+  engine: string;
+}
+
+export function languageVoiceChatTurnRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    targetLanguage: string;
+    targetLanguageCode: string;
+    level: 'beginner' | 'intermediate' | 'advanced';
+    scenario: string;
+    userMessage: string;
+    history?: Array<{ role: 'user' | 'tutor'; text: string }>;
+    uiLanguage: AppLanguage;
+  }
+): Promise<LanguageVoiceTurnResponse> {
+  return requestJson('/api/academy/language-chat', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+export function transcribeLanguageAudioRequest(
+  bearerToken: string | null | undefined,
+  payload: {
+    audioBase64: string;
+    mimeType: string;
+    targetLanguageCode: string;
+  }
+): Promise<{ transcript: string; engine: string }> {
+  return requestJson('/api/academy/language-transcribe', {
+    body: payload,
+    bearerToken,
+    timeoutMs: AI_HEAVY_TIMEOUT_MS,
+  });
+}
+
+
 
 

@@ -66,6 +66,7 @@ import { GoogleSignInButton } from './GoogleSignInButton';
 import { CollapsibleSection } from './CollapsibleSection';
 import {
   auth,
+  isFirestoreWriteQuotaExhausted,
   saveLiveContactToFirestore,
 } from '../firebase';
 
@@ -376,13 +377,13 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
         language,
       });
       setFeedResult(res);
-      if (auth.currentUser && Array.isArray(res.jobs)) {
+      if (e && auth.currentUser && !isFirestoreWriteQuotaExhausted() && Array.isArray(res.jobs)) {
         const fbUser = auth.currentUser;
         const actorName = resolvedStructuredCv.fullName || fbUser.displayName || fbUser.email || undefined;
         const actorEmail = connectedEmail || fbUser.email || resolvedStructuredCv.email || undefined;
         const contactsToMirror = res.jobs
           .filter((j) => Boolean(j.contactEmail || j.contactPhone || j.contactInfo))
-          .slice(0, 8);
+          .slice(0, 3);
         for (const j of contactsToMirror) {
           void saveLiveContactToFirestore({
             companyName: j.company,

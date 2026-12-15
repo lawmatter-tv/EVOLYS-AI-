@@ -15,6 +15,7 @@ import {
   Flame,
   Globe,
   GraduationCap,
+  Headphones,
   Heart,
   HelpCircle,
   Image as ImageIcon,
@@ -27,7 +28,6 @@ import {
   RefreshCw,
   RotateCcw,
   Share2,
-  Star,
   Target,
   Trash2,
   Trophy,
@@ -77,6 +77,8 @@ import {
   auth,
   ensureFirestoreUserProfile,
   getAcademyStateFromFirestore,
+  isFirebaseCloudEnabled,
+  isFirestoreWriteQuotaExhausted,
   saveAcademyStateToFirestore,
 } from '../firebase';
 import {
@@ -89,6 +91,7 @@ import {
   setAcademySoundMuted,
 } from '../utils/soundFx';
 import { EvolysEmblem } from './EvolysEmblem';
+import { LanguageVoiceStudio } from './LanguageVoiceStudio';
 import imgExcel from '../assets/images/academy_excel_data_1796079797113.jpg';
 import imgDesign from '../assets/images/academy_design_ui_1796079797698.jpg';
 import imgSpeaking from '../assets/images/academy_speaking_pitch_1796079797282.jpg';
@@ -107,7 +110,7 @@ interface SkillAcademyViewProps {
 
 type QuizCheckStatus = 'none' | 'correct' | 'wrong';
 type ArenaPhase = 'teaching' | 'quiz' | 'completed';
-type AcademySection = 'learn' | 'courses' | 'community' | 'practice' | 'progress';
+type AcademySection = 'learn' | 'languages' | 'courses' | 'community' | 'practice' | 'progress';
 
 const MAX_HEARTS = 5;
 const GUEST_STORAGE_KEY = 'evolys_academy_guest_v1';
@@ -495,17 +498,13 @@ const DrawSketchBoard: React.FC<{
             {sceneTitle}
           </text>
 
-          {/* Animated Idea Icon (lightbulb / notebook / trophy star) */}
+          {/* Animated Idea Icon (clean geometric target — no stars) */}
           <g transform="translate(384, 38)">
             <circle cx="14" cy="14" r="14" fill={badgeColor} opacity="0.16">
               <animate attributeName="r" values="13;17;13" dur="2s" repeatCount="indefinite" />
             </circle>
-            <polygon
-              points="14,3 17,10 25,11 19,16 21,24 14,20 7,24 9,16 3,11 11,10"
-              fill="#f59e0b"
-              stroke="#b45309"
-              strokeWidth="1.2"
-            />
+            <circle cx="14" cy="14" r="9" fill="#007AFF" stroke="#1d4ed8" strokeWidth="1.5" />
+            <circle cx="14" cy="14" r="4" fill="#ffffff" />
           </g>
 
           {/* Readable Cartoon Text Lines */}
@@ -1086,6 +1085,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
 
   const pushStateToFirestore = useCallback(
     (nextState: AcademyState) => {
+      if (!isFirebaseCloudEnabled() || isFirestoreWriteQuotaExhausted()) return;
       const fbUser = auth.currentUser;
       if (!fbUser) return;
       if (userId && fbUser.uid !== userId) return;
@@ -1159,8 +1159,6 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           (merged.courses.length > res.state.courses.length || merged.xpTotal > res.state.xpTotal)
         ) {
           syncAcademyStateRequest(bearerToken, merged).catch(() => {});
-        } else if (matchingFbUser && res.state.courses.length > (cloudState?.courses.length || 0)) {
-          pushStateToFirestore(merged);
         }
 
         if (merged.courses.length > 0) {
@@ -2797,6 +2795,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     icon: React.ComponentType<{ className?: string }>;
   }> = [
     { id: 'learn', label: isEn ? 'Learn Path' : 'Apprendre', icon: BookOpen },
+    { id: 'languages', label: isEn ? 'Spoken Languages' : 'Langues (Oral)', icon: Headphones },
     { id: 'courses', label: isEn ? 'My Skills' : 'Mes compétences', icon: GraduationCap },
     { id: 'community', label: isEn ? 'Docs & Community' : 'Docs & Communauté', icon: Users },
     { id: 'practice', label: isEn ? 'Quick Practice' : 'Révision rapide', icon: Dumbbell },
@@ -2904,6 +2903,21 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         </button>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              playTapSound();
+              setSection('languages');
+            }}
+            className={`min-h-[36px] px-2.5 py-1 rounded-full border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${
+              section === 'languages'
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]'
+            }`}
+          >
+            <Headphones className="w-3.5 h-3.5" />
+            <span>{isEn ? 'Voice' : 'Oral'}</span>
+          </button>
           <div className="px-3 py-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] flex items-center gap-1.5 text-xs font-semibold font-mono-tabular">
             <Flame className="w-4 h-4 text-amber-500 fill-amber-500" />
             <span>{state.streakDays}</span>
@@ -3358,7 +3372,7 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                               ? Crown
                               : !isUnlocked
                                 ? Lock
-                                : Star;
+                                : Play;
 
                           const ringRadius = 46;
                           const ringCircumference = 2 * Math.PI * ringRadius;
@@ -4291,6 +4305,17 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                 })()}
               </div>
             </div>
+          )}
+
+          {/* ------------------------------------------------------------------ */}
+          {/* VIEW L: TWO-WAY VOICE LANGUAGE STUDIO                              */}
+          {/* ------------------------------------------------------------------ */}
+          {section === 'languages' && (
+            <LanguageVoiceStudio
+              language={language}
+              bearerToken={bearerToken}
+              targetRole={targetRole}
+            />
           )}
 
           {/* ------------------------------------------------------------------ */}
