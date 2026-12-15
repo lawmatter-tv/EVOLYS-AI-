@@ -364,6 +364,8 @@ export interface UserAccountProfile {
   distinctCvProfilesCount?: number;
   gmailAppConnected?: boolean;
   gmailAppEmail?: string;
+  totpEnabled?: boolean;
+  totpVerifiedAt?: string;
 }
 
 export type NotificationCategory =
@@ -533,6 +535,7 @@ export interface AdminUserOverview {
   academyXp?: number;
   draftsCount?: number;
   cvTitles?: string[];
+  totpEnabled?: boolean;
 }
 
 export interface AdminActivityLogEntry {

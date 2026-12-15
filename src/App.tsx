@@ -480,6 +480,13 @@ export default function App() {
       return false;
     }
   });
+  const [twoFactorPromptDismissed, setTwoFactorPromptDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('evolys_2fa_prompt_dismissed_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const deletedNotifIdsRef = useRef<Set<string>>(new Set());
   const deletedAppIdsRef = useRef<Set<string>>(new Set());
   const [profileModalOpen, setProfileModalOpen] = useState(false);
@@ -3231,6 +3238,44 @@ export default function App() {
                 </div>
               </div>
             )}
+            {currentUser && !currentUser.totpEnabled && !twoFactorPromptDismissed && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
+                <div className="p-3.5 tg-group flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)]">
+                    <ShieldCheck className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                    {isEn
+                      ? 'Protect your account for free: link an Authenticator app (2FA) so you can reset your password anytime.'
+                      : 'Sécurisez votre compte gratuitement : activez la 2FA (Google/Microsoft Authenticator) pour récupérer votre mot de passe en cas d’oubli.'}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthModalTab('account');
+                        setAuthModalOpen(true);
+                      }}
+                      className="min-h-[32px] px-3 py-1 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      {isEn ? 'Enable 2FA' : 'Activer la 2FA'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTwoFactorPromptDismissed(true);
+                        try {
+                          localStorage.setItem('evolys_2fa_prompt_dismissed_v1', '1');
+                        } catch {
+                          // Ignore storage error
+                        }
+                      }}
+                      className="px-2 py-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer font-medium"
+                    >
+                      {isEn ? 'Later' : 'Plus tard'}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {currentUser.accountStatus === 'warned' && currentUser.lastWarningMessage && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
@@ -3418,9 +3463,11 @@ export default function App() {
                   initialPlanChoice={authBillingPlanChoice}
                   language={language}
                   currentUser={currentUser}
+                  bearerToken={otpBearerToken}
                   defaultLocality={userLocality}
                   onClose={() => {}}
                   onOtpLoginSuccess={handleOtpLoginSuccess}
+                  onProfileUpdated={handleProfileUpdated}
                   onPlanActivated={handlePlanActivated}
                   onLogout={handleLogout}
                 />
@@ -4009,9 +4056,11 @@ export default function App() {
         initialPlanChoice={authBillingPlanChoice}
         language={language}
         currentUser={currentUser}
+        bearerToken={otpBearerToken}
         defaultLocality={userLocality}
         onClose={() => setAuthModalOpen(false)}
         onOtpLoginSuccess={handleOtpLoginSuccess}
+        onProfileUpdated={handleProfileUpdated}
         onPlanActivated={handlePlanActivated}
         onLogout={handleLogout}
       />

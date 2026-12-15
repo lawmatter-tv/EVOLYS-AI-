@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  Copy,
   CreditCard,
   ExternalLink,
   Eye,
@@ -9,7 +10,10 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  QrCode,
   ShieldCheck,
+  ShieldOff,
+  Smartphone,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -19,6 +23,7 @@ import {
   cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   createCheckoutSessionRequest,
+  disableTwoFactorRequest,
   exchangeOAuthTicketRequest,
   fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
@@ -33,6 +38,8 @@ import {
   resolveApiUrl,
   sanitizeHttpUrl,
   saveAccountVaultTokens,
+  setupTwoFactorRequest,
+  verifyTwoFactorSetupRequest,
 } from '../utils/api';
 import {
   isSupabaseConfigured,
@@ -61,6 +68,7 @@ interface AuthBillingModalProps {
   embedded?: boolean;
   language: AppLanguage;
   currentUser: UserAccountProfile | null;
+  bearerToken?: string | null;
   defaultLocality: string;
   onClose: () => void;
   onOtpLoginSuccess: (
@@ -68,6 +76,7 @@ interface AuthBillingModalProps {
     token: string,
     isNewAccount?: boolean
   ) => void | Promise<void>;
+  onProfileUpdated?: (user: UserAccountProfile, newToken?: string) => void;
   onPlanActivated: (plan: Exclude<SubscriptionPlan, 'trial'>, stripeCustomerId?: string) => Promise<void>;
   onLogout: () => Promise<void>;
 }
@@ -132,9 +141,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   embedded = false,
   language,
   currentUser,
+  bearerToken,
   defaultLocality,
   onClose,
   onOtpLoginSuccess,
+  onProfileUpdated,
   onPlanActivated,
   onLogout,
 }) => {
@@ -142,17 +153,30 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [tab, setTab] = useState<'account' | 'billing'>(initialTab);
   const [selectedPlan, setSelectedPlan] = useState<'standard' | 'business'>(initialPlanChoice);
   const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot'>(() => readAuthHint().mode);
-  const [forgotStep, setForgotStep] = useState<'email' | 'verify'>('email');
+  const [forgotStep, setForgotStep] = useState<'identify' | 'verify'>('identify');
+  const [forgotMethod, setForgotMethod] = useState<'totp' | 'email' | 'recovery_code' | null>(null);
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
   const [identifier, setIdentifier] = useState(() => readAuthHint().lastIdentifier);
   const [password, setPassword] = useState('');
-  const [resetEmail, setResetEmail] = useState('');
+  const [resetIdentifier, setResetIdentifier] = useState('');
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [locality, setLocality] = useState(defaultLocality || "Côte d'Ivoire");
+
+  const [twoFactorSetup, setTwoFactorSetup] = useState<{
+    secret: string;
+    otpauthUri: string;
+    qrDataUrl: string;
+    accountLabel: string;
+  } | null>(null);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorBusy, setTwoFactorBusy] = useState(false);
+  const [twoFactorSecretCopied, setTwoFactorSecretCopied] = useState(false);
+  const [showDisable2faForm, setShowDisable2faForm] = useState(false);
+  const [disable2faSecretInput, setDisable2faSecretInput] = useState('');
 
   const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
   const [authProviders, setAuthProviders] = useState<{
@@ -166,7 +190,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     supabaseConfigured: false,
     passwordResetEmailConfigured: false,
   });
-  const passwordResetEnabled = authProviders.passwordResetEmailConfigured;
   const [preparedCheckout, setPreparedCheckout] = useState<{
     plan: 'standard' | 'business';
     url: string;
@@ -472,22 +495,39 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const targetEmail = (resetEmail || identifier).trim();
-      const res = await forgotPasswordRequest({ email: targetEmail });
-      setResetEmail(targetEmail);
+      const targetId = (resetIdentifier || identifier).trim();
+      const res = await forgotPasswordRequest({ identifier: targetId });
+      setResetIdentifier(targetId);
+      const method = res.method || (res.totpEnabled ? 'totp' : 'email');
+      setForgotMethod(method);
       setForgotStep('verify');
-      setNotice(
-        isEn
-          ? `A 6-digit reset code was sent to ${res.maskedEmail || targetEmail} (valid ${res.expiresMinutes || 15} min).`
-          : `Un code de réinitialisation à 6 chiffres vient d’être envoyé à ${res.maskedEmail || targetEmail} (valable ${res.expiresMinutes || 15} min).`
-      );
+      const masked = res.maskedIdentifier || res.maskedEmail || targetId;
+      if (method === 'totp') {
+        setNotice(
+          isEn
+            ? `2FA Authenticator detected for ${masked}. Copy the current 6-digit code from your Authenticator app below.`
+            : `Double authentification 2FA active pour ${masked}. Copiez le code à 6 chiffres depuis votre application Authenticator ci-dessous.`
+        );
+      } else if (method === 'recovery_code') {
+        setNotice(
+          isEn
+            ? `Recovery code ready for ${masked} (valid ${res.expiresMinutes || 15} min). Enter the 6-digit code below.`
+            : `Code de secours prêt pour ${masked} (valable ${res.expiresMinutes || 15} min). Saisissez le code à 6 chiffres ci-dessous.`
+        );
+      } else {
+        setNotice(
+          isEn
+            ? `A 6-digit reset code was sent to ${masked} (valid ${res.expiresMinutes || 15} min).`
+            : `Un code de réinitialisation à 6 chiffres vient d’être envoyé à ${masked} (valable ${res.expiresMinutes || 15} min).`
+        );
+      }
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Could not send reset code.'
-            : 'Impossible d’envoyer le code de réinitialisation.'
+            ? 'Could not verify reset method.'
+            : 'Impossible de vérifier ce compte.'
       );
     } finally {
       setLoading(false);
@@ -500,42 +540,140 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setError(null);
     setNotice(null);
     try {
-      const targetEmail = (resetEmail || identifier).trim();
+      const targetId = (resetIdentifier || identifier).trim();
       const res = await resetPasswordRequest({
-        email: targetEmail,
+        identifier: targetId,
         code: resetCode.trim(),
         newPassword,
       });
-      saveAuthHint('login', targetEmail);
-      saveAccountVaultTokens([targetEmail, res.user.email, res.user.phone], res.accountVaultToken);
+      saveAuthHint('login', targetId);
+      saveAccountVaultTokens([targetId, res.user.email, res.user.phone], res.accountVaultToken);
       if (isFirebaseCloudEnabled()) {
         void syncFirebasePasswordUpdate(newPassword);
       }
       void storeBrowserPasswordCredential(
-        targetEmail,
+        targetId,
         newPassword,
         `${res.user.firstName} ${res.user.lastName}`.trim()
       );
       await onOtpLoginSuccess(res.user, res.token, false);
-      setForgotStep('email');
+      setForgotStep('identify');
+      setForgotMethod(null);
       setResetCode('');
       setNewPassword('');
       setAuthMode('login');
       setNotice(
         isEn
-          ? 'Password updated! You are now signed in.'
-          : 'Mot de passe mis à jour ! Vous êtes connecté.'
+          ? 'Password updated in MongoDB! You are now signed in.'
+          : 'Mot de passe réinitialisé dans MongoDB ! Vous êtes connecté.'
       );
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Invalid or expired reset code.'
-            : 'Code invalide ou expiré.'
+            ? 'Invalid or expired verification code.'
+            : 'Code de vérification incorrect ou expiré.'
       );
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleStartTwoFactorSetup = async () => {
+    setTwoFactorBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await setupTwoFactorRequest(bearerToken);
+      setTwoFactorSetup({
+        secret: res.secret,
+        otpauthUri: res.otpauthUri,
+        qrDataUrl: res.qrDataUrl,
+        accountLabel: res.accountLabel,
+      });
+      setTwoFactorCode('');
+      setTwoFactorSecretCopied(false);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Unable to initialize 2FA Authenticator.'
+            : 'Impossible d’initialiser la clé 2FA.'
+      );
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  };
+
+  const handleCopyTwoFactorSecret = async () => {
+    if (!twoFactorSetup?.secret) return;
+    try {
+      await navigator.clipboard.writeText(twoFactorSetup.secret);
+      setTwoFactorSecretCopied(true);
+      setTimeout(() => setTwoFactorSecretCopied(false), 2500);
+    } catch {
+      // Fallback handled by manual copy
+    }
+  };
+
+  const handleVerifyTwoFactorSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFactorBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await verifyTwoFactorSetupRequest(twoFactorCode.trim(), bearerToken);
+      onProfileUpdated?.(res.user);
+      setTwoFactorSetup(null);
+      setTwoFactorCode('');
+      setShowDisable2faForm(false);
+      setNotice(
+        isEn
+          ? '2FA Authenticator enabled and saved in MongoDB! You can now reset your password anytime for free.'
+          : 'Double authentification 2FA activée et enregistrée dans MongoDB ! Vous pourrez réinitialiser votre mot de passe gratuitement en cas d’oubli.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Invalid 6-digit Authenticator code.'
+            : 'Code Authenticator à 6 chiffres incorrect.'
+      );
+    } finally {
+      setTwoFactorBusy(false);
+    }
+  };
+
+  const handleDisableTwoFactor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTwoFactorBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const cleanVal = disable2faSecretInput.trim();
+      const payload = /^\d{6}$/.test(cleanVal) ? { code: cleanVal } : { password: cleanVal };
+      const res = await disableTwoFactorRequest(payload, bearerToken);
+      onProfileUpdated?.(res.user);
+      setShowDisable2faForm(false);
+      setDisable2faSecretInput('');
+      setNotice(
+        isEn
+          ? '2FA Authenticator disabled.'
+          : 'Double authentification 2FA désactivée sur votre compte.'
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Unable to disable 2FA.'
+            : 'Impossible de désactiver la 2FA.'
+      );
+    } finally {
+      setTwoFactorBusy(false);
     }
   };
 
@@ -900,15 +1038,16 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 {isEn ? 'Create a new account with this identifier' : 'Créer un nouveau compte avec cet identifiant'}
               </button>
             )}
-            {loginFallbackAction === 'password_not_set' && authMode === 'login' && passwordResetEnabled && (
+            {loginFallbackAction === 'password_not_set' && authMode === 'login' && (
               <button
                 type="button"
                 onClick={() => {
                   setError(null);
                   setNotice(null);
                   setLoginFallbackAction('none');
-                  setForgotStep('email');
-                  if (identifier.includes('@')) setResetEmail(identifier.trim());
+                  setForgotStep('identify');
+                  setForgotMethod(null);
+                  if (identifier.trim()) setResetIdentifier(identifier.trim());
                   setAuthMode('forgot');
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
@@ -988,6 +1127,195 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       {isEn ? 'CVs & Applications Saved' : 'CV & Candidatures synchronisés'}
                     </p>
                   </div>
+                </div>
+
+                {/* Carte Double Authentification 2FA (Authenticator TOTP — Gratuit · MongoDB) */}
+                <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[18px] space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div
+                        className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
+                        style={
+                          currentUser.totpEnabled
+                            ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
+                            : { backgroundColor: 'var(--status-warn-bg)', color: 'var(--status-warn)' }
+                        }
+                      >
+                        <Smartphone className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                          {isEn
+                            ? '2FA Authenticator Protection (Free)'
+                            : 'Sécurité 2FA & Mot de passe oublié (Gratuit)'}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
+                          {currentUser.totpEnabled
+                            ? isEn
+                              ? 'Enabled and backed up in MongoDB. Copy the 6-digit code from your Authenticator app whenever you reset your password.'
+                              : 'Activée et sauvegardée dans MongoDB. En cas d’oubli de mot de passe, copiez le code à 6 chiffres depuis votre application d’authentification.'
+                            : isEn
+                              ? 'Link Google Authenticator, Microsoft Authenticator, or Authy to reset a forgotten password without paid email or domain.'
+                              : 'Associez Google Authenticator, Microsoft Authenticator ou Authy pour réinitialiser votre mot de passe gratuitement sans e-mail ni domaine.'}
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className="text-[10px] font-bold uppercase px-2.5 py-1 rounded-full shrink-0"
+                      style={
+                        currentUser.totpEnabled
+                          ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
+                          : { backgroundColor: 'var(--status-warn-bg)', color: 'var(--status-warn)' }
+                      }
+                    >
+                      {currentUser.totpEnabled
+                        ? isEn
+                          ? '2FA Active'
+                          : '2FA Activée'
+                        : isEn
+                          ? 'Not Enabled'
+                          : 'Non activée'}
+                    </span>
+                  </div>
+
+                  {!currentUser.totpEnabled && !twoFactorSetup && (
+                    <button
+                      type="button"
+                      disabled={twoFactorBusy}
+                      onClick={() => void handleStartTwoFactorSetup()}
+                      className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-strong)] hover:border-[var(--accent)] text-[var(--text-primary)] transition-all cursor-pointer disabled:opacity-60"
+                    >
+                      {twoFactorBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <QrCode className="w-4 h-4 text-[var(--accent-text)]" />}
+                      {isEn
+                        ? 'Configure 2FA Authenticator App'
+                        : 'Activer la 2FA (Google / Microsoft Authenticator)'}
+                    </button>
+                  )}
+
+                  {twoFactorSetup && (
+                    <form onSubmit={handleVerifyTwoFactorSetup} className="space-y-3 pt-2 border-t border-[var(--border-hairline)]">
+                      <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                        {isEn
+                          ? '1. Scan this QR code OR copy the secret key into your Authenticator app:'
+                          : '1. Scannez ce QR code OU copiez la clé secrète dans votre app Authenticator :'}
+                      </p>
+                      <div className="flex flex-col sm:flex-row items-center gap-3.5 p-3 rounded-[14px] bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                        <img
+                          src={twoFactorSetup.qrDataUrl}
+                          alt="QR Code 2FA EVOLYS"
+                          className="w-32 h-32 rounded-xl border border-[var(--border-hairline)] bg-white p-1 shrink-0"
+                        />
+                        <div className="flex-1 min-w-0 w-full space-y-2">
+                          <p className="text-[11px] text-[var(--text-secondary)]">
+                            {isEn ? 'Manual setup key (TOTP):' : 'Clé secrète à copier manuellement :'}
+                          </p>
+                          <div className="flex items-center gap-1.5">
+                            <code className="flex-1 min-w-0 truncate px-2.5 py-2 rounded-lg bg-[var(--bg-grouped)] border border-[var(--border-hairline)] font-mono text-[11px] font-bold text-[var(--text-primary)] select-all">
+                              {twoFactorSetup.secret}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyTwoFactorSecret()}
+                              className="min-h-[34px] px-3 py-1.5 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-text)] text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              {twoFactorSecretCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                              {twoFactorSecretCopied ? (isEn ? 'Copied' : 'Copiée') : (isEn ? 'Copy' : 'Copier')}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-semibold text-[var(--text-primary)]">
+                          {isEn
+                            ? '2. Copy the 6-digit code generated by your app and paste it below:'
+                            : '2. Copiez le code à 6 chiffres généré par l’app et collez-le ci-dessous :'}
+                        </p>
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            pattern="\d{6}"
+                            maxLength={6}
+                            required
+                            value={twoFactorCode}
+                            onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            placeholder="123456"
+                            className="flex-1 min-h-[42px] px-3.5 py-2 text-sm font-mono tracking-[0.35em] text-center bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                          />
+                          <button
+                            type="submit"
+                            disabled={twoFactorBusy || twoFactorCode.length !== 6}
+                            className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-[12px] inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            {twoFactorBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                            {isEn ? 'Verify & Activate' : 'Valider la 2FA'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setTwoFactorSetup(null);
+                              setTwoFactorCode('');
+                            }}
+                            className="min-h-[42px] px-3 py-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            {isEn ? 'Cancel' : 'Annuler'}
+                          </button>
+                        </div>
+                      </div>
+                    </form>
+                  )}
+
+                  {currentUser.totpEnabled && (
+                    <div className="pt-1 space-y-2">
+                      {!showDisable2faForm ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowDisable2faForm(true);
+                            setError(null);
+                          }}
+                          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--status-err)] cursor-pointer"
+                        >
+                          <ShieldOff className="w-3.5 h-3.5" />
+                          {isEn ? 'Disable or reset 2FA key' : 'Désactiver ou réinitialiser ma clé 2FA'}
+                        </button>
+                      ) : (
+                        <form onSubmit={handleDisableTwoFactor} className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[var(--border-hairline)]">
+                          <input
+                            type="password"
+                            required
+                            value={disable2faSecretInput}
+                            onChange={(e) => setDisable2faSecretInput(e.target.value)}
+                            placeholder={
+                              isEn
+                                ? 'Current password OR 6-digit 2FA code'
+                                : 'Mot de passe actuel OU code 2FA (6 chiffres)'
+                            }
+                            className="flex-1 min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-[10px] outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={twoFactorBusy}
+                            className="min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-white rounded-[10px] cursor-pointer disabled:opacity-60"
+                            style={{ backgroundColor: 'var(--status-err)' }}
+                          >
+                            {twoFactorBusy ? '...' : isEn ? 'Confirm disable' : 'Désactiver'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowDisable2faForm(false);
+                              setDisable2faSecretInput('');
+                            }}
+                            className="min-h-[38px] px-2.5 py-1.5 text-xs text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            {isEn ? 'Cancel' : 'Annuler'}
+                          </button>
+                        </form>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 <button
@@ -1167,23 +1495,22 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
-                    {passwordResetEnabled && (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setError(null);
-                            setNotice(null);
-                            setForgotStep('email');
-                            if (identifier.includes('@')) setResetEmail(identifier.trim());
-                            setAuthMode('forgot');
-                          }}
-                          className="text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
-                        >
-                          {isEn ? 'Forgot password?' : 'Mot de passe oublié ?'}
-                        </button>
-                      </div>
-                    )}
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setError(null);
+                          setNotice(null);
+                          setForgotStep('identify');
+                          setForgotMethod(null);
+                          if (identifier.trim()) setResetIdentifier(identifier.trim());
+                          setAuthMode('forgot');
+                        }}
+                        className="text-xs font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                      >
+                        {isEn ? 'Forgot password? (2FA / Code)' : 'Mot de passe oublié ?'}
+                      </button>
+                    </div>
                     <button
                       type="submit"
                       disabled={loading}
@@ -1199,7 +1526,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   <div className="space-y-3 p-4 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs sm:text-sm font-semibold text-[var(--text-primary)]">
-                        {isEn ? 'Reset password by email' : 'Réinitialiser votre mot de passe par e-mail'}
+                        {isEn ? 'Reset password via 2FA (MongoDB)' : 'Réinitialiser mon mot de passe (2FA · MongoDB)'}
                       </p>
                       <button
                         type="button"
@@ -1214,19 +1541,19 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       </button>
                     </div>
 
-                    {forgotStep === 'email' ? (
+                    {forgotStep === 'identify' ? (
                       <form onSubmit={handleForgotSendCode} className="space-y-3">
-                        <p className="text-xs text-[var(--text-secondary)]">
+                        <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
                           {isEn
-                            ? 'Enter the email address associated with your account to receive a 6-digit reset code.'
-                            : 'Saisissez l’adresse e-mail de votre compte pour recevoir un code de sécurité à 6 chiffres.'}
+                            ? 'Enter your account email or phone number. EVOLYS will verify your 2FA Authenticator (or recovery code) directly with MongoDB.'
+                            : 'Saisissez votre e-mail ou numéro de téléphone. EVOLYS vérifiera votre double authentification 2FA (Authenticator) directement avec MongoDB.'}
                         </p>
                         <input
-                          type="email"
+                          type="text"
                           required
-                          value={resetEmail}
-                          onChange={(e) => setResetEmail(e.target.value)}
-                          placeholder={isEn ? 'Your account email' : 'Votre adresse e-mail'}
+                          value={resetIdentifier}
+                          onChange={(e) => setResetIdentifier(e.target.value)}
+                          placeholder={isEn ? 'Email or phone number' : 'E-mail ou numéro (+225 / +223...)'}
                           className="w-full min-h-[44px] px-3.5 py-2 text-sm bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                         />
                         <button
@@ -1234,12 +1561,45 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                           disabled={loading}
                           className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-[14px] transition-all cursor-pointer disabled:opacity-60"
                         >
-                          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                          {isEn ? 'Send reset code' : 'Envoyer le code par e-mail'}
+                          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
+                          {isEn ? 'Continue with 2FA Verification' : 'Vérifier mon compte (2FA)'}
                         </button>
+                        {resetIdentifier.trim().length >= 4 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setError(null);
+                              setNotice(null);
+                              setForgotMethod('totp');
+                              setForgotStep('verify');
+                            }}
+                            className="w-full text-center text-[11px] font-medium text-[var(--accent-text)] hover:underline cursor-pointer"
+                          >
+                            {isEn
+                              ? 'I already copied my 6-digit Authenticator / recovery code'
+                              : 'J’ai déjà copié mon code à 6 chiffres (Authenticator ou secours)'}
+                          </button>
+                        )}
                       </form>
                     ) : (
                       <form onSubmit={handleResetPasswordSubmit} className="space-y-3">
+                        <div className="p-3 rounded-[12px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] flex items-start gap-2.5">
+                          <Smartphone className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                          <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                            {forgotMethod === 'email'
+                              ? isEn
+                                ? 'Paste the 6-digit code received by email, then choose your new password.'
+                                : 'Collez le code à 6 chiffres reçu par e-mail puis saisissez votre nouveau mot de passe.'
+                              : forgotMethod === 'recovery_code'
+                                ? isEn
+                                  ? 'Paste the 6-digit recovery code provided by EVOLYS support, then set your new password.'
+                                  : 'Collez le code de secours à 6 chiffres remis par l’administrateur EVOLYS puis choisissez votre nouveau mot de passe.'
+                                : isEn
+                                  ? 'Open your Authenticator app (Google Authenticator, Microsoft Authenticator, Authy…), copy the 6-digit code, paste it below and set your new password.'
+                                  : 'Ouvrez votre application d’authentification (Google Authenticator, Microsoft Authenticator, Authy…), copiez le code à 6 chiffres généré, collez-le ci-dessous et créez votre nouveau mot de passe.'}
+                          </p>
+                        </div>
+
                         <input
                           type="text"
                           inputMode="numeric"
@@ -1248,8 +1608,16 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                           required
                           value={resetCode}
                           onChange={(e) => setResetCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                          placeholder={isEn ? '6-digit code from email' : 'Code à 6 chiffres reçu par e-mail'}
-                          className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono-tabular tracking-widest bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                          placeholder={
+                            forgotMethod === 'email'
+                              ? isEn
+                                ? '6-digit code from email'
+                                : 'Code à 6 chiffres reçu par e-mail'
+                              : isEn
+                                ? '6-digit code from Authenticator app'
+                                : 'Coller le code à 6 chiffres (Authenticator)'
+                          }
+                          className="w-full min-h-[44px] px-3.5 py-2 text-sm font-mono tracking-[0.35em] text-center bg-[var(--bg-surface)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
                         />
                         <div className="relative">
                           <input
@@ -1279,15 +1647,19 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                             className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-[14px] transition-all cursor-pointer disabled:opacity-60"
                           >
                             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                            {isEn ? 'Confirm & Sign In' : 'Valider et me connecter'}
+                            {isEn ? 'Update Password & Sign In' : 'Valider le nouveau mot de passe'}
                           </button>
                           <button
                             type="button"
                             disabled={loading}
-                            onClick={() => setForgotStep('email')}
+                            onClick={() => {
+                              setForgotStep('identify');
+                              setError(null);
+                              setNotice(null);
+                            }}
                             className="min-h-[44px] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] border border-[var(--border-hairline)] rounded-[14px] hover:bg-[var(--bg-surface)] cursor-pointer"
                           >
-                            {isEn ? 'Resend' : 'Renvoyer'}
+                            {isEn ? 'Change ID' : 'Changer'}
                           </button>
                         </div>
                       </form>

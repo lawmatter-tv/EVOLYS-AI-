@@ -619,17 +619,64 @@ export function createCvFromScratchRequest(payload: {
 }
 
 export function forgotPasswordRequest(payload: {
-  email: string;
-}): Promise<{ ok: boolean; expiresMinutes?: number; maskedEmail?: string }> {
+  identifier?: string;
+  email?: string;
+}): Promise<{
+  ok: boolean;
+  method?: 'totp' | 'email' | 'recovery_code';
+  totpEnabled?: boolean;
+  expiresMinutes?: number;
+  maskedIdentifier?: string;
+  maskedEmail?: string;
+}> {
   return requestJson('/api/auth/forgot-password', { body: payload });
 }
 
 export function resetPasswordRequest(payload: {
-  email: string;
+  identifier?: string;
+  email?: string;
   code: string;
   newPassword: string;
-}): Promise<{ ok: boolean; token: string; accountVaultToken?: string; user: UserAccountProfile }> {
+}): Promise<{
+  ok: boolean;
+  verifiedVia?: 'totp' | 'recovery';
+  token: string;
+  accountVaultToken?: string;
+  user: UserAccountProfile;
+}> {
   return requestJson('/api/auth/reset-password', { body: payload });
+}
+
+export function setupTwoFactorRequest(bearerToken?: string | null): Promise<{
+  ok: boolean;
+  secret: string;
+  otpauthUri: string;
+  qrDataUrl: string;
+  accountLabel: string;
+}> {
+  return requestJson('/api/auth/2fa/setup', { method: 'POST', body: {}, bearerToken });
+}
+
+export function verifyTwoFactorSetupRequest(
+  code: string,
+  bearerToken?: string | null
+): Promise<{ ok: boolean; user: UserAccountProfile }> {
+  return requestJson('/api/auth/2fa/verify-setup', {
+    method: 'POST',
+    body: { code },
+    bearerToken,
+  });
+}
+
+export function disableTwoFactorRequest(
+  payload: { password?: string; code?: string },
+  bearerToken?: string | null
+): Promise<{ ok: boolean; user: UserAccountProfile }> {
+  return requestJson('/api/auth/2fa/disable', {
+    method: 'POST',
+    body: payload,
+    bearerToken,
+  });
 }
 
 export function fetchAuthProvidersStatusRequest(): Promise<{
@@ -640,6 +687,8 @@ export function fetchAuthProvidersStatusRequest(): Promise<{
   cloudPersistenceDriver?: CloudPersistenceDriver;
   emailOtpConfigured: boolean;
   passwordResetEmailConfigured?: boolean;
+  passwordResetEnabled?: boolean;
+  twoFactorResetAvailable?: boolean;
   registeredUsersCount?: number;
 }> {
   return requestJson('/api/auth/providers-status', { method: 'GET' });
@@ -1155,6 +1204,17 @@ export function adminWarnUserRequest(
 ): Promise<{ ok: boolean; user: UserAccountProfile }> {
   return requestJson(`/api/admin/users/${encodeURIComponent(uid)}/warn`, {
     body: { message },
+    bearerToken,
+  });
+}
+
+export function adminGenerateRecoveryCodeRequest(
+  bearerToken: string | null | undefined,
+  uid: string
+): Promise<{ ok: boolean; code: string; expiresMinutes: number; targetLabel: string }> {
+  return requestJson(`/api/admin/users/${encodeURIComponent(uid)}/recovery-code`, {
+    method: 'POST',
+    body: {},
     bearerToken,
   });
 }

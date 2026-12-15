@@ -8,6 +8,7 @@ import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import zlib from 'zlib';
+import QRCode from 'qrcode';
 import { Db, MongoClient } from 'mongodb';
 import {
   analyzeCvLocally,
@@ -462,6 +463,13 @@ interface ServerUserRecord {
   resetCodeExpiresAt?: number;
   resetCodeAttempts?: number;
   resetCodeLastSentAt?: number;
+  totpEnabled?: boolean;
+  totpSecretEncrypted?: string;
+  totpPendingEncrypted?: string;
+  totpVerifiedAt?: string;
+  totpLastUsedStep?: number;
+  totpFailedAttempts?: number;
+  totpLockedUntil?: number;
   locality: string;
   plan: 'trial' | 'standard' | 'business' | 'premium';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
@@ -1331,8 +1339,25 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
   const mergedResetHash = existing.resetCodeHash || rec.resetCodeHash;
   const mergedResetSalt = existing.resetCodeSalt || rec.resetCodeSalt;
   const mergedResetExp = existing.resetCodeExpiresAt || rec.resetCodeExpiresAt;
+  const mergedTotpEnabled =
+    existing.totpEnabled === false
+      ? false
+      : Boolean(existing.totpEnabled || rec.totpEnabled);
+  const mergedTotpSecret =
+    existing.totpEnabled === false ? undefined : existing.totpSecretEncrypted || rec.totpSecretEncrypted;
+  const mergedTotpPending =
+    existing.totpEnabled === false && !existing.totpPendingEncrypted
+      ? undefined
+      : existing.totpPendingEncrypted || rec.totpPendingEncrypted;
+  const mergedTotpVerifiedAt =
+    existing.totpEnabled === false ? undefined : existing.totpVerifiedAt || rec.totpVerifiedAt;
+  const mergedTotpLastStep =
+    Math.max(existing.totpLastUsedStep || 0, rec.totpLastUsedStep || 0) || undefined;
+  const mergedTotpLockedUntil =
+    Math.max(existing.totpLockedUntil || 0, rec.totpLockedUntil || 0) || undefined;
   const changed =
     (!existing.passwordHash && Boolean(rec.passwordHash)) ||
+    (!existing.totpEnabled && Boolean(rec.totpEnabled)) ||
     (existing.plan === 'trial' && rec.plan !== 'trial') ||
     (existing.subscriptionStatus === 'trialing' && rec.subscriptionStatus !== 'trialing');
   store.users[rec.uid] = {
@@ -1345,6 +1370,12 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
     resetCodeHash: mergedResetHash,
     resetCodeSalt: mergedResetSalt,
     resetCodeExpiresAt: mergedResetExp,
+    totpEnabled: mergedTotpEnabled,
+    totpSecretEncrypted: mergedTotpSecret,
+    totpPendingEncrypted: mergedTotpPending,
+    totpVerifiedAt: mergedTotpVerifiedAt,
+    totpLastUsedStep: mergedTotpLastStep,
+    totpLockedUntil: mergedTotpLockedUntil,
     plan: existing.plan && existing.plan !== 'trial' ? existing.plan : rec.plan || existing.plan,
     subscriptionStatus:
       existing.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
@@ -2638,6 +2669,103 @@ function verifyPassword(password: string, salt: string, storedHash: string): boo
   return crypto.timingSafeEqual(derived, storedBuf);
 }
 
+const TOTP_BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+function encodeBase32(buf: Buffer): string {
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (let i = 0; i < buf.length; i += 1) {
+    value = (value << 8) | buf[i];
+    bits += 8;
+    while (bits >= 5) {
+      output += TOTP_BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    output += TOTP_BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  }
+  return output;
+}
+
+function decodeBase32(raw: string): Buffer {
+  const clean = String(raw || '')
+    .toUpperCase()
+    .replace(/[\s=-]+/g, '');
+  let bits = 0;
+  let value = 0;
+  const bytes: number[] = [];
+  for (let i = 0; i < clean.length; i += 1) {
+    const idx = TOTP_BASE32_ALPHABET.indexOf(clean[i]);
+    if (idx === -1) continue;
+    value = (value << 5) | idx;
+    bits += 5;
+    if (bits >= 8) {
+      bytes.push((value >>> (bits - 8)) & 255);
+      bits -= 8;
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function generateTotpSecret(): string {
+  return encodeBase32(crypto.randomBytes(20));
+}
+
+function computeTotpCodeForStep(secretBase32: string, step: number): string {
+  const key = decodeBase32(secretBase32);
+  if (key.length === 0) return '';
+  const counter = Buffer.alloc(8);
+  const high = Math.floor(step / 0x100000000);
+  const low = step >>> 0;
+  counter.writeUInt32BE(high, 0);
+  counter.writeUInt32BE(low, 4);
+  const hmac = crypto.createHmac('sha1', key).update(counter).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1000000).padStart(6, '0');
+}
+
+function verifyTotpCode(
+  secretBase32: string,
+  code: string,
+  lastUsedStep?: number
+): { valid: boolean; matchedStep?: number; replayed?: boolean } {
+  const cleanCode = String(code || '').replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(cleanCode)) return { valid: false };
+  const providedBuf = Buffer.from(cleanCode, 'utf8');
+  const currentStep = Math.floor(Date.now() / 1000 / 30);
+  for (const offset of [-1, 0, 1]) {
+    const step = currentStep + offset;
+    const expected = computeTotpCodeForStep(secretBase32, step);
+    if (expected.length !== 6) continue;
+    const expectedBuf = Buffer.from(expected, 'utf8');
+    if (crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      if (typeof lastUsedStep === 'number' && step <= lastUsedStep) {
+        return { valid: false, matchedStep: step, replayed: true };
+      }
+      return { valid: true, matchedStep: step };
+    }
+  }
+  return { valid: false };
+}
+
+function maskAccountIdentifier(raw: string): string {
+  const val = String(raw || '').trim();
+  if (!val) return 'votre compte';
+  if (val.includes('@')) {
+    return val.replace(/(.{2}).*(@.*)/, '$1***$2');
+  }
+  const digits = val.replace(/\s+/g, '');
+  if (digits.length <= 4) return '***';
+  return `${digits.slice(0, 4)}***${digits.slice(-2)}`;
+}
+
 function normalizeIdentifierVariants(raw: string): {
   isEmail: boolean;
   canonicalKey: string;
@@ -3271,6 +3399,8 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     lastSeenAt: user.lastSeenAt,
     gmailAppConnected: Boolean(user.gmailIntegration?.verified && user.gmailIntegration?.email),
     gmailAppEmail: user.gmailIntegration?.email || undefined,
+    totpEnabled: Boolean(user.totpEnabled && user.totpSecretEncrypted),
+    totpVerifiedAt: user.totpVerifiedAt || undefined,
   };
 }
 
@@ -6210,6 +6340,8 @@ export function createApiApp() {
       cloudPersistenceDriver: getCloudPersistenceDriverStatus(),
       emailOtpConfigured: resendReady,
       passwordResetEmailConfigured: resendReady,
+      passwordResetEnabled: true,
+      twoFactorResetAvailable: true,
       registeredUsersCount: getRegisteredUsersCount(store),
     });
   });
@@ -6871,29 +7003,190 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+  app.post('/api/auth/2fa/setup', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       await ensureStoreHydrated();
-      const { email = '' } = req.body || {};
-      const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
-      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-        res.status(400).json({ error: 'Veuillez saisir une adresse e-mail valide.' });
+      const store = readStore();
+      const user = req.authUid ? store.users[req.authUid] : undefined;
+      if (!user) {
+        res.status(404).json({ error: 'Compte introuvable.' });
         return;
       }
 
-      const resendKey = (process.env.RESEND_API_KEY || '').trim();
-      const fromEmail = (process.env.RESEND_FROM_EMAIL || 'EVOLYS CV <onboarding@resend.dev>').trim();
-      if (!resendKey || resendKey.startsWith('MY_')) {
-        res.status(503).json({
-          configured: false,
-          error:
-            'L’envoi d’e-mail de réinitialisation nécessite la clé RESEND_API_KEY sur le serveur.',
-        });
+      const secret = generateTotpSecret();
+      user.totpPendingEncrypted = encryptCloudRecord({
+        secret,
+        createdAt: Date.now(),
+      });
+      store.users[user.uid] = user;
+      writeStore(store);
+      await flushStoreToCloud(store, [user.uid]);
+
+      const accountLabel = (user.email || user.phone || user.uid).slice(0, 80);
+      const otpauthUri =
+        `otpauth://totp/${encodeURIComponent(`EVOLYS:${accountLabel}`)}` +
+        `?secret=${encodeURIComponent(secret)}` +
+        `&issuer=${encodeURIComponent('EVOLYS')}` +
+        `&algorithm=SHA1&digits=6&period=30`;
+      const qrDataUrl = await QRCode.toDataURL(otpauthUri, {
+        width: 220,
+        margin: 1,
+        errorCorrectionLevel: 'M',
+      });
+
+      res.json({
+        ok: true,
+        secret,
+        otpauthUri,
+        qrDataUrl,
+        accountLabel,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/2fa/verify-setup', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const cleanCode = String(req.body?.code || '').replace(/\s+/g, '').trim();
+      if (!/^\d{6}$/.test(cleanCode)) {
+        res.status(400).json({ error: 'Veuillez saisir le code à 6 chiffres affiché dans votre application Authenticator.' });
         return;
       }
 
       const store = readStore();
-      const ban = isIdentifierBanned(store, cleanEmail);
+      const user = req.authUid ? store.users[req.authUid] : undefined;
+      if (!user) {
+        res.status(404).json({ error: 'Compte introuvable.' });
+        return;
+      }
+
+      if (!user.totpPendingEncrypted) {
+        res.status(400).json({ error: 'Aucune configuration 2FA en attente. Générez une nouvelle clé d’abord.' });
+        return;
+      }
+
+      const pending = decryptCloudRecord<{ secret?: string; createdAt?: number }>(user.totpPendingEncrypted);
+      if (!pending?.secret || !pending.createdAt || Date.now() - pending.createdAt > 30 * 60 * 1000) {
+        delete user.totpPendingEncrypted;
+        store.users[user.uid] = user;
+        writeStore(store);
+        res.status(410).json({ error: 'La session de configuration 2FA a expiré. Générez une nouvelle clé.' });
+        return;
+      }
+
+      const check = verifyTotpCode(pending.secret, cleanCode);
+      if (!check.valid) {
+        res.status(401).json({
+          error: 'Code à 6 chiffres incorrect. Vérifiez que l’heure de votre téléphone est bien automatique et réessayez.',
+        });
+        return;
+      }
+
+      user.totpSecretEncrypted = encryptCloudRecord({ secret: pending.secret });
+      user.totpEnabled = true;
+      user.totpVerifiedAt = new Date().toISOString();
+      user.totpLastUsedStep = check.matchedStep;
+      delete user.totpPendingEncrypted;
+      delete user.totpFailedAttempts;
+      delete user.totpLockedUntil;
+      store.users[user.uid] = user;
+
+      recordUserActivity(
+        store,
+        user.uid,
+        '2fa_enabled',
+        'Double authentification 2FA activée',
+        user.email || user.phone || user.uid,
+        'settings'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store, [user.uid]);
+
+      res.json({
+        ok: true,
+        user: sanitizeUserResponse(user),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/2fa/disable', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const cleanPassword = String(req.body?.password || '');
+      const cleanCode = String(req.body?.code || '').replace(/\s+/g, '').trim();
+
+      const store = readStore();
+      const user = req.authUid ? store.users[req.authUid] : undefined;
+      if (!user) {
+        res.status(404).json({ error: 'Compte introuvable.' });
+        return;
+      }
+
+      let authorized = false;
+      if (cleanPassword && user.passwordHash && user.salt) {
+        authorized = verifyPassword(cleanPassword, user.salt, user.passwordHash);
+      }
+      if (!authorized && /^\d{6}$/.test(cleanCode) && user.totpSecretEncrypted) {
+        const storedSecret = decryptCloudRecord<{ secret?: string }>(user.totpSecretEncrypted);
+        if (storedSecret?.secret) {
+          const check = verifyTotpCode(storedSecret.secret, cleanCode, user.totpLastUsedStep);
+          authorized = check.valid;
+        }
+      }
+
+      if (!authorized) {
+        res.status(401).json({
+          error: 'Confirmez votre mot de passe ou votre code Authenticator à 6 chiffres pour désactiver la 2FA.',
+        });
+        return;
+      }
+
+      user.totpEnabled = false;
+      delete user.totpSecretEncrypted;
+      delete user.totpPendingEncrypted;
+      delete user.totpVerifiedAt;
+      delete user.totpLastUsedStep;
+      delete user.totpFailedAttempts;
+      delete user.totpLockedUntil;
+      store.users[user.uid] = user;
+
+      recordUserActivity(
+        store,
+        user.uid,
+        '2fa_disabled',
+        'Double authentification 2FA désactivée',
+        user.email || user.phone || user.uid,
+        'settings'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store, [user.uid]);
+
+      res.json({
+        ok: true,
+        user: sanitizeUserResponse(user),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const rawIdentifier = String(req.body?.identifier || req.body?.email || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .trim();
+      if (!rawIdentifier || rawIdentifier.length < 4) {
+        res.status(400).json({ error: 'Veuillez saisir votre e-mail ou votre numéro de téléphone.' });
+        return;
+      }
+
+      const store = readStore();
+      const ban = isIdentifierBanned(store, rawIdentifier);
       if (ban) {
         res.status(403).json({
           error: `Ce compte a été suspendu ou supprimé : ${ban.reason}`,
@@ -6902,10 +7195,10 @@ export function createApiApp() {
         return;
       }
 
-      const user = await hydrateMissingUserFromCloudByIdentifier(store, cleanEmail);
+      const user = await hydrateMissingUserFromCloudByIdentifier(store, rawIdentifier);
       if (!user) {
         res.status(404).json({
-          error: 'Aucun compte EVOLYS trouvé avec cette adresse e-mail.',
+          error: 'Aucun compte EVOLYS trouvé avec cet identifiant.',
           code: 'ACCOUNT_NOT_FOUND',
         });
         return;
@@ -6919,61 +7212,102 @@ export function createApiApp() {
         return;
       }
 
-      if (user.resetCodeLastSentAt && Date.now() - user.resetCodeLastSentAt < 45 * 1000) {
-        res.status(429).json({
-          error: 'Un code vient d’être envoyé. Patienter 45 secondes avant de redemander.',
+      const maskedIdentifier = maskAccountIdentifier(user.email || user.phone || rawIdentifier);
+
+      // Priorité 1 : Double authentification 2FA Authenticator (100% gratuite, hors-ligne, sauvegardée dans MongoDB)
+      if (user.totpEnabled && user.totpSecretEncrypted) {
+        res.json({
+          ok: true,
+          method: 'totp',
+          totpEnabled: true,
+          maskedIdentifier,
+          maskedEmail: maskedIdentifier,
         });
         return;
       }
 
-      const code = String(crypto.randomInt(100000, 1000000));
-      const salt = crypto.randomBytes(16).toString('hex');
-      const codeHash = crypto
-        .createHmac('sha256', SESSION_SECRET)
-        .update(`pwd-reset:${user.uid}:${salt}:${code}`)
-        .digest('hex');
+      // Priorité 2 : Envoi e-mail si RESEND_API_KEY est configuré et que le compte possède un e-mail valide
+      const resendKey = (process.env.RESEND_API_KEY || '').trim();
+      const fromEmail = (process.env.RESEND_FROM_EMAIL || 'EVOLYS CV <onboarding@resend.dev>').trim();
+      const cleanEmail = String(user.email || '').trim().toLowerCase();
+      if (resendKey && !resendKey.startsWith('MY_') && cleanEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        if (user.resetCodeLastSentAt && Date.now() - user.resetCodeLastSentAt < 45 * 1000) {
+          res.status(429).json({
+            error: 'Un code vient d’être envoyé. Patientez 45 secondes avant de redemander.',
+          });
+          return;
+        }
 
-      user.resetCodeHash = codeHash;
-      user.resetCodeSalt = salt;
-      user.resetCodeExpiresAt = Date.now() + 15 * 60 * 1000;
-      user.resetCodeAttempts = 0;
-      user.resetCodeLastSentAt = Date.now();
-      store.users[user.uid] = user;
-      writeStore(store);
-      await flushStoreToCloud(store, [user.uid]);
+        const code = String(crypto.randomInt(100000, 1000000));
+        const salt = crypto.randomBytes(16).toString('hex');
+        const codeHash = crypto
+          .createHmac('sha256', SESSION_SECRET)
+          .update(`pwd-reset:${user.uid}:${salt}:${code}`)
+          .digest('hex');
 
-      const safeFirst = String(user.firstName || 'Membre').replace(/[<>&"']/g, '');
-      const mailResp = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromEmail,
-          to: [cleanEmail],
-          subject: 'EVOLYS — Code de réinitialisation de mot de passe',
-          html: `<div style="font-family:Inter,Arial,sans-serif;padding:28px;max-width:520px;margin:auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;">
-            <p style="font-size:12px;font-weight:700;letter-spacing:1px;color:#0a4d30;margin:0 0 8px;">EVOLYS · SÉCURITÉ COMPTE</p>
-            <h2 style="color:#111827;margin:0 0 12px;font-size:20px;">Réinitialisation de votre mot de passe</h2>
-            <p style="color:#4b5563;font-size:14px;line-height:1.5;margin:0 0 18px;">Bonjour ${safeFirst}, voici votre code confidentiel à 6 chiffres (valable 15 minutes) :</p>
-            <div style="background:#ecfdf5;border:2px solid #0a4d30;border-radius:12px;padding:16px;text-align:center;margin:0 0 18px;">
-              <span style="font-size:32px;font-weight:800;letter-spacing:8px;color:#0a4d30;font-family:monospace;">${code}</span>
-            </div>
-            <p style="color:#6b7280;font-size:12px;line-height:1.5;margin:0;">Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail.</p>
-          </div>`,
-        }),
-      });
+        user.resetCodeHash = codeHash;
+        user.resetCodeSalt = salt;
+        user.resetCodeExpiresAt = Date.now() + 15 * 60 * 1000;
+        user.resetCodeAttempts = 0;
+        user.resetCodeLastSentAt = Date.now();
+        store.users[user.uid] = user;
+        writeStore(store);
+        await flushStoreToCloud(store, [user.uid]);
 
-      if (!mailResp.ok) {
-        const errBody = await mailResp.text().catch(() => '');
-        throw new Error(`Échec envoi Resend (${mailResp.status}): ${errBody.slice(0, 140)}`);
+        const safeFirst = String(user.firstName || 'Membre').replace(/[<>&"']/g, '');
+        const mailResp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: fromEmail,
+            to: [cleanEmail],
+            subject: 'EVOLYS — Code de réinitialisation de mot de passe',
+            html: `<div style="font-family:Inter,Arial,sans-serif;padding:28px;max-width:520px;margin:auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;">
+              <p style="font-size:12px;font-weight:700;letter-spacing:1px;color:#0a4d30;margin:0 0 8px;">EVOLYS · SÉCURITÉ COMPTE</p>
+              <h2 style="color:#111827;margin:0 0 12px;font-size:20px;">Réinitialisation de votre mot de passe</h2>
+              <p style="color:#4b5563;font-size:14px;line-height:1.5;margin:0 0 18px;">Bonjour ${safeFirst}, voici votre code confidentiel à 6 chiffres (valable 15 minutes) :</p>
+              <div style="background:#ecfdf5;border:2px solid #0a4d30;border-radius:12px;padding:16px;text-align:center;margin:0 0 18px;">
+                <span style="font-size:32px;font-weight:800;letter-spacing:8px;color:#0a4d30;font-family:monospace;">${code}</span>
+              </div>
+              <p style="color:#6b7280;font-size:12px;line-height:1.5;margin:0;">Si vous n’êtes pas à l’origine de cette demande, ignorez simplement cet e-mail.</p>
+            </div>`,
+          }),
+        });
+
+        if (!mailResp.ok) {
+          const errBody = await mailResp.text().catch(() => '');
+          throw new Error(`Échec envoi Resend (${mailResp.status}): ${errBody.slice(0, 140)}`);
+        }
+
+        res.json({
+          ok: true,
+          method: 'email',
+          expiresMinutes: 15,
+          maskedIdentifier: maskAccountIdentifier(cleanEmail),
+          maskedEmail: maskAccountIdentifier(cleanEmail),
+        });
+        return;
       }
 
-      res.json({
-        ok: true,
-        expiresMinutes: 15,
-        maskedEmail: cleanEmail.replace(/(.{2}).*(@.*)/, '$1***$2'),
+      // Priorité 3 : Code de secours unique déjà généré par l’administrateur EVOLYS
+      if (user.resetCodeHash && user.resetCodeSalt && user.resetCodeExpiresAt && Date.now() < user.resetCodeExpiresAt) {
+        res.json({
+          ok: true,
+          method: 'recovery_code',
+          expiresMinutes: Math.max(1, Math.ceil((user.resetCodeExpiresAt - Date.now()) / 60000)),
+          maskedIdentifier,
+          maskedEmail: maskedIdentifier,
+        });
+        return;
+      }
+
+      res.status(400).json({
+        code: '2FA_NOT_CONFIGURED',
+        error:
+          'La double authentification 2FA (Authenticator) n’a pas encore été activée sur ce compte. Demandez un code de secours à 6 chiffres à l’administrateur EVOLYS pour réinitialiser gratuitement, puis activez la 2FA dans « Mon Compte ».',
       });
     } catch (err) {
       handleApiError(res, err);
@@ -6983,26 +7317,36 @@ export function createApiApp() {
   app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated(true);
-      const { email = '', code = '', newPassword = '' } = req.body || {};
-      const cleanEmail = String(email).replace(/[\u200B-\u200D\uFEFF]/g, '').trim().toLowerCase();
-      const cleanCode = String(code).trim();
-      const cleanPassword = String(newPassword).trim();
+      const rawIdentifier = String(req.body?.identifier || req.body?.email || '')
+        .replace(/[\u200B-\u200D\uFEFF]/g, '')
+        .trim();
+      const cleanCode = String(req.body?.code || '').replace(/\s+/g, '').trim();
+      const cleanPassword = String(req.body?.newPassword || '').trim();
 
-      if (!cleanEmail || !cleanEmail.includes('@')) {
-        res.status(400).json({ error: 'Adresse e-mail invalide.' });
+      if (!rawIdentifier || rawIdentifier.length < 4) {
+        res.status(400).json({ error: 'Identifiant (e-mail ou téléphone) invalide.' });
         return;
       }
       if (!/^\d{6}$/.test(cleanCode)) {
-        res.status(400).json({ error: 'Le code de réinitialisation doit contenir 6 chiffres.' });
+        res.status(400).json({ error: 'Le code de vérification doit contenir exactement 6 chiffres.' });
         return;
       }
-      if (cleanPassword.length < 6) {
-        res.status(400).json({ error: 'Le nouveau mot de passe doit contenir au moins 6 caractères.' });
+      if (cleanPassword.length < 6 || cleanPassword.length > 128) {
+        res.status(400).json({ error: 'Le nouveau mot de passe doit contenir entre 6 et 128 caractères.' });
         return;
       }
 
       const store = readStore();
-      const user = await hydrateMissingUserFromCloudByIdentifier(store, cleanEmail);
+      const ban = isIdentifierBanned(store, rawIdentifier);
+      if (ban) {
+        res.status(403).json({
+          error: `Ce compte a été suspendu ou supprimé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const user = await hydrateMissingUserFromCloudByIdentifier(store, rawIdentifier);
       if (!user) {
         res.status(404).json({ error: 'Compte introuvable.' });
         return;
@@ -7015,45 +7359,96 @@ export function createApiApp() {
         return;
       }
 
-      if (!user.resetCodeHash || !user.resetCodeSalt || !user.resetCodeExpiresAt) {
-        res.status(400).json({ error: 'Aucune demande de réinitialisation active pour cet e-mail.' });
-        return;
-      }
-      if (Date.now() > user.resetCodeExpiresAt) {
-        delete user.resetCodeHash;
-        delete user.resetCodeSalt;
-        delete user.resetCodeExpiresAt;
-        delete user.resetCodeAttempts;
-        writeStore(store);
-        res.status(410).json({ error: 'Ce code a expiré. Demandez un nouveau code.' });
-        return;
-      }
-      if ((user.resetCodeAttempts || 0) >= 5) {
-        delete user.resetCodeHash;
-        delete user.resetCodeSalt;
-        delete user.resetCodeExpiresAt;
-        delete user.resetCodeAttempts;
-        writeStore(store);
-        res.status(429).json({ error: 'Trop de tentatives erronées. Veuillez demander un nouveau code.' });
+      if (user.totpLockedUntil && Date.now() < user.totpLockedUntil) {
+        const waitMin = Math.max(1, Math.ceil((user.totpLockedUntil - Date.now()) / 60000));
+        res.status(429).json({
+          error: `Trop de tentatives erronées. Réessayez dans ${waitMin} minute(s).`,
+        });
         return;
       }
 
-      const providedHash = crypto
-        .createHmac('sha256', SESSION_SECRET)
-        .update(`pwd-reset:${user.uid}:${user.resetCodeSalt}:${cleanCode}`)
-        .digest('hex');
+      let verifiedVia: 'totp' | 'recovery' | null = null;
+      let matchedTotpStep: number | undefined;
+      let wasReplayedTotp = false;
 
-      const expectedBuf = Buffer.from(user.resetCodeHash, 'hex');
-      const providedBuf = Buffer.from(providedHash, 'hex');
+      if (user.totpEnabled && user.totpSecretEncrypted) {
+        const storedSecret = decryptCloudRecord<{ secret?: string }>(user.totpSecretEncrypted);
+        if (storedSecret?.secret) {
+          const totpCheck = verifyTotpCode(storedSecret.secret, cleanCode, user.totpLastUsedStep);
+          if (totpCheck.valid) {
+            verifiedVia = 'totp';
+            matchedTotpStep = totpCheck.matchedStep;
+          } else if (totpCheck.replayed) {
+            wasReplayedTotp = true;
+          }
+        }
+      }
+
       if (
-        expectedBuf.length === 0 ||
-        expectedBuf.length !== providedBuf.length ||
-        !crypto.timingSafeEqual(expectedBuf, providedBuf)
+        !verifiedVia &&
+        user.resetCodeHash &&
+        user.resetCodeSalt &&
+        user.resetCodeExpiresAt &&
+        Date.now() <= user.resetCodeExpiresAt &&
+        (user.resetCodeAttempts || 0) < 5
       ) {
-        user.resetCodeAttempts = (user.resetCodeAttempts || 0) + 1;
+        const providedHash = crypto
+          .createHmac('sha256', SESSION_SECRET)
+          .update(`pwd-reset:${user.uid}:${user.resetCodeSalt}:${cleanCode}`)
+          .digest('hex');
+        const expectedBuf = Buffer.from(user.resetCodeHash, 'hex');
+        const providedBuf = Buffer.from(providedHash, 'hex');
+        if (
+          expectedBuf.length > 0 &&
+          expectedBuf.length === providedBuf.length &&
+          crypto.timingSafeEqual(expectedBuf, providedBuf)
+        ) {
+          verifiedVia = 'recovery';
+        }
+      }
+
+      if (!verifiedVia) {
+        const hasTotp = Boolean(user.totpEnabled && user.totpSecretEncrypted);
+        const hasReset = Boolean(user.resetCodeHash && user.resetCodeSalt && user.resetCodeExpiresAt);
+        if (!hasTotp && !hasReset) {
+          res.status(400).json({
+            code: '2FA_NOT_CONFIGURED',
+            error: 'Aucune vérification 2FA ni code de secours actif sur ce compte.',
+          });
+          return;
+        }
+        if (wasReplayedTotp) {
+          res.status(401).json({
+            error: 'Ce code 2FA vient déjà d’être utilisé. Attendez le prochain code à 6 chiffres dans votre application Authenticator (30s).',
+          });
+          return;
+        }
+
+        const nextFailures = (user.totpFailedAttempts || 0) + 1;
+        user.totpFailedAttempts = nextFailures;
+        if (hasReset) {
+          user.resetCodeAttempts = (user.resetCodeAttempts || 0) + 1;
+        }
+        if (nextFailures >= 5) {
+          user.totpLockedUntil = Date.now() + 15 * 60 * 1000;
+          user.totpFailedAttempts = 0;
+          if (hasReset) {
+            delete user.resetCodeHash;
+            delete user.resetCodeSalt;
+            delete user.resetCodeExpiresAt;
+            delete user.resetCodeAttempts;
+          }
+        }
         store.users[user.uid] = user;
         writeStore(store);
-        res.status(401).json({ error: 'Code de réinitialisation incorrect.' });
+        await flushStoreToCloud(store, [user.uid]);
+
+        res.status(nextFailures >= 5 ? 429 : 401).json({
+          error:
+            nextFailures >= 5
+              ? 'Trop de tentatives incorrectes. Compte temporairement verrouillé pendant 15 minutes.'
+              : 'Code à 6 chiffres incorrect ou expiré.',
+        });
         return;
       }
 
@@ -7061,15 +7456,30 @@ export function createApiApp() {
       user.salt = newSalt;
       user.passwordHash = hashPassword(cleanPassword, newSalt);
       user.verified = true;
+      user.authSource = user.authSource || 'password';
+      if (verifiedVia === 'totp' && typeof matchedTotpStep === 'number') {
+        user.totpLastUsedStep = matchedTotpStep;
+      }
       delete user.resetCodeHash;
       delete user.resetCodeSalt;
       delete user.resetCodeExpiresAt;
       delete user.resetCodeAttempts;
       delete user.resetCodeLastSentAt;
+      delete user.totpFailedAttempts;
+      delete user.totpLockedUntil;
       store.users[user.uid] = user;
       if (!store.workspaces[user.uid]) {
         store.workspaces[user.uid] = { cvs: [], applications: [] };
       }
+
+      recordUserActivity(
+        store,
+        user.uid,
+        'password_reset',
+        verifiedVia === 'totp' ? 'Mot de passe réinitialisé par 2FA' : 'Mot de passe réinitialisé par code secours',
+        user.email || user.phone || user.uid,
+        'settings'
+      );
       writeStore(store);
       await flushStoreToCloud(store, [user.uid]);
 
@@ -7078,6 +7488,7 @@ export function createApiApp() {
       setSessionCookie(req, res, token);
       res.json({
         ok: true,
+        verifiedVia,
         token,
         accountVaultToken,
         user: sanitizeUserResponse(user),
@@ -10432,6 +10843,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
             academyXp: ac?.xpTotal || 0,
             draftsCount: Array.isArray(userDrafts) ? userDrafts.length : 0,
             cvTitles,
+            totpEnabled: s.totpEnabled,
           };
         })
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -11265,6 +11677,54 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       }
 
       res.json({ ok: true, user: sanitizeUserResponse(user) });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/admin/users/:uid/recovery-code', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      await ensureStoreHydrated();
+      const targetUid = String(req.params.uid || '').trim();
+      const store = readStore();
+      const user = store.users[targetUid];
+      if (!user) {
+        res.status(404).json({ error: 'Utilisateur introuvable.' });
+        return;
+      }
+
+      const code = String(crypto.randomInt(100000, 1000000));
+      const salt = crypto.randomBytes(16).toString('hex');
+      const codeHash = crypto
+        .createHmac('sha256', SESSION_SECRET)
+        .update(`pwd-reset:${user.uid}:${salt}:${code}`)
+        .digest('hex');
+
+      user.resetCodeHash = codeHash;
+      user.resetCodeSalt = salt;
+      user.resetCodeExpiresAt = Date.now() + 15 * 60 * 1000;
+      user.resetCodeAttempts = 0;
+      delete user.totpFailedAttempts;
+      delete user.totpLockedUntil;
+      store.users[targetUid] = user;
+
+      recordUserActivity(
+        store,
+        user.uid,
+        'admin_recovery_code',
+        'Code de secours mot de passe généré par Admin',
+        user.email || user.phone || user.uid,
+        'admin'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store, [targetUid]);
+
+      res.json({
+        ok: true,
+        code,
+        expiresMinutes: 15,
+        targetLabel: user.email || user.phone || `${user.firstName} ${user.lastName}`.trim(),
+      });
     } catch (err) {
       handleApiError(res, err);
     }

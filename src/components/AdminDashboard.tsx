@@ -69,6 +69,7 @@ import {
   adminDispatchApplicationRequest,
   adminDraftNewsletterAiRequest,
   adminFindRelayEmailRequest,
+  adminGenerateRecoveryCodeRequest,
   adminLogCompanyNewsletterRequest,
   adminNotifyCandidateRequest,
   adminReviewPromoTaskRequest,
@@ -614,6 +615,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [busyUserUid, setBusyUserUid] = useState<string | null>(null);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
   const [customWarnInputs, setCustomWarnInputs] = useState<Record<string, string>>({});
+  const [generatedRecovery, setGeneratedRecovery] = useState<{
+    uid: string;
+    label: string;
+    code: string;
+    expiresMinutes: number;
+  } | null>(null);
 
   // Newsletter users state
   const [userNewsletterFilter, setUserNewsletterFilter] = useState<'all' | 'subscribed' | 'trial'>('all');
@@ -1607,6 +1614,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await loadOverview(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Impossible d’envoyer l’avertissement.');
+    } finally {
+      setBusyUserUid(null);
+    }
+  };
+
+  const handleGenerateRecoveryCode = async (uid: string, label: string) => {
+    setBusyUserUid(uid);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await adminGenerateRecoveryCodeRequest(bearerToken, uid);
+      setGeneratedRecovery({
+        uid,
+        label: res.targetLabel || label,
+        code: res.code,
+        expiresMinutes: res.expiresMinutes,
+      });
+      setNotice(`Code de secours généré pour ${label} (valable ${res.expiresMinutes} min).`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossible de générer le code de secours.');
     } finally {
       setBusyUserUid(null);
     }
@@ -3185,6 +3212,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
+          {generatedRecovery && (
+            <div className="p-4 rounded-[18px] bg-[var(--accent-soft)] border border-[var(--accent)]/30 flex flex-wrap items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-[var(--accent-text)]">
+                  Code de secours unique pour {generatedRecovery.label} (valable {generatedRecovery.expiresMinutes} min)
+                </p>
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  Communiquez ce code à 6 chiffres à l’utilisateur pour qu’il réinitialise son mot de passe via « Mot de passe oublié ? ».
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <code className="px-3.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-strong)] font-mono text-base font-extrabold tracking-[0.25em] text-[var(--text-primary)] select-all">
+                  {generatedRecovery.code}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(generatedRecovery.code).catch(() => {});
+                    setCopiedId(`recovery-${generatedRecovery.uid}`);
+                    setTimeout(() => setCopiedId(null), 2000);
+                  }}
+                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[var(--accent)] text-white text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  {copiedId === `recovery-${generatedRecovery.uid}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copiedId === `recovery-${generatedRecovery.uid}` ? 'Copié' : 'Copier'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {filteredUsers.map((u) => {
               const isBiz =
@@ -3247,6 +3304,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             Averti ({u.warningCount || 1}) · Risque {u.abuseRiskScore || 0}%
                           </span>
                         )}
+                        <span
+                          className="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                          style={
+                            u.totpEnabled
+                              ? { backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }
+                              : { backgroundColor: 'var(--bg-grouped)', color: 'var(--text-secondary)' }
+                          }
+                        >
+                          {u.totpEnabled ? '2FA Active' : 'Sans 2FA'}
+                        </span>
                       </div>
                       <p className="text-xs text-[var(--text-secondary)] truncate">
                         {u.email || 'Sans e-mail'} {u.phone ? `· ${u.phone}` : ''}
@@ -3329,6 +3396,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     )}
                     {!u.isAdmin && (
                       <>
+                        <button
+                          type="button"
+                          disabled={busyUserUid === u.uid}
+                          onClick={() => void handleGenerateRecoveryCode(u.uid, fullName)}
+                          className="min-h-[32px] inline-flex items-center gap-1 px-3 py-1 text-[11px] font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] text-[var(--text-primary)] cursor-pointer"
+                        >
+                          <KeyRound className="w-3 h-3 text-[var(--accent-text)]" />
+                          Code MDP
+                        </button>
                         <button
                           type="button"
                           disabled={busyUserUid === u.uid}
