@@ -627,6 +627,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Newsletter users state
   const [userNewsletterFilter, setUserNewsletterFilter] = useState<'all' | 'subscribed' | 'trial'>('all');
+  const [userNlTone, setUserNlTone] = useState('warm_motivating');
+  const [userNlObjective, setUserNlObjective] = useState('reengage');
   const [userNlTopic, setUserNlTopic] = useState('');
   const [userNlSubject, setUserNlSubject] = useState('');
   const [userNlBody, setUserNlBody] = useState('');
@@ -639,6 +641,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [notifTargetUid, setNotifTargetUid] = useState('');
   const [notifCategory, setNotifCategory] = useState<NotificationCategory>('coach');
   const [notifActionView, setNotifActionView] = useState<NonNullable<SmartNotification['actionView']>>('tools');
+  const [notifTone, setNotifTone] = useState('bold_punchy');
+  const [notifObjective, setNotifObjective] = useState('job_push');
   const [notifTitle, setNotifTitle] = useState('');
   const [notifBody, setNotifBody] = useState('');
   const [notifSendEmail, setNotifSendEmail] = useState(false);
@@ -652,6 +656,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [newCompanyPhone, setNewCompanyPhone] = useState('');
   const [newCompanyJobTitle, setNewCompanyJobTitle] = useState('');
   const [addingContact, setAddingContact] = useState(false);
+  const [compNlTone, setCompNlTone] = useState('executive_formal');
+  const [compNlObjective, setCompNlObjective] = useState('partnership');
   const [compNlTopic, setCompNlTopic] = useState('');
   const [compNlSubject, setCompNlSubject] = useState('');
   const [compNlBody, setCompNlBody] = useState('');
@@ -1643,6 +1649,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const draft = await adminDraftNewsletterAiRequest(bearerToken, {
         audience: 'users',
         topic: userNlTopic.trim() || undefined,
+        segmentFilter: userNewsletterFilter,
+        tone: userNlTone,
+        objective: userNlObjective,
+        alsoSendEmail: userNlSendEmail,
+        previousSubject: userNlSubject.trim() || undefined,
+        variationSeed: Date.now(),
       });
       setUserNlSubject(draft.subject);
       setUserNlBody(draft.body);
@@ -1666,8 +1678,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         filter: userNewsletterFilter,
         alsoSendEmail: userNlSendEmail,
       });
+      const pushNote =
+        typeof res.pushTargetedCount === 'number' && res.pushTargetedCount > 0
+          ? ` · ${res.pushDeliveredCount ?? 0}/${res.pushTargetedCount} push hors-app`
+          : '';
       setNotice(
-        `Newsletter diffusée à ${res.pushedCount} utilisateur(s) (Notifications in-app${
+        `Newsletter diffusée à ${res.pushedCount} utilisateur(s) (Notifications in-app${pushNote}${
           res.emailSentCount > 0 ? ` + ${res.emailSentCount} e-mail(s)` : ''
         }).`
       );
@@ -1686,8 +1702,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setError(null);
     try {
       const draft = await adminDraftNewsletterAiRequest(bearerToken, {
-        audience: 'users',
-        topic: notifTitle.trim() || 'Alerte courte EVOLYS (offre, formation ou rappel profil)',
+        audience: 'notification',
+        topic: notifTitle.trim() || undefined,
+        segmentFilter: notifTargetMode,
+        category: notifCategory,
+        actionView: notifActionView,
+        tone: notifTone,
+        objective: notifObjective,
+        alsoSendEmail: notifSendEmail,
+        previousSubject: notifTitle.trim() || undefined,
+        variationSeed: Date.now(),
       });
       setNotifTitle(draft.subject.slice(0, 120));
       setNotifBody(draft.body.slice(0, 500));
@@ -1718,8 +1742,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         targetUid: notifTargetMode === 'single' ? notifTargetUid : undefined,
         alsoSendEmail: notifSendEmail,
       });
+      const pushNote =
+        typeof res.pushTargetedCount === 'number' && res.pushTargetedCount > 0
+          ? ` (${res.pushDeliveredCount ?? 0}/${res.pushTargetedCount} appareil(s) push hors-app)`
+          : '';
       setNotice(
-        `Notification envoyée instantanément à ${res.pushedCount} utilisateur(s)${
+        `Notification envoyée instantanément à ${res.pushedCount} utilisateur(s)${pushNote}${
           res.emailSentCount > 0 ? ` + ${res.emailSentCount} e-mail(s)` : ''
         }.`
       );
@@ -1873,9 +1901,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setCompNlDrafting(true);
     setError(null);
     try {
+      const companyNames = (overview?.companyContacts || [])
+        .filter((c) => selectedCompanyEmails.includes(c.email))
+        .map((c) => c.companyName)
+        .filter(Boolean);
       const draft = await adminDraftNewsletterAiRequest(bearerToken, {
         audience: 'companies',
         topic: compNlTopic.trim() || undefined,
+        tone: compNlTone,
+        objective: compNlObjective,
+        companyNames,
+        previousSubject: compNlSubject.trim() || undefined,
+        variationSeed: Date.now(),
       });
       setCompNlSubject(draft.subject);
       setCompNlBody(draft.body);
@@ -1989,61 +2026,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-6">
       {/* Header Banner */}
-      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-            <ShieldCheck className="w-4 h-4" />
-            {isEn ? 'EVOLYS Administration Console' : 'Console Administrateur EVOLYS'}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="space-y-1 min-w-0">
+            <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              {isEn ? 'EVOLYS Administration Console' : 'Console Administrateur EVOLYS'}
+            </div>
+            <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
+              {isEn ? 'Operations, Applications & Newsletters' : 'Pilotage Utilisateurs, Candidatures & Newsletters'}
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)]">
+              {currentUser.email} · Expéditeur officiel : <span className="font-semibold">evolys.support@icloud.com</span>
+            </p>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
-            {isEn ? 'Operations, Applications & Newsletters' : 'Pilotage Utilisateurs, Candidatures & Newsletters'}
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            {currentUser.email} · Expéditeur officiel : <span className="font-semibold">evolys.support@icloud.com</span>
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleManualCloudBackup()}
+              disabled={syncingVault}
+              title={
+                lastCloudSyncAt
+                  ? `Dernière sauvegarde cloud à ${lastCloudSyncAt}`
+                  : 'Sauvegarder comptes, contacts et candidatures dans le coffre cloud'
+              }
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              {syncingVault ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
+              <span>{isEn ? 'Cloud Vault' : 'Coffre Cloud'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMailPanelOpen((o) => !o)}
+              className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                overview?.adminMailConfig?.configured
+                  ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/50 text-[var(--status-ok)]'
+                  : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
+              }`}
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>
+                {overview?.adminMailConfig?.configured
+                  ? `${overview.adminMailConfig.provider.toUpperCase()} Auto`
+                  : 'Gmail / iCloud'}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadOverview(false)}
+              disabled={loading}
+              className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              {isEn ? 'Refresh' : 'Actualiser'}
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleManualCloudBackup()}
-            disabled={syncingVault}
-            title={
-              lastCloudSyncAt
-                ? `Dernière sauvegarde cloud à ${lastCloudSyncAt}`
-                : 'Sauvegarder comptes, contacts et candidatures dans le coffre cloud'
-            }
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            {syncingVault ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Cloud className="w-3.5 h-3.5 text-[var(--accent-text)]" />}
-            <span>{isEn ? 'Cloud Vault' : 'Coffre Cloud'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMailPanelOpen((o) => !o)}
-            className={`min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-full border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-              overview?.adminMailConfig?.configured
-                ? 'bg-[var(--status-ok-bg)] border-[var(--status-ok)]/50 text-[var(--status-ok)]'
-                : 'bg-[var(--accent-soft)] border-[var(--accent)]/40 text-[var(--accent-text)]'
-            }`}
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span>
-              {overview?.adminMailConfig?.configured
-                ? `${overview.adminMailConfig.provider.toUpperCase()} Auto`
-                : 'Gmail / iCloud'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void loadOverview(false)}
-            disabled={loading}
-            className="min-h-[40px] inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {isEn ? 'Refresh' : 'Actualiser'}
-          </button>
-          <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full overflow-x-auto no-scrollbar max-w-full">
+        <div className="pt-2 border-t border-[var(--border-hairline)]">
+          <div className="flex items-center md:flex-wrap gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl overflow-x-auto md:overflow-visible no-scrollbar w-full">
             {(
               [
                 {
@@ -4047,6 +4089,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
             </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Ton rédaction IA
+                </label>
+                <select
+                  value={notifTone}
+                  onChange={(e) => setNotifTone(e.target.value)}
+                  className="w-full min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                >
+                  <option value="bold_punchy">Direct & Percutant</option>
+                  <option value="warm_motivating">Chaleureux & Motivant</option>
+                  <option value="storytelling">Créatif / Storytelling</option>
+                  <option value="urgent_action">Urgent / Opportunité</option>
+                  <option value="executive_formal">Sobre & Institutionnel</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Objectif du message
+                </label>
+                <select
+                  value={notifObjective}
+                  onChange={(e) => setNotifObjective(e.target.value)}
+                  className="w-full min-h-[38px] px-3.5 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                >
+                  <option value="job_push">Pousser offres & formations</option>
+                  <option value="reengage">Réactiver l’utilisateur</option>
+                  <option value="announce_feature">Annoncer une nouveauté</option>
+                  <option value="convert_promo">Convertir / Missions Promo</option>
+                </select>
+              </div>
+            </div>
+
             <div className="space-y-1">
               <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
                 Titre de la notification *
@@ -4191,6 +4267,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   ? 'Copiés !'
                   : `Copier ${segmentUserEmails.length} e-mail(s)`}
               </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Ton IA
+                </label>
+                <select
+                  value={userNlTone}
+                  onChange={(e) => setUserNlTone(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                >
+                  <option value="warm_motivating">Chaleureux & Motivant</option>
+                  <option value="bold_punchy">Direct & Percutant</option>
+                  <option value="storytelling">Créatif / Storytelling</option>
+                  <option value="urgent_action">Urgent / Opportunité</option>
+                  <option value="executive_formal">Formel & Structuré</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Objectif
+                </label>
+                <select
+                  value={userNlObjective}
+                  onChange={(e) => setUserNlObjective(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                >
+                  <option value="reengage">Réactiver & faire postuler</option>
+                  <option value="announce_feature">Annoncer une nouveauté</option>
+                  <option value="convert_promo">Convertir essai / Missions</option>
+                  <option value="job_push">Offres locales & Bourses</option>
+                </select>
+              </div>
             </div>
 
             <div className="flex gap-2">
@@ -4363,6 +4473,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   );
                 })
               )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Ton B2B
+                </label>
+                <select
+                  value={compNlTone}
+                  onChange={(e) => setCompNlTone(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                >
+                  <option value="executive_formal">Institutionnel & Structuré</option>
+                  <option value="bold_punchy">Direct & Orienté ROI RH</option>
+                  <option value="storytelling">Approche éditoriale RH</option>
+                  <option value="warm_motivating">Partenariat chaleureux</option>
+                  <option value="urgent_action">Profils disponibles dès cette semaine</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">
+                  Objectif B2B
+                </label>
+                <select
+                  value={compNlObjective}
+                  onChange={(e) => setCompNlObjective(e.target.value)}
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                >
+                  <option value="partnership">Nouer un partenariat RH</option>
+                  <option value="job_push">Proposer des candidats qualifiés</option>
+                  <option value="announce_feature">Présenter le Radar 3 pièces</option>
+                </select>
+              </div>
             </div>
 
             <div className="flex gap-2">

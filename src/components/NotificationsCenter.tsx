@@ -65,6 +65,9 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      setPushPerm(Notification.permission);
+    }
     const handleOutside = (e: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         setOpen(false);
@@ -192,7 +195,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
               {isEn ? 'Smart AI Tip' : 'Conseil carrière IA'}
             </button>
 
-            {pushPerm !== 'granted' && (
+            {pushPerm === 'default' && (
               <button
                 type="button"
                 onClick={handleEnablePush}
@@ -201,6 +204,28 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({
                 <BellRing className="w-3 h-3" />
                 {isEn ? 'Enable OS Push' : 'Activer alertes Push'}
               </button>
+            )}
+            {pushPerm === 'granted' && (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-full"
+                style={{ backgroundColor: 'var(--status-ok-bg)', color: 'var(--status-ok)' }}
+              >
+                <BellRing className="w-3 h-3" />
+                {isEn ? 'Background Push Active' : 'Push hors app actif'}
+              </span>
+            )}
+            {pushPerm === 'denied' && (
+              <span
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-medium rounded-full"
+                style={{ backgroundColor: 'var(--status-warn-bg)', color: 'var(--status-warn)' }}
+                title={
+                  isEn
+                    ? 'Allow notifications in browser site settings'
+                    : 'Autorisez les notifications dans les réglages du navigateur (icône cadenas)'
+                }
+              >
+                {isEn ? 'Blocked in browser settings' : 'Bloquées dans le navigateur'}
+              </span>
             )}
           </div>
 

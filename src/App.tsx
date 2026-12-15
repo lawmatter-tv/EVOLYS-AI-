@@ -75,6 +75,7 @@ import {
 import { buildCvTextForTools, formatStructuredCvAsText } from './utils/cvFormat';
 import {
   readCachedNotificationsOffline,
+  registerBackgroundNotificationSync,
   requestBrowserNotificationPermission,
   showBrowserPushNotification,
   subscribeDeviceToWebPush,
@@ -1880,6 +1881,9 @@ export default function App() {
       bc = null;
     }
 
+    const handleOfflineDisconnect = () => {
+      void registerBackgroundNotificationSync();
+    };
     const handleOnlineReconnect = () => {
       void refreshNotifications(true);
       void triggerOfflineReminderCheck();
@@ -1892,8 +1896,13 @@ export default function App() {
       void triggerOfflineReminderCheck();
     }, 60000);
 
+    if (currentUser?.uid) {
+      void registerBackgroundNotificationSync();
+    }
+
     const pollTimer = setInterval(syncLiveNow, 10000);
     window.addEventListener('focus', handleVisibilityOrFocus);
+    window.addEventListener('offline', handleOfflineDisconnect);
     window.addEventListener('online', handleOnlineReconnect);
     document.addEventListener('visibilitychange', handleVisibilityOrFocus);
 
@@ -1902,6 +1911,7 @@ export default function App() {
       clearInterval(pollTimer);
       clearInterval(offlineReminderTimer);
       window.removeEventListener('focus', handleVisibilityOrFocus);
+      window.removeEventListener('offline', handleOfflineDisconnect);
       window.removeEventListener('online', handleOnlineReconnect);
       document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       if (bc) bc.close();
@@ -2651,7 +2661,7 @@ export default function App() {
         />
       </div>
 
-      {/* Telegram-inspired Frosted Liquid Glass Top Bar */}
+      {/* Frosted Liquid Glass Top Bar */}
       <header className="sticky top-0 z-30 w-full tg-glass border-b border-[var(--border-hairline)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: EVOLYS Brand Mark */}
@@ -2681,20 +2691,20 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Clean Desktop Navigation */}
+          {/* Zone 2: Clean Desktop Navigation (never overflows into Zone 3) */}
           {currentUser && (
             <nav
               ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
-              className="hidden md:flex items-center gap-1 text-[13px] font-medium text-[var(--text-secondary)] min-w-0"
+              className="hidden md:flex flex-1 items-center justify-center gap-0.5 lg:gap-1 text-[12.5px] xl:text-[13px] font-medium text-[var(--text-secondary)] min-w-0"
             >
               {/* Pillar 1: Optimiser mon CV / Candidater */}
-              <div className="relative">
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
                   aria-expanded={openNavDropdown === 'cv'}
-                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'import' ||
                     activeView === 'analysis' ||
                     activeView === 'recreate' ||
@@ -2704,10 +2714,7 @@ export default function App() {
                   }`}
                 >
                   <Gauge className="w-3.5 h-3.5 shrink-0" />
-                  <span className="xl:hidden">{isEn ? 'CV & Apply' : 'CV & Offres'}</span>
-                  <span className="hidden xl:inline">
-                    {isEn ? 'Optimize CV & Apply' : 'Optimiser & Candidater'}
-                  </span>
+                  <span>{isEn ? 'CV & Apply' : 'CV & Offres'}</span>
                   <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
                 </button>
                 {openNavDropdown === 'cv' && (
@@ -2778,17 +2785,14 @@ export default function App() {
                   setOpenNavDropdown(null);
                   setActiveView('applications');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'applications'
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
                 <Briefcase className="w-3.5 h-3.5 shrink-0" />
-                <span className="xl:hidden">{isEn ? 'Results' : 'Résultats'}</span>
-                <span className="hidden xl:inline">
-                  {isEn ? 'Track Results' : 'Suivi résultats'}
-                </span>
+                <span>{isEn ? 'Results' : 'Résultats'}</span>
                 {applications.length > 0 && (
                   <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
                     {applications.length}
@@ -2796,14 +2800,14 @@ export default function App() {
                 )}
               </button>
 
-              {/* Pillar 2b: Brouillons IA à valider */}
+              {/* Pillar 2b: Brouillons IA à valider (visible on lg+, in More on md) */}
               <button
                 type="button"
                 onClick={() => {
                   setOpenNavDropdown(null);
                   setActiveView('drafts');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden lg:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'drafts'
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
@@ -2818,14 +2822,14 @@ export default function App() {
                 )}
               </button>
 
-              {/* Pillar 3: Me former en pratique */}
+              {/* Pillar 3: Me former en pratique (visible on lg+, in More on md) */}
               <button
                 type="button"
                 onClick={() => {
                   setOpenNavDropdown(null);
                   setActiveView('academy');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden lg:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'academy'
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
@@ -2835,14 +2839,14 @@ export default function App() {
                 <span>{isEn ? 'Training' : 'Formation'}</span>
               </button>
 
-              {/* Pillar 4: Bourses d'études & Simulateur */}
+              {/* Pillar 4: Bourses d'études & Simulateur (visible on xl+, in More below xl) */}
               <button
                 type="button"
                 onClick={() => {
                   setOpenNavDropdown(null);
                   setActiveView('scholarships');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden xl:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'scholarships'
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
@@ -2852,14 +2856,14 @@ export default function App() {
                 <span>{isEn ? 'Scholarships' : 'Bourses'}</span>
               </button>
 
-              {/* Pillar 5: Freelance & Missions Courtes */}
+              {/* Pillar 5: Freelance & Missions Courtes (visible on xl+, in More below xl) */}
               <button
                 type="button"
                 onClick={() => {
                   setOpenNavDropdown(null);
                   setActiveView('freelance');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden xl:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'freelance'
                     ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
@@ -2869,8 +2873,8 @@ export default function App() {
                 <span>Freelance</span>
               </button>
 
-              {/* Discreet Secondary Tools & Settings Dropdown */}
-              <div className="relative">
+              {/* Discreet Secondary Tools & Overflow Nav Dropdown */}
+              <div className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => setOpenNavDropdown((cur) => (cur === 'more' ? null : 'more'))}
@@ -2890,6 +2894,58 @@ export default function App() {
                 </button>
                 {openNavDropdown === 'more' && (
                   <div className="absolute right-0 mt-2 w-60 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('drafts');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="lg:hidden w-full min-h-[38px] flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2.5">
+                        <FileCheck2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                        {isEn ? 'AI Drafts' : 'Brouillons IA'}
+                      </span>
+                      {pendingDraftsCount > 0 && (
+                        <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
+                          {pendingDraftsCount}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('academy');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="lg:hidden w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                    >
+                      <GraduationCap className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Training & Languages' : 'Formation & Langues'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('scholarships');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="xl:hidden w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                    >
+                      <Award className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Scholarships & Simulator' : 'Bourses & Simulateur'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveView('freelance');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="xl:hidden w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                    >
+                      <Laptop className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      {isEn ? 'Freelance & Missions' : 'Freelance & Missions'}
+                    </button>
+                    <div className="xl:hidden my-1 border-t border-[var(--border-hairline)]" />
                     <button
                       type="button"
                       onClick={() => {
@@ -2970,7 +3026,7 @@ export default function App() {
 
           {/* Zone 3: Glass Controls + Profile + Primary Action */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {publicStats.registeredUsersCount > 0 && (
+            {!currentUser && publicStats.registeredUsersCount > 0 && (
               <span
                 title={
                   isEn
@@ -3093,7 +3149,7 @@ export default function App() {
                   type="button"
                   onClick={() => setProfileModalOpen(true)}
                   title={isEn ? 'Edit Profile & Photo' : 'Modifier mon profil & photo'}
-                  className="min-h-[34px] inline-flex items-center gap-1.5 p-1 sm:pr-2.5 text-xs font-semibold text-[var(--text-primary)] tg-glass-pill hover:bg-[var(--bg-elevated)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[34px] inline-flex items-center gap-1.5 p-1 2xl:pr-2.5 text-xs font-semibold text-[var(--text-primary)] tg-glass-pill hover:bg-[var(--bg-elevated)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {currentUser.photoDataUrl ? (
                     <img
@@ -3106,7 +3162,7 @@ export default function App() {
                       {`${currentUser.firstName?.[0] || ''}${currentUser.lastName?.[0] || ''}`.toUpperCase() || 'EV'}
                     </span>
                   )}
-                  <span className="hidden xl:inline">{currentUser.firstName}</span>
+                  <span className="hidden 2xl:inline">{currentUser.firstName}</span>
                 </button>
 
                 <button
@@ -3117,6 +3173,21 @@ export default function App() {
                         ? 'business'
                         : 'standard'
                     )
+                  }
+                  title={
+                    subscriptionExpired
+                      ? isEn
+                        ? 'Trial expired'
+                        : 'Essai expiré'
+                      : currentUser.plan === 'business' || currentUser.plan === 'premium'
+                        ? 'Business'
+                        : currentUser.plan === 'standard'
+                          ? isEn
+                            ? 'Personal'
+                            : 'Personnel'
+                          : isEn
+                            ? '3d Trial'
+                            : 'Essai 3j'
                   }
                   className={`hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tg-glass-pill active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     subscriptionExpired
@@ -3129,7 +3200,7 @@ export default function App() {
                   ) : (
                     <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="hidden lg:inline">
+                  <span className="hidden xl:inline">
                     {subscriptionExpired
                       ? isEn
                         ? 'Trial expired'
@@ -3301,6 +3372,15 @@ export default function App() {
                       onClick={async () => {
                         const perm = await requestBrowserNotificationPermission(otpBearerToken);
                         setNotifPermission(perm);
+                        if (perm === 'granted') {
+                          void showBrowserPushNotification(
+                            isEn ? 'EVOLYS Alerts Enabled' : 'Alertes EVOLYS activées',
+                            isEn
+                              ? 'You will now receive job & interview alerts even outside the app and upon reconnection.'
+                              : 'Vous recevrez désormais vos alertes offres et entretiens même hors de l’application et dès le retour du réseau.',
+                            { tag: 'evolys_push_ready', actionView: 'applications' }
+                          );
+                        }
                       }}
                       className="min-h-[32px] px-3 py-1 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold cursor-pointer whitespace-nowrap"
                     >

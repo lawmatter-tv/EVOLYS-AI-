@@ -185,17 +185,18 @@ async function syncMissedNotificationsFromServer() {
 
   const bearerToken = await readSwState('bearerToken', '');
   const apiBaseUrl = await readSwState('apiBaseUrl', '');
-  if (!bearerToken) return;
 
   const base = typeof apiBaseUrl === 'string' && apiBaseUrl ? apiBaseUrl.replace(/\/+$/, '') : '';
   const url = `${base}/api/notifications`;
 
   try {
+    const headers = {};
+    if (typeof bearerToken === 'string' && bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
     const resp = await fetch(url, {
       method: 'GET',
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-      },
+      headers,
       credentials: 'include',
     });
     if (!resp.ok) return;
@@ -281,11 +282,14 @@ self.addEventListener('message', (event) => {
   if (payload.type === 'SYNC_EVOLYS_STATE') {
     event.waitUntil(
       (async () => {
-        if (typeof payload.bearerToken === 'string') {
+        if (typeof payload.bearerToken === 'string' && payload.bearerToken) {
           await writeSwState('bearerToken', payload.bearerToken);
         }
         if (typeof payload.apiBaseUrl === 'string') {
           await writeSwState('apiBaseUrl', payload.apiBaseUrl);
+        }
+        if (typeof payload.vapidPublicKey === 'string' && payload.vapidPublicKey) {
+          await writeSwState('vapidPublicKey', payload.vapidPublicKey);
         }
         if (Array.isArray(payload.seenIds)) {
           const prev = (await readSwState('seenIds', [])) || [];
@@ -314,6 +318,55 @@ self.addEventListener('message', (event) => {
   if (payload.type === 'CHECK_OFFLINE_REMINDERS') {
     event.waitUntil(checkAndFireDueOfflineReminders());
   }
+});
+
+// 5b. Auto re-subscribe if browser rotates Web Push keys in background
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil(
+    (async () => {
+      try {
+        const bearerToken = await readSwState('bearerToken', '');
+        const apiBaseUrl = await readSwState('apiBaseUrl', '');
+        const base = typeof apiBaseUrl === 'string' && apiBaseUrl ? apiBaseUrl.replace(/\/+$/, '') : '';
+        let newSub = event.newSubscription;
+        if (!newSub && self.registration?.pushManager) {
+          let appServerKey = event.oldSubscription?.options?.applicationServerKey;
+          if (!appServerKey) {
+            const keyResp = await fetch(`${base}/api/notifications/push-public-key`).catch(() => null);
+            const keyJson = keyResp && keyResp.ok ? await keyResp.json().catch(() => null) : null;
+            const b64 = keyJson?.publicKey || (await readSwState('vapidPublicKey', ''));
+            if (b64) {
+              const padding = '='.repeat((4 - (b64.length % 4)) % 4);
+              const raw = atob((b64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+              const bytes = new Uint8Array(raw.length);
+              for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+              appServerKey = bytes.buffer;
+            }
+          }
+          if (appServerKey) {
+            newSub = await self.registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: appServerKey,
+            });
+          }
+        }
+        if (newSub) {
+          const headers = { 'Content-Type': 'application/json' };
+          if (typeof bearerToken === 'string' && bearerToken) {
+            headers.Authorization = `Bearer ${bearerToken}`;
+          }
+          await fetch(`${base}/api/notifications/push-subscribe`, {
+            method: 'POST',
+            headers,
+            credentials: 'include',
+            body: JSON.stringify({ subscription: newSub.toJSON() }),
+          });
+        }
+      } catch {
+        // Retry on next app open or sync
+      }
+    })()
+  );
 });
 
 // 6. Click on notification opens or focuses EVOLYS right on the relevant tab

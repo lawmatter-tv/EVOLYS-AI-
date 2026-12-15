@@ -23,14 +23,43 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array {
   return outputArray;
 }
 
+function uint8ArraysEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 async function getReadyNotificationServiceWorker(): Promise<ServiceWorkerRegistration | null> {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
   try {
     const existing = await navigator.serviceWorker.getRegistration();
-    if (existing) return existing;
+    if (existing?.active) return existing;
     return await navigator.serviceWorker.ready;
   } catch {
     return null;
+  }
+}
+
+export async function registerBackgroundNotificationSync(): Promise<void> {
+  try {
+    const reg = await getReadyNotificationServiceWorker();
+    if (!reg) return;
+    const syncCapable = reg as ServiceWorkerRegistration & {
+      sync?: { register: (tag: string) => Promise<void> };
+      periodicSync?: { register: (tag: string, options?: { minInterval?: number }) => Promise<void> };
+    };
+    if (syncCapable.sync?.register) {
+      await syncCapable.sync.register('evolys-sync-notifications').catch(() => {});
+    }
+    if (syncCapable.periodicSync?.register) {
+      await syncCapable.periodicSync
+        .register('evolys-sync-notifications', { minInterval: 15 * 60 * 1000 })
+        .catch(() => {});
+    }
+  } catch {
+    // Background Sync unsupported in some browsers; Push + reconnect catch-up still run
   }
 }
 
@@ -49,7 +78,7 @@ export async function requestBrowserNotificationPermission(
     }
   }
   if (perm === 'granted') {
-    void subscribeDeviceToWebPush(bearerToken);
+    await subscribeDeviceToWebPush(bearerToken);
   }
   return perm;
 }
@@ -65,34 +94,54 @@ export async function subscribeDeviceToWebPush(
     const reg = await getReadyNotificationServiceWorker();
     if (!reg) return false;
 
-    // 1. Register Background Sync & Periodic Background Sync for out-of-app / reconnect catch-up
-    const syncCapable = reg as ServiceWorkerRegistration & {
-      sync?: { register: (tag: string) => Promise<void> };
-      periodicSync?: { register: (tag: string, options?: { minInterval?: number }) => Promise<void> };
-    };
-    if (syncCapable.sync?.register) {
-      void syncCapable.sync.register('evolys-sync-notifications').catch(() => {});
-    }
-    if (syncCapable.periodicSync?.register) {
-      void syncCapable.periodicSync
-        .register('evolys-sync-notifications', { minInterval: 15 * 60 * 1000 })
-        .catch(() => {});
-    }
+    void registerBackgroundNotificationSync();
 
-    // 2. Subscribe to real VAPID Web Push if PushManager is supported
     if (!('PushManager' in window) || !reg.pushManager) {
       return false;
     }
 
-    let sub = await reg.pushManager.getSubscription();
-    if (!sub) {
-      const { publicKey } = await fetchPushPublicKeyRequest();
-      if (!publicKey) return false;
-      const appServerKey = urlBase64ToUint8Array(publicKey);
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: appServerKey.buffer as ArrayBuffer,
+    const { publicKey } = await fetchPushPublicKeyRequest().catch(() => ({ publicKey: '' }));
+    if (!publicKey) return false;
+    const expectedServerKey = urlBase64ToUint8Array(publicKey);
+
+    // Sync VAPID public key into SW so pushsubscriptionchange can auto-resubscribe offline->online
+    const swTarget = reg.active || navigator.serviceWorker?.controller;
+    if (swTarget) {
+      swTarget.postMessage({
+        type: 'SYNC_EVOLYS_STATE',
+        vapidPublicKey: publicKey,
+        bearerToken: bearerToken || '',
+        apiBaseUrl: getApiBaseUrl() || '',
       });
+    }
+
+    let sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      const existingKeyBuf = sub.options?.applicationServerKey;
+      const keyMatches =
+        existingKeyBuf instanceof ArrayBuffer &&
+        uint8ArraysEqual(new Uint8Array(existingKeyBuf), expectedServerKey);
+      if (!keyMatches) {
+        await sub.unsubscribe().catch(() => false);
+        sub = null;
+      }
+    }
+
+    if (!sub) {
+      try {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedServerKey.buffer as ArrayBuffer,
+        });
+      } catch {
+        // Fallback: clear any stale subscription and retry once
+        const stale = await reg.pushManager.getSubscription().catch(() => null);
+        if (stale) await stale.unsubscribe().catch(() => false);
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: expectedServerKey.buffer as ArrayBuffer,
+        });
+      }
     }
 
     const subJson = sub.toJSON();

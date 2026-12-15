@@ -1389,7 +1389,19 @@ export function adminAddCompanyContactRequest(
 
 export function adminDraftNewsletterAiRequest(
   bearerToken: string | null | undefined,
-  payload: { audience: 'users' | 'companies'; topic?: string }
+  payload: {
+    audience: 'users' | 'companies' | 'notification';
+    topic?: string;
+    segmentFilter?: string;
+    category?: string;
+    actionView?: string;
+    tone?: string;
+    objective?: string;
+    companyNames?: string[];
+    alsoSendEmail?: boolean;
+    variationSeed?: number;
+    previousSubject?: string;
+  }
 ): Promise<{ subject: string; body: string }> {
   return requestJson('/api/admin/newsletter/ai-draft', {
     body: payload,
@@ -1401,7 +1413,14 @@ export function adminDraftNewsletterAiRequest(
 export function adminSendUserNewsletterRequest(
   bearerToken: string | null | undefined,
   payload: { subject: string; body: string; filter: 'all' | 'subscribed' | 'trial'; alsoSendEmail?: boolean }
-): Promise<{ ok: boolean; campaign: NewsletterCampaign; pushedCount: number; emailSentCount: number }> {
+): Promise<{
+  ok: boolean;
+  campaign: NewsletterCampaign;
+  pushedCount: number;
+  emailSentCount: number;
+  pushTargetedCount?: number;
+  pushDeliveredCount?: number;
+}> {
   return requestJson('/api/admin/newsletter/users', {
     body: payload,
     bearerToken,
@@ -1424,6 +1443,8 @@ export function adminCreateNotificationRequest(
   ok: boolean;
   pushedCount: number;
   emailSentCount: number;
+  pushTargetedCount?: number;
+  pushDeliveredCount?: number;
   record: import('../types').AdminBroadcastNotificationRecord;
 }> {
   return requestJson('/api/admin/notifications', {

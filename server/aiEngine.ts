@@ -546,7 +546,8 @@ async function callOpenAiCompatibleEndpoint(
   model: string,
   systemPrompt: string,
   userPrompt: string,
-  timeoutMs?: number
+  timeoutMs?: number,
+  temperature = 0.25
 ): Promise<Record<string, unknown>> {
   const effectiveTimeout = timeoutMs ?? (endpoint.name === 'gpt-oss-20b-free' ? 7500 : 12000);
   const controller = new AbortController();
@@ -563,7 +564,7 @@ async function callOpenAiCompatibleEndpoint(
 
     const bodyPayload: Record<string, unknown> = {
       model,
-      temperature: 0.25,
+      temperature,
       messages: [
         { role: 'system', content: systemPrompt },
         { role: 'user', content: userPrompt },
@@ -622,7 +623,8 @@ async function callOpenAiCompatibleEndpoint(
 async function tryGeminiFallback(
   systemPrompt: string,
   userPrompt: string,
-  inlinePart?: { inlineData: { mimeType: string; data: string } }
+  inlinePart?: { inlineData: { mimeType: string; data: string } },
+  temperature?: number
 ): Promise<Record<string, unknown> | null> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return null;
@@ -643,6 +645,7 @@ async function tryGeminiFallback(
         contents,
         config: {
           responseMimeType: 'application/json',
+          ...(typeof temperature === 'number' ? { temperature } : {}),
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       }),
@@ -659,8 +662,10 @@ export async function runResilientJsonAi(options: {
   systemPrompt: string;
   userPrompt: string;
   inlinePart?: { inlineData: { mimeType: string; data: string } };
+  temperature?: number;
 }): Promise<{ data: Record<string, unknown>; engine: string } | null> {
   const endpoints = getConfiguredOpenSourceEndpoints();
+  const temp = typeof options.temperature === 'number' ? options.temperature : 0.25;
 
   // 1. Open-source models (built-in zero-key GPT-OSS-20B or configured Ollama/Groq/HF/OpenRouter)
   if (!options.inlinePart) {
@@ -671,7 +676,9 @@ export async function runResilientJsonAi(options: {
             ep,
             model,
             options.systemPrompt,
-            options.userPrompt
+            options.userPrompt,
+            undefined,
+            temp
           );
           return { data: parsed, engine: `${ep.name}:${model}` };
         } catch {
@@ -685,7 +692,8 @@ export async function runResilientJsonAi(options: {
   const geminiResult = await tryGeminiFallback(
     options.systemPrompt,
     options.userPrompt,
-    options.inlinePart
+    options.inlinePart,
+    options.temperature
   );
   if (geminiResult) {
     return { data: geminiResult, engine: 'cloud-fallback' };
@@ -1730,36 +1738,89 @@ export function coverLetterLocally(params: {
   const company = params.companyName || (isEn ? 'your organization' : 'votre entreprise');
   const expSample = parsed.experiences[0];
   const topSkills = parsed.skills.slice(0, 6).join(', ');
+  const toneNorm = String(params.tone || 'professionnel').toLowerCase();
+  const isDynamic = toneNorm.includes('dyn') || toneNorm.includes('bold') || toneNorm.includes('energ');
+  const isConcise = toneNorm.includes('sob') || toneNorm.includes('con') || toneNorm.includes('direct');
 
   const subject = isEn
-    ? `Application for ${role}${params.companyName ? ` — ${params.companyName}` : ''} | ${parsed.fullName}`
-    : `Candidature au poste de ${role}${params.companyName ? ` — ${params.companyName}` : ''} | ${parsed.fullName}`;
+    ? isDynamic
+      ? `Ready to drive impact as ${role} at ${company} — ${parsed.fullName}`
+      : isConcise
+        ? `${role}${params.companyName ? ` · ${params.companyName}` : ''} — ${parsed.fullName}`
+        : `Application for ${role}${params.companyName ? ` — ${params.companyName}` : ''} | ${parsed.fullName}`
+    : isDynamic
+      ? `Prêt(e) à contribuer dès le 1er jour comme ${role}${params.companyName ? ` chez ${params.companyName}` : ''} — ${parsed.fullName}`
+      : isConcise
+        ? `Candidature : ${role}${params.companyName ? ` (${params.companyName})` : ''} — ${parsed.fullName}`
+        : `Candidature au poste de ${role}${params.companyName ? ` — ${params.companyName}` : ''} | ${parsed.fullName}`;
 
   const greeting = isEn ? 'Dear Hiring Manager,' : 'Madame, Monsieur,';
 
   const paragraphs = isEn
-    ? [
-        `I am writing to express my strong interest in the ${role} opportunity at ${company}. With my background as ${parsed.headline || role}, I am eager to bring disciplined execution and measurable value to your team.`,
-        expSample
-          ? `Most recently as ${expSample.role}${expSample.company ? ` at ${expSample.company}` : ''}, I developed practical expertise${expSample.bullets[0] ? `, notably by ${expSample.bullets[0].charAt(0).toLowerCase()}${expSample.bullets[0].slice(1)}` : ''}.`
-          : `Throughout my academic and professional path, I have built strong operational habits and a commitment to quality outcomes.`,
-        topSkills
-          ? `My core competencies — including ${topSkills} — align closely with the priorities of ${company}. I would welcome the opportunity to discuss how my verified experience can support your upcoming objectives.`
-          : `I would welcome the opportunity to discuss how my background aligns with the needs of ${company} during an interview.`,
-      ]
-    : [
-        `C’est avec un vif intérêt que je vous soumets ma candidature au poste de ${role} au sein de ${company}. Fort(e) de mon parcours en tant que ${parsed.headline || role}, je souhaite mettre mon engagement et mon sens des résultats au service de vos équipes.`,
-        expSample
-          ? `Lors de mon expérience en tant que ${expSample.role}${expSample.company ? ` chez ${expSample.company}` : ''}, j’ai consolidé mon savoir-faire opérationnel${expSample.bullets[0] ? `, notamment sur l’axe suivant : ${expSample.bullets[0].charAt(0).toLowerCase()}${expSample.bullets[0].slice(1)}` : ''}.`
-          : `Mon parcours m’a permis de développer rigueur, autonomie et capacité d’adaptation face aux exigences du terrain.`,
-        topSkills
-          ? `Ma maîtrise de compétences clés telles que ${topSkills} constitue un atout concret pour répondre efficacement aux missions attendues par ${company}. Je serais ravi(e) d’échanger avec vous lors d’un entretien.`
-          : `Je me tiens à votre entière disposition pour un entretien afin de vous exposer plus en détail ma motivation et mes réalisations.`,
-      ];
+    ? isDynamic
+      ? [
+          `Your search for a proactive ${role} at ${company} caught my immediate attention. With hands-on momentum as ${parsed.headline || role}, I focus on turning priorities into measurable results from week one.`,
+          expSample
+            ? `In my recent role as ${expSample.role}${expSample.company ? ` at ${expSample.company}` : ''}, I tackled real operational challenges${expSample.bullets[0] ? `—most notably by ${expSample.bullets[0].charAt(0).toLowerCase()}${expSample.bullets[0].slice(1)}` : ''}.`
+            : `Across my field projects and training, I have built fast execution habits and strong ownership under deadline.`,
+          topSkills
+            ? `Bringing verified strengths in ${topSkills}, I would love a quick conversation on how I can help ${company} accelerate its next milestones.`
+            : `I would welcome a focused conversation on how my energy and experience fit ${company}'s upcoming goals.`,
+        ]
+      : isConcise
+        ? [
+            `Please find my application for the ${role} role at ${company}. My background as ${parsed.headline || role} directly matches your operational scope.`,
+            expSample
+              ? `Experience highlight (${expSample.role}${expSample.company ? `, ${expSample.company}` : ''}): ${expSample.bullets[0] || `delivered key project milestones reliably`}.`
+              : `Confirmed reliability, structured execution, and autonomy across core deliverables.`,
+            topSkills
+              ? `Key capabilities: ${topSkills}. Available for an interview at your convenience.`
+              : `Available at your earliest convenience for an interview.`,
+          ]
+        : [
+            `I am writing to express my strong interest in the ${role} opportunity at ${company}. With my background as ${parsed.headline || role}, I am eager to bring disciplined execution and measurable value to your team.`,
+            expSample
+              ? `Most recently as ${expSample.role}${expSample.company ? ` at ${expSample.company}` : ''}, I developed practical expertise${expSample.bullets[0] ? `, notably by ${expSample.bullets[0].charAt(0).toLowerCase()}${expSample.bullets[0].slice(1)}` : ''}.`
+              : `Throughout my academic and professional path, I have built strong operational habits and a commitment to quality outcomes.`,
+            topSkills
+              ? `My core competencies — including ${topSkills} — align closely with the priorities of ${company}. I would welcome the opportunity to discuss how my verified experience can support your upcoming objectives.`
+              : `I would welcome the opportunity to discuss how my background aligns with the needs of ${company} during an interview.`,
+          ]
+    : isDynamic
+      ? [
+          `Votre recherche d’un profil engagé pour le poste de ${role} chez ${company} fait directement écho à mon parcours de ${parsed.headline || role}. Mon objectif : apporter des solutions concrètes et mesurables dès la prise de poste.`,
+          expSample
+            ? `Lors de ma récente mission en tant que ${expSample.role}${expSample.company ? ` chez ${expSample.company}` : ''}, j’ai relevé des défis de terrain exigeants${expSample.bullets[0] ? `, en particulier : ${expSample.bullets[0].charAt(0).toLowerCase()}${expSample.bullets[0].slice(1)}` : ''}.`
+            : `Sur le terrain, j’ai pris l’habitude d’aller droit à l’essentiel, de prendre des initiatives et de sécuriser la qualité des livrables.`,
+          topSkills
+            ? `En m’appuyant sur des compétences immédiatement mobilisables (${topSkills}), je serais ravi(e) d’échanger avec vous sur les prochains défis de ${company}.`
+            : `Je serais enthousiaste à l’idée de vous présenter en entretien comment mon énergie et mes réalisations peuvent servir ${company}.`,
+        ]
+      : isConcise
+        ? [
+            `Je vous soumets ma candidature pour le poste de ${role} au sein de ${company}, en lien direct avec mon expérience de ${parsed.headline || role}.`,
+            expSample
+              ? `Expérience récente (${expSample.role}${expSample.company ? ` · ${expSample.company}` : ''}) : ${expSample.bullets[0] || 'gestion rigoureuse des missions confiées et atteinte des objectifs'}.`
+              : `Parcours structuré alliant méthode, fiabilité d’exécution et sens des responsabilités.`,
+            topSkills
+              ? `Compétences clés : ${topSkills}. Disponible pour un entretien à votre convenance.`
+              : `Disponible pour un échange rapide selon vos disponibilités.`,
+          ]
+        : [
+            `C’est avec un vif intérêt que je vous soumets ma candidature au poste de ${role} au sein de ${company}. Fort(e) de mon parcours en tant que ${parsed.headline || role}, je souhaite mettre mon engagement et mon sens des résultats au service de vos équipes.`,
+            expSample
+              ? `Lors de mon expérience en tant que ${expSample.role}${expSample.company ? ` chez ${expSample.company}` : ''}, j’ai consolidé mon savoir-faire opérationnel${expSample.bullets[0] ? `, notamment sur l’axe suivant : ${expSample.bullets[0].charAt(0).toLowerCase()}${expSample.bullets[0].slice(1)}` : ''}.`
+              : `Mon parcours m’a permis de développer rigueur, autonomie et capacité d’adaptation face aux exigences du terrain.`,
+            topSkills
+              ? `Ma maîtrise de compétences clés telles que ${topSkills} constitue un atout concret pour répondre efficacement aux missions attendues par ${company}. Je serais ravi(e) d’échanger avec vous lors d’un entretien.`
+              : `Je me tiens à votre entière disposition pour un entretien afin de vous exposer plus en détail ma motivation et mes réalisations.`,
+          ];
 
   const closing = isEn
-    ? `Sincerely,\n${parsed.fullName}${parsed.phone ? `\n${parsed.phone}` : ''}${parsed.email ? ` · ${parsed.email}` : ''}`
-    : `Je vous prie d’agréer, Madame, Monsieur, l’expression de mes salutations distinguées.\n\n${parsed.fullName}${parsed.phone ? `\n${parsed.phone}` : ''}${parsed.email ? ` · ${parsed.email}` : ''}`;
+    ? `${isDynamic ? 'Best regards,' : isConcise ? 'Regards,' : 'Sincerely,'}\n${parsed.fullName}${parsed.phone ? `\n${parsed.phone}` : ''}${parsed.email ? ` · ${parsed.email}` : ''}`
+    : isConcise
+      ? `Cordialement,\n${parsed.fullName}${parsed.phone ? `\n${parsed.phone}` : ''}${parsed.email ? ` · ${parsed.email}` : ''}`
+      : `Je vous prie d’agréer, Madame, Monsieur, l’expression de mes salutations distinguées.\n\n${parsed.fullName}${parsed.phone ? `\n${parsed.phone}` : ''}${parsed.email ? ` · ${parsed.email}` : ''}`;
 
   return {
     subject,
@@ -1768,6 +1829,268 @@ export function coverLetterLocally(params: {
     closing,
     fullText: `${greeting}\n\n${paragraphs.join('\n\n')}\n\n${closing}`,
   };
+}
+
+export interface CreativeAdminDraftOptions {
+  audience: 'users' | 'companies' | 'notification';
+  topic?: string;
+  segmentFilter?: string;
+  category?: string;
+  actionView?: string;
+  tone?: string;
+  objective?: string;
+  companyNames?: string[];
+  alsoSendEmail?: boolean;
+  variationSeed?: number;
+  supportEmail: string;
+}
+
+export function draftCreativeAdminMailLocally(opts: CreativeAdminDraftOptions): {
+  subject: string;
+  body: string;
+} {
+  const seed = Math.abs(Number(opts.variationSeed || Date.now()));
+  const pick = <T,>(items: T[], offset = 0): T => items[(seed + offset) % items.length];
+
+  const topic = String(opts.topic || '').trim();
+  const segment = String(opts.segmentFilter || 'all');
+  const tone = String(opts.tone || 'warm_motivating');
+  const objective = String(opts.objective || 'reengage');
+  const category = String(opts.category || 'coach');
+  const actionView = String(opts.actionView || 'tools');
+  const companies = (opts.companyNames || []).map((c) => c.trim()).filter(Boolean);
+
+  const viewCtaMap: Record<string, string> = {
+    tools: 'ouvrez « Offres locales & Outils » et postulez en 1 clic',
+    applications: 'consultez votre tableau de bord Candidatures',
+    academy: 'rejoignez Skill Academy & nos ateliers pratiques',
+    missions: 'validez une Mission Promo pour débloquer +1 mois gratuit',
+    boutique: 'découvrez les packs & ressources dans la Boutique EVOLYS',
+    recreate: 'mettez à jour et exportez votre CV optimisé ATS',
+    settings: 'vérifiez votre forfait et activez vos alertes dans Paramètres',
+  };
+  const ctaLine = viewCtaMap[actionView] || 'ouvrez votre espace EVOLYS';
+
+  if (opts.audience === 'companies') {
+    const companyTarget =
+      companies.length === 1
+        ? companies[0]
+        : companies.length > 1
+          ? `${companies[0]} et nos partenaires (${companies.length} entreprises)`
+          : 'votre équipe recrutement';
+
+    const subjectPool: Record<string, string[]> = {
+      executive_formal: [
+        `Sélection de candidats pré-évalués pour ${companyTarget}${topic ? ` — ${topic}` : ''}`,
+        `Partenariat recrutement EVOLYS : profils opérationnels disponibles`,
+        `Dossiers candidats structurés & audités ATS — EVOLYS Talents`,
+      ],
+      bold_punchy: [
+        `Recrutez plus vite : nos meilleurs profils prêts cette semaine`,
+        `Zéro tri inutile : recevez des dossiers 100 % ciblés${topic ? ` (${topic})` : ''}`,
+        `${companies[0] || 'Recruteurs'} : gagnez des heures sur votre présélection`,
+      ],
+      storytelling: [
+        `Et si votre prochain recrutement prenait 10 minutes au lieu de 3 semaines ?`,
+        `Derrière chaque CV EVOLYS, un candidat préparé à vos exigences métier`,
+        `Comment ${companies[0] || 'les équipes RH'} repèrent les bons profils dès le 1er regard`,
+      ],
+      urgent_action: [
+        `Profils disponibles immédiatement cette semaine${topic ? ` · ${topic}` : ''}`,
+        `Derniers créneaux de mise en relation candidats — EVOLYS`,
+        `Besoin urgent de renforts ? Nos talents prêts pour entretien`,
+      ],
+      warm_motivating: [
+        `Des talents motivés et préparés pour vos équipes${topic ? ` — ${topic}` : ''}`,
+        `Facilitez vos prochains entretiens avec EVOLYS Talents`,
+        `Mise en relation directe avec des candidats qualifiés près de chez vous`,
+      ],
+    };
+
+    const objAngle =
+      objective === 'partnership'
+        ? `Nous souhaitons construire un canal direct avec ${companyTarget} pour diffuser gratuitement vos besoins auprès de candidats locaux déjà vérifiés.`
+        : objective === 'announce_feature'
+          ? `Nouveauté pour les recruteurs : chaque candidature EVOLYS inclut désormais un dossier Radar en 3 pièces et un lien de réponse en 1 clic (entretien ou retour constructif).`
+          : `Cette semaine, plusieurs candidats à fort potentiel ont finalisé leur dossier ATS (CV lisible, lettre ciblée et fiche de compatibilité) et sont disponibles pour un échange.`;
+
+    const intro =
+      tone === 'storytelling'
+        ? `Trier des dizaines de CV flous ralentit toute une équipe. Sur EVOLYS, chaque candidat passe d’abord par un audit structuré avant de vous être présenté.`
+        : tone === 'bold_punchy'
+          ? `Moins d’aller-retour, plus d’entretiens pertinents pour ${companyTarget}.`
+          : tone === 'executive_formal'
+            ? `Nous avons le plaisir de vous présenter les profils récemment certifiés sur la plateforme EVOLYS.`
+            : `Nous espérons que vos recrutements avancent sereinement chez ${companyTarget}.`;
+
+    const subject = pick(subjectPool[tone] || subjectPool.warm_motivating);
+    const body = `${tone === 'executive_formal' ? 'Madame, Monsieur,' : 'Bonjour,'}\n\n${intro}\n\n${
+      topic ? `Focus du moment : ${topic}.\n\n` : ''
+    }${objAngle}\n\nPour recevoir gratuitement 2 ou 3 profils adaptés à vos postes ouverts, répondez simplement à ${opts.supportEmail} avec l’intitulé du besoin.\n\n${
+      tone === 'executive_formal' ? 'Veuillez agréer nos salutations distinguées,' : 'À très bientôt,'
+    }\nL’équipe EVOLYS Recrutement · ${opts.supportEmail}`;
+
+    return { subject: subject.slice(0, 170), body };
+  }
+
+  // User Newsletter or Push Notification
+  const segTag =
+    segment === 'trial'
+      ? 'pendant votre essai gratuit'
+      : segment === 'expired'
+        ? 'pour relancer votre compte EVOLYS'
+        : segment === 'subscribed'
+          ? 'en avant-première pour nos membres actifs'
+          : 'sur votre espace EVOLYS';
+
+  if (opts.audience === 'notification') {
+    const catTitles: Record<string, string[]> = {
+      job_alert: [
+        `Nouvelles offres ciblées prêtes ${segTag}`,
+        `Postes locaux ouverts aujourd’hui — postulez avant les autres`,
+        `Opportunités détectées pour votre profil`,
+      ],
+      academy: [
+        `Nouvel atelier pratique disponible dans Skill Academy`,
+        `Boostez vos compétences et votre anglais oral dès aujourd’hui`,
+        `Formation courte prête : décrochez votre certificat EVOLYS`,
+      ],
+      promo_reward: [
+        `Débloquez +1 mois gratuit avec les Missions EVOLYS`,
+        `Bonus fidélité & accès complet à saisir cette semaine`,
+        `Offre spéciale membre : prolongez vos outils IA sans frais`,
+      ],
+      interview: [
+        `Préparez votre prochain entretien en 5 minutes`,
+        `Checklist entretien + questions recruteurs prêtes pour vous`,
+        `Transformez vos réponses en invitation concrète`,
+      ],
+      application: [
+        `Vos candidatures n’attendent qu’un suivi ciblé`,
+        `Vérifiez l’avancement de vos dossiers envoyés`,
+        `Astuce suivi : relancez au bon moment pour doubler vos retours`,
+      ],
+      boutique: [
+        `Nouveaux packs carrière ajoutés dans la Boutique EVOLYS`,
+        `Modèles premium & guides pratiques prêts à télécharger`,
+        `Équipez votre recherche d’emploi avec la Boutique`,
+      ],
+      warning: [
+        `Action requise sur votre compte EVOLYS`,
+        `Vérification importante de vos paramètres de profil`,
+        `Information importante concernant votre espace`,
+      ],
+      coach: [
+        `Le conseil du jour pour décrocher un entretien plus vite`,
+        `Un ajustement de 2 minutes qui change votre score ATS`,
+        `Nouvelle semaine, nouvelles pistes concrètes ${segTag}`,
+      ],
+    };
+
+    const titles = catTitles[category] || catTitles.coach;
+    const pickedTitle = topic
+      ? tone === 'urgent_action'
+        ? `[Important] ${topic}`
+        : tone === 'bold_punchy'
+          ? `${topic} — Passez à l’action`
+          : topic
+      : pick(titles);
+
+    const openers: Record<string, string[]> = {
+      warm_motivating: [
+        `Chaque candidature ciblée vous rapproche du bon oui.`,
+        `Votre prochain déclic professionnel commence par une petite action aujourd’hui.`,
+      ],
+      bold_punchy: [
+        `Les recruteurs retiennent les dossiers clairs en moins de 15 secondes.`,
+        `Prenez une longueur d’avance dès maintenant.`,
+      ],
+      storytelling: [
+        `La différence entre un CV ignoré et un entretien tient souvent à 3 mots-clés précis.`,
+        `Cette semaine, les candidats les plus réactifs ont multiplié leurs retours recruteurs.`,
+      ],
+      urgent_action: [
+        `Ne laissez pas passer les opportunités ouvertes cette semaine ${segTag}.`,
+        `Agissez maintenant pendant que les sélections sont encore ouvertes.`,
+      ],
+      executive_formal: [
+        `Une mise à jour importante est disponible ${segTag}.`,
+        `Nous vous invitons à consulter les nouveautés dédiées à votre parcours.`,
+      ],
+    };
+
+    const opener = pick(openers[tone] || openers.warm_motivating, 1);
+    const goalPhrase =
+      objective === 'convert_pro'
+        ? segment === 'expired'
+          ? `Activez votre forfait (dès 0,99 $/mois) ou complétez une Mission Promo pour réactiver tous vos outils.`
+          : `Passez à l’accès complet pour débloquer l’envoi illimité et la lettre sur mesure.`
+        : objective === 'announce_feature'
+          ? `Découvrez les dernières améliorations disponibles directement dans l’application.`
+          : `C’est le moment idéal pour agir : ${ctaLine}.`;
+
+    return {
+      subject: pickedTitle.slice(0, 120),
+      body: `${opener}${topic ? ` Focus : ${topic}.` : ''} ${goalPhrase}`.slice(0, 480),
+    };
+  }
+
+  // Full Users Newsletter
+  const userSubjectPool: Record<string, string[]> = {
+    warm_motivating: [
+      `${topic || 'Votre semaine carrière EVOLYS'} : de nouvelles pistes à saisir`,
+      `Faites passer vos candidatures au niveau supérieur ${segTag}`,
+      `Nouvelles opportunités & astuces concrètes pour votre profil`,
+    ],
+    bold_punchy: [
+      `${topic || 'Passez à l’action'} : décrochez plus d’entretiens dès cette semaine`,
+      `Votre CV mérite mieux qu’une boîte de réception sans réponse`,
+      `3 minutes pour multiplier vos chances aujourd’hui`,
+    ],
+    storytelling: [
+      `Pourquoi certains profils reçoivent une réponse en 48 h (et comment faire pareil)`,
+      `${topic || 'Dans les coulisses des recruteurs'} : ce qui déclenche l’entretien`,
+      `Un détail sur votre dossier change tout face au tri ATS`,
+    ],
+    urgent_action: [
+      `Derniers jours pour profiter de vos avantages ${segTag}`,
+      `${topic || 'Opportunités ouvertes'} : agissez avant la clôture des postes`,
+      `Ne manquez pas les sélections de cette semaine sur EVOLYS`,
+    ],
+    executive_formal: [
+      `EVOLYS · ${topic || 'Bulletin carrière et nouveautés plateforme'}`,
+      `Mise à jour de votre espace EVOLYS ${segTag}`,
+      `Informations & opportunités sélectionnées pour votre parcours`,
+    ],
+  };
+
+  const greeting =
+    tone === 'executive_formal'
+      ? 'Bonjour,'
+      : tone === 'bold_punchy'
+        ? 'Bonjour et bonne dynamique à vous,'
+        : 'Bonjour cher membre EVOLYS,';
+
+  const middleParagraph =
+    segment === 'trial'
+      ? `Vous êtes actuellement en période d’essai gratuit : profitez-en à 100 % pour auditer votre CV, exporter votre version PDF haute densité et postuler en un clic aux offres locales.`
+      : segment === 'subscribed'
+        ? `Merci pour votre confiance en tant que membre abonné EVOLYS. Vos outils prioritaires (recherche locale illimitée, brouillons IA et simulateur d’entretien) sont pleinement prêts.`
+        : `De nouvelles annonces locales, exercices pratiques Skill Academy et améliorations ATS viennent d’être déployés pour accélérer vos résultats.`;
+
+  const goalBlock =
+    objective === 'convert_pro'
+      ? `Si vous souhaitez conserver l’ensemble de ces outils sans interruption (forfait Personnel à 0,99 $/mois ou +1 mois offert via les Missions Promo), vous pouvez activer votre formule en 30 secondes depuis l’application.`
+      : objective === 'announce_feature'
+        ? `Nouveauté à tester dès aujourd’hui : ${ctaLine} et recevez vos alertes directement même hors de l’application.`
+        : `Votre prochaine étape simple aujourd’hui : ${ctaLine}.`;
+
+  const subject = pick(userSubjectPool[tone] || userSubjectPool.warm_motivating);
+  const body = `${greeting}\n\n${
+    topic ? `À la une : ${topic}.\n\n` : ''
+  }${middleParagraph}\n\n${goalBlock}\n\nBonne réussite dans vos démarches,\nL’équipe EVOLYS`;
+
+  return { subject: subject.slice(0, 170), body };
 }
 
 export function interviewPrepLocally(params: {

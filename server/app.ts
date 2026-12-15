@@ -19,6 +19,7 @@ import {
   coverLetterLocally,
   createCvFromScratchAi,
   discoverEducationalWebMediaAi,
+  draftCreativeAdminMailLocally,
   evaluateScholarshipSimulationAi,
   extractExternalOfferWithUrlContext,
   extractLinkedInPublicProfile,
@@ -1515,6 +1516,23 @@ function mergeExternalStoreIntoLocal(store: StoreShape, remote: Partial<StoreSha
     const cur = store.scholarshipSimulations[uid] || [];
     const seenIds = new Set(cur.map((s) => s.id));
     store.scholarshipSimulations[uid] = [...cur, ...(sims || []).filter((s) => s?.id && !seenIds.has(s.id))].slice(0, 30);
+  }
+  if (Array.isArray(remote.newsletters) && remote.newsletters.length > 0) {
+    const curNwl = store.newsletters || [];
+    const seenNwl = new Set(curNwl.map((n) => n.id));
+    store.newsletters = [...curNwl, ...remote.newsletters.filter((n) => n?.id && !seenNwl.has(n.id))]
+      .sort((a, b) => String(b.sentAt || '').localeCompare(String(a.sentAt || '')))
+      .slice(0, 50);
+  }
+  if (Array.isArray(remote.adminNotifications) && remote.adminNotifications.length > 0) {
+    const curAdm = store.adminNotifications || [];
+    const seenAdm = new Set(curAdm.map((n) => n.id));
+    store.adminNotifications = [
+      ...curAdm,
+      ...remote.adminNotifications.filter((n) => n?.id && !seenAdm.has(n.id)),
+    ]
+      .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+      .slice(0, 50);
   }
   for (const [fid, post] of Object.entries(remote.freelancePosts || {})) {
     if (!store.freelancePosts) store.freelancePosts = {};
@@ -3795,13 +3813,21 @@ function getOrCreateVapidKeys(store: StoreShape): {
   return { keys: generated, subject, generatedNow: true };
 }
 
+interface WebPushBatchStats {
+  targetedDevices: number;
+  deliveredCount: number;
+  failedCount: number;
+}
+
 function enqueueWebPushForNotification(
   store: StoreShape,
   uid: string,
-  notif: SmartNotificationServer
+  notif: SmartNotificationServer,
+  stats?: WebPushBatchStats
 ): void {
   const subs = Array.isArray(store.pushSubscriptions?.[uid]) ? store.pushSubscriptions[uid] : [];
   if (subs.length === 0) return;
+  if (stats) stats.targetedDevices += subs.length;
 
   const { keys } = getOrCreateVapidKeys(store);
   const vapid = {
@@ -3823,7 +3849,12 @@ function enqueueWebPushForNotification(
     await Promise.all(
       subs.map(async (sub) => {
         const res = await sendWebPushNotification(sub, payload, vapid);
-        if (res.gone) goneEndpoints.add(sub.endpoint);
+        if (res.ok) {
+          if (stats) stats.deliveredCount += 1;
+        } else {
+          if (stats) stats.failedCount += 1;
+          if (res.gone) goneEndpoints.add(sub.endpoint);
+        }
       })
     );
     if (goneEndpoints.size > 0) {
@@ -3850,7 +3881,7 @@ async function flushPendingWebPushDispatches(): Promise<void> {
   const tasks = Array.from(pendingWebPushPromises);
   await Promise.race([
     Promise.allSettled(tasks),
-    new Promise((resolve) => setTimeout(resolve, 4000)),
+    new Promise((resolve) => setTimeout(resolve, 6500)),
   ]);
 }
 
@@ -3858,7 +3889,7 @@ function pushNotificationInStore(
   store: StoreShape,
   uid: string,
   notif: Omit<SmartNotificationServer, 'id' | 'read' | 'createdAt'>,
-  options?: { customId?: string; dedupeHours?: number; skipDedupe?: boolean }
+  options?: { customId?: string; dedupeHours?: number; skipDedupe?: boolean; pushStats?: WebPushBatchStats }
 ): SmartNotificationServer {
   const nowMs = Date.now();
   const cutoffMs = nowMs - NOTIFICATION_RETENTION_MS;
@@ -3893,7 +3924,7 @@ function pushNotificationInStore(
   };
   store.notifications[uid] = [created, ...existing].slice(0, 60);
   realtimeBus.emit('event', { targetUid: uid, type: 'notification', data: created });
-  enqueueWebPushForNotification(store, uid, created);
+  enqueueWebPushForNotification(store, uid, created, options?.pushStats);
   return created;
 }
 
@@ -9391,16 +9422,25 @@ Retourne UNIQUEMENT un objet JSON :
 
       const langRule = getLanguageDirective(lang);
 
+      const toneNorm = String(tone || 'professionnel').toLowerCase();
+      const toneStyleRule =
+        toneNorm.includes('dyn')
+          ? 'Style demandé : DYNAMIQUE & PUNCHY — phrases énergiques, accroche orientée impact immédiat dès la première semaine, verbes d’action forts.'
+          : toneNorm.includes('sob')
+            ? 'Style demandé : SOBRE & CONCIS — phrases courtes, directes, factuelles, sans formules ampoulées ni blabla.'
+            : 'Style demandé : PROFESSIONNEL & STRUCTURÉ — posture posée, vocabulaire précis, argumentation claire et courtoise.';
+
       const systemPrompt = `Tu es un expert en rédaction de candidatures chez EVOLYS.
 ${langRule}
+${toneStyleRule}
 Rédige une lettre de motivation en utilisant UNIQUEMENT les faits réels du CV. N'invente rien.
 Retourne UNIQUEMENT un objet JSON :
 { "subject": string, "greeting": string, "paragraphs": string[], "closing": string, "fullText": string }`;
 
-      const userPrompt = `Ton: ${tone} | Entreprise: ${companyName} | Poste: ${jobTitle}
+      const userPrompt = `Ton choisi : ${tone} | Entreprise : ${companyName || 'Non précisée'} | Poste : ${jobTitle || 'Non précisé'}
 ${jobOfferText ? `Offre:\n"""\n${jobOfferText}\n"""\n` : ''}CV:\n"""\n${effectiveCvText}\n"""`;
 
-      const aiResp = await runResilientJsonAi({ systemPrompt, userPrompt });
+      const aiResp = await runResilientJsonAi({ systemPrompt, userPrompt, temperature: 0.72 });
       const parsed =
         aiResp?.data && typeof aiResp.data.fullText === 'string' && aiResp.data.fullText.trim()
           ? aiResp.data
@@ -11637,6 +11677,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
   app.post('/api/admin/users/:uid/warn', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const targetUid = String(req.params.uid || '').trim();
       const rawMsg = String(req.body?.message || '').trim();
       const store = readStore();
@@ -11678,6 +11719,8 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         });
       }
 
+      await flushPendingWebPushDispatches();
+      await flushStoreToCloud(store, [targetUid]);
       res.json({ ok: true, user: sanitizeUserResponse(user) });
     } catch (err) {
       handleApiError(res, err);
@@ -12232,6 +12275,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
     requireAdminAuth,
     async (req: AuthenticatedRequest, res: Response) => {
       try {
+        await ensureStoreHydrated();
         const appId = String(req.params.id || '').trim();
         const { message = '', title = '' } = req.body || {};
         const store = readStore();
@@ -12250,13 +12294,24 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         store.relayApplications[appId] = relay;
         syncWorkspaceRelayApp(store, relay);
 
-        const notif = pushNotificationInStore(store, relay.ownerUid, {
-          title: String(title || `Suivi EVOLYS · ${relay.company}`).slice(0, 120),
-          body: cleanMsg.slice(0, 420),
-          category: relay.status === 'interview_invited' ? 'interview' : relay.status === 'declined' ? 'refusal' : 'application',
-          actionView: 'applications',
-          meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
-        });
+        const pushStats: WebPushBatchStats = { targetedDevices: 0, deliveredCount: 0, failedCount: 0 };
+        const notif = pushNotificationInStore(
+          store,
+          relay.ownerUid,
+          {
+            title: String(title || `Suivi EVOLYS · ${relay.company}`).slice(0, 120),
+            body: cleanMsg.slice(0, 420),
+            category:
+              relay.status === 'interview_invited'
+                ? 'interview'
+                : relay.status === 'declined'
+                  ? 'refusal'
+                  : 'application',
+            actionView: 'applications',
+            meta: { relayId: relay.id, company: relay.company, jobTitle: relay.jobTitle },
+          },
+          { pushStats }
+        );
 
         if (isValidEmailAddress(relay.candidateEmail)) {
           await sendEvolysEmail({
@@ -12272,8 +12327,16 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         }
 
         writeStore(store);
+        await flushPendingWebPushDispatches();
+        await flushStoreToCloud(store, [relay.ownerUid]);
         emitAdminEvent('admin_relay_update', { relayId: relay.id });
-        res.json({ ok: true, notification: notif, relay });
+        res.json({
+          ok: true,
+          notification: notif,
+          relay,
+          pushTargetedCount: pushStats.targetedDevices,
+          pushDeliveredCount: pushStats.deliveredCount,
+        });
       } catch (err) {
         handleApiError(res, err);
       }
@@ -12319,25 +12382,106 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
 
   app.post('/api/admin/newsletter/ai-draft', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const audience = req.body?.audience === 'companies' ? 'companies' : 'users';
+      const rawAudience = String(req.body?.audience || 'users');
+      const audience: 'users' | 'companies' | 'notification' =
+        rawAudience === 'companies'
+          ? 'companies'
+          : rawAudience === 'notification'
+            ? 'notification'
+            : 'users';
       const topic = String(req.body?.topic || '').trim();
-      let subject =
-        audience === 'companies'
-          ? 'EVOLYS Talents : découvrez des profils vérifiés et pré-analysés par ATS'
-          : 'EVOLYS : nouvelles offres locales et conseils pour décrocher votre entretien';
-      let body =
-        audience === 'companies'
-          ? `Bonjour,\n\nEVOLYS accompagne des candidats qualifiés et pré-auditables (CV structuré ATS, lettre ciblée et fiche de statistiques IA). Répondez simplement à ${SUPPORT_EMAIL} ou utilisez nos liens directs recruteurs pour recevoir des profils adaptés à vos besoins.\n\nCordialement,\nL'équipe EVOLYS (${SUPPORT_EMAIL})`
-          : `Bonjour,\n\nDe nouvelles opportunités locales correspondant à votre profil sont disponibles sur EVOLYS. Postulez en un clic avec votre dossier complet et suivez les réponses des recruteurs en temps réel.\n\nL'équipe EVOLYS`;
+      const segmentFilter = String(req.body?.segmentFilter || 'all').trim();
+      const category = String(req.body?.category || 'coach').trim();
+      const actionView = String(req.body?.actionView || 'tools').trim();
+      const tone = String(req.body?.tone || 'warm_motivating').trim();
+      const objective = String(req.body?.objective || (audience === 'companies' ? 'partnership' : 'reengage')).trim();
+      const companyNames = Array.isArray(req.body?.companyNames)
+        ? req.body.companyNames.map((n: unknown) => String(n || '').trim()).filter(Boolean).slice(0, 8)
+        : [];
+      const alsoSendEmail = Boolean(req.body?.alsoSendEmail);
+      const variationSeed = Number(req.body?.variationSeed || Date.now());
+      const previousSubject = String(req.body?.previousSubject || '').trim();
+
+      const creativeAngles = [
+        'Accroche directe orientée résultat concret et bénéfice immédiat dès les 10 premiers mots',
+        'Micro-storytelling inspirant qui part d’une situation réelle vécue par le destinataire',
+        'Angle question ouverte / défi constructif qui déclenche la curiosité et l’action',
+        'Style éditorial rythmé, vivant et chaleureux avec un appel à l’action irrésistible',
+        'Angle exclusivité / opportunité à saisir maintenant sans lourdeur commerciale',
+      ];
+      const angle = creativeAngles[Math.abs(variationSeed) % creativeAngles.length];
+
+      const fallbackDraft = draftCreativeAdminMailLocally({
+        audience,
+        topic,
+        segmentFilter,
+        category,
+        actionView,
+        tone,
+        objective,
+        companyNames,
+        alsoSendEmail,
+        variationSeed,
+        supportEmail: SUPPORT_EMAIL,
+      });
+
+      let subject = fallbackDraft.subject;
+      let body = fallbackDraft.body;
+
+      const segmentDescription: Record<string, string> = {
+        all: 'Tous les utilisateurs EVOLYS',
+        subscribed: 'Membres abonnés actifs (à valoriser / fidéliser)',
+        trial: 'Utilisateurs en essai gratuit 3 jours (à convertir en leur montrant la valeur)',
+        expired: 'Comptes expirés / inactifs à réactiver en douceur',
+        single: 'Un utilisateur ciblé personnellement',
+      };
+      const toneDescription: Record<string, string> = {
+        warm_motivating: 'Chaleureux, motivant et proche du lecteur (tutoiement poli ou vouvoiement engageant)',
+        bold_punchy: 'Direct, percutant, phrases courtes et énergiques, zéro blabla',
+        storytelling: 'Narratif et créatif, s’ouvre sur une mise en situation concrète avant la solution',
+        urgent_action: 'Urgence positive et opportuniste, incite à cliquer sans attendre',
+        executive_formal: 'Formel, crédible et structuré (idéal direction / partenaires B2B)',
+      };
+      const objectiveDescription: Record<string, string> = {
+        reengage: 'Réactiver l’utilisateur et le ramener dans l’app dès aujourd’hui',
+        announce_feature: 'Annoncer une nouveauté / fonctionnalité clé de manière captivante',
+        convert_promo: 'Donner envie de débloquer ou renouveler l’accès complet / Missions Promo',
+        job_push: 'Pousser les opportunités d’emploi, bourses ou formations disponibles maintenant',
+        partnership: 'Nouer un partenariat recrutement B2B clair et orienté gain de temps RH',
+      };
+
+      const isNotif = audience === 'notification';
+      const systemPrompt = `Tu es directeur éditorial et copywriter créatif chez EVOLYS (${SUPPORT_EMAIL}).
+Tu dois rédiger un texte ORIGINAL, VARIÉ et SUR-MESURE qui reflète OBLIGATOIREMENT chaque option sélectionnée ci-dessous.
+Interdictions strictes :
+- Ne réutilise JAMAIS les formules génériques vues ailleurs (« De nouvelles opportunités locales correspondant à votre profil... »).
+- Adapte radicalement le vocabulaire, le rythme et la structure au TON et à l'OBJECTIF demandés.
+${isNotif ? '- Format NOTIFICATION PUSH : titre ultra-accrocheur <= 95 caractères, corps clair et mobile-friendly entre 110 et 340 caractères avec un appel à l’action lié à la page cible.' : '- Format E-MAIL / NEWSLETTER : objet <= 110 caractères qui donne envie d’ouvrir, corps structuré et humain (110 à 220 mots), signature EVOLYS.'}
+Retourne UNIQUEMENT un objet JSON : { "subject": string, "body": string }`;
+
+      const userPrompt = `Type : ${audience === 'companies' ? 'E-mail B2B Entreprises / Recruteurs' : isNotif ? 'Notification Push In-App & Mobile' : 'Newsletter Utilisateurs EVOLYS'}
+Segment cible : ${segmentDescription[segmentFilter] || segmentFilter}
+${isNotif ? `Catégorie alerte : ${category}\nPage ouverte au clic : ${actionView}` : ''}
+${companyNames.length > 0 ? `Entreprises sélectionnées à personnaliser : ${companyNames.join(', ')}` : ''}
+Ton imposé : ${toneDescription[tone] || tone}
+Objectif : ${objectiveDescription[objective] || objective}
+Angle créatif imposé pour cette version : ${angle}
+Sujet / thème libre saisi : ${topic || 'Aucun thème précis — propose un angle frais et pertinent selon les options ci-dessus'}
+${alsoSendEmail ? 'Diffusion : Notification + E-mail' : 'Diffusion : App & Push'}
+${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une formulation complètement différente : "${previousSubject}"` : ''}`;
 
       const aiResp = await runResilientJsonAi({
-        systemPrompt: `Tu es responsable communication d'EVOLYS (${SUPPORT_EMAIL}). Rédige une newsletter professionnelle et concise.
-Retourne UNIQUEMENT : { "subject": string, "body": string }`,
-        userPrompt: `Audience: ${audience === 'companies' ? 'Entreprises / Recruteurs' : 'Candidats utilisateurs EVOLYS'}. Sujet demandé: ${topic || 'Actualités et mise en relation EVOLYS'}.`,
+        systemPrompt,
+        userPrompt,
+        temperature: 0.9,
       });
       if (aiResp?.data && typeof aiResp.data.subject === 'string' && typeof aiResp.data.body === 'string') {
-        subject = aiResp.data.subject.trim();
-        body = aiResp.data.body.trim();
+        const aiSubj = aiResp.data.subject.trim();
+        const aiBody = aiResp.data.body.trim();
+        if (aiSubj && aiBody) {
+          subject = aiSubj;
+          body = aiBody;
+        }
       }
       res.json({ subject, body });
     } catch (err) {
@@ -12347,6 +12491,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
   app.post('/api/admin/newsletter/users', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const subject = String(req.body?.subject || '').trim().slice(0, 180);
       const bodyText = String(req.body?.body || '').trim().slice(0, 6000);
       const filter = String(req.body?.filter || 'all');
@@ -12367,13 +12512,20 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       });
 
       const emails: string[] = [];
+      const pushStats: WebPushBatchStats = { targetedDevices: 0, deliveredCount: 0, failedCount: 0 };
+      const campaignId = `nwl_${crypto.randomBytes(6).toString('hex')}`;
       for (const u of targets) {
-        pushNotificationInStore(store, u.uid, {
-          title: subject,
-          body: bodyText.slice(0, 320),
-          category: 'newsletter',
-          actionView: 'tools',
-        });
+        pushNotificationInStore(
+          store,
+          u.uid,
+          {
+            title: subject,
+            body: bodyText.slice(0, 320),
+            category: 'newsletter',
+            actionView: 'tools',
+          },
+          { customId: `${campaignId}_${u.uid}`, skipDedupe: true, pushStats }
+        );
         if (isValidEmailAddress(u.email)) emails.push(u.email);
       }
 
@@ -12396,7 +12548,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       }
 
       const campaign: NewsletterCampaignServer = {
-        id: `nwl_${crypto.randomBytes(6).toString('hex')}`,
+        id: campaignId,
         audience: 'users',
         channel: 'in_app_and_email',
         subject,
@@ -12408,9 +12560,18 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
       store.newsletters = [campaign, ...store.newsletters].slice(0, 50);
       writeStore(store);
+      await flushPendingWebPushDispatches();
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_users_update', { campaignId: campaign.id });
 
-      res.json({ ok: true, campaign, pushedCount: targets.length, emailSentCount });
+      res.json({
+        ok: true,
+        campaign,
+        pushedCount: targets.length,
+        emailSentCount,
+        pushTargetedCount: pushStats.targetedDevices,
+        pushDeliveredCount: pushStats.deliveredCount,
+      });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -12418,6 +12579,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
   app.post('/api/admin/notifications', requireBearerAuth, requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const title = String(req.body?.title || '').trim().slice(0, 140);
       const bodyText = String(req.body?.body || '').trim().slice(0, 600);
       if (!title || !bodyText) {
@@ -12490,6 +12652,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
 
       const broadcastId = `admntf_${crypto.randomBytes(6).toString('hex')}`;
       const emails: string[] = [];
+      const pushStats: WebPushBatchStats = { targetedDevices: 0, deliveredCount: 0, failedCount: 0 };
       for (const u of targets) {
         pushNotificationInStore(
           store,
@@ -12500,7 +12663,7 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
             category,
             actionView,
           },
-          { customId: `${broadcastId}_${u.uid}`, skipDedupe: true }
+          { customId: `${broadcastId}_${u.uid}`, skipDedupe: true, pushStats }
         );
         if (isValidEmailAddress(u.email)) {
           emails.push(u.email);
@@ -12541,12 +12704,16 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
       };
       store.adminNotifications = [record, ...(store.adminNotifications || [])].slice(0, 50);
       writeStore(store);
+      await flushPendingWebPushDispatches();
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_users_update', { adminNotificationId: record.id });
 
       res.json({
         ok: true,
         pushedCount: targets.length,
         emailSentCount,
+        pushTargetedCount: pushStats.targetedDevices,
+        pushDeliveredCount: pushStats.deliveredCount,
         record,
       });
     } catch (err) {
@@ -12781,6 +12948,8 @@ Retourne UNIQUEMENT : { "subject": string, "body": string }`,
         });
       }
 
+      await flushPendingWebPushDispatches();
+      await flushStoreToCloud(store, [relay.ownerUid]);
       realtimeBus.emit('event', { targetRole: 'admin', type: 'recruiter_feedback', data: relay });
       realtimeBus.emit('event', { targetUid: relay.ownerUid, type: 'application_update', data: relay });
 
