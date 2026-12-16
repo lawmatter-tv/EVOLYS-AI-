@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Clock,
   Crown,
   Download,
   Dumbbell,
@@ -1109,6 +1110,36 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     return items;
   }, [analysis, targetRole, isEn]);
 
+  // Live 1s countdown clock for daily pacing timer
+  const [nowTs, setNowTs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (arenaPhase !== 'completed' && state.lastCompletedDate !== todayStr) {
+      return;
+    }
+    const timer = window.setInterval(() => setNowTs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [arenaPhase, state.lastCompletedDate]);
+
+  useEffect(() => {
+    const onWorkspaceAcademyHydrated = () => {
+      const updated = readGuestAcademyState(userId);
+      if (updated.courses.length > 0 || updated.xpTotal > 0) {
+        setState((prev) => {
+          const merged = mergeAcademyStates(updated, prev);
+          if (!activeCourseId && merged.courses[0]?.id) {
+            setActiveCourseId(merged.courses[0].id);
+            setShowCreator(false);
+          }
+          return merged;
+        });
+      }
+    };
+    window.addEventListener('evolys-academy-updated', onWorkspaceAcademyHydrated);
+    return () => window.removeEventListener('evolys-academy-updated', onWorkspaceAcademyHydrated);
+  }, [userId, activeCourseId]);
+
   useEffect(() => {
     let mounted = true;
     const localSnapshot = readGuestAcademyState(userId);
@@ -1151,12 +1182,12 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
         }
 
         setIsGuestMode(false);
-        const merged = mergeAcademyStates(res.state, cloudState);
+        const merged = mergeAcademyStates(localSnapshot, mergeAcademyStates(res.state, cloudState));
         setState(merged);
         writeGuestAcademyState(merged, userId);
         if (
-          cloudState &&
-          (merged.courses.length > res.state.courses.length || merged.xpTotal > res.state.xpTotal)
+          merged.courses.length > res.state.courses.length ||
+          merged.xpTotal > res.state.xpTotal
         ) {
           syncAcademyStateRequest(bearerToken, merged).catch(() => {});
         }
@@ -1813,63 +1844,71 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     if (!activeCourse || !activeDayModule) return;
     setCompleting(true);
     setCompletionError(null);
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    let optimisticGainedXp = 0;
+
+    // Optimistic local save first so lesson progress is never lost even on transient network hiccups
+    setState((prev) => {
+      const nextCourses = prev.courses.map((c) => {
+        if (c.id !== activeCourse.id) return c;
+        return {
+          ...c,
+          updatedAt: new Date().toISOString(),
+          days: c.days.map((d) => {
+            if (d.day !== activeDayModule.day) return d;
+            if (!d.completed) {
+              optimisticGainedXp = d.xpReward || 25;
+              return { ...d, completed: true, completedAt: new Date().toISOString() };
+            }
+            return d;
+          }),
+        };
+      });
+      let nextStreak = prev.streakDays || 0;
+      let nextDate = prev.lastCompletedDate;
+      if (optimisticGainedXp > 0 && prev.lastCompletedDate !== todayStr) {
+        nextStreak = prev.lastCompletedDate === yesterdayStr ? nextStreak + 1 : 1;
+        nextDate = todayStr;
+      }
+      const nextState: AcademyState = {
+        xpTotal: (prev.xpTotal || 0) + optimisticGainedXp,
+        streakDays: nextStreak,
+        lastCompletedDate: nextDate,
+        courses: nextCourses,
+      };
+      writeGuestAcademyState(nextState, userId);
+      pushStateToFirestore(nextState);
+      return nextState;
+    });
+    setLastGainedXp(optimisticGainedXp);
+
     try {
-      if (isGuestMode) {
-        const todayStr = new Date().toISOString().slice(0, 10);
-        const yesterdayStr = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-        let gainedXp = 0;
-        setState((prev) => {
-          const nextCourses = prev.courses.map((c) => {
-            if (c.id !== activeCourse.id) return c;
-            return {
-              ...c,
-              updatedAt: new Date().toISOString(),
-              days: c.days.map((d) => {
-                if (d.day !== activeDayModule.day) return d;
-                if (!d.completed) {
-                  gainedXp = d.xpReward || 25;
-                  return { ...d, completed: true, completedAt: new Date().toISOString() };
-                }
-                return d;
-              }),
-            };
-          });
-          let nextStreak = prev.streakDays || 0;
-          let nextDate = prev.lastCompletedDate;
-          if (gainedXp > 0 && prev.lastCompletedDate !== todayStr) {
-            nextStreak = prev.lastCompletedDate === yesterdayStr ? nextStreak + 1 : 1;
-            nextDate = todayStr;
-          }
-          const nextState: AcademyState = {
-            xpTotal: (prev.xpTotal || 0) + gainedXp,
-            streakDays: nextStreak,
-            lastCompletedDate: nextDate,
-            courses: nextCourses,
-          };
-          writeGuestAcademyState(nextState, userId);
-          pushStateToFirestore(nextState);
-          return nextState;
-        });
-        setLastGainedXp(gainedXp);
-      } else {
+      if (!isGuestMode && bearerToken) {
         const res = await completeAcademyDayRequest(bearerToken, {
           courseId: activeCourse.id,
           day: activeDayModule.day,
+          course: activeCourse,
         });
         if (res.state) {
-          setState(res.state);
-          writeGuestAcademyState(res.state, userId);
-          pushStateToFirestore(res.state);
+          setState((prev) => {
+            const merged = mergeAcademyStates(res.state!, prev);
+            writeGuestAcademyState(merged, userId);
+            pushStateToFirestore(merged);
+            return merged;
+          });
         }
-        setLastGainedXp(res.gainedXp);
+        if (typeof res.gainedXp === 'number' && res.gainedXp > 0) {
+          setLastGainedXp(res.gainedXp);
+        }
       }
     } catch (err) {
       setCompletionError(
         err instanceof Error
           ? err.message
           : isEn
-            ? 'Could not save progress.'
-            : 'Erreur lors de la sauvegarde de la progression.'
+            ? 'Saved locally; server sync will retry shortly.'
+            : 'Progression sauvegardée localement ; synchronisation serveur différée.'
       );
     } finally {
       setCompleting(false);
@@ -2022,6 +2061,45 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
     () => (activeCourse ? activeCourse.days.filter((d) => d.completed).length : 0),
     [activeCourse]
   );
+
+  const nextLessonAfterCompleted = useMemo(() => {
+    if (!activeCourse) return undefined;
+    if (activeDayModule) {
+      return (
+        activeCourse.days.find((d) => d.day > activeDayModule.day && !d.completed) ||
+        activeCourse.days.find((d) => !d.completed && d.day !== activeDayModule.day) ||
+        activeCourse.days.find((d) => d.day === activeDayModule.day + 1)
+      );
+    }
+    return activeCourse.days.find((d) => !d.completed);
+  }, [activeCourse, activeDayModule]);
+
+  const nextDayCountdownLabel = useMemo(() => {
+    const todayStr = new Date(nowTs).toISOString().slice(0, 10);
+    const hasCompletedToday =
+      state.lastCompletedDate === todayStr ||
+      Boolean(
+        activeCourse?.days.some((d) => d.completedAt && d.completedAt.slice(0, 10) === todayStr)
+      );
+    if (!hasCompletedToday) return null;
+
+    const latestCompletedMs = (activeCourse?.days || [])
+      .map((d) => (d.completedAt ? Date.parse(d.completedAt) : NaN))
+      .filter((ms) => Number.isFinite(ms))
+      .sort((a, b) => b - a)[0];
+
+    const tomorrowStart = new Date(nowTs);
+    tomorrowStart.setHours(24, 0, 0, 0);
+    const targetMs =
+      latestCompletedMs && latestCompletedMs + 16 * 3600 * 1000 > nowTs
+        ? Math.min(tomorrowStart.getTime(), latestCompletedMs + 24 * 3600 * 1000)
+        : tomorrowStart.getTime();
+    const diffSec = Math.max(0, Math.floor((targetMs - nowTs) / 1000));
+    const hrs = Math.floor(diffSec / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    const secs = diffSec % 60;
+    return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  }, [nowTs, state.lastCompletedDate, activeCourse]);
 
   // Build quick practice pool from completed lessons (fallback to day 1 if none completed yet)
   const quickPracticePool = useMemo(() => {
@@ -2523,14 +2601,43 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
                   </div>
                 </div>
 
-                {activeDayModule && !practiceQuestions && (
-                  <div className="p-4 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] shadow-[var(--shadow-soft)] text-left max-w-lg mx-auto space-y-1.5">
-                    <p className="text-xs font-bold text-[var(--accent-text)]">
-                      {isEn ? 'Takeaway & Next Action' : 'À retenir & Action concrète'}
-                    </p>
+                {activeDayModule && !practiceQuestions && activeCourse && (
+                  <div className="p-4 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-grouped)] shadow-[var(--shadow-soft)] text-left max-w-lg mx-auto space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[var(--accent-text)]">
+                        {isEn
+                          ? `Unit ${activeDayModule.unitOrder || 1} · Lesson ${activeDayModule.day} / ${activeCourse.days.length} validated`
+                          : `Partie ${activeDayModule.unitOrder || 1} · Leçon ${activeDayModule.day} / ${activeCourse.days.length} validée`}
+                      </span>
+                      <span className="text-xs font-semibold font-mono-tabular text-[var(--text-secondary)]">
+                        {completedCount}/{activeCourse.days.length}{' '}
+                        {isEn ? 'completed' : 'validées'}
+                      </span>
+                    </div>
                     <p className="text-xs sm:text-sm text-[var(--text-primary)] leading-relaxed">
                       {activeDayModule.recap || activeDayModule.practicalExercise}
                     </p>
+                    {nextLessonAfterCompleted && (
+                      <div className="pt-2.5 border-t border-[var(--border-hairline)] flex items-start gap-2.5">
+                        <Clock className="w-4 h-4 text-[var(--accent-text)] shrink-0 mt-0.5" />
+                        <div className="space-y-0.5 text-xs">
+                          <p className="font-bold text-[var(--text-primary)]">
+                            {nextDayCountdownLabel
+                              ? isEn
+                                ? `Recommended next daily session in ${nextDayCountdownLabel}`
+                                : `Prochaine séance quotidienne conseillée dans ${nextDayCountdownLabel}`
+                              : isEn
+                                ? `Next step ready: Lesson ${nextLessonAfterCompleted.day}`
+                                : `Suite prête : Leçon ${nextLessonAfterCompleted.day}`}
+                          </p>
+                          <p className="text-[var(--text-secondary)]">
+                            {isEn
+                              ? `You can resume tomorrow to keep a steady daily pace, or jump straight into Lesson ${nextLessonAfterCompleted.day} ("${nextLessonAfterCompleted.title}") right now.`
+                              : `Reviens demain pour un rythme quotidien régulier, ou passe tout de suite à la Leçon ${nextLessonAfterCompleted.day} (« ${nextLessonAfterCompleted.title} »).`}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2760,15 +2867,43 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
               )}
 
               {arenaPhase === 'completed' && (
-                <button
-                  type="button"
-                  disabled={completing}
-                  onClick={closeLessonArena}
-                  className="w-full sm:w-auto min-w-[190px] min-h-[46px] px-7 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
-                >
-                  {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
-                  {isEn ? 'Continue Path' : 'Continuer le parcours'}
-                </button>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={completing}
+                    onClick={closeLessonArena}
+                    className={`min-h-[46px] px-5 py-2.5 rounded-full font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150 ${
+                      nextLessonAfterCompleted && !practiceQuestions
+                        ? 'border border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                        : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white min-w-[190px]'
+                    }`}
+                  >
+                    {completing ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                    {nextLessonAfterCompleted && !practiceQuestions
+                      ? isEn
+                        ? 'Back to Path'
+                        : 'Retour au parcours'
+                      : isEn
+                        ? 'Continue Path'
+                        : 'Continuer le parcours'}
+                  </button>
+
+                  {nextLessonAfterCompleted && !practiceQuestions && (
+                    <button
+                      type="button"
+                      disabled={completing}
+                      onClick={() => openLessonArena(nextLessonAfterCompleted.day)}
+                      className="min-w-[200px] min-h-[46px] px-6 py-2.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 active:scale-[0.985] cursor-pointer transition-all duration-150"
+                    >
+                      <span>
+                        {isEn
+                          ? `Continue to Lesson ${nextLessonAfterCompleted.day}`
+                          : `Passer à la Leçon ${nextLessonAfterCompleted.day}`}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -3321,7 +3456,47 @@ export const SkillAcademyView: React.FC<SkillAcademyViewProps> = ({
           {/* ------------------------------------------------------------------ */}
           {section === 'learn' && !showOnboardingScreen && activeCourse && (
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-              <div className="xl:col-span-8 space-y-10">
+              <div className="xl:col-span-8 space-y-6">
+                <div className="p-4 rounded-[20px] border border-[var(--border-hairline)] bg-[var(--bg-surface)] shadow-[var(--shadow-soft)] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-3">
+                    <div className="w-9 h-9 rounded-xl bg-[var(--accent-soft)] text-[var(--accent-text)] flex items-center justify-center shrink-0">
+                      <Clock className="w-4 h-4" />
+                    </div>
+                    <div className="space-y-0.5 text-xs">
+                      <p className="font-bold text-[var(--text-primary)]">
+                        {isEn
+                          ? `${activeCourse.skillTopic} · ${completedCount}/${activeCourse.days.length} lessons completed`
+                          : `${activeCourse.skillTopic} · ${completedCount}/${activeCourse.days.length} leçons validées`}
+                      </p>
+                      <p className="text-[var(--text-secondary)]">
+                        {completedCount >= activeCourse.days.length
+                          ? isEn
+                            ? 'All parts completed! Your certificate is available.'
+                            : 'Toutes les parties sont validées ! Votre certificat EVOLYS est prêt.'
+                          : nextDayCountdownLabel
+                            ? isEn
+                              ? `Daily goal met! Next session countdown: ${nextDayCountdownLabel} (or continue Lesson ${nextActiveDay?.day || 1} anytime).`
+                              : `Séance du jour validée · Prochaine séance conseillée dans ${nextDayCountdownLabel} (ou enchaîne dès maintenant).`
+                            : isEn
+                              ? `Next lesson ready: Lesson ${nextActiveDay?.day || 1} — "${nextActiveDay?.title || ''}".`
+                              : `Prochaine étape prête : Leçon ${nextActiveDay?.day || 1} — « ${nextActiveDay?.title || ''} ».`}
+                      </p>
+                    </div>
+                  </div>
+                  {nextActiveDay && completedCount < activeCourse.days.length && (
+                    <button
+                      type="button"
+                      onClick={() => openLessonArena(nextActiveDay.day)}
+                      className="min-h-[40px] px-4 py-2 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>
+                        {isEn ? `Start Lesson ${nextActiveDay.day}` : `Lancer Leçon ${nextActiveDay.day}`}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
                 {units.map((unit) => {
                   const firstOpenInUnit = unit.days.find((d) => !d.completed) || unit.days[0];
                   return (

@@ -727,7 +727,7 @@ export function getMeRequest(bearerToken?: string | null): Promise<{
 
 export function fetchWorkspaceDataRequest(
   bearerToken?: string | null
-): Promise<{ cvs: SavedCvHistoryItem[]; applications: CandidateApplication[] }> {
+): Promise<{ cvs: SavedCvHistoryItem[]; applications: CandidateApplication[]; academy?: AcademyState | null }> {
   return requestJson('/api/workspace/data', { method: 'GET', bearerToken });
 }
 
@@ -738,7 +738,7 @@ export function syncWorkspaceDataRequest(
     applications?: CandidateApplication[];
     locality?: string;
     accountVaultToken?: string;
-    academy?: AcademyState;
+    academy?: AcademyState | null;
   }
 ): Promise<{ ok: boolean }> {
   return requestJson('/api/workspace/sync', { body: payload, bearerToken });
@@ -1816,7 +1816,7 @@ export function refreshAcademyMediaRequest(
 
 export function completeAcademyDayRequest(
   bearerToken: string | null | undefined,
-  payload: { courseId: string; day: number }
+  payload: { courseId: string; day: number; course?: AcademyCourse }
 ): Promise<{ ok: boolean; guest?: boolean; gainedXp: number; course?: AcademyCourse; state?: AcademyState }> {
   return requestJson('/api/academy/complete-day', {
     body: payload,
@@ -2352,6 +2352,8 @@ export function languageVoiceChatTurnRequest(
     scenario: string;
     userMessage: string;
     history?: Array<{ role: 'user' | 'tutor'; text: string }>;
+    sessionSeed?: number;
+    scenarioId?: string;
     uiLanguage: AppLanguage;
   }
 ): Promise<LanguageVoiceTurnResponse> {
@@ -2360,6 +2362,12 @@ export function languageVoiceChatTurnRequest(
     bearerToken,
     timeoutMs: 12000,
   });
+}
+
+export function getLanguageTtsAudioUrl(text: string, langCode: string): string {
+  const cleanText = String(text || '').trim().slice(0, 320);
+  const cleanLang = String(langCode || 'en').trim().slice(0, 16);
+  return `/api/academy/language-tts?lang=${encodeURIComponent(cleanLang)}&text=${encodeURIComponent(cleanText)}`;
 }
 
 export function transcribeLanguageAudioRequest(

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AppLanguage } from '../types';
 import {
+  getLanguageTtsAudioUrl,
   languageVoiceChatTurnRequest,
   transcribeLanguageAudioRequest,
 } from '../utils/api';
@@ -113,16 +114,35 @@ function buildClientVoiceFallback(params: {
   scenario: string;
   userMessage: string;
   turnCount: number;
+  sessionSeed?: number;
   isEn: boolean;
 }): VoiceTurnItem {
   const isGreeting = !params.userMessage || params.userMessage === '__START__';
+  const seed = Number.isFinite(Number(params.sessionSeed)) ? Math.abs(Math.floor(Number(params.sessionSeed))) : 0;
   const map: Record<
     string,
-    { greet: string; greetTr: string; replies: Array<{ text: string; tr: string }>; chips: string[]; hint: string }
+    {
+      greets: Array<{ text: string; tr: string }>;
+      replies: Array<{ text: string; tr: string }>;
+      chips: string[];
+      hint: string;
+    }
   > = {
     en: {
-      greet: `Hello! Let's practice "${params.scenario}" in English. Can you briefly introduce yourself and your current goal?`,
-      greetTr: `Bonjour ! Pratiquons « ${params.scenario} » en anglais. Pouvez-vous vous présenter brièvement et préciser votre objectif ?`,
+      greets: [
+        {
+          text: `Hello! Ready for a quick live chat about "${params.scenario}" in English? Can you introduce yourself briefly?`,
+          tr: `Bonjour ! Prêt pour un échange en anglais sur « ${params.scenario} » ? Pouvez-vous vous présenter brièvement ?`,
+        },
+        {
+          text: `Welcome! Let's jump into "${params.scenario}". What is your main goal or focus right now?`,
+          tr: `Bienvenue ! Plongeons dans « ${params.scenario} ». Quel est votre objectif principal en ce moment ?`,
+        },
+        {
+          text: `Good to hear you! Today we practice "${params.scenario}". How is your week going so far?`,
+          tr: `Ravi de vous entendre ! Aujourd'hui pratiquons « ${params.scenario} ». Comment se passe votre semaine jusqu'ici ?`,
+        },
+      ],
       replies: [
         {
           text: `Great answer! Can you share one concrete example or project from your recent experience?`,
@@ -132,6 +152,10 @@ function buildClientVoiceFallback(params: {
           text: `Interesting! What is the main skill you want to highlight this week?`,
           tr: `Intéressant ! Quelle compétence principale souhaitez-vous mettre en avant cette semaine ?`,
         },
+        {
+          text: `Clear point! What next step are you taking this month toward your goal?`,
+          tr: `Point très clair ! Quelle prochaine étape prévoyez-vous ce mois-ci vers votre objectif ?`,
+        },
       ],
       chips: [
         'I am preparing for an international opportunity.',
@@ -140,84 +164,168 @@ function buildClientVoiceFallback(params: {
       hint: 'Articulez bien les consonnes finales et gardez un rythme posé.',
     },
     fr: {
-      greet: `Bonjour ! Pratiquons « ${params.scenario} » à l'oral. Pouvez-vous vous présenter en deux phrases ?`,
-      greetTr: `Présentez-vous en deux phrases simples.`,
+      greets: [
+        {
+          text: `Bonjour ! Pratiquons « ${params.scenario} » à l'oral. Pouvez-vous vous présenter en deux phrases ?`,
+          tr: `Présentez-vous en deux phrases simples.`,
+        },
+        {
+          text: `Bienvenue à l'oral ! Autour de « ${params.scenario} », quel objectif souhaitez-vous travailler en premier ?`,
+          tr: `Précisez votre objectif prioritaire pour cette séance.`,
+        },
+      ],
       replies: [
         {
           text: `Très bien ! Pouvez-vous préciser un résultat concret que vous avez obtenu récemment ?`,
           tr: `Développez un résultat concret récent.`,
+        },
+        {
+          text: `C'est fluide ! Quelle méthode utilisez-vous au quotidien pour progresser ?`,
+          tr: `Expliquez votre méthode quotidienne.`,
         },
       ],
       chips: ['Je développe actuellement mon projet professionnel.'],
       hint: 'Marquez clairement les liaisons naturelles.',
     },
     es: {
-      greet: `¡Hola! Vamos a practicar "${params.scenario}". ¿Puedes presentarte brevemente y contarme tu objetivo?`,
-      greetTr: `Bonjour ! Pratiquons « ${params.scenario} ». Peux-tu te présenter brièvement et expliquer ton objectif ?`,
+      greets: [
+        {
+          text: `¡Hola! Vamos a practicar "${params.scenario}". ¿Puedes presentarte brevemente y contarme tu objetivo?`,
+          tr: `Bonjour ! Pratiquons « ${params.scenario} ». Peux-tu te présenter brièvement et expliquer ton objectif ?`,
+        },
+        {
+          text: `¡Bienvenido! Imaginemos una charla real sobre "${params.scenario}". ¿Qué te motiva más esta semana?`,
+          tr: `Bienvenue ! Imaginons une vraie discussion sur « ${params.scenario} ». Qu'est-ce qui te motive le plus cette semaine ?`,
+        },
+      ],
       replies: [
         {
           text: `¡Muy bien! ¿Qué proyecto o experiencia reciente te gustaría destacar hoy?`,
           tr: `Très bien ! Quel projet ou expérience récente souhaites-tu mettre en avant aujourd'hui ?`,
+        },
+        {
+          text: `¡Excelente! ¿Y cuál es el próximo paso concreto que vas a dar este mes?`,
+          tr: `Excellent ! Et quelle est la prochaine étape concrète que tu vas franchir ce mois-ci ?`,
         },
       ],
       chips: ['Quiero hablar español con más fluidez.'],
       hint: 'Prononcez distinctement chaque voyelle (a, e, i, o, u).',
     },
     de: {
-      greet: `Hallo! Lass uns "${params.scenario}" üben. Kannst du dich kurz vorstellen?`,
-      greetTr: `Bonjour ! Entraînons-nous sur « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+      greets: [
+        {
+          text: `Hallo! Lass uns "${params.scenario}" üben. Kannst du dich kurz vorstellen?`,
+          tr: `Bonjour ! Entraînons-nous sur « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+        },
+        {
+          text: `Willkommen! Zum Thema "${params.scenario}": Was ist gerade dein wichtigstes Ziel?`,
+          tr: `Bienvenue ! Au sujet de « ${params.scenario} » : quel est ton objectif principal en ce moment ?`,
+        },
+      ],
       replies: [
         {
           text: `Sehr gut! Welches konkrete Ziel möchtest du als Nächstes erreichen?`,
           tr: `Très bien ! Quel objectif concret souhaites-tu atteindre ensuite ?`,
+        },
+        {
+          text: `Das klingt überzeugend! Kannst du mir ein Beispiel aus deinem Alltag geben?`,
+          tr: `Cela semble convaincant ! Peux-tu me donner un exemple de ton quotidien ?`,
         },
       ],
       chips: ['Ich möchte flüssiger Deutsch sprechen.'],
       hint: 'Placez le verbe conjugué en 2e position.',
     },
     ar: {
-      greet: `مرحباً! لنتدرب معاً على "${params.scenario}". هل يمكنك التعريف عن نفسك باختصار؟`,
-      greetTr: `Bonjour ! Entraînons-nous sur « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+      greets: [
+        {
+          text: `مرحباً! لنتدرب معاً على "${params.scenario}". هل يمكنك التعريف عن نفسك باختصار؟`,
+          tr: `Bonjour ! Entraînons-nous sur « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+        },
+        {
+          text: `أهلاً بك! في موضوع "${params.scenario}"، ما هو أهم هدف تعمل عليه حالياً؟`,
+          tr: `Bienvenue ! Sur le thème « ${params.scenario} », quel est l'objectif principal sur lequel tu travailles actuellement ?`,
+        },
+      ],
       replies: [
         {
           text: `أحسنت! ما هو هدفك الأساسي هذا الأسبوع؟`,
           tr: `Bravo ! Quel est ton objectif principal cette semaine ?`,
+        },
+        {
+          text: `ممتاز! هل يمكنك ذكر مثال عملي من تجربتك الأخيرة؟`,
+          tr: `Excellent ! Peux-tu citer un exemple concret de ton expérience récente ?`,
         },
       ],
       chips: ['أرغب في التحدث بطلاقة وثقة.'],
       hint: 'Marquez bien les voyelles longues (ا / و / ي).',
     },
     pt: {
-      greet: `Olá! Vamos praticar "${params.scenario}". Pode se apresentar em poucas palavras?`,
-      greetTr: `Bonjour ! Pratiquons « ${params.scenario} ». Pouvez-vous vous présenter en quelques mots ?`,
+      greets: [
+        {
+          text: `Olá! Vamos praticar "${params.scenario}" em português. Pode se apresentar em poucas palavras?`,
+          tr: `Bonjour ! Pratiquons « ${params.scenario} » en portugais. Pouvez-vous vous présenter en quelques mots ?`,
+        },
+        {
+          text: `Bem-vindo! Hoje vamos treinar "${params.scenario}". Qual é o seu principal objetivo agora?`,
+          tr: `Bienvenue ! Aujourd'hui travaillons « ${params.scenario} ». Quel est votre principal objectif maintenant ?`,
+        },
+      ],
       replies: [
         {
           text: `Excelente! Qual é o seu principal objetivo profissional este ano?`,
           tr: `Excellent ! Quel est votre principal objectif professionnel cette année ?`,
+        },
+        {
+          text: `Muito bem! Pode me contar um projeto recente do qual você se orgulha?`,
+          tr: `Très bien ! Pouvez-vous me parler d'un projet récent dont vous êtes fier ?`,
         },
       ],
       chips: ['Quero falar português com mais fluência.'],
       hint: 'Soignez les sons nasaux (« ão », « õe »).',
     },
     it: {
-      greet: `Ciao! Esercitiamoci su "${params.scenario}". Puoi presentarti brevemente?`,
-      greetTr: `Bonjour ! Pratiquons « ${params.scenario} ». Peux-tu te présenter brièvement ?`,
+      greets: [
+        {
+          text: `Ciao! Esercitiamoci su "${params.scenario}" in italiano. Puoi presentarti brevemente?`,
+          tr: `Bonjour ! Pratiquons « ${params.scenario} » en italien. Peux-tu te présenter brièvement ?`,
+        },
+        {
+          text: `Benvenuto! Oggi pratichiamo "${params.scenario}". Qual è il tuo obiettivo principale questo mese?`,
+          tr: `Bienvenue ! Aujourd'hui pratiquons « ${params.scenario} ». Quel est ton objectif principal ce mois-ci ?`,
+        },
+      ],
       replies: [
         {
           text: `Molto bene! Quale progetto recente vorresti raccontarmi?`,
           tr: `Très bien ! Quel projet récent aimerais-tu me raconter ?`,
+        },
+        {
+          text: `Ottima risposta! Qual è la sfida più interessante del tuo percorso?`,
+          tr: `Excellente réponse ! Quel est le défi le plus intéressant de ton parcours ?`,
         },
       ],
       chips: ['Voglio migliorare il mio italiano parlato.'],
       hint: 'Articulez bien les consonnes doubles et les voyelles finales.',
     },
     zh: {
-      greet: `你好！我们来用中文练习“${params.scenario}”。可以简单介绍一下自己吗？`,
-      greetTr: `Bonjour ! Pratiquons « ${params.scenario} » en mandarin. Peux-tu te présenter brièvement ?`,
+      greets: [
+        {
+          text: `你好！我们来用中文练习“${params.scenario}”。可以简单介绍一下自己吗？`,
+          tr: `Bonjour ! Pratiquons « ${params.scenario} » en mandarin. Peux-tu te présenter brièvement ?`,
+        },
+        {
+          text: `欢迎！今天围绕“${params.scenario}”练习对话。你最近最想实现的目标是什么？`,
+          tr: `Bienvenue ! Aujourd'hui pratiquons « ${params.scenario} ». Quel objectif souhaites-tu le plus atteindre récemment ?`,
+        },
+      ],
       replies: [
         {
           text: `说得很好！你这周最想提升哪方面的能力呢？`,
           tr: `Très bien dit ! Quelle compétence veux-tu développer cette semaine ?`,
+        },
+        {
+          text: `太棒了！能分享一个你最近完成的重要项目吗？`,
+          tr: `Super ! Peux-tu partager un projet important que tu as réalisé récemment ?`,
         },
       ],
       chips: ['我想提高中文口语流利度。'],
@@ -225,12 +333,13 @@ function buildClientVoiceFallback(params: {
     },
   };
   const tpl = map[params.langId] || map.en;
-  const reply = tpl.replies[params.turnCount % tpl.replies.length];
+  const greet = tpl.greets[(seed + params.turnCount) % tpl.greets.length];
+  const reply = tpl.replies[(seed + params.turnCount) % tpl.replies.length];
   return {
     id: `t_local_${Date.now()}`,
     role: 'tutor',
-    text: isGreeting ? tpl.greet : reply.text,
-    translation: isGreeting ? tpl.greetTr : reply.tr,
+    text: isGreeting ? greet.text : reply.text,
+    translation: isGreeting ? greet.tr : reply.tr,
     correctionTip: params.isEn
       ? 'Keep speaking naturally in full sentences.'
       : 'Continuez à répondre à voix haute en phrases complètes.',
@@ -238,6 +347,22 @@ function buildClientVoiceFallback(params: {
     suggestedReplies: tpl.chips,
     grammarScore: isGreeting ? 90 : 85,
   };
+}
+
+function rankBrowserVoicesForLang(voices: SpeechSynthesisVoice[], bcp47: string): SpeechSynthesisVoice[] {
+  const targetFull = bcp47.toLowerCase();
+  const langPrefix = targetFull.split('-')[0];
+  const matching = voices.filter((v) => v.lang.toLowerCase().startsWith(langPrefix));
+  const scoreVoice = (v: SpeechSynthesisVoice): number => {
+    const n = v.name.toLowerCase();
+    let s = 0;
+    if (v.lang.toLowerCase() === targetFull) s += 30;
+    if (/(natural|neural|online|wavenet|studio)/i.test(n)) s += 50;
+    if (/(google|microsoft|siri|enhanced|premium|daniel|am[eé]lie|thomas|monica|luciana|leila|tingting)/i.test(n)) s += 20;
+    if (!v.localService) s += 10;
+    return s;
+  };
+  return matching.sort((a, b) => scoreVoice(b) - scoreVoice(a));
 }
 
 export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
@@ -264,10 +389,15 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
   const [liveTranscript, setLiveTranscript] = useState<string>('');
   const [manualInput, setManualInput] = useState<string>('');
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [sessionSeed, setSessionSeed] = useState<number>(() => Math.floor(Math.random() * 10000));
+  const [micPermission, setMicPermission] = useState<'unknown' | 'prompt' | 'granted' | 'denied' | 'unsupported'>('unknown');
+  const [availableVoices, setAvailableVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [selectedVoiceName, setSelectedVoiceName] = useState<string>('');
 
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const finalTranscriptBufferRef = useRef<string>('');
   const autoHandsFreeRef = useRef<boolean>(autoHandsFree);
@@ -288,15 +418,95 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
     endScrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }, [turns]);
 
+  useEffect(() => {
+    if (typeof navigator === 'undefined') return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMicPermission('unsupported');
+      return;
+    }
+    let mounted = true;
+    const checkMic = async () => {
+      try {
+        const perm = await navigator.permissions?.query({ name: 'microphone' as PermissionName });
+        if (perm && mounted) {
+          setMicPermission(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
+          perm.onchange = () => {
+            if (!mounted) return;
+            setMicPermission(perm.state === 'granted' ? 'granted' : perm.state === 'denied' ? 'denied' : 'prompt');
+          };
+        } else if (mounted) {
+          setMicPermission('prompt');
+        }
+      } catch {
+        if (mounted) setMicPermission('prompt');
+      }
+    };
+    void checkMic();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const loadVoices = () => {
+      const all = window.speechSynthesis.getVoices();
+      if (all.length > 0) setAvailableVoices(all);
+    };
+    loadVoices();
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+    return () => {
+      window.speechSynthesis.onvoiceschanged = null;
+    };
+  }, []);
+
   const activeLang =
     TARGET_LANGUAGES.find((l) => l.id === selectedLangId) || TARGET_LANGUAGES[0];
+  const rankedVoicesForLang = rankBrowserVoicesForLang(availableVoices, activeLang.bcp47);
+
   const activeScenarioLabel =
     customTopic.trim() ||
     (isEn
       ? SCENARIOS.find((s) => s.id === scenarioId)?.labelEn || 'Conversation'
       : SCENARIOS.find((s) => s.id === scenarioId)?.labelFr || 'Conversation');
 
+  const requestNativeMicPermission = async (): Promise<boolean> => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      setMicPermission('unsupported');
+      setVoiceError(
+        isEn
+          ? 'Microphone hardware access is not supported on this device/browser.'
+          : "L'accès micro matériel n'est pas supporté sur ce navigateur."
+      );
+      return false;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      setMicPermission('granted');
+      setVoiceError(null);
+      return true;
+    } catch {
+      setMicPermission('denied');
+      setVoiceError(
+        isEn
+          ? 'Microphone access denied. Enable microphone permission in your phone or browser settings.'
+          : "Autorisation du microphone refusée. Activez le micro dans les réglages de votre téléphone ou navigateur."
+      );
+      return false;
+    }
+  };
+
   const stopAllAudioIo = () => {
+    if (audioPlayerRef.current) {
+      try {
+        audioPlayerRef.current.pause();
+        audioPlayerRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      audioPlayerRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -330,8 +540,9 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
     };
   }, []);
 
-  const speakTutorText = (text: string, bcp47: string, onDone?: () => void) => {
+  const speakWithBrowserFallback = (text: string, bcp47: string, onDone?: () => void) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text.trim()) {
+      setIsAiSpeaking(false);
       onDone?.();
       return;
     }
@@ -341,13 +552,11 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
       utter.lang = bcp47;
       utter.rate = speechRate;
 
-      const voices = window.speechSynthesis.getVoices();
-      const langPrefix = bcp47.split('-')[0].toLowerCase();
-      const matchedVoice =
-        voices.find((v) => v.lang.toLowerCase() === bcp47.toLowerCase()) ||
-        voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
-      if (matchedVoice) {
-        utter.voice = matchedVoice;
+      const ranked = rankBrowserVoicesForLang(window.speechSynthesis.getVoices(), bcp47);
+      const preferredVoice =
+        (selectedVoiceName && ranked.find((v) => v.name === selectedVoiceName)) || ranked[0];
+      if (preferredVoice) {
+        utter.voice = preferredVoice;
       }
 
       utter.onstart = () => setIsAiSpeaking(true);
@@ -366,6 +575,62 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
       setIsAiSpeaking(false);
       onDone?.();
     }
+  };
+
+  const speakTutorText = (text: string, bcp47: string, onDone?: () => void) => {
+    const trimmed = text.trim();
+    if (typeof window === 'undefined' || !trimmed) {
+      onDone?.();
+      return;
+    }
+    if (audioPlayerRef.current) {
+      try {
+        audioPlayerRef.current.pause();
+      } catch {
+        // ignore
+      }
+      audioPlayerRef.current = null;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+
+    // Prefer natural neural TTS stream for natural human-like pronunciation, with smooth browser voice fallback
+    if (trimmed.length <= 320 && !selectedVoiceName) {
+      try {
+        const audio = new Audio(getLanguageTtsAudioUrl(trimmed, bcp47));
+        audio.playbackRate = speechRate;
+        audioPlayerRef.current = audio;
+        let finished = false;
+        const cleanup = (cb?: () => void) => {
+          if (finished) return;
+          finished = true;
+          if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
+          setIsAiSpeaking(false);
+          cb?.();
+        };
+        audio.onplaying = () => setIsAiSpeaking(true);
+        audio.onended = () => cleanup(onDone);
+        audio.onerror = () => {
+          if (finished) return;
+          finished = true;
+          if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
+          speakWithBrowserFallback(trimmed, bcp47, onDone);
+        };
+        setIsAiSpeaking(true);
+        void audio.play().catch(() => {
+          if (finished) return;
+          finished = true;
+          if (audioPlayerRef.current === audio) audioPlayerRef.current = null;
+          speakWithBrowserFallback(trimmed, bcp47, onDone);
+        });
+        return;
+      } catch {
+        // Fall through cleanly to ranked browser voice
+      }
+    }
+
+    speakWithBrowserFallback(trimmed, bcp47, onDone);
   };
 
   const sendUserUtterance = async (spokenText: string) => {
@@ -393,6 +658,8 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
         scenario: activeScenarioLabel,
         userMessage: clean,
         history: nextHistory.slice(-8).map((t) => ({ role: t.role, text: t.text })),
+        sessionSeed,
+        scenarioId,
         uiLanguage: language,
       });
 
@@ -420,6 +687,7 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
         scenario: activeScenarioLabel,
         userMessage: clean,
         turnCount: nextHistory.length,
+        sessionSeed,
         isEn,
       });
       setTurns((prev) => [...prev, fallbackTurn]);
@@ -608,6 +876,11 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
     setTurns([]);
     setSessionActive(true);
     sessionActiveRef.current = true;
+    const nextSeed = sessionSeed + Math.floor(1 + Math.random() * 19);
+    setSessionSeed(nextSeed);
+    if (micPermission === 'prompt' || micPermission === 'unknown') {
+      void requestNativeMicPermission();
+    }
     setIsAiThinking(true);
 
     try {
@@ -618,6 +891,8 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
         scenario: activeScenarioLabel,
         userMessage: '__START__',
         history: [],
+        sessionSeed: nextSeed,
+        scenarioId,
         uiLanguage: language,
       });
 
@@ -645,6 +920,7 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
         scenario: activeScenarioLabel,
         userMessage: '__START__',
         turnCount: 0,
+        sessionSeed: nextSeed,
         isEn,
       });
       setTurns([fallbackOpening]);
@@ -703,6 +979,8 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
               value={selectedLangId}
               onChange={(e) => {
                 setSelectedLangId(e.target.value);
+                setSelectedVoiceName('');
+                setSessionSeed((s) => s + 1);
                 stopAllAudioIo();
                 setSessionActive(false);
               }}
@@ -745,7 +1023,10 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
             </label>
             <select
               value={scenarioId}
-              onChange={(e) => setScenarioId(e.target.value)}
+              onChange={(e) => {
+                setScenarioId(e.target.value);
+                setSessionSeed((s) => s + 1);
+              }}
               className="w-full min-h-[42px] px-3 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-xl text-[var(--text-primary)]"
             >
               {SCENARIOS.map((sc) => (
@@ -754,6 +1035,82 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
                 </option>
               ))}
             </select>
+          </div>
+        </div>
+
+        {/* Native Device Microphone Authorization & Voice Selector */}
+        <div className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-[16px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)]">
+          <div className="flex items-center gap-2.5 text-xs">
+            <div
+              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                micPermission === 'granted'
+                  ? 'bg-emerald-500/15 text-emerald-600'
+                  : micPermission === 'denied'
+                    ? 'bg-rose-500/15 text-rose-600'
+                    : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+              }`}
+            >
+              <Mic className="w-4 h-4" />
+            </div>
+            <div>
+              <p className="font-semibold text-[var(--text-primary)]">
+                {micPermission === 'granted'
+                  ? isEn
+                    ? 'Device microphone authorized'
+                    : 'Microphone natif autorisé'
+                  : micPermission === 'denied'
+                    ? isEn
+                      ? 'Microphone blocked in browser settings'
+                      : 'Micro bloqué dans les réglages navigateur'
+                    : micPermission === 'unsupported'
+                      ? isEn
+                        ? 'Microphone unavailable — use text input'
+                        : 'Micro non disponible — saisie texte active'
+                      : isEn
+                        ? 'Authorize your phone/PC microphone before speaking'
+                        : 'Autorisez le microphone natif de votre appareil pour parler en direct'}
+              </p>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                {micPermission === 'granted'
+                  ? isEn
+                    ? 'Ready for live two-way voice exchange.'
+                    : 'Prêt pour une conversation vocale bidirectionnelle fluide.'
+                  : isEn
+                    ? 'Grants clean audio capture for automatic speech recognition.'
+                    : 'Facilite la détection vocale naturelle dès votre prise de parole.'}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {micPermission !== 'granted' && micPermission !== 'unsupported' && (
+              <button
+                type="button"
+                onClick={() => void requestNativeMicPermission()}
+                className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Allow Microphone' : 'Autoriser le micro natif'}</span>
+              </button>
+            )}
+
+            {rankedVoicesForLang.length > 0 && (
+              <select
+                value={selectedVoiceName}
+                onChange={(e) => setSelectedVoiceName(e.target.value)}
+                aria-label={isEn ? 'Preferred Voice' : 'Voix préférée'}
+                className="min-h-[36px] max-w-[200px] px-2.5 py-1 text-xs bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-xl text-[var(--text-primary)] outline-none"
+              >
+                <option value="">
+                  {isEn ? 'Natural Audio Voice (Auto)' : 'Voix naturelle (Auto)'}
+                </option>
+                {rankedVoicesForLang.slice(0, 8).map((v) => (
+                  <option key={v.name} value={v.name}>
+                    {v.name.replace(/Microsoft |Google /i, '').slice(0, 28)}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
@@ -933,6 +1290,15 @@ export const LanguageVoiceStudio: React.FC<LanguageVoiceStudioProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (audioPlayerRef.current) {
+                  try {
+                    audioPlayerRef.current.pause();
+                    audioPlayerRef.current.src = '';
+                  } catch {
+                    // ignore
+                  }
+                  audioPlayerRef.current = null;
+                }
                 if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
                   window.speechSynthesis.cancel();
                 }

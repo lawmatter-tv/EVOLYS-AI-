@@ -459,57 +459,148 @@ export async function extractTextFromUpload(
   };
 }
 
-function getConfiguredOpenSourceEndpoints(): OpenSourceEndpoint[] {
+export type OpenSourceTaskRole =
+  | 'cv_architect'
+  | 'job_matcher'
+  | 'scholarship_analyst'
+  | 'polyglot_tutor'
+  | 'academy_author'
+  | 'general';
+
+function orderModelsForTaskRole(
+  provider: 'custom' | 'groq' | 'huggingface' | 'openrouter' | 'together' | 'pollinations',
+  taskRole: OpenSourceTaskRole
+): string[] {
+  if (provider === 'custom') {
+    const baseCustom = process.env.OPEN_SOURCE_AI_MODEL || '';
+    const map: Record<OpenSourceTaskRole, string[]> = {
+      cv_architect: [baseCustom || 'qwen2.5:32b', 'qwen2.5:72b', 'llama3.3:70b'],
+      job_matcher: [baseCustom || 'deepseek-r1:32b', 'qwen2.5:32b', 'llama3.3:70b'],
+      scholarship_analyst: [baseCustom || 'llama3.3:70b', 'qwen2.5:32b', 'mistral-small:24b'],
+      polyglot_tutor: [baseCustom || 'mistral-small:24b', 'gemma2:27b', 'llama3.1:8b'],
+      academy_author: [baseCustom || 'qwen2.5:32b', 'llama3.3:70b', 'mistral-small:24b'],
+      general: [baseCustom || 'qwen2.5:32b', 'llama3.3:70b', 'llama3.1:8b'],
+    };
+    return Array.from(new Set(map[taskRole].filter(Boolean)));
+  }
+
+  if (provider === 'groq') {
+    // 4 specialized OSS model families on Groq: Qwen QwQ 32B, DeepSeek-R1-Distill-Llama-70B, Llama 3.3 70B, Gemma2 / Llama 3.1
+    const map: Record<OpenSourceTaskRole, string[]> = {
+      cv_architect: ['qwen-qwq-32b', 'llama-3.3-70b-versatile'],
+      job_matcher: ['deepseek-r1-distill-llama-70b', 'llama-3.3-70b-versatile'],
+      scholarship_analyst: ['llama-3.3-70b-versatile', 'qwen-qwq-32b'],
+      polyglot_tutor: ['gemma2-9b-it', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'],
+      academy_author: ['qwen-qwq-32b', 'llama-3.3-70b-versatile'],
+      general: ['llama-3.3-70b-versatile', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
+    };
+    return map[taskRole];
+  }
+
+  if (provider === 'huggingface') {
+    // Dedicated HF OSS models: Qwen 2.5 72B (CV/Academy), DeepSeek-R1-Distill-Llama-70B (Jobs), Llama 3.3 70B (Scholarships), Mistral Small 24B / Cohere Aya Expanse 32B (Polyglot)
+    const map: Record<OpenSourceTaskRole, string[]> = {
+      cv_architect: ['Qwen/Qwen2.5-72B-Instruct', 'meta-llama/Llama-3.3-70B-Instruct'],
+      job_matcher: ['deepseek-ai/DeepSeek-R1-Distill-Llama-70B', 'Qwen/Qwen2.5-72B-Instruct'],
+      scholarship_analyst: ['meta-llama/Llama-3.3-70B-Instruct', 'Qwen/Qwen2.5-72B-Instruct'],
+      polyglot_tutor: [
+        'mistralai/Mistral-Small-24B-Instruct-2501',
+        'CohereForAI/aya-expanse-32b',
+        'meta-llama/Llama-3.3-70B-Instruct',
+      ],
+      academy_author: ['Qwen/Qwen2.5-72B-Instruct', 'mistralai/Mistral-Small-24B-Instruct-2501'],
+      general: [
+        'Qwen/Qwen2.5-72B-Instruct',
+        'meta-llama/Llama-3.3-70B-Instruct',
+        'mistralai/Mistral-Small-24B-Instruct-2501',
+      ],
+    };
+    return map[taskRole];
+  }
+
+  if (provider === 'openrouter') {
+    const map: Record<OpenSourceTaskRole, string[]> = {
+      cv_architect: ['qwen/qwen-2.5-72b-instruct:free', 'meta-llama/llama-3.3-70b-instruct:free'],
+      job_matcher: ['deepseek/deepseek-r1-0528:free', 'qwen/qwen-2.5-72b-instruct:free'],
+      scholarship_analyst: ['meta-llama/llama-3.3-70b-instruct:free', 'qwen/qwen-2.5-72b-instruct:free'],
+      polyglot_tutor: [
+        'mistralai/mistral-small-3.1-24b-instruct:free',
+        'google/gemma-3-27b-it:free',
+        'meta-llama/llama-3.3-70b-instruct:free',
+      ],
+      academy_author: ['qwen/qwen-2.5-72b-instruct:free', 'mistralai/mistral-small-3.1-24b-instruct:free'],
+      general: [
+        'meta-llama/llama-3.3-70b-instruct:free',
+        'qwen/qwen-2.5-72b-instruct:free',
+        'mistralai/mistral-small-3.1-24b-instruct:free',
+      ],
+    };
+    return map[taskRole];
+  }
+
+  if (provider === 'together') {
+    const map: Record<OpenSourceTaskRole, string[]> = {
+      cv_architect: ['Qwen/Qwen2.5-72B-Instruct-Turbo', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'],
+      job_matcher: ['deepseek-ai/DeepSeek-R1-Distill-Llama-70B', 'Qwen/Qwen2.5-72B-Instruct-Turbo'],
+      scholarship_analyst: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'Qwen/Qwen2.5-72B-Instruct-Turbo'],
+      polyglot_tutor: ['mistralai/Mistral-Small-24B-Instruct-2501', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'],
+      academy_author: ['Qwen/Qwen2.5-72B-Instruct-Turbo', 'meta-llama/Llama-3.3-70B-Instruct-Turbo'],
+      general: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'Qwen/Qwen2.5-72B-Instruct-Turbo'],
+    };
+    return map[taskRole];
+  }
+
+  // Zero-key Pollinations Open-Source pool
+  return taskRole === 'polyglot_tutor'
+    ? ['mistral', 'qwen-coder', 'openai-fast']
+    : taskRole === 'cv_architect' || taskRole === 'academy_author'
+      ? ['qwen-coder', 'openai-fast', 'mistral']
+      : taskRole === 'job_matcher'
+        ? ['deepseek', 'openai-fast', 'mistral']
+        : ['openai-fast', 'mistral'];
+}
+
+function getConfiguredOpenSourceEndpoints(
+  taskRole: OpenSourceTaskRole = 'general'
+): OpenSourceEndpoint[] {
   const endpoints: OpenSourceEndpoint[] = [];
 
   if (process.env.OPEN_SOURCE_AI_BASE_URL) {
     const rawBase = process.env.OPEN_SOURCE_AI_BASE_URL.replace(/\/+$/, '');
     const url = rawBase.endsWith('/chat/completions') ? rawBase : `${rawBase}/chat/completions`;
     endpoints.push({
-      name: 'custom-opensource',
+      name: `custom-oss-${taskRole}`,
       url,
       apiKey: process.env.OPEN_SOURCE_AI_API_KEY || 'ollama',
-      models: [
-        process.env.OPEN_SOURCE_AI_MODEL || 'qwen2.5:32b',
-        'llama3.3:70b',
-        'llama3.1:8b',
-      ],
+      models: orderModelsForTaskRole('custom', taskRole),
     });
   }
 
   if (process.env.GROQ_API_KEY) {
     endpoints.push({
-      name: 'groq-oss',
+      name: `groq-${taskRole}`,
       url: 'https://api.groq.com/openai/v1/chat/completions',
       apiKey: process.env.GROQ_API_KEY,
-      models: ['llama-3.3-70b-versatile', 'qwen-qwq-32b', 'llama-3.1-8b-instant'],
+      models: orderModelsForTaskRole('groq', taskRole),
     });
   }
 
   const hfKey = process.env.HUGGINGFACE_API_KEY || process.env.HF_TOKEN;
   if (hfKey) {
     endpoints.push({
-      name: 'huggingface-oss',
+      name: `huggingface-${taskRole}`,
       url: 'https://router.huggingface.co/v1/chat/completions',
       apiKey: hfKey,
-      models: [
-        'Qwen/Qwen2.5-72B-Instruct',
-        'meta-llama/Llama-3.3-70B-Instruct',
-        'mistralai/Mistral-Small-24B-Instruct-2501',
-      ],
+      models: orderModelsForTaskRole('huggingface', taskRole),
     });
   }
 
   if (process.env.OPENROUTER_API_KEY) {
     endpoints.push({
-      name: 'openrouter-oss',
+      name: `openrouter-${taskRole}`,
       url: 'https://openrouter.ai/api/v1/chat/completions',
       apiKey: process.env.OPENROUTER_API_KEY,
-      models: [
-        'meta-llama/llama-3.3-70b-instruct:free',
-        'qwen/qwen-2.5-72b-instruct:free',
-        'mistralai/mistral-small-3.1-24b-instruct:free',
-      ],
+      models: orderModelsForTaskRole('openrouter', taskRole),
       extraHeaders: {
         'HTTP-Referer': process.env.APP_URL || 'https://evolys.app',
         'X-Title': 'EVOLYS CV Studio',
@@ -519,22 +610,19 @@ function getConfiguredOpenSourceEndpoints(): OpenSourceEndpoint[] {
 
   if (process.env.TOGETHER_API_KEY) {
     endpoints.push({
-      name: 'together-oss',
+      name: `together-${taskRole}`,
       url: 'https://api.together.xyz/v1/chat/completions',
       apiKey: process.env.TOGETHER_API_KEY,
-      models: [
-        'meta-llama/Llama-3.3-70B-Instruct-Turbo',
-        'Qwen/Qwen2.5-72B-Instruct-Turbo',
-      ],
+      models: orderModelsForTaskRole('together', taskRole),
     });
   }
 
-  // Zero-Key Open-Source Endpoints (GPT-OSS / Mistral via Pollinations) when cooldown permits
+  // Zero-Key Open-Source Endpoints when cooldown permits
   if (Date.now() > anonymousOssCooldownUntil) {
     endpoints.push({
       name: 'gpt-oss-20b-free',
       url: 'https://text.pollinations.ai/openai',
-      models: ['openai-fast', 'mistral'],
+      models: orderModelsForTaskRole('pollinations', taskRole),
     });
   }
 
@@ -661,6 +749,7 @@ async function tryGeminiFallback(
 }
 
 export async function runResilientJsonAi(options: {
+  taskRole?: OpenSourceTaskRole;
   systemPrompt: string;
   userPrompt: string;
   inlinePart?: { inlineData: { mimeType: string; data: string } };
@@ -668,21 +757,25 @@ export async function runResilientJsonAi(options: {
   timeoutMs?: number;
   maxTotalMs?: number;
   maxAttemptsPerProvider?: number;
+  skipModels?: string[];
 }): Promise<{ data: Record<string, unknown>; engine: string } | null> {
-  const endpoints = getConfiguredOpenSourceEndpoints();
+  const taskRole: OpenSourceTaskRole = options.taskRole || 'general';
+  const endpoints = getConfiguredOpenSourceEndpoints(taskRole);
+  const skipSet = new Set((options.skipModels || []).map((m) => m.toLowerCase()));
   const temp = typeof options.temperature === 'number' ? options.temperature : 0.25;
   const deadline =
     typeof options.maxTotalMs === 'number' && options.maxTotalMs > 0
       ? Date.now() + options.maxTotalMs
       : null;
 
-  // 1. Open-source models (built-in zero-key GPT-OSS-20B or configured Ollama/Groq/HF/OpenRouter)
+  // 1. Task-specialized open-source models (Qwen / DeepSeek-R1 / Llama 3.3 / Mistral-Gemma-Aya)
   if (!options.inlinePart) {
     for (const ep of endpoints) {
+      const candidateModels = ep.models.filter((m) => !skipSet.has(m.toLowerCase()));
       const modelsToTry =
         typeof options.maxAttemptsPerProvider === 'number' && options.maxAttemptsPerProvider > 0
-          ? ep.models.slice(0, options.maxAttemptsPerProvider)
-          : ep.models;
+          ? candidateModels.slice(0, options.maxAttemptsPerProvider)
+          : candidateModels;
       for (const model of modelsToTry) {
         if (deadline !== null) {
           const remaining = deadline - Date.now();
@@ -703,7 +796,7 @@ export async function runResilientJsonAi(options: {
           );
           return { data: parsed, engine: `${ep.name}:${model}` };
         } catch {
-          // Silently rotate to next provider or deterministic engine
+          // Silently rotate to next specialized provider or deterministic engine
         }
       }
       if (deadline !== null && deadline - Date.now() < 1400) {
@@ -2377,6 +2470,21 @@ const JOB_PORTAL_HOSTS = [
   'francetravail.fr',
   'jobbank.gc.ca',
   'guichetemplois.gc.ca',
+  'jobboom.com',
+  'jobillico.com',
+  'jobup.ch',
+  'jobs.ch',
+  'jobscout24.ch',
+  'careers24.com',
+  'pnet.co.za',
+  'careerjunction.co.za',
+  'leforem.be',
+  'actiris.brussels',
+  'vdab.be',
+  'stepstone.be',
+  'stepstone.de',
+  'reed.co.uk',
+  'usajobs.gov',
   'evolys.app',
   'evolys-cv.com',
 ];
@@ -2423,6 +2531,12 @@ const PORTAL_NAMES_LOWER = new Set([
   'glassdoor',
   'france travail',
   'guichet-emplois ca',
+  'jobbank',
+  'jobup.ch',
+  'jobs.ch',
+  'careers24',
+  'pnet',
+  'careerjunction',
   'google search',
   'offre en ligne',
 ]);
@@ -2702,7 +2816,7 @@ function isSpecificJobOfferUrl(rawUrl: string): boolean {
 
     // Reject bare root homepages unless carrying an explicit job posting ID parameter
     const hasSpecificJobIdParam =
-      /([?&](?:vjk|jk|jobid|job_id|offer_id|offre|id|gh_jid|ashby_jid)=[^&]{2,}|[?&]post_type=job_listing(?:&|&amp;)p=\d+|[?&]p=\d+.*post_type=job_listing)/i.test(
+      /([?&](?:vjk|jk|jobid|job_id|offer_id|offre|id|gh_jid|ashby_jid|vacancyid|postingid|jobno)=[^&]{2,}|[?&]post_type=job_listing(?:&|&amp;)p=\d+|[?&]p=\d+.*post_type=job_listing)/i.test(
         search
       );
     if (path === '/' && !hasSpecificJobIdParam) {
@@ -3030,10 +3144,138 @@ const LOCALITY_PORTALS: LocalityPortalProfile[] = [
   {
     key: 'ca',
     label: 'Canada',
-    matchTokens: ['canada', 'montreal', 'montréal', 'quebec', 'québec', 'toronto', 'ottawa'],
-    localDomains: ['jobbank.gc.ca', 'guichetemplois.gc.ca', 'ca.indeed.com', 'jobboom.com', 'jobillico.com'],
+    matchTokens: [
+      'canada',
+      'montreal',
+      'montréal',
+      'quebec',
+      'québec',
+      'toronto',
+      'ottawa',
+      'vancouver',
+      'calgary',
+      'edmonton',
+      'laval',
+      'gatineau',
+    ],
+    localDomains: [
+      'jobbank.gc.ca',
+      'guichetemplois.gc.ca',
+      'ca.indeed.com',
+      'jobboom.com',
+      'jobillico.com',
+      'eluta.ca',
+      'workopolis.com',
+    ],
     siteQuery:
-      '(site:jobbank.gc.ca OR site:guichetemplois.gc.ca OR site:jobboom.com OR site:jobillico.com)',
+      '(site:guichetemplois.gc.ca OR site:jobbank.gc.ca OR site:jobboom.com OR site:jobillico.com OR site:ca.indeed.com)',
+  },
+  {
+    key: 'ch',
+    label: 'Suisse',
+    matchTokens: [
+      'suisse',
+      'switzerland',
+      'schweiz',
+      'geneve',
+      'genève',
+      'lausanne',
+      'zurich',
+      'zürich',
+      'berne',
+      'bern',
+      'bale',
+      'basel',
+      'fribourg',
+      'neuchatel',
+      'valais',
+    ],
+    localDomains: [
+      'jobup.ch',
+      'jobs.ch',
+      'ch.indeed.com',
+      'jobscout24.ch',
+      'talent.com',
+      'michaelpage.ch',
+      'reliefweb.int',
+    ],
+    siteQuery:
+      '(site:jobup.ch OR site:jobs.ch OR site:jobscout24.ch OR site:ch.indeed.com OR site:michaelpage.ch)',
+  },
+  {
+    key: 'za',
+    label: 'Afrique du Sud',
+    matchTokens: [
+      'afrique du sud',
+      'south africa',
+      'johannesburg',
+      'cape town',
+      'pretoria',
+      'durban',
+      'sandton',
+      'port elizabeth',
+      'gauteng',
+    ],
+    localDomains: [
+      'careers24.com',
+      'pnet.co.za',
+      'careerjunction.co.za',
+      'za.indeed.com',
+      'jobmail.co.za',
+      'offerzen.com',
+      'myjobmag.co.za',
+    ],
+    siteQuery:
+      '(site:careers24.com OR site:pnet.co.za OR site:careerjunction.co.za OR site:za.indeed.com OR site:offerzen.com)',
+  },
+  {
+    key: 'be',
+    label: 'Belgique',
+    matchTokens: ['belgique', 'belgium', 'bruxelles', 'brussels', 'liege', 'liège', 'anvers', 'namur', 'charleroi'],
+    localDomains: ['leforem.be', 'actiris.brussels', 'vdab.be', 'stepstone.be', 'be.indeed.com', 'references.be'],
+    siteQuery: '(site:leforem.be OR site:actiris.brussels OR site:vdab.be OR site:stepstone.be)',
+  },
+  {
+    key: 'uk',
+    label: 'Royaume-Uni',
+    matchTokens: ['royaume-uni', 'united kingdom', 'england', 'london', 'londres', 'manchester', 'birmingham'],
+    localDomains: ['reed.co.uk', 'totaljobs.com', 'uk.indeed.com', 'cv-library.co.uk', 'cwjobs.co.uk'],
+    siteQuery: '(site:reed.co.uk OR site:totaljobs.com OR site:uk.indeed.com OR site:cv-library.co.uk)',
+  },
+  {
+    key: 'us',
+    label: 'États-Unis',
+    matchTokens: ['etats-unis', 'états-unis', 'usa', 'united states', 'new york', 'california', 'texas', 'boston', 'chicago'],
+    localDomains: ['indeed.com', 'usajobs.gov', 'ziprecruiter.com', 'glassdoor.com', 'builtin.com'],
+    siteQuery: '(site:usajobs.gov OR site:ziprecruiter.com OR site:builtin.com OR site:indeed.com)',
+  },
+  {
+    key: 'de',
+    label: 'Allemagne',
+    matchTokens: ['allemagne', 'germany', 'deutschland', 'berlin', 'munich', 'frankfurt', 'hamburg'],
+    localDomains: ['stepstone.de', 'arbeitsagentur.de', 'de.indeed.com', 'stellenanzeigen.de'],
+    siteQuery: '(site:stepstone.de OR site:arbeitsagentur.de OR site:de.indeed.com)',
+  },
+  {
+    key: 'dz',
+    label: 'Algérie',
+    matchTokens: ['algerie', 'algérie', 'algeria', 'alger', 'oran', 'constantine'],
+    localDomains: ['emploidz.com', 'ouedkniss.com', 'emploi.nat.dz', 'novojob.com'],
+    siteQuery: '(site:emploidz.com OR site:ouedkniss.com OR site:novojob.com)',
+  },
+  {
+    key: 'ng',
+    label: 'Nigeria',
+    matchTokens: ['nigeria', 'lagos', 'abuja', 'port harcourt', 'ibadan'],
+    localDomains: ['myjobmag.com', 'jobberman.com', 'ng.indeed.com', 'hotnigerianjobs.com'],
+    siteQuery: '(site:myjobmag.com OR site:jobberman.com OR site:hotnigerianjobs.com)',
+  },
+  {
+    key: 'ke',
+    label: 'Kenya',
+    matchTokens: ['kenya', 'nairobi', 'mombasa', 'kisumu'],
+    localDomains: ['brightermonday.co.ke', 'myjobmag.co.ke', 'fuzu.com'],
+    siteQuery: '(site:brightermonday.co.ke OR site:myjobmag.co.ke OR site:fuzu.com)',
   },
 ];
 
@@ -3046,8 +3288,14 @@ function normalizeAsciiLower(value: string): string {
 
 function resolveLocalityProfile(locality: string): LocalityPortalProfile | null {
   const norm = normalizeAsciiLower(locality);
-  if (norm === 'ci' || norm.includes('cote d\'ivoire') || norm.includes('cote divoire')) {
+  if (norm === 'ci' || norm.includes("cote d'ivoire") || norm.includes('cote divoire')) {
     return LOCALITY_PORTALS.find((p) => p.key === 'ci') || null;
+  }
+  if (norm === 'ch' || norm.includes('suisse') || norm.includes('switzerland')) {
+    return LOCALITY_PORTALS.find((p) => p.key === 'ch') || null;
+  }
+  if (norm === 'za' || norm.includes('afrique du sud') || norm.includes('south africa')) {
+    return LOCALITY_PORTALS.find((p) => p.key === 'za') || null;
   }
   for (const profile of LOCALITY_PORTALS) {
     if (profile.matchTokens.some((tok) => norm.includes(normalizeAsciiLower(tok)))) {
@@ -3414,6 +3662,22 @@ function detectJobBoardSource(urlStr: string): string {
     if (host.includes('glassdoor')) return 'Glassdoor';
     if (host.includes('francetravail')) return 'France Travail';
     if (host.includes('jobbank.gc.ca') || host.includes('guichetemplois')) return 'Guichet-Emplois CA';
+    if (host.includes('jobboom')) return 'Jobboom CA';
+    if (host.includes('jobillico')) return 'Jobillico CA';
+    if (host.includes('jobup.ch')) return 'Jobup.ch';
+    if (host.includes('jobs.ch')) return 'Jobs.ch';
+    if (host.includes('jobscout24')) return 'JobScout24 CH';
+    if (host.includes('careers24')) return 'Careers24 SA';
+    if (host.includes('pnet.co.za')) return 'PNet ZA';
+    if (host.includes('careerjunction')) return 'CareerJunction ZA';
+    if (host.includes('leforem')) return 'Le Forem BE';
+    if (host.includes('actiris')) return 'Actiris BE';
+    if (host.includes('vdab')) return 'VDAB BE';
+    if (host.includes('stepstone')) return 'StepStone';
+    if (host.includes('reed.co.uk')) return 'Reed UK';
+    if (host.includes('usajobs')) return 'USAJOBS';
+    if (host.includes('myjobmag')) return 'MyJobMag';
+    if (host.includes('brightermonday')) return 'BrighterMonday';
     return host.replace(/^www\./, '');
   } catch {
     return 'Offre en ligne';
@@ -3841,15 +4105,7 @@ export async function detectCandidateJobProfile(
       : `Profil détecté : ${fallbackPrimary}${profileContext?.skills?.length ? ` · Compétences : ${profileContext.skills.slice(0, 5).join(', ')}` : ''} · Priorité locale : ${locality}`,
   };
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') return deterministic;
-
   try {
-    const ai = new GoogleGenAI({
-      apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-    });
-
     const expLines = (profileContext?.experiences || [])
       .slice(0, 4)
       .map((e) => `- ${e.role || ''} chez ${e.company || ''} (${e.period || ''})`)
@@ -3888,19 +4144,18 @@ Retourne UNIQUEMENT un objet JSON valide :
   "profileSummary": string
 }`;
 
-    const resp = await withTimeout(
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-        },
-      }),
-      6500,
-      'Gemini CV profile detection'
-    );
+    const aiRes = await runResilientJsonAi({
+      taskRole: 'job_matcher',
+      timeoutMs: 4200,
+      maxTotalMs: 5200,
+      maxAttemptsPerProvider: 1,
+      systemPrompt: isEn
+        ? 'Respond strictly with a valid JSON job-search profile matching the candidate CV.'
+        : 'Réponds strictement avec un objet JSON valide décrivant le profil professionnel exact du candidat.',
+      userPrompt: prompt,
+    });
 
-    const parsed = extractJsonObject(resp.text ?? '{}');
+    const parsed = aiRes?.data || {};
     const primaryRole = String(parsed.primaryRole || '').trim() || deterministic.primaryRole;
     const relatedRoles = Array.isArray(parsed.relatedRoles)
       ? parsed.relatedRoles.map((r) => String(r || '').trim()).filter(Boolean).slice(0, 5)
@@ -5022,7 +5277,180 @@ export async function searchWebJobsFallback(
     }
   })();
 
+  // Global Local Country Portal Patrol (Canada, Switzerland, South Africa, Côte d'Ivoire, Mali, etc.)
+  const localWebPatrolTask = (async () => {
+    const locLabel = locProfile?.label || locality || '';
+    const extraSite = extraLocalDomains
+      .slice(0, 4)
+      .map((d) => `site:${d}`)
+      .join(' OR ');
+    const siteExpr = locProfile?.siteQuery || (extraSite ? `(${extraSite})` : '');
+    const roleHint = effectiveQuery || terms.englishBoardQuery || 'emploi';
+    const ddgQueries: string[] = [];
+    if (siteExpr) {
+      ddgQueries.push(`${siteExpr} ${roleHint}`);
+      if (terms.englishBoardQuery && terms.englishBoardQuery.toLowerCase() !== roleHint.toLowerCase()) {
+        ddgQueries.push(`${siteExpr} ${terms.englishBoardQuery}`);
+      }
+    }
+    ddgQueries.push(`"${locLabel}" (offre emploi OR recrutement OR job) ${roleHint}`);
+
+    const unwrapDdgHref = (raw: string): string => {
+      let href = decodeHtmlEntities(raw || '');
+      if (href.startsWith('//')) href = `https:${href}`;
+      if (href.includes('duckduckgo.com/l/?') || href.includes('uddg=')) {
+        try {
+          const u = new URL(href.startsWith('http') ? href : `https://duckduckgo.com${href}`);
+          const uddg = u.searchParams.get('uddg');
+          if (uddg) href = uddg;
+        } catch {
+          // keep original
+        }
+      }
+      return href;
+    };
+
+    const ddgTask = Promise.allSettled(
+      ddgQueries.slice(0, 3).map(async (qStr) => {
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(qStr)}&df=y`;
+        const resp = await safeExternalFetch(ddgUrl, { headers }, 4500);
+        if (!resp.ok) return;
+        const html = await resp.text();
+        const blockRegex =
+          /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]{0,900}?(?:class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|span)>)?/gi;
+        for (const m of html.matchAll(blockRegex)) {
+          const cleanUrl = unwrapDdgHref(m[1] || '');
+          if (!cleanUrl || cleanUrl.includes('duckduckgo.com')) continue;
+          const title = decodeHtmlEntities(
+            (m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+          );
+          const snippet = decodeHtmlEntities(
+            (m[3] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+          );
+          if (!title || title.length < 4) continue;
+          const board = detectJobBoardSource(cleanUrl);
+          const scope = classifyJobScope(cleanUrl, locLabel, locality, locProfile, extraLocalDomains);
+          const company = sanitizeEmployerCompanyName({
+            rawCompany: '',
+            title,
+            description: snippet || title,
+            source: board,
+            jobUrl: cleanUrl,
+          });
+          addIfActive({
+            id: `patrol_ddg_${scrapedJobs.length + 1}`,
+            title: title.slice(0, 120),
+            company,
+            location: locLabel || locality,
+            source: board,
+            scope,
+            contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD / Temps plein',
+            publishedAt: isEn ? 'Local portal patrol' : 'Portail local vérifié',
+            summary: (snippet || `${title} — ${locLabel}`).slice(0, 240),
+            description: (snippet || `${title} (${locLabel}) — Source : ${board}`).slice(0, 2000),
+            url: cleanUrl,
+          });
+        }
+      })
+    );
+
+    // Direct HTML scrapers for Canada, Switzerland, and South Africa local portals
+    const directPortalUrls: Array<{
+      url: string;
+      base: string;
+      hrefRegex: RegExp;
+      source: string;
+      loc: string;
+    }> = [];
+    if (locProfile?.key === 'ca') {
+      const q = encodeURIComponent(effectiveQuery);
+      directPortalUrls.push(
+        {
+          url: `https://www.guichetemplois.gc.ca/jobsearch/rechercheemplois?searchstring=${q}&sort=M`,
+          base: 'https://www.guichetemplois.gc.ca',
+          hrefRegex: /href=["']((?:https?:\/\/www\.guichetemplois\.gc\.ca)?\/jobsearch\/offreemploi\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+          source: 'Guichet-Emplois Canada',
+          loc: locality || 'Canada',
+        },
+        {
+          url: `https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring=${q}&sort=M`,
+          base: 'https://www.jobbank.gc.ca',
+          hrefRegex: /href=["']((?:https?:\/\/www\.jobbank\.gc\.ca)?\/jobsearch\/jobposting\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+          source: 'Job Bank Canada',
+          loc: locality || 'Canada',
+        }
+      );
+    } else if (locProfile?.key === 'ch') {
+      const q = encodeURIComponent(effectiveQuery);
+      directPortalUrls.push(
+        {
+          url: `https://www.jobup.ch/fr/emplois/?term=${q}`,
+          base: 'https://www.jobup.ch',
+          hrefRegex: /href=["']((?:https?:\/\/www\.jobup\.ch)?\/fr\/emplois\/detail\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+          source: 'Jobup.ch',
+          loc: locality || 'Suisse',
+        },
+        {
+          url: `https://www.jobs.ch/en/vacancies/?term=${q}`,
+          base: 'https://www.jobs.ch',
+          hrefRegex: /href=["']((?:https?:\/\/www\.jobs\.ch)?\/en\/vacancies\/detail\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+          source: 'Jobs.ch',
+          loc: locality || 'Suisse',
+        }
+      );
+    } else if (locProfile?.key === 'za') {
+      const q = encodeURIComponent(terms.englishBoardQuery || effectiveQuery);
+      directPortalUrls.push(
+        {
+          url: `https://www.careers24.com/jobs/?keywords=${q}`,
+          base: 'https://www.careers24.com',
+          hrefRegex: /href=["']((?:https?:\/\/www\.careers24\.com)?\/jobs\/adverts\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+          source: 'Careers24 South Africa',
+          loc: locality || 'Afrique du Sud',
+        },
+        {
+          url: `https://www.careerjunction.co.za/jobs/results?keywords=${q}`,
+          base: 'https://www.careerjunction.co.za',
+          hrefRegex: /href=["']((?:https?:\/\/www\.careerjunction\.co\.za)?\/jobs\/view\/[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi,
+          source: 'CareerJunction ZA',
+          loc: locality || 'Afrique du Sud',
+        }
+      );
+    }
+
+    const directCountryTask = Promise.allSettled(
+      directPortalUrls.map(async (cfg) => {
+        const r = await safeExternalFetch(cfg.url, { headers }, 4500);
+        if (!r.ok) return;
+        const html = await r.text();
+        for (const m of html.matchAll(cfg.hrefRegex)) {
+          const fullUrl = m[1].startsWith('http') ? m[1] : `${cfg.base}${m[1]}`;
+          const rawTitle = decodeHtmlEntities(
+            (m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+          );
+          if (!rawTitle || rawTitle.length < 4) continue;
+          addIfActive({
+            id: `direct_loc_${scrapedJobs.length + 1}`,
+            title: rawTitle.slice(0, 120),
+            company: cfg.source,
+            location: cfg.loc,
+            source: cfg.source,
+            scope: 'local',
+            contractType: isEn ? 'Full-time / Contract' : 'CDI / CDD',
+            publishedAt: isEn ? 'Direct local portal' : 'Offre locale directe',
+            summary: `${rawTitle} — ${cfg.loc}`,
+            description: `${rawTitle} (${cfg.loc}) — Source : ${cfg.source}`,
+            url: fullUrl,
+          });
+        }
+      })
+    );
+
+    await Promise.allSettled([ddgTask, directCountryTask]);
+  })();
+
   await Promise.allSettled([
+    localWebPatrolTask,
     emploiTask,
     maliRssTask,
     educarriereTask,
@@ -7513,23 +7941,45 @@ export async function generateAcademyCourseAi(params: {
     })),
   };
 
+  const scrubAcademyInstructionLeak = (raw: unknown): string => {
+    const text = String(raw || '');
+    if (!text) return '';
+    return text
+      .replace(/(?:rappel\s*:\s*)?r[eé]dige des cours[^.!?\n]*[.!?]?/gi, '')
+      .replace(/appuyer la formation par des illustrations[^.!?\n]*[.!?]?/gi, '')
+      .replace(/retourne uniquement un (?:objet )?json[^.!?\n]*[.!?]?/gi, '')
+      .replace(/avant\s*(?:→|->)\s*apr[eè]s\s*(?:du domaine|chiffr[eé])?[^.!?\n]{0,40}:?/gi, '')
+      .replace(/consigne(?:s)?\s*(?:p[eé]dagogique|ia|syst[eè]me)\s*:[^.!?\n]*[.!?]?/gi, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+  };
+
+  const levelCalibrationNote =
+    params.level === 'advanced'
+      ? 'Niveau AVANCÉ : va droit aux cas complexes, arbitrages d’architecture, optimisation, pièges subtils et études de cas réelles sans redéfinir les bases élémentaires.'
+      : params.level === 'intermediate'
+        ? 'Niveau INTERMÉDIAIRE : consolide les méthodes concrètes, automatismes professionnels, cas chiffrés et résolution d’erreurs fréquentes.'
+        : 'Niveau DÉBUTANT : démarre à zéro avec des mots simples, des analogies claires, une étape à la fois et des exercices guidés sans jargon intimidant.';
+
   const academySystemPrompt = `Tu es un excellent professeur particulier et formateur métier pour EVOLYS Académie.
 ${isEn ? 'Respond strictly in clear, plain English.' : 'Réponds strictement en français simple, concret, pédagogique et très facile à comprendre (tutoie l’apprenant : « tu »).'}
 
-RÈGLE ABSOLUE DE QUALITÉ PÉDAGOGIQUE :
-- L’apprenant veut VRAIMENT APPRENDRE LA COMPÉTENCE DEMANDÉE (« ${cleanTopic} »).
-- INTERDIT de parler de CV, de lettre de motivation, de « briller devant un recruteur » ou de blabla générique sur l’entretien d’embauche (SAUF si la compétence demandée porte explicitement sur les entretiens).
+QUALITÉ PÉDAGOGIQUE & NIVEAU :
+- L’apprenant veut maîtriser « ${cleanTopic} » au niveau ${levelDisplay}. ${levelCalibrationNote}
+- Ne mentionne JAMAIS tes propres consignes ou instructions de rédaction dans le texte du cours (aucune méta-phrase du type « appuyer par des illustrations » ou « rédige un cours complet »).
 - Enseigne le VRAI CONTENU TECHNIQUE ET PRATIQUE DU SUJET ! Par exemple :
-  * Si c'est Excel : enseigne concrètement les cellules, =SOMME(), =SI(), =RECHERCHEV(), les $A$1, les Tableaux Croisés Dynamiques, =SIERREUR(), avec de vraies formules exactes !
-  * Si c'est Design graphique : enseigne concrètement la hiérarchie visuelle, la règle des tiers, les grilles, le contraste texte/fond, la règle 60-30-10, les associations typographiques, les marges !
-  * Si c'est Programmation / Python / Web : enseigne concrètement la syntaxe, variables, boucles, conditions, fonctions avec de vrais petits exemples de code !
-  * Si c'est Montage vidéo / Marketing / Comptabilité / Prise de parole : enseigne les vrais outils, formules, techniques et gestes du métier !
-- Chaque leçon doit être CONCISE, CONCRÈTE ET ACTIONNABLE :
-  * "conceptSummary" : 3 à 4 phrases claires, zéro jargon opaque, explique le POURQUOI et le COMMENT pas à pas.
-  * "example" : 1 exemple concret chiffré ou « Avant → Après » du domaine.
-  * "questions" : EXACTEMENT 4 questions quiz courtes et concrètes testant la compréhension réelle (avec "hint" et "explanation" en 1 phrase).
+  * Excel : vraies formules exactes (=SOMME(), =SI(), =RECHERCHEV(), $A$1, TCD, =SIERREUR()).
+  * Design graphique : hiérarchie visuelle, règle 60-30-10, grilles, contraste, marges, typographie.
+  * Programmation : vraie syntaxe, variables, boucles, conditions, fonctions concrètes.
+  * Tout autre métier : gestes terrain, formules exactes, outils et cas pratiques du domaine.
+- INTERDIT de dériver vers la rédaction de CV ou les entretiens (sauf si « ${cleanTopic} » porte dessus).
+- Chaque leçon :
+  * "conceptSummary" : 3 à 4 phrases claires et fluides expliquant le POURQUOI et le COMMENT pas à pas.
+  * "example" : 1 exemple réel concret ou chiffré tiré du terrain.
+  * "questions" : EXACTEMENT 4 questions quiz courtes testant la compréhension réelle (avec "hint" et "explanation" en 1 phrase).
 
-Structure le cours en 2 Unités (Unité 1 = jours 1 à 3 bases et méthode ; Unité 2 = jours 4 à 6 pratique avancée et cas complet), soit 6 leçons progressives adaptées au niveau (${levelDisplay}).
+Structure en 2 Unités (Unité 1 = Leçons 1 à 3 bases et méthode ; Unité 2 = Leçons 4 à 6 pratique et cas complet), soit 6 leçons progressives.
 
 Retourne UNIQUEMENT un objet JSON valide :
 {
@@ -7569,21 +8019,20 @@ Retourne UNIQUEMENT un objet JSON valide :
     }
   ]
 }
-Inclue si possible 1 question "fill_blank" (avec "snippet" contenant ___) ou "order_steps" (avec "orderedItems") par leçon pour rendre les exercices plus interactifs.`;
+Inclue si possible 1 question "fill_blank" (avec "snippet" contenant ___) ou "order_steps" (avec "orderedItems") par leçon.`;
 
   const sourceDoc = params.sourceDocument;
   const docContextBlock = sourceDoc
-    ? `\n\nDOCUMENT DE RÉFÉRENCE FOURNI (« ${sourceDoc.title} ») — TU DOIS ENSEIGNER À PARTIR DE CE CONTENU RÉEL :\nRésumé : ${sourceDoc.summary}\nConcepts clés : ${(sourceDoc.keyConcepts || []).join(', ')}\nContenu source :\n"""\n${String(sourceDoc.extractedText || '').slice(0, 7500)}\n"""`
+    ? `\n\nDOCUMENT DE RÉFÉRENCE FOURNI (« ${sourceDoc.title} ») — ENSEIGNE À PARTIR DE CE CONTENU RÉEL :\nRésumé : ${sourceDoc.summary}\nConcepts clés : ${(sourceDoc.keyConcepts || []).join(', ')}\nContenu source :\n"""\n${String(sourceDoc.extractedText || '').slice(0, 7500)}\n"""`
     : '';
   const cvTeachBlock =
     params.mode === 'teach_from_cv' && params.structuredCv
-      ? `\n\nCONTEXTE PARTAGE DE SAVOIR (CV FORMATEUR) : L'auteur maîtrise déjà ${existingSkills || cleanTopic}. Construis ce cours comme un guide terrain très concret, structuré et actionnable pour former d'autres apprenants sur ce sujet.`
+      ? `\n\nCONTEXTE PARTAGE DE SAVOIR (CV FORMATEUR) : L'auteur maîtrise déjà ${existingSkills || cleanTopic}. Construis ce cours comme un guide terrain structuré et actionnable.`
       : '';
 
-  const academyUserPrompt = `Sujet du cours complet à enseigner : ${cleanTopic}
-Niveau de l’apprenant : ${levelDisplay}
-${cleanGoal ? `Objectif précis de l’apprenant : ${cleanGoal}\n` : ''}Profil contextuel : ${roleLabel}${existingSkills ? ` (connaissances existantes : ${existingSkills})` : ''}${docContextBlock}${cvTeachBlock}
-Rappel : rédige des cours complets, concrets, clairs et immédiatement compréhensibles avec de vrais exemples pratiques chiffrés ou « Avant → Après » du domaine « ${cleanTopic} ».`;
+  const academyUserPrompt = `Sujet du cours à enseigner : ${cleanTopic}
+Niveau calibré : ${levelDisplay}
+${cleanGoal ? `Objectif visé : ${cleanGoal}\n` : ''}Profil contextuel : ${roleLabel}${existingSkills ? ` (acquis existants : ${existingSkills})` : ''}${docContextBlock}${cvTeachBlock}`;
 
   // Start non-blocking internet educational media discovery in parallel
   const webMediaPromise = discoverEducationalWebMediaAi({
@@ -7629,9 +8078,38 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     };
   }
 
-  // 1. Prefer direct Gemini 4 Hydrogen with low thinking latency & compact output
+  // 1. Specialized Open-Source Academy Author models FIRST (Qwen 2.5 72B / Llama 3.3 / DeepSeek — zero paid credits)
+  try {
+    const endpoints = getConfiguredOpenSourceEndpoints('academy_author').filter(
+      (ep) => ep.name !== 'gpt-oss-20b-free'
+    );
+    for (const ep of endpoints) {
+      for (const model of ep.models.slice(0, 2)) {
+        try {
+          const parsed = await callOpenAiCompatibleEndpoint(
+            ep,
+            model,
+            academySystemPrompt,
+            academyUserPrompt,
+            8500
+          );
+          if (Array.isArray(parsed.days) && parsed.days.length >= 4) {
+            rawCourseData = parsed;
+            break;
+          }
+        } catch {
+          // Try next specialized OSS model
+        }
+      }
+      if (rawCourseData && Array.isArray(rawCourseData.days)) break;
+    }
+  } catch {
+    rawCourseData = null;
+  }
+
+  // 2. Optional cloud fallback ONLY if open-source providers failed & key exists
   const apiKey = process.env.GEMINI_API_KEY;
-  if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+  if ((!rawCourseData || !Array.isArray(rawCourseData.days)) && apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
     try {
       const ai = new GoogleGenAI({
         apiKey,
@@ -7655,37 +8133,6 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     }
   }
 
-  // 2. Try configured fast OSS endpoints (skip slow anonymous Pollinations for large 6-day courses)
-  if (!rawCourseData || !Array.isArray(rawCourseData.days)) {
-    try {
-      const endpoints = getConfiguredOpenSourceEndpoints().filter(
-        (ep) => ep.name !== 'gpt-oss-20b-free'
-      );
-      for (const ep of endpoints) {
-        for (const model of ep.models) {
-          try {
-            const parsed = await callOpenAiCompatibleEndpoint(
-              ep,
-              model,
-              academySystemPrompt,
-              academyUserPrompt,
-              8500
-            );
-            if (Array.isArray(parsed.days)) {
-              rawCourseData = parsed;
-              break;
-            }
-          } catch {
-            // Try next endpoint or instant structured curriculum
-          }
-        }
-        if (rawCourseData && Array.isArray(rawCourseData.days)) break;
-      }
-    } catch {
-      rawCourseData = null;
-    }
-  }
-
   const webMedia = await webMediaPromise;
 
   if (rawCourseData && Array.isArray(rawCourseData.days) && rawCourseData.days.length >= 4) {
@@ -7700,16 +8147,16 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
           .map((q, qIdx) => {
             const fbQ = fb.questions[qIdx] || fb.questions[0];
             const opts = Array.isArray(q.options)
-              ? q.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
+              ? q.options.map((o) => scrubAcademyInstructionLeak(o)).filter(Boolean).slice(0, 4)
               : [];
             const validOpts = opts.length >= 2 ? opts : fbQ.options;
             const rawIdx = Number(q.correctIndex ?? 0);
             const safeIdx =
               Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < validOpts.length ? rawIdx : 0;
             const qTypeRaw = q.type;
-            const rawSnippet = typeof q.snippet === 'string' ? q.snippet.trim() : '';
+            const rawSnippet = typeof q.snippet === 'string' ? scrubAcademyInstructionLeak(q.snippet) : '';
             const rawOrdered = Array.isArray(q.orderedItems)
-              ? q.orderedItems.map((item) => String(item || '').trim()).filter(Boolean).slice(0, 5)
+              ? q.orderedItems.map((item) => scrubAcademyInstructionLeak(item)).filter(Boolean).slice(0, 5)
               : [];
 
             const qType: GeneratedAcademyQuizQuestion['type'] =
@@ -7727,13 +8174,13 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
             return {
               id: String(q.id || `d${idx + 1}_q${qIdx + 1}`),
               type: qType,
-              prompt: String(q.prompt || fbQ.prompt).trim(),
+              prompt: scrubAcademyInstructionLeak(q.prompt) || fbQ.prompt,
               ...(qType === 'fill_blank' && rawSnippet ? { snippet: rawSnippet } : {}),
               options: qType === 'order_steps' ? rawOrdered : validOpts,
               correctIndex: qType === 'order_steps' ? 0 : safeIdx,
               ...(qType === 'order_steps' ? { orderedItems: rawOrdered } : {}),
-              hint: String(q.hint || fbQ.hint).trim(),
-              explanation: String(q.explanation || fbQ.explanation).trim(),
+              hint: scrubAcademyInstructionLeak(q.hint) || fbQ.hint,
+              explanation: scrubAcademyInstructionLeak(q.explanation) || fbQ.explanation,
             };
           });
 
@@ -7744,19 +8191,17 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
 
         const cleanTakeaways =
           Array.isArray(d.keyTakeaways) && d.keyTakeaways.length > 0
-            ? d.keyTakeaways.map((k) => String(k || '').trim()).filter(Boolean).slice(0, 5)
+            ? d.keyTakeaways.map((k) => scrubAcademyInstructionLeak(k)).filter(Boolean).slice(0, 5)
             : fb.keyTakeaways;
-        const cleanTitle = String(d.title || fb.title).trim();
-        const cleanObjective = String(d.objective || fb.objective).trim();
-        const cleanConcept = String(d.conceptSummary || fb.conceptSummary).trim();
-        const cleanExample = String(d.example || fb.example).trim();
-        const cleanDrill = String(d.practicalDrill || fb.practicalDrill).trim();
-        const cleanRecap = String(d.recap || fb.recap).trim();
+        const cleanTitle = scrubAcademyInstructionLeak(d.title) || fb.title;
+        const cleanObjective = scrubAcademyInstructionLeak(d.objective) || fb.objective;
+        const cleanConcept = scrubAcademyInstructionLeak(d.conceptSummary) || fb.conceptSummary;
+        const cleanExample = scrubAcademyInstructionLeak(d.example) || fb.example;
+        const cleanDrill = scrubAcademyInstructionLeak(d.practicalDrill) || fb.practicalDrill;
+        const cleanRecap = scrubAcademyInstructionLeak(d.recap) || fb.recap;
         const unitOrder = Number(d.unitOrder) === 2 || idx >= 3 ? 2 : 1;
-        const unitTitle = String(d.unitTitle || (unitOrder === 2 ? unit2Title : unit1Title)).trim();
-        const unitDescription = String(
-          d.unitDescription || (unitOrder === 2 ? unit2Desc : unit1Desc)
-        ).trim();
+        const unitTitle = scrubAcademyInstructionLeak(d.unitTitle) || (unitOrder === 2 ? unit2Title : unit1Title);
+        const unitDescription = scrubAcademyInstructionLeak(d.unitDescription) || (unitOrder === 2 ? unit2Desc : unit1Desc);
 
         const rawSteps = Array.isArray(d.interactiveSteps) ? d.interactiveSteps : [];
         const cleanSteps: GeneratedAcademyInteractiveStep[] = rawSteps
@@ -7764,7 +8209,7 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
           .slice(0, 4)
           .map((s, sIdx) => ({
             id: String(s.id || `d${idx + 1}_s${sIdx + 1}`),
-            title: String(s.title || cleanTitle).trim().slice(0, 140),
+            title: (scrubAcademyInstructionLeak(s.title) || cleanTitle).slice(0, 140),
             visualType:
               s.visualType === 'checklist' ||
               s.visualType === 'comparison' ||
@@ -7774,13 +8219,9 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
               s.visualType === 'pitch'
                 ? s.visualType
                 : 'concept',
-            body: String(s.body || s.detail || cleanConcept).trim().slice(0, 1800),
-            promptQuestion: String(s.promptQuestion || s.actionPrompt || cleanDrill)
-              .trim()
-              .slice(0, 320),
-            revealAnswer: String(s.revealAnswer || cleanTakeaways[0] || cleanConcept)
-              .trim()
-              .slice(0, 600),
+            body: (scrubAcademyInstructionLeak(s.body || s.detail) || cleanConcept).slice(0, 1800),
+            promptQuestion: (scrubAcademyInstructionLeak(s.promptQuestion || s.actionPrompt) || cleanDrill).slice(0, 320),
+            revealAnswer: (scrubAcademyInstructionLeak(s.revealAnswer) || cleanTakeaways[0] || cleanConcept).slice(0, 600),
           }));
 
         return {
@@ -7825,19 +8266,18 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     const cleanMastery =
       Array.isArray(rawCourseData.masteryChecklist) && rawCourseData.masteryChecklist.length > 0
         ? rawCourseData.masteryChecklist
-            .map((m) => String(m || '').trim())
+            .map((m) => scrubAcademyInstructionLeak(m))
             .filter(Boolean)
             .slice(0, 5)
         : fallbackCourse.masteryChecklist;
 
     const coverInfo = pickUniqueCourseCoverFromMedia(webMedia);
     return {
-      skillTopic: String(rawCourseData.skillTopic || cleanTopic).trim(),
-      levelLabel: String(rawCourseData.levelLabel || fallbackCourse.levelLabel).trim(),
-      estimatedDuration: String(
-        rawCourseData.estimatedDuration || fallbackCourse.estimatedDuration
-      ).trim(),
-      summary: String(rawCourseData.summary || fallbackCourse.summary).trim(),
+      skillTopic: scrubAcademyInstructionLeak(rawCourseData.skillTopic) || cleanTopic,
+      levelLabel: scrubAcademyInstructionLeak(rawCourseData.levelLabel) || fallbackCourse.levelLabel,
+      estimatedDuration:
+        scrubAcademyInstructionLeak(rawCourseData.estimatedDuration) || fallbackCourse.estimatedDuration,
+      summary: scrubAcademyInstructionLeak(rawCourseData.summary) || fallbackCourse.summary,
       ...coverInfo,
       masteryChecklist: cleanMastery,
       webResources: webMedia,
@@ -7852,6 +8292,10 @@ Rappel : rédige des cours complets, concrets, clairs et immédiatement compréh
     webResources: webMedia,
     days: fallbackCourse.days.map((d, idx) => ({
       ...d,
+      conceptSummary: scrubAcademyInstructionLeak(d.conceptSummary) || d.conceptSummary,
+      example: scrubAcademyInstructionLeak(d.example) || d.example,
+      practicalDrill: scrubAcademyInstructionLeak(d.practicalDrill) || d.practicalDrill,
+      recap: scrubAcademyInstructionLeak(d.recap) || d.recap,
       animatedDiagram: buildLessonAnimatedDiagram({
         title: d.title,
         objective: d.objective,
@@ -8211,6 +8655,7 @@ Retourne UNIQUEMENT un objet JSON valide :
 }`;
 
     const aiResp = await runResilientJsonAi({
+      taskRole: 'cv_architect',
       systemPrompt: isEn
         ? 'Respond strictly with valid JSON representing an ATS-structured CV.'
         : 'Réponds strictement avec un JSON valide représentant un CV ATS structuré.',
@@ -8747,7 +9192,7 @@ Contrat : ${item.contractType}
 Détails : ${offerSummary}`;
 
       const aiResp = await withTimeout(
-        runResilientJsonAi({ systemPrompt, userPrompt }),
+        runResilientJsonAi({ taskRole: 'job_matcher', systemPrompt, userPrompt }),
         8500,
         'Auto-apply open-source draft generation'
       );
@@ -9500,10 +9945,28 @@ export async function searchScholarshipsAi(params: {
     params.refreshLive || params.forProfile || query || country || field || cvSnippet
   );
 
+  const isNonScholarshipNoise = (titleRaw: string, snippetRaw: string, urlRaw: string): boolean => {
+    const text = `${titleRaw || ''} ${snippetRaw || ''} ${urlRaw || ''}`.toLowerCase();
+    if (
+      /(?:^|\b)(?:d[eé]cret|arr[eê]t[eé]\s+(?:minist[eé]riel|num[eé]ro|n°)|conseil des ministres|limogeage|nomination\s+(?:de|du|en)|remise de dipl[oô]mes|fait divers|football|n[eé]crologie|élections?\s+l[eé]gislatives?|communiqu[eé]\s+politique)\b/i.test(
+        text
+      )
+    ) {
+      return true;
+    }
+    const hasScholarshipSignal =
+      /(bourse|bourses|scholarship|scholarships|fellowship|fellowships|grant|funding|tuition|stipend|study\s+in|exemption|exon[eé]ration|mobilit[eé]|erasmus|chevening|daad|fulbright|auf\.org|amci|mext)/i.test(
+        text
+      );
+    if (!hasScholarshipSignal) return true;
+    return false;
+  };
+
   const fetchFreeWebScholarships = async () => {
     const currentYear = new Date().getFullYear();
     const afterIso = new Date(Date.now() - 365 * 86400 * 1000).toISOString().slice(0, 19);
     const excludeOldYears = Array.from({ length: 10 }, (_, idx) => `-${currentYear - 2 - idx}`).join(' ');
+
     const collectedWeb: Array<{
       title: string;
       url: string;
@@ -9525,6 +9988,7 @@ export async function searchScholarshipsAi(params: {
       const cleanSnippet = decodeHtmlEntities(snippetRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')).trim();
       if (!cleanUrl || !cleanTitle || seenUrls.has(cleanUrl)) return;
       if (cleanUrl.includes('duckduckgo.com')) return;
+      if (isNonScholarshipNoise(cleanTitle, cleanSnippet, cleanUrl)) return;
       if (isOutdatedOpportunityRecord(cleanTitle, cleanSnippet, cleanUrl, publishedRaw)) {
         return;
       }
@@ -9543,13 +10007,14 @@ export async function searchScholarshipsAi(params: {
 
     const ddgQueries: string[] = [];
     const baseKeywords = [query, field, studyLevel, country].filter(Boolean).join(' ').trim();
+    const excludeNoise = '-"décret" -"arrêté" -"conseil des ministres" -"nomination"';
     ddgQueries.push(
       baseKeywords
-        ? `(bourse d'études OR scholarship) ${baseKeywords} (${currentYear} OR ${currentYear + 1}) ${excludeOldYears}`
-        : `bourses d'études internationales ouvertes ${profileLocality || 'Afrique'} ${currentYear} ${currentYear + 1} ${excludeOldYears}`
+        ? `("bourse d'études" OR scholarship OR fellowship) ("appel à candidatures" OR apply OR deadline OR "fully funded") ${baseKeywords} (${currentYear} OR ${currentYear + 1}) ${excludeNoise} ${excludeOldYears}`
+        : `("bourse d'études" OR scholarship) ("appel à candidatures" OR apply OR "fully funded") ${profileLocality || 'Afrique'} ${currentYear} ${currentYear + 1} ${excludeNoise} ${excludeOldYears}`
     );
     if (profileRole && !baseKeywords.toLowerCase().includes(profileRole.toLowerCase())) {
-      ddgQueries.push(`scholarship ${profileRole} ${studyLevel || 'Master'} ${currentYear} ${excludeOldYears}`);
+      ddgQueries.push(`scholarship fellowship ${profileRole} ${studyLevel || 'Master'} ("apply" OR "deadline") ${currentYear} ${excludeNoise} ${excludeOldYears}`);
     }
 
     const browserHeaders = {
@@ -9753,12 +10218,13 @@ Retourne UNIQUEMENT un objet JSON valide :
   ]
 }`;
         const aiRes = await runResilientJsonAi({
+          taskRole: 'scholarship_analyst',
           timeoutMs: 3800,
           maxTotalMs: 4600,
           maxAttemptsPerProvider: 1,
           systemPrompt: isEn
-            ? `You are an expert international scholarship advisor at EVOLYS. Convert live recent (${currentYear}/${currentYear + 1}) web findings into accurate structured scholarship records in JSON. Keep officialUrl from the provided web results and discard any old archive.`
-            : `Tu es un conseiller expert en bourses d’études chez EVOLYS. Transforme les résultats web récents (${currentYear}/${currentYear + 1}) en fiches de bourses structurées et exactes en JSON, en conservant les vraies URLs fournies et en excluant toute archive ancienne.`,
+            ? `You are an expert international scholarship advisor at EVOLYS. Convert live recent (${currentYear}/${currentYear + 1}) web findings into accurate structured scholarship records in JSON. Keep officialUrl from the provided web results and discard any old archive, decree, or non-scholarship news.`
+            : `Tu es un conseiller expert en bourses d’études chez EVOLYS. Transforme les résultats web récents (${currentYear}/${currentYear + 1}) en fiches de bourses structurées et exactes en JSON, en conservant les vraies URLs fournies et en excluant toute archive ancienne, décret ministériel ou actualité hors bourse.`,
           userPrompt: ossPrompt,
         });
 
@@ -9774,6 +10240,7 @@ Retourne UNIQUEMENT un objet JSON valide :
               const sum = String(r.fundingSummary || '').trim();
               const u = String(r.officialUrl || '').trim();
               if (!t) return false;
+              if (isNonScholarshipNoise(t, sum, u)) return false;
               return !isOutdatedOpportunityRecord(t, `${sum} ${String(r.deadlineLabel || '')}`, u);
             })
             .slice(0, 8)
@@ -9992,7 +10459,11 @@ Retourne UNIQUEMENT un JSON valide avec cette structure :
             const t = String(r.title || '').trim();
             const sum = String(r.fundingSummary || '').trim();
             const u = String(r.officialUrl || '').trim();
-            return Boolean(t) && !isOutdatedOpportunityRecord(t, `${sum} ${String(r.deadlineLabel || '')}`, u);
+            return (
+              Boolean(t) &&
+              !isNonScholarshipNoise(t, sum, u) &&
+              !isOutdatedOpportunityRecord(t, `${sum} ${String(r.deadlineLabel || '')}`, u)
+            );
           })
           .map((s, idx) => {
             const rec = s as Record<string, unknown>;
@@ -10235,6 +10706,7 @@ export async function generateScholarshipSimulationAi(params: {
 
   try {
     const aiResp = await runResilientJsonAi({
+      taskRole: 'scholarship_analyst',
       systemPrompt: isEn
         ? 'You are an expert international scholarship advisor at EVOLYS. Build a realistic application simulator for the target scholarship. Return ONLY valid JSON matching the exact schema.'
         : 'Tu es un conseiller expert en bourses d’études chez EVOLYS. Génère un simulateur réaliste de candidature pour cette bourse précise. Retourne UNIQUEMENT un JSON valide.',
@@ -10435,6 +10907,7 @@ export async function evaluateScholarshipSimulationAi(params: {
 
   try {
     const aiResp = await runResilientJsonAi({
+      taskRole: 'scholarship_analyst',
       systemPrompt: isEn
         ? 'You are a senior international scholarship committee reviewer at EVOLYS. Evaluate the candidate simulation honestly and craft a ready-to-paste motivation statement strictly grounded in their inputs and CV (never invent fake grades/awards). Return ONLY valid JSON.'
         : 'Tu es un évaluateur expert de dossiers de bourses d’études chez EVOLYS. Évalue honnêtement cette simulation et rédige un texte de motivation prêt à copier fidèle aux informations réelles du candidat (n’invente aucune note ni aucun diplôme). Retourne UNIQUEMENT un JSON valide.',
@@ -10746,6 +11219,7 @@ export async function searchOnlineFreelanceJobsAi(params: {
   if (livePool.length > 0) {
     try {
       const aiRank = await runResilientJsonAi({
+        taskRole: 'job_matcher',
         timeoutMs: 3600,
         maxTotalMs: 4400,
         maxAttemptsPerProvider: 1,
@@ -10907,12 +11381,16 @@ export async function languageVoiceChatTurnAi(params: {
   history?: Array<{ role: 'user' | 'tutor'; text: string }>;
   learnerName?: string;
   targetRole?: string;
+  sessionSeed?: number;
+  scenarioId?: string;
   uiLanguage: 'fr' | 'en';
 }): Promise<LanguageVoiceTurnResult> {
   const targetLang = String(params.targetLanguage || 'English').trim().slice(0, 40);
+  const langCode = String(params.targetLanguageCode || 'en-US').toLowerCase();
   const scenario = String(params.scenario || 'Conversation professionnelle & quotidienne').trim().slice(0, 120);
   const userMessage = String(params.userMessage || '').trim().slice(0, 900);
   const isUiEn = params.uiLanguage === 'en';
+  const sessionSeed = Number.isFinite(Number(params.sessionSeed)) ? Math.abs(Math.floor(Number(params.sessionSeed))) : 0;
   const levelLabel =
     params.level === 'advanced'
       ? 'C1 Advanced'
@@ -10927,233 +11405,16 @@ export async function languageVoiceChatTurnAi(params: {
         .join('\n')
     : '';
 
+  const previousTutorLines = Array.isArray(params.history)
+    ? params.history.filter((m) => m.role === 'tutor').map((m) => m.text.trim().toLowerCase())
+    : [];
+
   const isGreeting = !userMessage || userMessage === '__START__';
   const turnIndex = Array.isArray(params.history)
     ? params.history.filter((m) => m.role === 'user').length
     : 0;
 
-  try {
-    // Keep strictly under Vercel's 10s gateway limit (max 5.2s total AI wait) so 502 never triggers
-    const aiRes = await withTimeout(
-      runResilientJsonAi({
-        timeoutMs: 3600,
-        maxTotalMs: 5000,
-        maxAttemptsPerProvider: 1,
-        temperature: 0.7,
-        systemPrompt: `You are a warm, attentive, patient human-like spoken language tutor helping ${params.learnerName || 'a learner'} practice speaking "${targetLang}" at ${levelLabel} level.
-Scenario: ${scenario}${params.targetRole ? ` (Learner career focus: ${params.targetRole})` : ''}.
-Coaching notes language (${isUiEn ? 'English' : 'French'}) is used ONLY for "translation", "correctionTip", and "pronunciationHint".
-"replyText" and "suggestedReplies" MUST be written in natural spoken "${targetLang}".
-Keep "replyText" concise (2 to 3 natural spoken sentences) and ALWAYS end with a clear, friendly open question so the spoken conversation flows smoothly back-and-forth.
-Return ONLY valid JSON with this exact schema:
-{
-  "replyText": string,
-  "translation": string,
-  "correctionTip": string,
-  "pronunciationHint": string,
-  "suggestedReplies": string[],
-  "grammarScore": number
-}`,
-        userPrompt: isGreeting
-          ? `Start the spoken conversation in "${targetLang}" on the topic "${scenario}". Greet the learner warmly and ask your first simple, engaging question.`
-          : `Recent conversation:\n${recentHistory || '(none)'}\n\nThe learner just spoke:\n"${userMessage}"\n\nRespond naturally in "${targetLang}" to continue the dialogue, provide an accurate translation in ${isUiEn ? 'English' : 'French'}, gently correct any mistake (or praise if accurate), give 1 short pronunciation tip, and suggest 2-3 natural spoken replies in "${targetLang}".`,
-      }),
-      5400,
-      'LanguageVoiceChat'
-    );
-
-    const d = aiRes?.data;
-    if (d && typeof d.replyText === 'string' && d.replyText.trim().length >= 4) {
-      return {
-        replyText: d.replyText.trim(),
-        translation: String(d.translation || '').trim(),
-        correctionTip: String(
-          d.correctionTip ||
-            (isUiEn
-              ? 'Great effort! Keep speaking in full sentences.'
-              : 'Très bon échange ! Continuez à formuler des phrases complètes.')
-        ).trim(),
-        pronunciationHint: String(d.pronunciationHint || '').trim(),
-        suggestedReplies: Array.isArray(d.suggestedReplies)
-          ? d.suggestedReplies.map(String).filter(Boolean).slice(0, 3)
-          : [],
-        grammarScore: Math.max(45, Math.min(100, Number(d.grammarScore || 84))),
-        engine: aiRes?.engine || 'opensource-oss',
-      };
-    }
-  } catch (err) {
-    console.warn('[EVOLYS Language Voice Tutor fallback]', err instanceof Error ? err.message : err);
-  }
-
-  // Deterministic multilingual fallback so spoken practice NEVER fails even offline or when free providers are slow
-  const langLower = targetLang.toLowerCase();
-  const safeSnippet = userMessage.replace(/["<>]/g, '').trim().slice(0, 55);
-  const templates: Record<
-    string,
-    { greet: string; greetTrFr: string; replies: Array<{ text: string; trFr: string }>; chips: string[]; hint: string }
-  > = {
-    english: {
-      greet: `Hello ${params.learnerName || ''}! Nice to talk with you today. Let's practice "${scenario}". Can you tell me what you do and what your main goal is right now?`,
-      greetTrFr: `Bonjour ! Ravi de discuter avec vous aujourd'hui. Pratiquons « ${scenario} ». Pouvez-vous me présenter ce que vous faites et votre objectif principal ?`,
-      replies: [
-        {
-          text: `Thank you for sharing${safeSnippet ? ` about "${safeSnippet}"` : ''}! What specific skill or project are you focusing on most this week?`,
-          trFr: `Merci pour ce partage ! Sur quelle compétence ou quel projet précis vous concentrez-vous le plus cette semaine ?`,
-        },
-        {
-          text: `That sounds really interesting! Can you tell me about a concrete achievement you are proud of recently?`,
-          trFr: `C'est très intéressant ! Pouvez-vous me parler d'une réussite concrète dont vous êtes fier(ère) récemment ?`,
-        },
-        {
-          text: `Great point! And how do you see yourself using English in your next professional step?`,
-          trFr: `Très bon point ! Comment imaginez-vous utiliser l'anglais dans votre prochaine étape professionnelle ?`,
-        },
-      ],
-      chips: [
-        'I am currently preparing for an international opportunity.',
-        'My main goal is to improve my speaking fluency.',
-        'Could you give me a practical role-play question?',
-      ],
-      hint: 'Articulez bien les consonnes finales (ex. "goal", "work", "project") sans précipitation.',
-    },
-    french: {
-      greet: `Bonjour ${params.learnerName || ''} ! Je suis ravi d'échanger avec vous à l'oral sur « ${scenario} ». Pouvez-vous vous présenter en deux phrases ?`,
-      greetTrFr: `Accueil oral en français : présentez-vous en deux phrases simples.`,
-      replies: [
-        {
-          text: `Très bien exprimé ! Pouvez-vous me donner un exemple concret tiré de votre expérience récente ?`,
-          trFr: `Encouragement à développer un exemple concret de votre parcours.`,
-        },
-        {
-          text: `C'est une belle approche. Quel est le principal défi que vous souhaitez relever ce mois-ci ?`,
-          trFr: `Question de relance sur votre objectif prioritaire du mois.`,
-        },
-      ],
-      chips: [
-        'Je travaille actuellement sur mon parcours professionnel.',
-        'Mon objectif est de gagner en aisance à l’oral.',
-        'Pouvez-vous me proposer une mise en situation ?',
-      ],
-      hint: 'Marquez bien les liaisons naturelles et gardez un débit régulier.',
-    },
-    spanish: {
-      greet: `¡Hola! Qué gusto hablar contigo hoy. Vamos a practicar "${scenario}". ¿Puedes contarme brevemente a qué te dedicas y cuál es tu meta?`,
-      greetTrFr: `Bonjour ! Quel plaisir de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu me dire brièvement ce que tu fais et ton objectif ?`,
-      replies: [
-        {
-          text: `¡Muy bien dicho! ¿Qué experiencia o proyecto reciente te gustaría destacar hoy?`,
-          trFr: `Très bien dit ! Quelle expérience ou quel projet récent aimerais-tu mettre en avant aujourd'hui ?`,
-        },
-        {
-          text: `¡Excelente! ¿Y qué te motiva más de esta oportunidad o meta profesional?`,
-          trFr: `Excellent ! Et qu'est-ce qui te motive le plus dans cette opportunité ou cet objectif professionnel ?`,
-        },
-      ],
-      chips: [
-        'Estoy buscando nuevas oportunidades profesionales.',
-        'Quiero hablar español con más fluidez.',
-        '¿Podemos practicar una entrevista de trabajo?',
-      ],
-      hint: 'Prononcez clairement chaque voyelle (a, e, i, o, u) et roulez légèrement le « r ».',
-    },
-    german: {
-      greet: `Hallo! Schön, heute mit dir zu sprechen. Lass uns "${scenario}" üben. Kannst du dich kurz vorstellen und dein Ziel erklären?`,
-      greetTrFr: `Bonjour ! Ravi de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu te présenter brièvement et expliquer ton objectif ?`,
-      replies: [
-        {
-          text: `Das klingt sehr gut! Welches konkrete Projekt möchtest du als Nächstes umsetzen?`,
-          trFr: `Cela sonne très bien ! Quel projet concret souhaites-tu réaliser ensuite ?`,
-        },
-        {
-          text: `Sehr gut erklärt! Was motiviert dich dabei besonders?`,
-          trFr: `Très bien expliqué ! Qu'est-ce qui te motive particulièrement dans ce projet ?`,
-        },
-      ],
-      chips: [
-        'Ich arbeite an meiner beruflichen Weiterentwicklung.',
-        'Ich möchte flüssiger Deutsch sprechen.',
-        'Können wir ein Vorstellungsgespräch üben?',
-      ],
-      hint: 'Pensez à placer le verbe conjugué en 2e position dans les phrases déclaratives.',
-    },
-    arabic: {
-      greet: `مرحباً! يسعدني التحدث معك اليوم. لنتدرب معاً على "${scenario}". هل يمكنك أن تعرّف عن نفسك وعن هدفك باختصار؟`,
-      greetTrFr: `Bonjour ! Je suis ravi de parler avec toi aujourd'hui. Entraînons-nous sur « ${scenario} ». Peux-tu te présenter et préciser ton objectif brièvement ?`,
-      replies: [
-        {
-          text: `أحسنت التعبير! ما هي الخطوة أو المهارة التي تركز عليها هذا الأسبوع؟`,
-          trFr: `Très bien exprimé ! Quelle est l'étape ou la compétence sur laquelle tu te concentres cette semaine ?`,
-        },
-        {
-          text: `ممتاز! هل يمكنك إعطائي مثالاً عملياً من تجربتك الأخيرة؟`,
-          trFr: `Excellent ! Peux-tu me donner un exemple pratique de ton expérience récente ?`,
-        },
-      ],
-      chips: [
-        'أرغب في تطوير مهاراتي المهنية والتواصل بطلاقة.',
-        'أستعد حالياً لمقابلة عمل أو منحة دراسية.',
-      ],
-      hint: 'Prenez le temps de bien marquer les voyelles longues (ا / و / ي).',
-    },
-    portuguese: {
-      greet: `Olá! Que bom conversar com você hoje. Vamos praticar "${scenario}". Pode se apresentar em poucas palavras?`,
-      greetTrFr: `Bonjour ! Quel plaisir d'échanger avec vous aujourd'hui. Pratiquons « ${scenario} ». Pouvez-vous vous présenter en quelques mots ?`,
-      replies: [
-        {
-          text: `Excelente! Qual é o seu principal objetivo profissional ou acadêmico este ano?`,
-          trFr: `Excellent ! Quel est votre principal objectif professionnel ou académique cette année ?`,
-        },
-        {
-          text: `Muito bem! Pode me contar um projeto importante que você realizou recentemente?`,
-          trFr: `Très bien ! Pouvez-vous me parler d'un projet important réalisé récemment ?`,
-        },
-      ],
-      chips: [
-        'Estou buscando novas oportunidades e quero falar com fluência.',
-        'Podemos simular uma entrevista profissional?',
-      ],
-      hint: 'Soignez les sons nasaux (« ão », « õe ») en gardant une intonation fluide.',
-    },
-    italian: {
-      greet: `Ciao! Che piacere parlare con te oggi. Esercitiamoci su "${scenario}". Puoi presentarti brevemente e dirmi qual è il tuo obiettivo?`,
-      greetTrFr: `Bonjour ! Quel plaisir de parler avec toi aujourd'hui. Pratiquons « ${scenario} ». Peux-tu te présenter brièvement et me dire ton objectif ?`,
-      replies: [
-        {
-          text: `Molto bene! Quale progetto o esperienza recente vorresti raccontarmi oggi?`,
-          trFr: `Très bien ! Quel projet ou quelle expérience récente aimerais-tu me raconter aujourd'hui ?`,
-        },
-        {
-          text: `Ottima risposta! Cosa ti appassiona di più nel tuo percorso?`,
-          trFr: `Excellente réponse ! Qu'est-ce qui te passionne le plus dans ton parcours ?`,
-        },
-      ],
-      chips: [
-        'Sto preparando un colloquio professionale.',
-        'Voglio migliorare la mia fluidità in italiano.',
-      ],
-      hint: 'Articulez nettement les consonnes doubles (ex. "colloquio", "progetto") et les voyelles finales.',
-    },
-    chinese: {
-      greet: `你好！很高兴今天能和你用中文练习“${scenario}”。你可以简单介绍一下自己和你的目标吗？`,
-      greetTrFr: `Bonjour ! Ravi de pratiquer « ${scenario} » en mandarin avec toi aujourd'hui. Peux-tu te présenter brièvement et indiquer ton objectif ?`,
-      replies: [
-        {
-          text: `说得很好！你这周最想提升哪方面的能力或者项目呢？`,
-          trFr: `Très bien dit ! Quelle compétence ou quel projet souhaites-tu le plus développer cette semaine ?`,
-        },
-        {
-          text: `太棒了！能分享一个你最近完成的重要经历吗？`,
-          trFr: `Super ! Peux-tu partager une expérience importante que tu as réalisée récemment ?`,
-        },
-      ],
-      chips: [
-        '我正在准备一个新的职业机会。',
-        '我想提高我的中文口语流利度。',
-      ],
-      hint: 'Respectez les 4 tons principaux (ex. mā / má / mǎ / mà) sur les mots clés.',
-    },
-  };
-
+  const langLower = `${targetLang.toLowerCase()} ${langCode}`;
   const bucketKey =
     langLower.includes('fr')
       ? 'french'
@@ -11170,12 +11431,451 @@ Return ONLY valid JSON with this exact schema:
                 : langLower.includes('zh') || langLower.includes('chin') || langLower.includes('mand')
                   ? 'chinese'
                   : 'english';
+
+  const validateTargetLanguagePurity = (text: string): boolean => {
+    const clean = text.trim();
+    if (clean.length < 4) return false;
+    if (bucketKey === 'arabic') {
+      const arabicChars = (clean.match(/[\u0600-\u06FF]/g) || []).length;
+      const latinChars = (clean.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
+      return arabicChars >= 8 && arabicChars > latinChars * 2;
+    }
+    if (bucketKey === 'chinese') {
+      const cjkChars = (clean.match(/[\u4e00-\u9fff]/g) || []).length;
+      const latinChars = (clean.match(/[A-Za-zÀ-ÖØ-öø-ÿ]/g) || []).length;
+      return cjkChars >= 4 && cjkChars >= latinChars;
+    }
+    if (bucketKey === 'portuguese') {
+      if (/[¿¡ñ]/i.test(clean)) return false;
+      if (/\b(hola|contigo|puedes|quiero|buenos\s+d[ií]as|gracias|hablar|muy\s+bien|qué\s+gusto|bonjour|merci|comment\s+vas)\b/i.test(clean)) {
+        return false;
+      }
+      return true;
+    }
+    if (bucketKey === 'spanish') {
+      if (/\b(ol[aá]|voc[eê]|obrigado|parab[eé]ns|falar\s+com|bonjour|merci|comment\s+allez)\b/i.test(clean)) {
+        return false;
+      }
+      return true;
+    }
+    if (bucketKey === 'italian') {
+      if (/[¿¡ñ]|\b(hola|gracias|buenos\s+d[ií]as|ol[aá]|voc[eê]|obrigado|bonjour|merci|comment\s+vas)\b/i.test(clean)) {
+        return false;
+      }
+      return true;
+    }
+    if (bucketKey === 'english') {
+      if (/\b(bonjour|merci\s+beaucoup|tr[eè]s\s+bien|pouvez-vous|hola|gracias|ciao|parlare)\b/i.test(clean)) {
+        return false;
+      }
+      return true;
+    }
+    if (bucketKey === 'german') {
+      if (/[¿¡ñ]|\b(hola|gracias|bonjour|merci|ciao|voc[eê])\b/i.test(clean)) {
+        return false;
+      }
+      return true;
+    }
+    return true;
+  };
+
+  const strictLangRule =
+    bucketKey === 'arabic'
+      ? 'WRITE "replyText" AND "suggestedReplies" 100% IN MODERN ARABIC SCRIPT (العربية) ONLY. ZERO French or English words inside "replyText".'
+      : bucketKey === 'portuguese'
+        ? 'WRITE "replyText" AND "suggestedReplies" 100% IN BRAZILIAN/EUROPEAN PORTUGUESE ONLY (você, olá, tudo bem, falar). NEVER mix Spanish words (never use hola, contigo, gracias, hablar, ¿, ¡).'
+        : bucketKey === 'italian'
+          ? 'WRITE "replyText" AND "suggestedReplies" 100% IN NATURAL ITALIAN ONLY (ciao, come va, parlare, obiettivo). NEVER mix Spanish or French words.'
+          : bucketKey === 'spanish'
+            ? 'WRITE "replyText" AND "suggestedReplies" 100% IN NATURAL SPANISH ONLY. NEVER mix Portuguese or French.'
+            : bucketKey === 'german'
+              ? 'WRITE "replyText" AND "suggestedReplies" 100% IN NATURAL GERMAN ONLY.'
+              : bucketKey === 'chinese'
+                ? 'WRITE "replyText" AND "suggestedReplies" 100% IN SIMPLIFIED MANDARIN CHINESE CHARACTERS ONLY.'
+                : bucketKey === 'french'
+                  ? 'WRITE "replyText" AND "suggestedReplies" 100% IN NATURAL SPOKEN FRENCH ONLY.'
+                  : 'WRITE "replyText" AND "suggestedReplies" 100% IN NATURAL SPOKEN ENGLISH ONLY.';
+
+  const variationAngles = [
+    'Open with an original everyday situational hook and ask an intriguing question.',
+    'Play the role of a friendly colleague or recruiter reacting dynamically to the scenario.',
+    'Give an unexpected real-world micro-context (a meeting, a café, a client call, a trip) and invite a concrete answer.',
+    'Challenge the learner playfully with a realistic follow-up scenario and natural spoken idioms.',
+    'Adopt an encouraging conversational tone, varying phrasing completely from standard textbook openings.',
+  ];
+  const angleHint = variationAngles[(sessionSeed + turnIndex) % variationAngles.length];
+
+  const attemptLanguageAi = async (skipModels: string[] = []): Promise<LanguageVoiceTurnResult | null> => {
+    const aiRes = await withTimeout(
+      runResilientJsonAi({
+        taskRole: 'polyglot_tutor',
+        skipModels,
+        timeoutMs: 3600,
+        maxTotalMs: 5000,
+        maxAttemptsPerProvider: 1,
+        temperature: 0.78,
+        systemPrompt: `You are a warm, lively native human conversation partner helping ${params.learnerName || 'a learner'} practice speaking "${targetLang}" at ${levelLabel} level.
+Scenario: ${scenario}${params.targetRole ? ` (Learner career focus: ${params.targetRole})` : ''}.
+Variation direction #${sessionSeed % 17}: ${angleHint}
+CRITICAL LANGUAGE PURITY RULE:
+${strictLangRule}
+Coaching notes language (${isUiEn ? 'English' : 'French'}) is used ONLY for "translation", "correctionTip", and "pronunciationHint".
+Never repeat a phrase or question already used in the conversation history.
+Keep "replyText" concise (2 to 3 natural spoken sentences) and ALWAYS end with a lively, specific question so the conversation flows back-and-forth.
+Return ONLY valid JSON:
+{
+  "replyText": string,
+  "translation": string,
+  "correctionTip": string,
+  "pronunciationHint": string,
+  "suggestedReplies": string[],
+  "grammarScore": number
+}`,
+        userPrompt: isGreeting
+          ? `Start a fresh, non-repetitive spoken conversation strictly in "${targetLang}" (variation seed ${sessionSeed}) on the topic "${scenario}". Greet naturally and ask an original opening question.`
+          : `Recent conversation:\n${recentHistory || '(none)'}\n\nThe learner just spoke:\n"${userMessage}"\n\nRespond naturally strictly in "${targetLang}" (zero words from other languages!) continuing the dialogue cleanly, translate into ${isUiEn ? 'English' : 'French'}, gently correct or praise, give 1 short pronunciation tip, and suggest 2-3 varied spoken replies strictly in "${targetLang}".`,
+      }),
+      5200,
+      'LanguageVoiceChat'
+    );
+
+    const d = aiRes?.data;
+    if (!d || typeof d.replyText !== 'string') return null;
+    const reply = d.replyText.trim();
+    const isDuplicate = previousTutorLines.includes(reply.toLowerCase());
+    if (!validateTargetLanguagePurity(reply) || isDuplicate) {
+      return null;
+    }
+
+    const cleanChips = Array.isArray(d.suggestedReplies)
+      ? d.suggestedReplies.map(String).filter((s) => validateTargetLanguagePurity(s)).slice(0, 3)
+      : [];
+
+    return {
+      replyText: reply,
+      translation: String(d.translation || '').trim(),
+      correctionTip: String(
+        d.correctionTip ||
+          (isUiEn
+            ? 'Great effort! Keep speaking naturally in full sentences.'
+            : 'Très bon échange ! Continuez à formuler des phrases complètes.')
+      ).trim(),
+      pronunciationHint: String(d.pronunciationHint || '').trim(),
+      suggestedReplies: cleanChips,
+      grammarScore: Math.max(45, Math.min(100, Number(d.grammarScore || 86))),
+      engine: aiRes?.engine || 'opensource-oss',
+    };
+  };
+
+  try {
+    const firstTry = await attemptLanguageAi();
+    if (firstTry) return firstTry;
+    // Retry once with another model family if language purity or duplication check rejected the first reply
+    const secondTry = await attemptLanguageAi(['google/gemma-2-27b-it', 'mistralai/Mistral-Small-24B-Instruct-2501']);
+    if (secondTry) return secondTry;
+  } catch (err) {
+    console.warn('[EVOLYS Language Voice Tutor fallback]', err instanceof Error ? err.message : err);
+  }
+
+  // Varied multilingual fallback banks (5+ openers & 5+ follow-ups per language, indexed by sessionSeed + turnIndex)
+  const safeSnippet = userMessage.replace(/["<>]/g, '').trim().slice(0, 50);
+  const templates: Record<
+    string,
+    {
+      greets: Array<{ text: string; trFr: string }>;
+      replies: Array<{ text: string; trFr: string }>;
+      chips: string[];
+      hint: string;
+    }
+  > = {
+    english: {
+      greets: [
+        {
+          text: `Hey ${params.learnerName || 'there'}! Ready for a quick live chat about "${scenario}"? How is your day going so far?`,
+          trFr: `Salut ! Prêt pour un échange en direct sur « ${scenario} » ? Comment se passe ta journée jusqu'ici ?`,
+        },
+        {
+          text: `Welcome! Imagine we just met during a session on "${scenario}". What brings you here today?`,
+          trFr: `Bienvenue ! Imagine que nous venons de nous rencontrer autour de « ${scenario} ». Qu'est-ce qui t'amène aujourd'hui ?`,
+        },
+        {
+          text: `Good to hear your voice! For "${scenario}", what is one thing you would love to explain confidently in English today?`,
+          trFr: `Ravi de t'entendre ! Pour « ${scenario} », quel point aimerais-tu savoir expliquer avec aisance en anglais aujourd'hui ?`,
+        },
+      ],
+      replies: [
+        {
+          text: `That makes total sense${safeSnippet ? ` regarding "${safeSnippet}"` : ''}! What concrete step are you taking next on that?`,
+          trFr: `Tout à fait logique ! Quelle est ta prochaine étape concrète sur ce point ?`,
+        },
+        {
+          text: `Love that perspective! Could you walk me through a real example from your recent experience?`,
+          trFr: `J'aime beaucoup cette approche ! Peux-tu me raconter un exemple concret de ton expérience récente ?`,
+        },
+        {
+          text: `Clear and natural! If someone asked you why this matters in 20 seconds, what would you say?`,
+          trFr: `Clair et naturel ! Si on te demandait pourquoi c'est important en 20 secondes, que répondrais-tu ?`,
+        },
+        {
+          text: `Nice phrasing! And how do you usually handle a tight deadline or challenge in this situation?`,
+          trFr: `Belle tournure ! Comment gères-tu habituellement un délai serré ou un imprévu dans ce cas ?`,
+        },
+      ],
+      chips: [
+        'I am focusing on speaking more smoothly in real meetings.',
+        'Recently I led a practical project from start to finish.',
+        'Could you test me with a follow-up question?',
+      ],
+      hint: 'Articulez bien les consonnes finales (ex. "goal", "work", "project") en gardant un rythme posé.',
+    },
+    french: {
+      greets: [
+        {
+          text: `Bonjour ${params.learnerName || ''} ! Ravi de t'accueillir pour notre échange sur « ${scenario} ». Comment résumerais-tu ton actualité en deux phrases ?`,
+          trFr: `Ouverture naturelle de l'échange oral sur ton actualité.`,
+        },
+        {
+          text: `Salut ! Mettons-nous en situation réelle autour de « ${scenario} ». Quel sujet aimerais-tu aborder en premier aujourd'hui ?`,
+          trFr: `Mise en situation directe pour lancer la conversation.`,
+        },
+        {
+          text: `Bienvenue à l'oral ! Dans le cadre de « ${scenario} », qu'est-ce qui te motive le plus cette semaine ?`,
+          trFr: `Question d'accroche sur ta motivation actuelle.`,
+        },
+      ],
+      replies: [
+        {
+          text: `Très clair ! Peux-tu illustrer ce point avec un exemple vécu récemment ?`,
+          trFr: `Relance pour détailler un exemple vécu.`,
+        },
+        {
+          text: `Excellente remarque. Comment as-tu organisé tes priorités pour obtenir ce résultat ?`,
+          trFr: `Question sur ta méthode et ton organisation.`,
+        },
+        {
+          text: `C'est fluide et convaincant ! Et quelle compétence souhaites-tu renforcer en priorité ensuite ?`,
+          trFr: `Relance sur ta prochaine priorité de progression.`,
+        },
+      ],
+      chips: [
+        'Je prépare actuellement un nouveau projet professionnel.',
+        'Mon objectif est de gagner en spontanéité à l’oral.',
+        'Pouvez-vous me poser une question plus exigeante ?',
+      ],
+      hint: 'Marquez doucement les liaisons naturelles et respirez entre vos propositions.',
+    },
+    spanish: {
+      greets: [
+        {
+          text: `¡Hola! Qué alegría practicar contigo hoy sobre "${scenario}". ¿Cómo te ha ido el día y qué te gustaría lograr aquí?`,
+          trFr: `Bonjour ! Quel plaisir de pratiquer avec toi aujourd'hui sur « ${scenario} ». Comment s'est passée ta journée et que veux-tu réussir ici ?`,
+        },
+        {
+          text: `¡Bienvenido! Imaginemos una charla real sobre "${scenario}". ¿Cómo te presentarías en treinta segundos?`,
+          trFr: `Bienvenue ! Imaginons une vraie discussion sur « ${scenario} ». Comment te présenterais-tu en trente secondes ?`,
+        },
+        {
+          text: `¡Buenas! Listo para conversar en español sobre "${scenario}"? ¿Cuál es tu meta principal este mes?`,
+          trFr: `Salut ! Prêt(e) à discuter en espagnol sur « ${scenario} » ? Quel est ton objectif principal ce mois-ci ?`,
+        },
+      ],
+      replies: [
+        {
+          text: `¡Excelente explicación! ¿Qué proyecto o experiencia reciente te hace sentir más orgulloso?`,
+          trFr: `Excellente explication ! De quel projet ou expérience récente es-tu le plus fier ?`,
+        },
+        {
+          text: `¡Me encanta esa idea! ¿Cómo la pondrías en práctica esta misma semana?`,
+          trFr: `J'adore cette idée ! Comment la mettrais-tu en pratique dès cette semaine ?`,
+        },
+        {
+          text: `¡Muy fluido! ¿Y cuál dirías que fue el mayor reto que superaste últimamente?`,
+          trFr: `Très fluide ! Et quel a été selon toi le plus grand défi que tu as relevé dernièrement ?`,
+        },
+      ],
+      chips: [
+        'Estoy preparando nuevas oportunidades profesionales.',
+        'Quiero ganar mucha más soltura al hablar español.',
+        '¿Podemos simular una situación real de trabajo?',
+      ],
+      hint: 'Prononcez distinctement chaque voyelle (a, e, i, o, u) et soignez l’accent tonique.',
+    },
+    german: {
+      greets: [
+        {
+          text: `Hallo! Schön, heute mit dir über "${scenario}" zu sprechen. Wie läuft dein Tag bisher und was ist dein Ziel?`,
+          trFr: `Bonjour ! Ravi de parler avec toi de « ${scenario} ». Comment se passe ta journée et quel est ton objectif ?`,
+        },
+        {
+          text: `Willkommen zur Sprachpraxis! Zum Thema "${scenario}": Kannst du dich kurz auf Deutsch vorstellen?`,
+          trFr: `Bienvenue en pratique orale ! Sur le thème « ${scenario} », peux-tu te présenter brièvement en allemand ?`,
+        },
+      ],
+      replies: [
+        {
+          text: `Das klingt wirklich überzeugend! Welches konkrete Projekt planst du als Nächstes?`,
+          trFr: `C'est vraiment convaincant ! Quel projet concret prévois-tu ensuite ?`,
+        },
+        {
+          text: `Sehr gut formuliert! Was war dabei deine wichtigste Erfahrung?`,
+          trFr: `Très bien formulé ! Quelle a été ton expérience la plus importante sur ce sujet ?`,
+        },
+        {
+          text: `Prima! Und wie gehst du typischerweise mit neuen Herausforderungen um?`,
+          trFr: `Super ! Et comment gères-tu habituellement les nouveaux défis ?`,
+        },
+      ],
+      chips: [
+        'Ich arbeite gerade an meiner beruflichen Weiterentwicklung.',
+        'Ich möchte sicherer und flüssiger Deutsch sprechen.',
+        'Können wir ein kurzes Rollenspiel machen?',
+      ],
+      hint: 'Placez toujours le verbe conjugué en 2e position dans les phrases simples.',
+    },
+    arabic: {
+      greets: [
+        {
+          text: `مرحباً بك! يسعدني التحدث معك باللغة العربية اليوم حول "${scenario}". كيف تسير أمورك، وهل يمكنك التعريف بنفسك باختصار؟`,
+          trFr: `Bienvenue ! Je suis ravi de parler arabe avec toi aujourd'hui autour de « ${scenario} ». Comment vas-tu et peux-tu te présenter brièvement ?`,
+        },
+        {
+          text: `أهلاً وسهلاً! لنتخيل أننا في حوار حقيقي حول "${scenario}". ما هو أهم هدف تسعى لتحقيقه هذا الشهر؟`,
+          trFr: `Bienvenue ! Imaginons un vrai échange sur « ${scenario} ». Quel est le principal objectif que tu souhaites atteindre ce mois-ci ?`,
+        },
+        {
+          text: `تحية طيبة! جاهز للتدرب على المحادثة حول "${scenario}"؟ أخبرني في جملتين عن مجالك الحالي.`,
+          trFr: `Bonjour ! Prêt à pratiquer la conversation sur « ${scenario} » ? Parle-moi en deux phrases de ton domaine actuel.`,
+        },
+      ],
+      replies: [
+        {
+          text: `أحسنت التعبير! هل يمكنك أن تعطيني مثالاً عملياً من تجربتك الأخيرة؟`,
+          trFr: `Très bien exprimé ! Peux-tu me donner un exemple concret de ton expérience récente ?`,
+        },
+        {
+          text: `فكرة رائعة وواضحة جداً! ما هي الخطوة التالية التي تخطط لتنفيذها هذا الأسبوع؟`,
+          trFr: `Excellente idée très claire ! Quelle est la prochaine étape que tu prévois cette semaine ?`,
+        },
+        {
+          text: `ممتاز! وكيف تتعامل عادةً مع التحديات أو ضغط العمل في هذا المجال؟`,
+          trFr: `Excellent ! Comment gères-tu habituellement les défis ou la pression dans ce domaine ?`,
+        },
+      ],
+      chips: [
+        'أرغب في التحدث باللغة العربية بطلاقة وثقة أكبر.',
+        'أعمل حالياً على تطوير مشروعي ومساري المهني.',
+        'هل يمكنك طرح سؤال تطبيقي لمقابلة عمل؟',
+      ],
+      hint: 'Articulez distinctement les consonnes emphatiques (ص، ض، ط، ظ) et les voyelles longues.',
+    },
+    portuguese: {
+      greets: [
+        {
+          text: `Olá! Que ótimo conversar em português com você hoje sobre "${scenario}". Como está sendo o seu dia até agora?`,
+          trFr: `Bonjour ! Quel plaisir de parler portugais avec vous aujourd'hui à propos de « ${scenario} ». Comment se passe votre journée jusqu'ici ?`,
+        },
+        {
+          text: `Bem-vindo! Vamos imaginar uma conversa real sobre "${scenario}". Pode me contar brevemente o que você faz hoje?`,
+          trFr: `Bienvenue ! Imaginons une vraie conversation sur « ${scenario} ». Pouvez-vous me dire brièvement ce que vous faites aujourd'hui ?`,
+        },
+        {
+          text: `Oi, tudo bem? Hoje vamos praticar "${scenario}" em português natural. Qual é o seu principal objetivo agora?`,
+          trFr: `Salut, ça va ? Aujourd'hui pratiquons « ${scenario} » en portugais naturel. Quel est votre objectif principal en ce moment ?`,
+        },
+      ],
+      replies: [
+        {
+          text: `Muito bem explicado! Pode me dar um exemplo prático de um projeto recente seu?`,
+          trFr: `Très bien expliqué ! Pouvez-vous me donner un exemple concret d'un de vos projets récents ?`,
+        },
+        {
+          text: `Excelente ponto de vista! Qual foi o maior aprendizado que você tirou dessa experiência?`,
+          trFr: `Excellent point de vue ! Quel a été le plus grand apprentissage tiré de cette expérience ?`,
+        },
+        {
+          text: `Ótima fluência! E qual passo concreto você pretende dar nesta semana?`,
+          trFr: `Belle fluidité ! Et quelle étape concrète comptez-vous franchir cette semaine ?`,
+        },
+      ],
+      chips: [
+        'Estou me preparando para novas oportunidades profissionais.',
+        'Quero falar português com mais naturalidade e confiança.',
+        'Podemos simular uma entrevista em português?',
+      ],
+      hint: 'Soignez les voyelles nasales (« ão », « õe ») et la prononciation douce du « r » initial.',
+    },
+    italian: {
+      greets: [
+        {
+          text: `Ciao! Che piacere parlare in italiano con te oggi su "${scenario}". Come va la tua giornata finora?`,
+          trFr: `Salut ! Quel plaisir de parler italien avec toi aujourd'hui autour de « ${scenario} ». Comment se passe ta journée jusqu'ici ?`,
+        },
+        {
+          text: `Benvenuto! Immaginiamo una conversazione reale su "${scenario}". Puoi presentarti in due frasi?`,
+          trFr: `Bienvenue ! Imaginons une vraie conversation sur « ${scenario} ». Peux-tu te présenter en deux phrases ?`,
+        },
+        {
+          text: `Salve! Pronti per esercitarci in italiano su "${scenario}"? Qual è il tuo obiettivo principale questo mese?`,
+          trFr: `Bonjour ! Prêt à pratiquer l'italien sur « ${scenario} » ? Quel est ton objectif principal ce mois-ci ?`,
+        },
+      ],
+      replies: [
+        {
+          text: `Molto chiaro! Puoi raccontarmi un esempio concreto dalla tua esperienza recente?`,
+          trFr: `Très clair ! Peux-tu me raconter un exemple concret tiré de ton expérience récente ?`,
+        },
+        {
+          text: `Ottima risposta! Cosa ti motiva di più in questo percorso?`,
+          trFr: `Excellente réponse ! Qu'est-ce qui te motive le plus dans ce parcours ?`,
+        },
+        {
+          text: `Bravo, suona molto naturale! Qual è il prossimo passo su cui stai lavorando?`,
+          trFr: `Bravo, cela sonne très naturel ! Quelle est la prochaine étape sur laquelle tu travailles ?`,
+        },
+      ],
+      chips: [
+        'Sto preparando un colloquio di lavoro importante.',
+        'Voglio migliorare la mia fluidità quando parlo italiano.',
+        'Possiamo fare una breve simulazione pratica?',
+      ],
+      hint: 'Marquez nettement les consonnes doubles (ex. "colloquio", "progetto") et les voyelles finales.',
+    },
+    chinese: {
+      greets: [
+        {
+          text: `你好！很高兴今天能和你一起用中文练习“${scenario}”。你今天过得怎么样？可以先简单介绍一下自己吗？`,
+          trFr: `Bonjour ! Ravi de pratiquer « ${scenario} » en mandarin avec toi aujourd'hui. Comment se passe ta journée et peux-tu te présenter brièvement ?`,
+        },
+        {
+          text: `欢迎你！我们现在围绕“${scenario}”进行真实对话练习。你最近最想提升的目标是什么？`,
+          trFr: `Bienvenue ! Pratiquons un vrai dialogue autour de « ${scenario} ». Quel objectif souhaites-tu le plus atteindre récemment ?`,
+        },
+      ],
+      replies: [
+        {
+          text: `表达得很棒！你能结合最近的一个实际经历举个例子吗？`,
+          trFr: `Très bien exprimé ! Peux-tu donner un exemple concret d'une expérience récente ?`,
+        },
+        {
+          text: `太好了！这周你打算先迈出哪一步呢？`,
+          trFr: `Super ! Quelle première étape comptes-tu entreprendre cette semaine ?`,
+        },
+      ],
+      chips: [
+        '我正在积极准备一个新的职业机会。',
+        '我想提高中文口语的自然流利度。',
+      ],
+      hint: 'Respectez les 4 tons principaux (mā / má / mǎ / mà) pour chaque syllabe.',
+    },
+  };
+
   const tpl = templates[bucketKey];
-  const pickReply = tpl.replies[turnIndex % tpl.replies.length];
+  const pickGreet = tpl.greets[(sessionSeed + turnIndex) % tpl.greets.length];
+  const pickReply = tpl.replies[(sessionSeed + turnIndex) % tpl.replies.length];
 
   return {
-    replyText: isGreeting ? tpl.greet : pickReply.text,
-    translation: isGreeting ? tpl.greetTrFr : pickReply.trFr,
+    replyText: isGreeting ? pickGreet.text : pickReply.text,
+    translation: isGreeting ? pickGreet.trFr : pickReply.trFr,
     correctionTip: isGreeting
       ? isUiEn
         ? 'Speak naturally using the microphone button whenever you are ready.'
@@ -11185,7 +11885,7 @@ Return ONLY valid JSON with this exact schema:
         : 'Bonne fluidité ! Ajoutez un détail concret ou une précision temporelle dans votre prochaine réponse.',
     pronunciationHint: tpl.hint,
     suggestedReplies: tpl.chips,
-    grammarScore: isGreeting ? 90 : 84,
+    grammarScore: isGreeting ? 90 : 85,
     engine: 'evolys-voice-coach',
   };
 }

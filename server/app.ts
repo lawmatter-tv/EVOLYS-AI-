@@ -13349,8 +13349,9 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
   }
 
   // --- SKILL ACADEMY (DUOLINGO-STYLE PROGRESSIVE SKILL PATHS, ZERO-LOGIN COMPATIBLE) ---
-  app.get('/api/academy/state', (req: AuthenticatedRequest, res: Response) => {
+  app.get('/api/academy/state', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const uid = resolveOptionalAuthUid(req);
       if (!uid) {
         res.json({
@@ -13466,6 +13467,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       if (!store.academyDocuments) store.academyDocuments = {};
       store.academyDocuments[docId] = doc;
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_academy_update', { docId });
 
       res.json({ ok: true, document: stripDocumentForClient(doc) });
@@ -13474,8 +13476,9 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.delete('/api/academy/documents/:docId', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/academy/documents/:docId', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const uid = req.authUid!;
       const docId = String(req.params.docId || '').trim();
@@ -13494,6 +13497,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       }
       delete store.academyDocuments[docId];
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_academy_update', { deletedDocId: docId });
       res.json({ ok: true });
     } catch (err) {
@@ -13582,8 +13586,9 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.post('/api/academy/community/publish', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/community/publish', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const uid = req.authUid!;
       const user = store.users[uid];
@@ -13611,6 +13616,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       const communityCourse = publishCourseToCommunityStore(store, uid, user, targetCourse);
       store.academy[uid] = state;
       writeStore(store);
+      await flushStoreToCloud(store);
       emitAdminEvent('admin_academy_update', { communityId: communityCourse.id });
 
       res.json({ ok: true, communityCourse, course: targetCourse, state });
@@ -13619,8 +13625,9 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.post('/api/academy/community/:communityId/enroll', requireActiveSubscription, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/community/:communityId/enroll', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const communityId = String(req.params.communityId || '').trim();
       const entry = store.academyCommunityCourses?.[communityId];
@@ -13658,6 +13665,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       };
       store.academy[uid] = nextState;
       writeStore(store);
+      await flushStoreToCloud(store);
 
       res.json({
         ok: true,
@@ -13670,8 +13678,9 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.delete('/api/academy/community/:communityId', requireBearerAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/academy/community/:communityId', requireBearerAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      await ensureStoreHydrated();
       const store = readStore();
       const uid = req.authUid!;
       const communityId = String(req.params.communityId || '').trim();
@@ -13690,6 +13699,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       }
       delete store.academyCommunityCourses[communityId];
       writeStore(store);
+      await flushStoreToCloud(store);
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
@@ -13710,6 +13720,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
 
       const uid = resolveOptionalAuthUid(req);
       if (uid && courseId) {
+        await ensureStoreHydrated();
         const store = readStore();
         const state = store.academy[uid];
         const target = state?.courses.find((c) => c.id === courseId);
@@ -13729,6 +13740,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           });
           target.updatedAt = new Date().toISOString();
           writeStore(store);
+          await flushStoreToCloud(store);
         }
       }
 
@@ -13976,6 +13988,12 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
         user = uid ? store.users[uid] : undefined;
       }
 
+      const sessionSeed = Number.isFinite(Number(req.body?.sessionSeed))
+        ? Math.abs(Math.floor(Number(req.body.sessionSeed)))
+        : undefined;
+      const scenarioId =
+        typeof req.body?.scenarioId === 'string' ? req.body.scenarioId.trim().slice(0, 64) : undefined;
+
       const result = await languageVoiceChatTurnAi({
         targetLanguage,
         targetLanguageCode,
@@ -13985,6 +14003,8 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
         history,
         learnerName: user ? `${user.firstName || ''} ${user.lastName || ''}`.trim() : undefined,
         targetRole: user?.targetRole || undefined,
+        sessionSeed,
+        scenarioId,
         uiLanguage,
       });
 
@@ -13999,12 +14019,81 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           scenario,
           userMessage,
           history,
+          sessionSeed: Number.isFinite(Number(req.body?.sessionSeed))
+            ? Math.abs(Math.floor(Number(req.body.sessionSeed)))
+            : undefined,
           uiLanguage,
         });
         res.json(safeFallback);
       } catch (innerErr) {
         handleApiError(res, innerErr);
       }
+    }
+  });
+
+  app.get('/api/academy/language-tts', async (req: Request, res: Response) => {
+    try {
+      const rawText = String(req.query?.text || '').trim().slice(0, 320);
+      const rawLang = String(req.query?.lang || 'en').trim().toLowerCase();
+      if (!rawText) {
+        res.status(400).json({ error: 'Texte requis.' });
+        return;
+      }
+      const allowedLangMap: Record<string, string> = {
+        en: 'en',
+        'en-us': 'en',
+        'en-gb': 'en',
+        fr: 'fr',
+        'fr-fr': 'fr',
+        es: 'es',
+        'es-es': 'es',
+        de: 'de',
+        'de-de': 'de',
+        ar: 'ar',
+        'ar-sa': 'ar',
+        pt: 'pt',
+        'pt-br': 'pt',
+        'pt-pt': 'pt',
+        it: 'it',
+        'it-it': 'it',
+        zh: 'zh-CN',
+        'zh-cn': 'zh-CN',
+      };
+      const baseLang = rawLang.split(/[-_]/)[0];
+      const tl = allowedLangMap[rawLang] || allowedLangMap[baseLang] || 'en';
+      const ttsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(tl)}&q=${encodeURIComponent(rawText)}`;
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const upstream = await fetch(ttsUrl, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+            Referer: 'https://translate.google.com/',
+          },
+        });
+        clearTimeout(timer);
+        if (!upstream.ok) {
+          res.status(502).json({ error: 'TTS upstream unavailable' });
+          return;
+        }
+        const arrayBuf = await upstream.arrayBuffer();
+        const buf = Buffer.from(arrayBuf);
+        if (buf.length < 100) {
+          res.status(502).json({ error: 'Empty TTS stream' });
+          return;
+        }
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.send(buf);
+      } catch {
+        clearTimeout(timer);
+        res.status(504).json({ error: 'TTS timeout' });
+      }
+    } catch (err) {
+      handleApiError(res, err);
     }
   });
 
@@ -14041,13 +14130,20 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       }
 
       const store = readStore();
-      const state = store.academy[uid];
+      let state = store.academy[uid];
       if (!state) {
-        res.status(404).json({ error: 'Parcours introuvable.' });
-        return;
+        state = { xpTotal: 0, streakDays: 0, courses: [] };
+        store.academy[uid] = state;
       }
 
-      const course = state.courses.find((c) => c.id === courseId);
+      let course = state.courses.find((c) => c.id === courseId);
+      if (!course && req.body?.course && typeof req.body.course === 'object') {
+        const incoming = req.body.course as AcademyCourseServer;
+        if (incoming.id && Array.isArray(incoming.days) && incoming.days.length > 0) {
+          course = { ...incoming, id: String(incoming.id) };
+          state.courses = [course, ...state.courses].slice(0, 15);
+        }
+      }
       if (!course) {
         res.status(404).json({ error: 'Cours introuvable.' });
         return;

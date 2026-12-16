@@ -301,6 +301,39 @@ function readScopedAcademyState(uid?: string | null): AcademyState | undefined {
   }
 }
 
+function mergeWorkspaceAcademyStates(
+  primary?: AcademyState | null,
+  secondary?: AcademyState | null
+): AcademyState | undefined {
+  if (!primary && !secondary) return undefined;
+  const a: AcademyState = primary || { xpTotal: 0, streakDays: 0, courses: [] };
+  const b: AcademyState = secondary || { xpTotal: 0, streakDays: 0, courses: [] };
+  const byId = new Map<string, AcademyState['courses'][number]>();
+  for (const c of [...(b.courses || []), ...(a.courses || [])]) {
+    if (!c?.id) continue;
+    const prev = byId.get(c.id);
+    if (!prev) {
+      byId.set(c.id, c);
+      continue;
+    }
+    const prevDone = prev.days.filter((d) => d.completed).length;
+    const nextDone = c.days.filter((d) => d.completed).length;
+    if (nextDone >= prevDone) {
+      byId.set(c.id, c);
+    }
+  }
+  const courses = Array.from(byId.values())
+    .sort((x, y) => String(y.updatedAt || '').localeCompare(String(x.updatedAt || '')))
+    .slice(0, 15);
+  return {
+    xpTotal: Math.max(a.xpTotal || 0, b.xpTotal || 0),
+    streakDays: Math.max(a.streakDays || 0, b.streakDays || 0),
+    lastCompletedDate:
+      [a.lastCompletedDate, b.lastCompletedDate].filter(Boolean).sort().slice(-1)[0] || undefined,
+    courses,
+  };
+}
+
 function isMatchingFirebaseUser(
   fbUser: { uid?: string | null; email?: string | null } | null | undefined,
   user: UserAccountProfile | null | undefined
@@ -889,11 +922,20 @@ export default function App() {
         (user.phone ? readAccountVaultToken(user.phone) : undefined) ||
         readAllAccountVaultTokens()[0];
       const localAcademy = readScopedAcademyState(user.uid);
+      const mergedAcademy = mergeWorkspaceAcademyStates(localAcademy, ws?.academy);
+      if (mergedAcademy && (mergedAcademy.courses.length > 0 || (mergedAcademy.xpTotal || 0) > 0)) {
+        try {
+          localStorage.setItem(`evolys_academy_user_v2_${user.uid.trim()}`, JSON.stringify(mergedAcademy));
+          window.dispatchEvent(new CustomEvent('evolys-academy-updated'));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
       const needsBootCloudBackup =
         mergedCvs.length > (ws?.cvs?.length || 0) ||
         mergedApps.length > (ws?.applications?.length || 0) ||
         Boolean(matchingVaultToken) ||
-        Boolean(localAcademy?.courses?.length);
+        Boolean((mergedAcademy?.courses?.length || 0) > (ws?.academy?.courses?.length || 0));
 
       if (effectiveToken && needsBootCloudBackup) {
         syncWorkspaceDataRequest(effectiveToken, {
@@ -901,7 +943,7 @@ export default function App() {
           applications: mergedApps,
           locality: user.locality || localLocality || "Côte d'Ivoire",
           accountVaultToken: matchingVaultToken,
-          academy: localAcademy,
+          academy: mergedAcademy,
         }).catch(() => {});
       }
     };
