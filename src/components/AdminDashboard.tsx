@@ -40,6 +40,7 @@ import {
   Users,
   XCircle,
 } from 'lucide-react';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   AdminActivityLogEntry,
   AdminMailProvider,
@@ -2029,9 +2030,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="space-y-1 min-w-0">
-            <div className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
-              <ShieldCheck className="w-4 h-4 shrink-0" />
-              {isEn ? 'EVOLYS Administration Console' : 'Console Administrateur EVOLYS'}
+            <div className="inline-flex items-center gap-2.5 text-[11px] font-bold uppercase tracking-wider text-[var(--accent-text)]">
+              <EvolysSquircleIcon variant="shield" tone="blue" size="sm" />
+              <span>{isEn ? 'EVOLYS Administration Console' : 'Console Administrateur EVOLYS'}</span>
             </div>
             <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
               {isEn ? 'Operations, Applications & Newsletters' : 'Pilotage Utilisateurs, Candidatures & Newsletters'}

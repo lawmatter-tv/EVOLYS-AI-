@@ -18,6 +18,7 @@ import {
   saveUserGmailConfigRequest,
 } from '../utils/api';
 import { UserAccountProfile } from '../types';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 
 interface GmailAppConnectCardProps {
   bearerToken: string | null | undefined;
@@ -116,9 +117,7 @@ export const GmailAppConnectCard: React.FC<GmailAppConnectCardProps> = ({
     >
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-3.5">
-          <div className="tg-icon-tile bg-[#FF3B30] mt-0.5">
-            <Mail className="w-[17px] h-[17px]" />
-          </div>
+          <EvolysSquircleIcon variant="mail" tone="red" size="sm" className="mt-0.5" />
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-[14px] sm:text-[15px] font-semibold text-[var(--text-primary)]">

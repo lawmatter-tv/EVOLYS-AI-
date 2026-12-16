@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   AppLanguage,
   ScholarshipItem,
@@ -730,9 +731,10 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] p-5 sm:p-7 space-y-4">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
-              {isEn ? 'EVOLYS Scholarships & Simulator' : 'EVOLYS · Bourses d’études & Simulateur'}
-            </p>
+            <div className="inline-flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+              <EvolysSquircleIcon variant="award" tone="azure" size="sm" />
+              <span>{isEn ? 'EVOLYS Scholarships & Simulator' : 'EVOLYS · Bourses d’études & Simulateur'}</span>
+            </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight">
               {isEn
                 ? 'Scholarships Directory & Application Simulator'

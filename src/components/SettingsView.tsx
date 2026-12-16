@@ -32,6 +32,7 @@ import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../util
 import { isUserSubscriptionExpired } from '../utils/api';
 import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -218,9 +219,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {currentUser && (
             <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[#34C759]">
-                  <Cloud className="w-[17px] h-[17px]" />
-                </div>
+                <EvolysSquircleIcon variant="cloud" tone="green" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                     {isEn ? 'Multi-Device Cloud Sync' : 'Synchronisation Cloud'}
@@ -271,9 +270,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {currentUser && onOpenBusiness && (
             <button type="button" onClick={onOpenBusiness} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[#5856D6]">
-                  <Building2 className="w-[17px] h-[17px]" />
-                </div>
+                <EvolysSquircleIcon variant="building" tone="indigo" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                     {isEn ? 'EVOLYS Business' : 'Espace Business & Agence'}
@@ -296,9 +293,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {currentUser && onOpenBoutique && (
             <button type="button" onClick={onOpenBoutique} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[#FF9500]">
-                  <ShoppingBag className="w-[17px] h-[17px]" />
-                </div>
+                <EvolysSquircleIcon variant="shop" tone="amber" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                     {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
@@ -317,9 +312,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {currentUser && onOpenMissions && (
             <button type="button" onClick={onOpenMissions} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[#FF2D55]">
-                  <Gift className="w-[17px] h-[17px]" />
-                </div>
+                <EvolysSquircleIcon variant="gift" tone="pink" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                     {isEn ? 'Promo Missions' : 'Missions EVOLYS'}
@@ -336,9 +329,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {currentUser?.isAdmin && onOpenAdmin && (
             <button type="button" onClick={onOpenAdmin} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[var(--accent)]">
-                  <ShieldCheck className="w-[17px] h-[17px]" />
-                </div>
+                <EvolysSquircleIcon variant="shield" tone="blue" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                     {isEn ? 'Admin Console' : 'Console Administrateur'}
@@ -354,9 +345,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <button type="button" onClick={onOpenApplications} className="tg-row-btn">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="tg-icon-tile bg-[#00C7BE]">
-                <Target className="w-[17px] h-[17px]" />
-              </div>
+              <EvolysSquircleIcon variant="bookmark" tone="teal" size="sm" />
               <div className="min-w-0">
                 <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                   {isEn ? 'Saved CVs & Applications' : 'Historique CV & Candidatures'}
@@ -374,9 +363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {onOpenGuide && (
             <button type="button" onClick={onOpenGuide} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <div className="tg-icon-tile bg-[#AF52DE]">
-                  <HelpCircle className="w-[17px] h-[17px]" />
-                </div>
+                <EvolysSquircleIcon variant="help" tone="purple" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                     {isEn ? 'EVOLYS Interactive Guide' : 'Tutoriel / Guide EVOLYS'}
@@ -397,9 +384,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="tg-group divide-y divide-[var(--border-hairline)]">
           <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="tg-icon-tile bg-[#FF3B30]">
-                <BellRing className="w-[17px] h-[17px]" />
-              </div>
+              <EvolysSquircleIcon variant="bell" tone="red" size="sm" />
               <div className="min-w-0">
                 <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                   {isEn ? 'Push Notifications' : 'Notifications Push'}
@@ -434,13 +419,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-3">
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="tg-icon-tile bg-[#FF9500]">
-                {soundMuted ? (
-                  <VolumeX className="w-[17px] h-[17px]" />
-                ) : (
-                  <Volume2 className="w-[17px] h-[17px]" />
-                )}
-              </div>
+              <EvolysSquircleIcon variant={soundMuted ? 'sound-off' : 'sound'} tone="amber" size="sm" />
               <div className="min-w-0">
                 <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
                   {isEn ? 'Interactive Sound Effects' : 'Effets sonores (Formation)'}
@@ -510,9 +489,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="tg-group divide-y divide-[var(--border-hairline)]">
           <div className="px-4 py-3.5 space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="tg-icon-tile bg-[var(--accent)]">
-                <Target className="w-[16px] h-[16px]" />
-              </div>
+              <EvolysSquircleIcon variant="target" tone="blue" size="sm" />
               <label
                 htmlFor="settings-role"
                 className="text-[14px] font-medium text-[var(--text-primary)]"
@@ -536,9 +513,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="px-4 py-3.5 space-y-2">
             <div className="flex items-center gap-2.5">
-              <div className="tg-icon-tile bg-[#34C759]">
-                <MapPin className="w-[16px] h-[16px]" />
-              </div>
+              <EvolysSquircleIcon variant="pin" tone="green" size="sm" />
               <label
                 htmlFor="settings-locality"
                 className="text-[14px] font-medium text-[var(--text-primary)]"
@@ -563,9 +538,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="px-4 py-3 min-h-[54px] flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5">
-              <div className="tg-icon-tile bg-[#5856D6]">
-                <Globe className="w-[17px] h-[17px]" />
-              </div>
+              <EvolysSquircleIcon variant="globe" tone="purple" size="sm" />
               <span className="text-[14px] font-medium text-[var(--text-primary)]">
                 {isEn ? 'Language' : 'Langue'}
               </span>
@@ -598,9 +571,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           <div className="px-4 py-3.5 space-y-3">
             <div className="flex items-center gap-3.5">
-              <div className="tg-icon-tile bg-[var(--accent)]">
-                <Palette className="w-[17px] h-[17px]" />
-              </div>
+              <EvolysSquircleIcon variant="appearance" tone="azure" size="sm" />
               <span className="text-[14px] font-medium text-[var(--text-primary)]">
                 {isEn ? 'Appearance' : 'Apparence'}
               </span>
@@ -660,9 +631,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <section className="tg-group divide-y divide-[var(--border-hairline)]">
           <div className="p-4 space-y-3">
             <div className="flex items-center gap-3.5">
-              <div className="tg-icon-tile bg-[#30B0C7]">
-                <Mail className="w-[17px] h-[17px]" />
-              </div>
+              <EvolysSquircleIcon variant="mail" tone="cyan" size="sm" />
               <div>
                 <h2 className="text-[14px] font-medium text-[var(--text-primary)]">
                   {isEn ? 'EVOLYS Client Support' : 'Support Client EVOLYS'}

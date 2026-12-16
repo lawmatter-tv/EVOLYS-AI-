@@ -16,6 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   AppLanguage,
   FreelancePostKind,
@@ -419,9 +420,10 @@ export const FreelanceHubView: React.FC<FreelanceHubViewProps> = ({
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] p-5 sm:p-7 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
-              {isEn ? 'EVOLYS Freelance & Short Missions' : 'EVOLYS · Freelance & Missions Courtes'}
-            </p>
+            <div className="inline-flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+              <EvolysSquircleIcon variant="laptop" tone="cyan" size="sm" />
+              <span>{isEn ? 'EVOLYS Freelance & Short Missions' : 'EVOLYS · Freelance & Missions Courtes'}</span>
+            </div>
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)] tracking-tight">
               {isEn
                 ? 'Work Directly via EVOLYS & Connect with Clients'

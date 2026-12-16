@@ -16,6 +16,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   AppLanguage,
   BusinessClientRecord,
@@ -391,9 +392,9 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
       {/* Business Header */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
-            <Building2 className="w-4 h-4" />
-            {isEn ? 'EVOLYS Business Agency Portal' : 'Espace Business & Agence EVOLYS'}
+          <div className="inline-flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+            <EvolysSquircleIcon variant="building" tone="indigo" size="sm" />
+            <span>{isEn ? 'EVOLYS Business Agency Portal' : 'Espace Business & Agence EVOLYS'}</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
             {isEn ? 'Client CV Portfolio & Multi-Profile Studio' : 'Portefeuille CV Clients & Studio Agence'}

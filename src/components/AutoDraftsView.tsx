@@ -18,6 +18,7 @@ import {
   updateAutoDraftContentRequest,
 } from '../utils/api';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   Briefcase,
   CheckCircle2,
@@ -349,8 +350,8 @@ export const AutoDraftsView: React.FC<AutoDraftsViewProps> = ({
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[22px] shadow-[var(--shadow-soft)] p-4 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
-              <FileCheck2 className="w-4 h-4 shrink-0" />
+            <div className="flex flex-wrap items-center gap-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
+              <EvolysSquircleIcon variant="bookmark" tone="indigo" size="sm" />
               <span>Préparation Carrière EVOLYS</span>
               <span className="text-[var(--text-tertiary)]">·</span>
               <span>Passage programmé à {scheduleDisplay}</span>

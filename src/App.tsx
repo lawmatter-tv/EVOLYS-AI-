@@ -108,31 +108,20 @@ import { ScholarshipsView } from './components/ScholarshipsView';
 import { FreelanceHubView } from './components/FreelanceHubView';
 import { EvolysEmblem } from './components/EvolysEmblem';
 import { LogoSplashScreen } from './components/LogoSplashScreen';
+import { Ani1NavGlyph, EvolysSquircleIcon } from './components/EvolysSquircleIcon';
 import {
   AlertTriangle,
-  Award,
   Bell,
-  Briefcase,
-  Building2,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
-  CreditCard,
-  FileCheck2,
   FilePlus2,
-  Gauge,
-  Gift,
-  GraduationCap,
-  Laptop,
   Loader2,
   Lock,
-  Menu,
   Moon,
-  MoreHorizontal,
-  Settings,
   ShieldCheck,
   ShoppingBag,
-  SlidersHorizontal,
   Sun,
   UserCheck,
   Users,
@@ -447,11 +436,52 @@ export default function App() {
   );
 
   const [activeView, setActiveView] = useState<MainView>('import');
+  const [viewHistory, setViewHistory] = useState<MainView[]>([]);
+  const [navAnimTick, setNavAnimTick] = useState<Record<string, number>>({});
   const [currentAnalysis, setCurrentAnalysis] = useState<CvAnalysisResult | null>(null);
   const [currentRecreated, setCurrentRecreated] = useState<RecreatedCvResult | null>(null);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [recreateTab, setRecreateTab] = useState<'line-feedback' | 'recreate'>('recreate');
   const [offerToolTab, setOfferToolTab] = useState<OfferToolTab>('job-feed');
+
+  const triggerNavIconAnim = (key: string) => {
+    setNavAnimTick((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+  };
+
+  const navigateToView = (nextView: MainView) => {
+    setActiveView((prev) => {
+      if (prev !== nextView) {
+        setViewHistory((hist) => {
+          const trimmed = hist[hist.length - 1] === prev ? hist : [...hist, prev];
+          return trimmed.slice(-15);
+        });
+      }
+      return nextView;
+    });
+  };
+
+  const getFallbackParentView = (cur: MainView): MainView => {
+    if (cur === 'recreate' || cur === 'tools') {
+      return currentAnalysis ? 'analysis' : 'import';
+    }
+    if (cur === 'analysis') return 'import';
+    return currentAnalysis ? 'analysis' : 'import';
+  };
+
+  const goBackView = () => {
+    setOpenNavDropdown(null);
+    setMobileDrawerOpen(false);
+    setViewHistory((hist) => {
+      const cleaned = hist.filter((v) => v !== activeView);
+      const prev = cleaned[cleaned.length - 1];
+      if (prev) {
+        setActiveView(prev);
+        return cleaned.slice(0, -1);
+      }
+      setActiveView(getFallbackParentView(activeView));
+      return [];
+    });
+  };
 
   // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session)
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
@@ -728,12 +758,8 @@ export default function App() {
         setOnboardingOpen(false);
         return;
       }
-      if (state.activeView !== 'import' && state.activeView !== 'analysis') {
-        setActiveView(state.hasAnalysis ? 'analysis' : 'import');
-        return;
-      }
-      if (state.activeView === 'analysis') {
-        setActiveView('import');
+      if (state.activeView !== 'import') {
+        goBackView();
         return;
       }
       if (canGoBack) {
@@ -2559,17 +2585,17 @@ export default function App() {
   const handleApplyTailoredCv = (res: RecreatedCvResult) => {
     handleRecreatedSaved(res);
     setRecreateTab('recreate');
-    setActiveView('recreate');
+    navigateToView('recreate');
   };
 
   const handleOpenTool = (tool: WorkspaceToolTarget) => {
     if (tool === 'line-feedback' || tool === 'recreate') {
       setRecreateTab(tool);
-      setActiveView('recreate');
+      navigateToView('recreate');
       return;
     }
     setOfferToolTab(tool);
-    setActiveView('tools');
+    navigateToView('tools');
   };
 
   const handleSelectHistory = (item: SavedCvHistoryItem) => {
@@ -2577,7 +2603,7 @@ export default function App() {
     setCurrentAnalysis(item.analysis);
     setCurrentRecreated(item.recreated || null);
     if (item.targetRole) setTargetRole(item.targetRole);
-    setActiveView('analysis');
+    navigateToView('analysis');
   };
 
   const openCvDependentView = (
@@ -2588,7 +2614,7 @@ export default function App() {
     if (options?.offerTab) setOfferToolTab(options.offerTab);
 
     if (currentAnalysis) {
-      setActiveView(targetView);
+      navigateToView(targetView);
       return;
     }
 
@@ -2598,11 +2624,11 @@ export default function App() {
       setCurrentAnalysis(latest.analysis);
       setCurrentRecreated(latest.recreated || null);
       if (latest.targetRole && !targetRole) setTargetRole(latest.targetRole);
-      setActiveView(targetView);
+      navigateToView(targetView);
       return;
     }
 
-    setActiveView('import');
+    navigateToView('import');
     setCvMismatchNotice(
       isEn
         ? 'Import a CV or test a sample below first to open ATS tools, PDF recreation, and local offers.'
@@ -2733,7 +2759,7 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Clean Desktop Navigation (never overflows into Zone 3) */}
+          {/* Zone 2: Clean Desktop Navigation (ani1 interactive animations + ani2 squircle menu rows) */}
           {currentUser && (
             <nav
               ref={navRef}
@@ -2744,33 +2770,50 @@ export default function App() {
               <div className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={() => setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'))}
+                  onClick={() => {
+                    triggerNavIconAnim('cv');
+                    setOpenNavDropdown((cur) => (cur === 'cv' ? null : 'cv'));
+                  }}
                   aria-expanded={openNavDropdown === 'cv'}
-                  className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'import' ||
                     activeView === 'analysis' ||
                     activeView === 'recreate' ||
                     activeView === 'tools'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                       : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                   }`}
                 >
-                  <Gauge className="w-3.5 h-3.5 shrink-0" />
+                  <span
+                    key={`d-cv-${navAnimTick.cv || 0}`}
+                    className={navAnimTick.cv ? 'inline-flex animate-ani1-pop' : 'inline-flex'}
+                  >
+                    <Ani1NavGlyph
+                      kind="cv"
+                      active={
+                        activeView === 'import' ||
+                        activeView === 'analysis' ||
+                        activeView === 'recreate' ||
+                        activeView === 'tools'
+                      }
+                      className="w-[17px] h-[17px]"
+                    />
+                  </span>
                   <span>{isEn ? 'CV & Apply' : 'CV & Offres'}</span>
                   <ChevronDown className="w-3.5 h-3.5 opacity-65 shrink-0" />
                 </button>
                 {openNavDropdown === 'cv' && (
-                  <div className="absolute left-0 mt-2 w-64 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
+                  <div className="absolute left-0 mt-2 w-72 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
                     <button
                       type="button"
                       onClick={() => {
                         openCvDependentView('analysis');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <Gauge className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'ATS Audit & Score' : 'Analyse ATS & Diagnostic'}
+                      <EvolysSquircleIcon variant="gauge" tone="blue" size="xs" />
+                      <span>{isEn ? 'ATS Audit & Score' : 'Analyse ATS & Diagnostic'}</span>
                     </button>
                     <button
                       type="button"
@@ -2778,10 +2821,10 @@ export default function App() {
                         openCvDependentView('recreate', { recreateTab: 'recreate' });
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <FileCheck2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Recreate CV & Export PDF' : 'Recréer CV & Export PDF'}
+                      <EvolysSquircleIcon variant="cv" tone="azure" size="xs" />
+                      <span>{isEn ? 'Recreate CV & Export PDF' : 'Recréer CV & Export PDF'}</span>
                     </button>
                     <button
                       type="button"
@@ -2789,10 +2832,10 @@ export default function App() {
                         openCvDependentView('tools', { offerTab: 'job-feed' });
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <SlidersHorizontal className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Local Job Feed & Easy Apply' : 'Offres locales & Postuler 1-clic'}
+                      <EvolysSquircleIcon variant="sliders" tone="green" size="xs" />
+                      <span>{isEn ? 'Local Job Feed & Easy Apply' : 'Offres locales & Postuler 1-clic'}</span>
                     </button>
                     <button
                       type="button"
@@ -2800,21 +2843,21 @@ export default function App() {
                         openCvDependentView('tools', { offerTab: 'interview' });
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <Briefcase className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Cover Letter & Interview Prep' : 'Lettre, Gmail & Entretien'}
+                      <EvolysSquircleIcon variant="mail" tone="amber" size="xs" />
+                      <span>{isEn ? 'Cover Letter & Interview Prep' : 'Lettre, Gmail & Entretien'}</span>
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('import');
+                        navigateToView('import');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer transition-colors"
                     >
-                      <FilePlus2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                      {isEn ? 'Import New CV' : 'Importer un nouveau CV'}
+                      <EvolysSquircleIcon variant="bookmark" tone="indigo" size="xs" />
+                      <span>{isEn ? 'Import New CV' : 'Importer un nouveau CV'}</span>
                     </button>
                   </div>
                 )}
@@ -2824,19 +2867,29 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  triggerNavIconAnim('results');
                   setOpenNavDropdown(null);
-                  setActiveView('applications');
+                  navigateToView('applications');
                 }}
-                className={`min-h-[34px] inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'applications'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <Briefcase className="w-3.5 h-3.5 shrink-0" />
+                <span
+                  key={`d-res-${navAnimTick.results || 0}`}
+                  className={navAnimTick.results ? 'inline-flex animate-ani1-wiggle' : 'inline-flex'}
+                >
+                  <Ani1NavGlyph
+                    kind="results"
+                    active={activeView === 'applications'}
+                    className="w-[17px] h-[17px]"
+                  />
+                </span>
                 <span>{isEn ? 'Results' : 'Résultats'}</span>
                 {applications.length > 0 && (
-                  <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
+                  <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full ani1-nav-badge leading-none">
                     {applications.length}
                   </span>
                 )}
@@ -2846,19 +2899,29 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  triggerNavIconAnim('drafts');
                   setOpenNavDropdown(null);
-                  setActiveView('drafts');
+                  navigateToView('drafts');
                 }}
-                className={`hidden lg:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'drafts'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <FileCheck2 className="w-3.5 h-3.5 shrink-0" />
+                <span
+                  key={`d-draft-${navAnimTick.drafts || 0}`}
+                  className={navAnimTick.drafts ? 'inline-flex animate-ani1-bounce' : 'inline-flex'}
+                >
+                  <Ani1NavGlyph
+                    kind="drafts"
+                    active={activeView === 'drafts'}
+                    className="w-[17px] h-[17px]"
+                  />
+                </span>
                 <span>{isEn ? 'AI Drafts' : 'Brouillons IA'}</span>
                 {pendingDraftsCount > 0 && (
-                  <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
+                  <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full ani1-nav-badge leading-none">
                     {pendingDraftsCount}
                   </span>
                 )}
@@ -2868,16 +2931,26 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  triggerNavIconAnim('academy');
                   setOpenNavDropdown(null);
-                  setActiveView('academy');
+                  navigateToView('academy');
                 }}
-                className={`hidden lg:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden lg:inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'academy'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                <span
+                  key={`d-acad-${navAnimTick.academy || 0}`}
+                  className={navAnimTick.academy ? 'inline-flex animate-ani1-bounce' : 'inline-flex'}
+                >
+                  <Ani1NavGlyph
+                    kind="academy"
+                    active={activeView === 'academy'}
+                    className="w-[17px] h-[17px]"
+                  />
+                </span>
                 <span>{isEn ? 'Training' : 'Formation'}</span>
               </button>
 
@@ -2885,16 +2958,26 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  triggerNavIconAnim('scholarships');
                   setOpenNavDropdown(null);
-                  setActiveView('scholarships');
+                  navigateToView('scholarships');
                 }}
-                className={`hidden xl:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden xl:inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'scholarships'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <Award className="w-3.5 h-3.5 shrink-0" />
+                <span
+                  key={`d-sch-${navAnimTick.scholarships || 0}`}
+                  className={navAnimTick.scholarships ? 'inline-flex animate-ani1-pop' : 'inline-flex'}
+                >
+                  <Ani1NavGlyph
+                    kind="scholarships"
+                    active={activeView === 'scholarships'}
+                    className="w-[17px] h-[17px]"
+                  />
+                </span>
                 <span>{isEn ? 'Scholarships' : 'Bourses'}</span>
               </button>
 
@@ -2902,54 +2985,84 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
+                  triggerNavIconAnim('freelance');
                   setOpenNavDropdown(null);
-                  setActiveView('freelance');
+                  navigateToView('freelance');
                 }}
-                className={`hidden xl:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`hidden xl:inline-flex min-h-[36px] items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                   activeView === 'freelance'
-                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                     : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                 }`}
               >
-                <Laptop className="w-3.5 h-3.5 shrink-0" />
+                <span
+                  key={`d-free-${navAnimTick.freelance || 0}`}
+                  className={navAnimTick.freelance ? 'inline-flex animate-ani1-pop' : 'inline-flex'}
+                >
+                  <Ani1NavGlyph
+                    kind="freelance"
+                    active={activeView === 'freelance'}
+                    className="w-[17px] h-[17px]"
+                  />
+                </span>
                 <span>Freelance</span>
               </button>
 
-              {/* Discreet Secondary Tools & Overflow Nav Dropdown */}
+              {/* Discreet Secondary Tools & Overflow Nav Dropdown (Gear interaction matching ani1) */}
               <div className="relative shrink-0">
                 <button
                   type="button"
-                  onClick={() => setOpenNavDropdown((cur) => (cur === 'more' ? null : 'more'))}
+                  onClick={() => {
+                    triggerNavIconAnim('menu');
+                    setOpenNavDropdown((cur) => (cur === 'more' ? null : 'more'));
+                  }}
                   aria-expanded={openNavDropdown === 'more'}
-                  className={`min-h-[34px] inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
                     activeView === 'business' ||
                     activeView === 'boutique' ||
                     activeView === 'missions' ||
                     activeView === 'settings' ||
-                    activeView === 'admin'
-                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold'
+                    activeView === 'admin' ||
+                    openNavDropdown === 'more'
+                      ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
                       : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
                   }`}
                 >
-                  <MoreHorizontal className="w-4 h-4 shrink-0" />
+                  <span
+                    key={`d-menu-${navAnimTick.menu || 0}`}
+                    className={navAnimTick.menu ? 'inline-flex animate-ani1-gear' : 'inline-flex'}
+                  >
+                    <Ani1NavGlyph
+                      kind="menu"
+                      active={
+                        activeView === 'business' ||
+                        activeView === 'boutique' ||
+                        activeView === 'missions' ||
+                        activeView === 'settings' ||
+                        activeView === 'admin' ||
+                        openNavDropdown === 'more'
+                      }
+                      className="w-[17px] h-[17px]"
+                    />
+                  </span>
                   <span className="hidden lg:inline">{isEn ? 'More' : 'Plus'}</span>
                 </button>
                 {openNavDropdown === 'more' && (
-                  <div className="absolute right-0 mt-2 w-60 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
+                  <div className="absolute right-0 mt-2 w-68 rounded-2xl tg-glass-sheet border border-[var(--border-hairline)] p-1.5 z-50 space-y-0.5 animate-evolys-enter">
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('drafts');
+                        navigateToView('drafts');
                         setOpenNavDropdown(null);
                       }}
-                      className="lg:hidden w-full min-h-[38px] flex items-center justify-between gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="lg:hidden w-full min-h-[42px] flex items-center justify-between gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
                       <span className="flex items-center gap-2.5">
-                        <FileCheck2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                        <EvolysSquircleIcon variant="cv" tone="indigo" size="xs" />
                         {isEn ? 'AI Drafts' : 'Brouillons IA'}
                       </span>
                       {pendingDraftsCount > 0 && (
-                        <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white leading-none">
+                        <span className="font-mono-tabular text-[10px] font-bold px-1.5 py-0.5 rounded-full ani1-nav-badge leading-none">
                           {pendingDraftsCount}
                         </span>
                       )}
@@ -2957,34 +3070,34 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('academy');
+                        navigateToView('academy');
                         setOpenNavDropdown(null);
                       }}
-                      className="lg:hidden w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="lg:hidden w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <GraduationCap className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="graduation" tone="blue" size="xs" />
                       {isEn ? 'Training & Languages' : 'Formation & Langues'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('scholarships');
+                        navigateToView('scholarships');
                         setOpenNavDropdown(null);
                       }}
-                      className="xl:hidden w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="xl:hidden w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Award className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="award" tone="azure" size="xs" />
                       {isEn ? 'Scholarships & Simulator' : 'Bourses & Simulateur'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('freelance');
+                        navigateToView('freelance');
                         setOpenNavDropdown(null);
                       }}
-                      className="xl:hidden w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="xl:hidden w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Laptop className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="laptop" tone="cyan" size="xs" />
                       {isEn ? 'Freelance & Missions' : 'Freelance & Missions'}
                     </button>
                     <div className="xl:hidden my-1 border-t border-[var(--border-hairline)]" />
@@ -2998,65 +3111,65 @@ export default function App() {
                         );
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <CreditCard className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="check" tone="pink" size="xs" />
                       {isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('business');
+                        navigateToView('business');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Building2 className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="building" tone="purple" size="xs" />
                       {isEn ? 'Business Workspace' : 'Espace Business (2,99 $)'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('boutique');
+                        navigateToView('boutique');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <ShoppingBag className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="shop" tone="azure" size="xs" />
                       {isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('missions');
+                        navigateToView('missions');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Gift className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="gift" tone="amber" size="xs" />
                       {isEn ? 'Promo Missions (+1 Free Mo.)' : 'Missions (+1 mois gratuit)'}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('settings');
+                        navigateToView('settings');
                         setOpenNavDropdown(null);
                       }}
-                      className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
-                      <Settings className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                      <EvolysSquircleIcon variant="settings" tone="slate" size="xs" />
                       {isEn ? 'Settings, Sounds & Reset' : 'Paramètres & Compte'}
                     </button>
                     {currentUser.isAdmin && (
                       <button
                         type="button"
                         onClick={() => {
-                          setActiveView('admin');
+                          navigateToView('admin');
                           setOpenNavDropdown(null);
                         }}
-                        className="w-full min-h-[38px] flex items-center gap-2.5 px-3 py-2 text-xs font-semibold rounded-xl text-left text-[var(--accent-text)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                        className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-semibold rounded-xl text-left text-[var(--accent-text)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                       >
-                        <ShieldCheck className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                        <EvolysSquircleIcon variant="shield" tone="blue" size="xs" />
                         Console Admin EVOLYS
                       </button>
                     )}
@@ -3183,7 +3296,7 @@ export default function App() {
                       openCvDependentView(view);
                       return;
                     }
-                    setActiveView(view);
+                    navigateToView(view);
                   }}
                 />
 
@@ -3264,7 +3377,7 @@ export default function App() {
                 {currentUser.isAdmin && (
                   <button
                     type="button"
-                    onClick={() => setActiveView('admin')}
+                    onClick={() => navigateToView('admin')}
                     title="Console Admin EVOLYS"
                     aria-label="Console Admin EVOLYS"
                     className={`md:hidden min-h-[34px] min-w-[34px] inline-flex items-center justify-center p-1.5 rounded-full tg-glass-pill active:scale-[0.97] transition-all shrink-0 cursor-pointer ${
@@ -3279,7 +3392,7 @@ export default function App() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveView('import')}
+                  onClick={() => navigateToView('import')}
                   className="min-h-[34px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
@@ -3296,6 +3409,95 @@ export default function App() {
 
       {/* Main Content Layer */}
       <main className="flex-1 w-full min-w-0">
+        {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && activeView !== 'import' && (
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 -mb-1 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={goBackView}
+              className="min-h-[38px] inline-flex items-center gap-1.5 pl-2.5 pr-4 py-1.5 rounded-full tg-glass-pill text-xs font-semibold text-[var(--accent-text)] hover:bg-[var(--bg-elevated)] active:scale-[0.96] transition-all cursor-pointer shadow-2xs"
+            >
+              <ChevronLeft className="w-4 h-4 shrink-0 -ml-0.5" />
+              <span>
+                {(() => {
+                  const prevView = viewHistory.filter((v) => v !== activeView).pop() || getFallbackParentView(activeView);
+                  const prevNames: Record<MainView, string> = isEn
+                    ? {
+                        import: 'Home',
+                        analysis: 'ATS Audit',
+                        recreate: 'Recreate CV',
+                        tools: 'Job Offers',
+                        applications: 'Results',
+                        drafts: 'AI Drafts',
+                        academy: 'Training',
+                        scholarships: 'Scholarships',
+                        freelance: 'Freelance',
+                        business: 'Business',
+                        boutique: 'Boutique',
+                        missions: 'Missions',
+                        settings: 'Settings',
+                        admin: 'Admin',
+                      }
+                    : {
+                        import: 'Accueil',
+                        analysis: 'Analyse ATS',
+                        recreate: 'Recréer CV',
+                        tools: 'Offres & Outils',
+                        applications: 'Résultats',
+                        drafts: 'Brouillons IA',
+                        academy: 'Formation',
+                        scholarships: 'Bourses',
+                        freelance: 'Freelance',
+                        business: 'Business',
+                        boutique: 'Boutique',
+                        missions: 'Missions',
+                        settings: 'Paramètres',
+                        admin: 'Admin',
+                      };
+                  return `${isEn ? 'Back' : 'Retour'} · ${prevNames[prevView] || (isEn ? 'Home' : 'Accueil')}`;
+                })()}
+              </span>
+            </button>
+
+            <span className="text-[12px] font-semibold text-[var(--text-secondary)] truncate">
+              {(() => {
+                const titles: Record<MainView, string> = isEn
+                  ? {
+                      import: 'Import CV',
+                      analysis: 'ATS Diagnostic',
+                      recreate: 'CV Recreator',
+                      tools: 'Offers & Cover Letter',
+                      applications: 'Results & Applications',
+                      drafts: 'Auto-Apply AI Drafts',
+                      academy: 'Training & Languages',
+                      scholarships: 'Scholarships Directory',
+                      freelance: 'Freelance & Missions',
+                      business: 'Business Workspace',
+                      boutique: 'EVOLYS Boutique',
+                      missions: 'Promo Missions',
+                      settings: 'Settings & Profile',
+                      admin: 'EVOLYS Admin Console',
+                    }
+                  : {
+                      import: 'Import CV',
+                      analysis: 'Analyse ATS',
+                      recreate: 'Recréer mon CV',
+                      tools: 'Offres & Candidatures',
+                      applications: 'Résultats & Suivi',
+                      drafts: 'Brouillons IA',
+                      academy: 'Formation & Langues',
+                      scholarships: 'Bourses d’études',
+                      freelance: 'Freelance & Missions',
+                      business: 'Espace Business',
+                      boutique: 'Boutique EVOLYS',
+                      missions: 'Missions EVOLYS',
+                      settings: 'Paramètres',
+                      admin: 'Console Admin',
+                    };
+                return titles[activeView];
+              })()}
+            </span>
+          </div>
+        )}
         {recruiterFeedbackToken ? (
           <RecruiterFeedbackView
             token={recruiterFeedbackToken}
@@ -3607,7 +3809,7 @@ export default function App() {
                     {activeView !== 'boutique' && (
                       <button
                         type="button"
-                        onClick={() => setActiveView('boutique')}
+                        onClick={() => navigateToView('boutique')}
                         className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] font-semibold text-xs cursor-pointer"
                       >
                         <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -3617,7 +3819,7 @@ export default function App() {
                     {activeView !== 'applications' && (
                       <button
                         type="button"
-                        onClick={() => setActiveView('applications')}
+                        onClick={() => navigateToView('applications')}
                         className="min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] font-semibold text-xs cursor-pointer"
                       >
                         {isEn ? 'My Applications' : 'Mes candidatures'}
@@ -3657,7 +3859,7 @@ export default function App() {
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
-                      onClick={() => setActiveView('boutique')}
+                      onClick={() => navigateToView('boutique')}
                       className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                     >
                       <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
@@ -3665,14 +3867,14 @@ export default function App() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveView('applications')}
+                      onClick={() => navigateToView('applications')}
                       className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
                     >
                       {isEn ? 'Applied & Shortlisted' : 'Offres postulées & retenues'}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveView('missions')}
+                      onClick={() => navigateToView('missions')}
                       className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
                     >
                       {isEn ? '+1 Free Month Mission' : '+1 mois gratuit (Missions)'}
@@ -3718,7 +3920,7 @@ export default function App() {
                     isBusinessUpgradeRequired={analyzeNeedsBusiness}
                     onOpenBusinessUpgrade={() => openBillingForPlan('business')}
                     applications={applications}
-                    onOpenApplications={() => setActiveView('applications')}
+                    onOpenApplications={() => navigateToView('applications')}
                   />
                 )}
 
@@ -3730,12 +3932,12 @@ export default function App() {
                     onUpdateTargetRole={setTargetRole}
                     onReanalyzeWithRole={handleReanalyzeWithRole}
                     onInsertKeywordToCv={handleInsertKeywordToCv}
-                    onReplaceCv={() => setActiveView('import')}
+                    onReplaceCv={() => navigateToView('import')}
                     onOpenTool={handleOpenTool}
                     language={language}
                     isReanalyzing={isAnalyzing}
                     applications={applications}
-                    onOpenApplications={() => setActiveView('applications')}
+                    onOpenApplications={() => navigateToView('applications')}
                   />
                 )}
 
@@ -3748,7 +3950,7 @@ export default function App() {
                     targetRole={targetRole}
                     language={language}
                     initialTab={recreateTab}
-                    onBackToAnalysis={() => setActiveView('analysis')}
+                    onBackToAnalysis={() => goBackView()}
                     redeemedLinkedInProfile={linkedInRedirectProfile}
                     onOpenBusinessUpgrade={() => openBillingForPlan('business')}
                   />
@@ -3769,11 +3971,11 @@ export default function App() {
                     connectedEmail={currentUser?.email}
                     onConnectGmail={handleConnectGmail}
                     onApplyTailoredCv={handleApplyTailoredCv}
-                    onBackToAnalysis={() => setActiveView('analysis')}
+                    onBackToAnalysis={() => goBackView()}
                     applications={applications}
                     onSaveApplication={handleAddApplication}
                     onUpdateApplicationStatus={handleUpdateApplicationStatus}
-                    onOpenApplications={() => setActiveView('applications')}
+                    onOpenApplications={() => navigateToView('applications')}
                     bearerToken={otpBearerToken}
                     onEasyApplySuccess={(createdApp, meta) => {
                       setApplications((prev) => mergeApplicationsMonotonic(prev, [createdApp]));
@@ -3889,7 +4091,7 @@ export default function App() {
                 defaultCity={userLocality}
                 defaultTargetRole={targetRole}
                 hasOriginalCv={Boolean(currentAnalysis || history.length > 0)}
-                onOpenImportCv={() => setActiveView('import')}
+                onOpenImportCv={() => navigateToView('import')}
                 onDraftApproved={({ createdCvCopy, createdApplication }) => {
                   if (createdCvCopy) {
                     setHistory((prev) => [
@@ -3958,11 +4160,11 @@ export default function App() {
                 onProfileUpdated={(updated) => handleProfileUpdated(updated)}
                 onOpenAccountModal={(tab) => openAccountModal(tab)}
                 onOpenProfileModal={() => setProfileModalOpen(true)}
-                onOpenBusiness={() => setActiveView('business')}
-                onOpenBoutique={() => setActiveView('boutique')}
-                onOpenMissions={() => setActiveView('missions')}
-                onOpenAdmin={currentUser.isAdmin ? () => setActiveView('admin') : undefined}
-                onOpenApplications={() => setActiveView('applications')}
+                onOpenBusiness={() => navigateToView('business')}
+                onOpenBoutique={() => navigateToView('boutique')}
+                onOpenMissions={() => navigateToView('missions')}
+                onOpenAdmin={currentUser.isAdmin ? () => navigateToView('admin') : undefined}
+                onOpenApplications={() => navigateToView('applications')}
                 onOpenGuide={() => setOnboardingOpen(true)}
                 applicationsCount={applications.length}
                 historyCount={history.length}
@@ -3986,59 +4188,64 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Floating Liquid Glass Pill Dock (<768px) */}
+      {/* Mobile Floating Liquid Glass Pill Dock (<768px) — exact ani1 sliding bubble & tactile icon animations */}
       {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
         <>
-          <nav
-            aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
-            className="md:hidden fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md tg-dock rounded-full px-1.5 py-1 flex items-center justify-around safe-bottom-nav"
-          >
-            {[
+          {(() => {
+            const dockTabs = [
               {
-                id: 'analysis',
+                id: 'analysis' as const,
+                kind: 'cv' as const,
+                animClass: 'animate-ani1-pop',
                 label: isEn ? 'CV' : 'CV & Offres',
-                icon: Gauge,
                 badge: 0,
                 active:
-                  activeView === 'analysis' ||
-                  activeView === 'import' ||
-                  activeView === 'recreate' ||
-                  activeView === 'tools',
+                  !mobileDrawerOpen &&
+                  (activeView === 'analysis' ||
+                    activeView === 'import' ||
+                    activeView === 'recreate' ||
+                    activeView === 'tools'),
                 onClick: () => {
+                  triggerNavIconAnim('mob_cv');
                   setMobileDrawerOpen(false);
                   if (currentAnalysis || history.length > 0) {
                     openCvDependentView('analysis');
                   } else {
-                    setActiveView('import');
+                    navigateToView('import');
                   }
                 },
               },
               {
-                id: 'applications',
+                id: 'applications' as const,
+                kind: 'results' as const,
+                animClass: 'animate-ani1-wiggle',
                 label: isEn ? 'Results' : 'Résultats',
-                icon: Briefcase,
                 badge: applications.length,
-                active: activeView === 'applications',
+                active: !mobileDrawerOpen && activeView === 'applications',
                 onClick: () => {
+                  triggerNavIconAnim('mob_results');
                   setMobileDrawerOpen(false);
-                  setActiveView('applications');
+                  navigateToView('applications');
                 },
               },
               {
-                id: 'academy',
+                id: 'academy' as const,
+                kind: 'academy' as const,
+                animClass: 'animate-ani1-bounce',
                 label: isEn ? 'Training' : 'Formation',
-                icon: GraduationCap,
                 badge: 0,
-                active: activeView === 'academy',
+                active: !mobileDrawerOpen && activeView === 'academy',
                 onClick: () => {
+                  triggerNavIconAnim('mob_academy');
                   setMobileDrawerOpen(false);
-                  setActiveView('academy');
+                  navigateToView('academy');
                 },
               },
               {
-                id: 'menu',
+                id: 'menu' as const,
+                kind: 'menu' as const,
+                animClass: 'animate-ani1-gear',
                 label: isEn ? 'Menu' : 'Menu',
-                icon: Menu,
                 badge: pendingDraftsCount,
                 active:
                   mobileDrawerOpen ||
@@ -4050,34 +4257,69 @@ export default function App() {
                   activeView === 'business' ||
                   activeView === 'settings' ||
                   activeView === 'admin',
-                onClick: () => setMobileDrawerOpen((o) => !o),
+                onClick: () => {
+                  triggerNavIconAnim('mob_menu');
+                  setMobileDrawerOpen((o) => !o);
+                },
               },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={tab.onClick}
-                  className={`relative flex-1 min-w-0 min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-full text-[10px] font-semibold transition-all whitespace-nowrap cursor-pointer select-none ${
-                    tab.active
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <div className="relative">
-                    <Icon className="w-[19px] h-[19px] shrink-0" />
-                    {tab.badge > 0 && (
-                      <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-[var(--accent)] text-white text-[9px] font-bold font-mono-tabular flex items-center justify-center leading-none">
-                        {tab.badge > 99 ? '99+' : tab.badge}
-                      </span>
-                    )}
-                  </div>
-                  <span className="truncate max-w-full tracking-tight">{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+            ];
+            const activeIdx = Math.max(
+              0,
+              dockTabs.findIndex((t) => t.active)
+            );
+            return (
+              <nav
+                aria-label={isEn ? 'Mobile Tab Bar' : 'Barre d’onglets'}
+                className="md:hidden fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-md tg-dock rounded-full p-1 safe-bottom-nav"
+              >
+                <div className="relative grid grid-cols-4 items-center">
+                  {/* Sliding Liquid Highlight Bubble (exact ani1 gliding pill) */}
+                  <div
+                    aria-hidden="true"
+                    className="ani1-dock-pill absolute top-0 bottom-0 left-0 w-1/4 rounded-full pointer-events-none"
+                    style={{
+                      transform: `translate3d(${activeIdx * 100}%, 0, 0)`,
+                    }}
+                  />
+                  {dockTabs.map((tab) => {
+                    const tickKey = `mob_${tab.id === 'analysis' ? 'cv' : tab.id === 'applications' ? 'results' : tab.id}`;
+                    const tick = navAnimTick[tickKey] || 0;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={tab.onClick}
+                        className={`relative z-10 min-w-0 min-h-[50px] flex flex-col items-center justify-center gap-0.5 px-1.5 py-1 rounded-full text-[10px] font-semibold transition-all active:scale-[0.92] whitespace-nowrap cursor-pointer select-none ${
+                          tab.active
+                            ? 'text-[var(--accent-text)]'
+                            : 'text-[var(--text-primary)]/85 hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <div className="relative flex items-center justify-center">
+                          <span
+                            key={`${tab.id}-${tick}`}
+                            className={tick > 0 ? `inline-flex ${tab.animClass}` : 'inline-flex'}
+                          >
+                            <Ani1NavGlyph
+                              kind={tab.kind}
+                              active={tab.active}
+                              className="w-[21px] h-[21px]"
+                            />
+                          </span>
+                          {tab.badge > 0 && (
+                            <span className="ani1-nav-badge absolute -top-1.5 -right-2.5 min-w-[17px] h-[17px] px-1 rounded-full text-[9.5px] font-bold font-mono-tabular flex items-center justify-center leading-none">
+                              {tab.badge > 99 ? '99+' : tab.badge}
+                            </span>
+                          )}
+                        </div>
+                        <span className="truncate max-w-full tracking-tight">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </nav>
+            );
+          })()}
 
           {mobileDrawerOpen && (
             <div
@@ -4107,15 +4349,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setActiveView('admin');
+                        navigateToView('admin');
                         setMobileDrawerOpen(false);
                       }}
                       className="tg-row-btn"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="tg-icon-tile bg-[var(--accent)]">
-                          <ShieldCheck className="w-4 h-4" />
-                        </span>
+                        <EvolysSquircleIcon variant="shield" tone="blue" size="sm" />
                         <div className="text-left min-w-0">
                           <span className="block text-sm font-bold text-[var(--accent-text)] truncate">
                             Console Admin EVOLYS
@@ -4132,107 +4372,102 @@ export default function App() {
                   </div>
                 )}
 
-                {/* Group 1: Outils CV & IA */}
+                {/* Group 1: Outils CV & IA (exact ani2 squircle gradient badges) */}
                 <div className="tg-group overflow-hidden divide-y divide-[var(--border-hairline)]">
                   {[
                     {
                       id: 'recreate' as const,
                       label: isEn ? 'Recreate CV & PDF Export' : 'Recréer CV & Export PDF',
-                      icon: FileCheck2,
-                      color: '#007AFF',
+                      variant: 'cv' as const,
+                      tone: 'blue' as const,
                       run: () => openCvDependentView('recreate', { recreateTab: 'recreate' }),
                     },
                     {
                       id: 'tools' as const,
                       label: isEn ? 'Local Job Feed & Cover Letter' : 'Offres locales & Lettre',
-                      icon: SlidersHorizontal,
-                      color: '#34C759',
+                      variant: 'sliders' as const,
+                      tone: 'green' as const,
                       run: () => openCvDependentView('tools', { offerTab: 'job-feed' }),
                     },
                     {
                       id: 'drafts' as const,
                       label: isEn ? 'Auto-Apply AI Drafts' : 'Mes Brouillons IA',
-                      icon: FileCheck2,
-                      color: '#5856D6',
+                      variant: 'bookmark' as const,
+                      tone: 'indigo' as const,
                       badge: pendingDraftsCount > 0 ? String(pendingDraftsCount) : undefined,
-                      run: () => setActiveView('drafts'),
+                      run: () => navigateToView('drafts'),
                     },
                     {
                       id: 'scholarships' as const,
                       label: isEn ? 'Scholarships & Simulator' : 'Bourses & Simulateur',
-                      icon: Award,
-                      color: '#0A84FF',
-                      run: () => setActiveView('scholarships'),
+                      variant: 'award' as const,
+                      tone: 'azure' as const,
+                      run: () => navigateToView('scholarships'),
                     },
                     {
                       id: 'freelance' as const,
                       label: isEn ? 'Freelance & Short Missions' : 'Freelance & Missions',
-                      icon: Laptop,
-                      color: '#30B0C7',
-                      run: () => setActiveView('freelance'),
+                      variant: 'laptop' as const,
+                      tone: 'cyan' as const,
+                      run: () => navigateToView('freelance'),
                     },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          item.run();
-                          setMobileDrawerOpen(false);
-                        }}
-                        className="tg-row-btn"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="tg-icon-tile" style={{ backgroundColor: item.color }}>
-                            <Icon className="w-4 h-4" />
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        item.run();
+                        setMobileDrawerOpen(false);
+                      }}
+                      className="tg-row-btn"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <EvolysSquircleIcon variant={item.variant} tone={item.tone} size="sm" />
+                        <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {'badge' in item && item.badge && (
+                          <span className="px-2 py-0.5 rounded-full ani1-nav-badge text-[11px] font-bold font-mono-tabular">
+                            {item.badge}
                           </span>
-                          <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                            {item.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {'badge' in item && item.badge && (
-                            <span className="px-2 py-0.5 rounded-full bg-[var(--accent)] text-white text-[11px] font-bold font-mono-tabular">
-                              {item.badge}
-                            </span>
-                          )}
-                          <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
-                        </div>
-                      </button>
-                    );
-                  })}
+                        )}
+                        <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+                      </div>
+                    </button>
+                  ))}
                 </div>
 
-                {/* Group 2: Services, Forfaits & Réglages */}
+                {/* Group 2: Services, Forfaits & Réglages (exact ani2 squircle gradient badges) */}
                 <div className="tg-group overflow-hidden divide-y divide-[var(--border-hairline)]">
                   {[
                     {
                       id: 'missions' as const,
                       label: isEn ? 'Promo Missions (+1 Free Month)' : 'Missions (+1 mois gratuit)',
-                      icon: Gift,
-                      color: '#FF9500',
-                      run: () => setActiveView('missions'),
+                      variant: 'gift' as const,
+                      tone: 'amber' as const,
+                      run: () => navigateToView('missions'),
                     },
                     {
                       id: 'boutique' as const,
                       label: isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS',
-                      icon: ShoppingBag,
-                      color: '#32ADE6',
-                      run: () => setActiveView('boutique'),
+                      variant: 'shop' as const,
+                      tone: 'azure' as const,
+                      run: () => navigateToView('boutique'),
                     },
                     {
                       id: 'business' as const,
                       label: isEn ? 'Business Agency ($2.99/mo)' : 'Espace Business (2,99 $)',
-                      icon: Building2,
-                      color: '#AF52DE',
-                      run: () => setActiveView('business'),
+                      variant: 'building' as const,
+                      tone: 'purple' as const,
+                      run: () => navigateToView('business'),
                     },
                     {
                       id: 'billing' as const,
                       label: isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement',
-                      icon: UserCheck,
-                      color: '#FF2D55',
+                      variant: 'check' as const,
+                      tone: 'pink' as const,
                       run: () =>
                         openBillingForPlan(
                           currentUser.plan === 'business' || currentUser.plan === 'premium'
@@ -4243,34 +4478,29 @@ export default function App() {
                     {
                       id: 'settings' as const,
                       label: isEn ? 'Settings & Account' : 'Paramètres & Compte',
-                      icon: Settings,
-                      color: '#8E8E93',
-                      run: () => setActiveView('settings'),
+                      variant: 'settings' as const,
+                      tone: 'slate' as const,
+                      run: () => navigateToView('settings'),
                     },
-                  ].map((item) => {
-                    const Icon = item.icon;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          item.run();
-                          setMobileDrawerOpen(false);
-                        }}
-                        className="tg-row-btn"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="tg-icon-tile" style={{ backgroundColor: item.color }}>
-                            <Icon className="w-4 h-4" />
-                          </span>
-                          <span className="text-sm font-medium text-[var(--text-primary)] truncate">
-                            {item.label}
-                          </span>
-                        </div>
-                        <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
-                      </button>
-                    );
-                  })}
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        item.run();
+                        setMobileDrawerOpen(false);
+                      }}
+                      className="tg-row-btn"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <EvolysSquircleIcon variant={item.variant} tone={item.tone} size="sm" />
+                        <span className="text-sm font-medium text-[var(--text-primary)] truncate">
+                          {item.label}
+                        </span>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)] shrink-0" />
+                    </button>
+                  ))}
                 </div>
               </div>
             </div>

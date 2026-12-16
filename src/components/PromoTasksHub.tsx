@@ -12,6 +12,7 @@ import {
   Upload,
   XCircle,
 } from 'lucide-react';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   AppLanguage,
   PromoTaskSubmission,
@@ -188,9 +189,10 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
       {/* Header Banner */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 max-w-2xl">
-          <p className="text-xs font-semibold text-[var(--accent-text)]">
-            {isEn ? 'Community Creator Rewards · EVOLYS' : 'Missions & Contenus EVOLYS · Programme Créateur'}
-          </p>
+          <div className="inline-flex items-center gap-2.5 text-xs font-semibold text-[var(--accent-text)]">
+            <EvolysSquircleIcon variant="gift" tone="pink" size="sm" />
+            <span>{isEn ? 'Community Creator Rewards · EVOLYS' : 'Missions & Contenus EVOLYS · Programme Créateur'}</span>
+          </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
             {isEn
               ? 'Create for EVOLYS & Unlock +1 Free Month per Validated Mission'
@@ -204,9 +206,7 @@ export const PromoTasksHub: React.FC<PromoTasksHubProps> = ({
         </div>
 
         <div className="flex items-center gap-3.5 p-4 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] shrink-0">
-          <div className="w-11 h-11 rounded-[14px] bg-[var(--accent)] text-white flex items-center justify-center shrink-0">
-            <Gift className="w-5 h-5" />
-          </div>
+          <EvolysSquircleIcon variant="gift" tone="amber" size="lg" />
           <div>
             <p className="text-xs text-[var(--text-secondary)]">
               {isEn ? 'Free months earned' : 'Mois gratuits gagnés'}

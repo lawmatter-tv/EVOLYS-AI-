@@ -39,6 +39,7 @@ import { AppLanguage, CandidateApplication, CvAnalysisResult } from '../types';
 import { createAtsShareLinkRequest } from '../utils/api';
 import { CollapsibleSection } from './CollapsibleSection';
 import { ScoreGauge } from './ScoreGauge';
+import { EvolysSquircleIcon, SquircleTone, SquircleVariant } from './EvolysSquircleIcon';
 
 export type WorkspaceToolTarget =
   | 'line-feedback'
@@ -1345,8 +1346,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
               {[
                 {
                   id: 'recreate' as WorkspaceToolTarget,
-                  icon: FileCheck2,
-                  color: '#007AFF',
+                  variant: 'cv' as SquircleVariant,
+                  tone: 'blue' as SquircleTone,
                   title: isEn ? 'Improve & Recreate CV + PDF' : 'Améliorer mon CV + Export PDF',
                   desc: isEn
                     ? 'ATS-clean rebuild & selectable PDF download'
@@ -1354,8 +1355,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 },
                 {
                   id: 'job-feed' as WorkspaceToolTarget,
-                  icon: Globe,
-                  color: '#34C759',
+                  variant: 'globe' as SquircleVariant,
+                  tone: 'green' as SquircleTone,
                   title: isEn
                     ? 'Local & Global Job Feed (LinkedIn, Indeed, CI...)'
                     : 'Offres locales & internationales (Emploi Jeunes CI, Jobivoire, LinkedIn...)',
@@ -1365,8 +1366,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 },
                 {
                   id: 'line-feedback' as WorkspaceToolTarget,
-                  icon: FileEdit,
-                  color: '#5856D6',
+                  variant: 'document' as SquircleVariant,
+                  tone: 'indigo' as SquircleTone,
                   title: isEn ? 'Line-by-Line AI Feedback' : 'Retour IA ligne par ligne',
                   desc: isEn
                     ? 'Concrete rewrites grounded in your real CV'
@@ -1374,8 +1375,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 },
                 {
                   id: 'compare-offer' as WorkspaceToolTarget,
-                  icon: Target,
-                  color: '#FF9500',
+                  variant: 'target' as SquircleVariant,
+                  tone: 'amber' as SquircleTone,
                   title: isEn ? 'Compare & Tailor to External Offer' : 'Comparer & Adapter à une offre externe',
                   desc: isEn
                     ? 'Keyword match + one-click tailored CV rebuild'
@@ -1383,8 +1384,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 },
                 {
                   id: 'companies' as WorkspaceToolTarget,
-                  icon: Building2,
-                  color: '#00C7BE',
+                  variant: 'building' as SquircleVariant,
+                  tone: 'teal' as SquircleTone,
                   title: isEn ? 'Company Match · 5 Giants' : 'Compatibilité entreprise · 5 géants',
                   desc: isEn
                     ? 'Evaluate readiness against 5 major employers'
@@ -1392,8 +1393,8 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 },
                 {
                   id: 'cover-letter' as WorkspaceToolTarget,
-                  icon: Briefcase,
-                  color: '#FF2D55',
+                  variant: 'mail' as SquircleVariant,
+                  tone: 'pink' as SquircleTone,
                   title: isEn ? 'Tailored Cover Letter & Gmail Send' : 'Lettre de motivation & Envoi Gmail',
                   desc: isEn
                     ? 'Draft grounded in your CV and send directly via Gmail'
@@ -1401,38 +1402,30 @@ export const AnalysisDashboard: React.FC<AnalysisDashboardProps> = ({
                 },
                 {
                   id: 'interview' as WorkspaceToolTarget,
-                  icon: MessageSquare,
-                  color: '#AF52DE',
+                  variant: 'mic' as SquircleVariant,
+                  tone: 'purple' as SquircleTone,
                   title: isEn ? 'Interview Prep (STAR Method)' : 'Préparation à l’entretien (Méthode STAR)',
                   desc: isEn
                     ? 'Personalized questions & STAR answers based on CV + job offer'
                     : 'Questions personnalisées et réponses STAR basées sur le CV et l’offre',
                 },
-              ].map((tool) => {
-                const Icon = tool.icon;
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => onOpenTool(tool.id)}
-                    className="w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer group"
-                  >
-                    <div
-                      className="tg-icon-tile"
-                      style={{ backgroundColor: tool.color }}
-                    >
-                      <Icon className="w-[17px] h-[17px]" />
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
-                        {tool.title}
-                      </p>
-                      <p className="text-xs text-[var(--text-secondary)] mt-0.5">{tool.desc}</p>
-                    </div>
-                    <ArrowRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-[var(--accent-text)] shrink-0" />
-                  </button>
-                );
-              })}
+              ].map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => onOpenTool(tool.id)}
+                  className="w-full min-h-[56px] px-4 py-3.5 flex items-center gap-3.5 text-left bg-[var(--bg-surface)] hover:bg-[var(--bg-grouped)] transition-colors cursor-pointer group"
+                >
+                  <EvolysSquircleIcon variant={tool.variant} tone={tool.tone} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-text)]">
+                      {tool.title}
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">{tool.desc}</p>
+                  </div>
+                  <ArrowRight className="w-4 h-4 text-[var(--text-tertiary)] group-hover:text-[var(--accent-text)] shrink-0" />
+                </button>
+              ))}
             </div>
           </CollapsibleSection>
         </div>

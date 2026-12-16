@@ -3,6 +3,7 @@ import { Briefcase, CalendarPlus, CheckCircle2, Clock, ExternalLink, Plus, Searc
 import { ApplicationStatus, AppLanguage, CandidateApplication } from '../types';
 import { sanitizeHttpUrl } from '../utils/api';
 import { downloadInterviewIcs } from '../utils/notifications';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 
 interface ApplicationsTrackerProps {
   applications: CandidateApplication[];
@@ -103,15 +104,18 @@ export const ApplicationsTracker: React.FC<ApplicationsTrackerProps> = ({
     <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-5">
       {/* Header */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[20px] shadow-[var(--shadow-soft)] p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">
-            {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)] mt-1">
-            {isEn
-              ? 'Follow every sent CV, cover letter, and interview outcome in one place.'
-              : 'Suivez chaque candidature avec le CV et la lettre envoyés.'}
-          </p>
+        <div className="flex items-start gap-3.5">
+          <EvolysSquircleIcon variant="briefcase" tone="blue" size="md" className="mt-0.5" />
+          <div>
+            <h1 className="text-xl font-bold text-[var(--text-primary)] tracking-tight">
+              {isEn ? 'Applications Tracker' : 'Suivi des candidatures'}
+            </h1>
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
+              {isEn
+                ? 'Follow every sent CV, cover letter, and interview outcome in one place.'
+                : 'Suivez chaque candidature avec le CV et la lettre envoyés.'}
+            </p>
+          </div>
         </div>
         <button
           type="button"

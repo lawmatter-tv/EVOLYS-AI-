@@ -28,6 +28,7 @@ import {
   LinkedInProfilePayload,
 } from '../utils/api';
 import { CollapsibleSection } from './CollapsibleSection';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 
 export interface CreateCvFromScratchPayload {
   mode: 'text' | 'form' | 'qa';
@@ -1989,9 +1990,7 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
               <div className="tg-group p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <div className="tg-icon-tile bg-[var(--accent)]">
-                      <Briefcase className="w-[16px] h-[16px]" />
-                    </div>
+                    <EvolysSquircleIcon variant="briefcase" tone="blue" size="sm" />
                     <h2 className="text-[15px] font-semibold text-[var(--text-primary)]">
                       {isEn ? 'My Applications Dashboard' : 'Tableau de bord candidatures'}
                     </h2>

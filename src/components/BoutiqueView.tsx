@@ -22,6 +22,7 @@ import coachingImg from '../assets/images/boutique_interview_coaching_1795698094
 import linkedinKitImg from '../assets/images/boutique_linkedin_kit_1795698094513.jpg';
 import careerBundleImg from '../assets/images/boutique_career_bundle_1795698094626.jpg';
 import { AppLanguage, BoutiqueOrder, BoutiqueProduct } from '../types';
+import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 import {
   checkoutBoutiqueCartRequest,
   confirmBoutiqueOrderRequest,
@@ -292,9 +293,10 @@ export const BoutiqueView: React.FC<BoutiqueViewProps> = ({
       {/* Storefront Hero Header */}
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1.5 max-w-2xl">
-          <p className="text-xs font-semibold text-[var(--accent-text)]">
-            {isEn ? 'EVOLYS Boutique · Career Packs & Coaching' : 'Boutique EVOLYS · Ressources & Coaching Carrière'}
-          </p>
+          <div className="inline-flex items-center gap-2.5 text-xs font-semibold text-[var(--accent-text)]">
+            <EvolysSquircleIcon variant="shop" tone="amber" size="sm" />
+            <span>{isEn ? 'EVOLYS Boutique · Career Packs & Coaching' : 'Boutique EVOLYS · Ressources & Coaching Carrière'}</span>
+          </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)] tracking-tight">
             {isEn
               ? 'Executive CV Templates, LinkedIn Kits & 1-on-1 Coaching'
