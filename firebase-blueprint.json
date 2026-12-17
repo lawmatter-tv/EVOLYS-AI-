@@ -179,7 +179,7 @@
         },
         "status": {
           "type": "string",
-          "enum": ["a_envoyer", "envoye", "entretien", "offre", "refus"],
+          "enum": ["a_envoyer", "envoye", "retenu", "entretien", "offre", "refus"],
           "maxLength": 30
         },
         "appliedDate": {

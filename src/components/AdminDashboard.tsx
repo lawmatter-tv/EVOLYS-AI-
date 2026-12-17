@@ -2896,7 +2896,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </button>
 
                           <a
-                            href={gmailComposeLink}
+                            href={sanitizeHttpUrl(gmailComposeLink)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="min-h-[40px] inline-flex items-center justify-center gap-1 px-3.5 py-2 text-xs font-medium bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-full hover:border-[var(--accent)]"
@@ -4673,11 +4673,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {(overview.promoTasks || []).map((task) => {
+                const mediaPath = task.mediaUrl?.split('?')[0].toLowerCase() || '';
                 const isVideo =
                   task.mediaMimeType?.startsWith('video/') ||
-                  task.mediaUrl?.toLowerCase().endsWith('.mp4') ||
-                  task.mediaUrl?.toLowerCase().endsWith('.webm') ||
-                  task.mediaUrl?.toLowerCase().endsWith('.mov');
+                  mediaPath.endsWith('.mp4') ||
+                  mediaPath.endsWith('.webm') ||
+                  mediaPath.endsWith('.mov');
                 const safeExternalUrl = sanitizeHttpUrl(task.externalUrl);
                 const busy = busyMissionId === task.id;
                 const taskLabel =
@@ -4741,7 +4742,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           )}
                         </div>
                         <a
-                          href={`${task.mediaUrl}?download=1`}
+                          href={`${task.mediaUrl}${task.mediaUrl.includes('?') ? '&' : '?'}download=1`}
                           download
                           className="min-h-[34px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full hover:opacity-85"
                         >

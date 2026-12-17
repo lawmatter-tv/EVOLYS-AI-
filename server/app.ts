@@ -33,6 +33,7 @@ import {
   interviewPrepLocally,
   isPortalEmailAddress,
   isPrivateOrLocalIpOrHost,
+  assertPublicHostnameResolvesSafely,
   languageVoiceChatTurnAi,
   parseCvLocally,
   pickUniqueCourseCoverFromMedia,
@@ -72,6 +73,7 @@ import {
   generateVapidKeys,
   PushSubscriptionRecord,
   sendWebPushNotification,
+  validateWebPushEndpointUrl,
   VapidKeysPair,
 } from './webPush.js';
 
@@ -88,68 +90,7 @@ const FALLBACK_TMP_DIR = path.join(os.tmpdir(), 'evolys-data');
 
 let activeDataDir = DEFAULT_DATA_DIR;
 
-function deriveDeterministicSecretVariants(): {
-  primary: string;
-  stableProjectKey: string;
-  variants: string[];
-} {
-  const anchor = 'evolys-cv-studio-v2-session-anchor';
-  let projectId = '';
-  let appId = '';
-  let firestoreDatabaseId = '';
-  try {
-    const cfgPath = path.resolve(__dirname, '..', 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as {
-        projectId?: string;
-        appId?: string;
-        firestoreDatabaseId?: string;
-      };
-      projectId = String(parsed.projectId || '').trim();
-      appId = String(parsed.appId || '').trim();
-      firestoreDatabaseId = String(parsed.firestoreDatabaseId || '').trim();
-    }
-  } catch {
-    // Ignore missing firebase config
-  }
-  const stableEnvHints = [
-    process.env.PAYSTACK_PUBLIC_KEY,
-    process.env.LINKEDIN_CLIENT_ID,
-    process.env.RESEND_FROM_EMAIL,
-  ]
-    .map((v) => String(v || '').trim())
-    .filter((v) => v && !v.startsWith('MY_'));
-
-  const buildHash = (parts: string[]) =>
-    crypto.createHash('sha256').update(parts.filter(Boolean).join('::')).digest('hex');
-
-  const stableProjectKey = buildHash([anchor, projectId, appId, firestoreDatabaseId]);
-  const currentParts = [anchor, projectId, appId, firestoreDatabaseId, ...stableEnvHints];
-  const legacyNoDbParts = [anchor, projectId, appId, ...stableEnvHints];
-  const minimalAppParts = [anchor, projectId, appId];
-  const projectOnlyParts = [anchor, projectId];
-  const anchorOnlyParts = [anchor];
-
-  const envHintSubsets: string[] = [
-    buildHash([anchor, projectId, appId, firestoreDatabaseId]),
-    ...stableEnvHints.map((h) => buildHash([anchor, projectId, appId, firestoreDatabaseId, h])),
-    ...stableEnvHints.map((h) => buildHash([anchor, projectId, appId, h])),
-  ];
-
-  const primary = buildHash(currentParts);
-  const variants = Array.from(
-    new Set([
-      primary,
-      stableProjectKey,
-      buildHash(legacyNoDbParts),
-      buildHash(minimalAppParts),
-      buildHash(projectOnlyParts),
-      buildHash(anchorOnlyParts),
-      ...envHintSubsets,
-    ])
-  );
-  return { primary, stableProjectKey, variants };
-}
+let cachedCsprngFallbackSecret = '';
 
 function resolveSessionSecrets(): {
   primary: string;
@@ -160,23 +101,13 @@ function resolveSessionSecrets(): {
   const accepted = new Set<string>();
   const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
   const cloudMasterEnv = (process.env.EVOLYS_CLOUD_MASTER_KEY || '').trim();
-  const { primary: deterministicPrimary, stableProjectKey, variants } = deriveDeterministicSecretVariants();
-  const primary = envSecret.length >= 16 ? envSecret : deterministicPrimary;
-  const cloudPrimary =
-    cloudMasterEnv.length >= 16
-      ? cloudMasterEnv
-      : envSecret.length >= 16
-        ? envSecret
-        : stableProjectKey;
 
-  accepted.add(primary);
-  accepted.add(cloudPrimary);
-  for (const v of variants) accepted.add(v);
-
+  let persistedFileSecret = '';
   let pinnedActiveDir = false;
   const tryDirs = [CUSTOM_STORE_DIR, DEFAULT_DATA_DIR, FALLBACK_TMP_DIR].filter(
     (d, i, arr) => Boolean(d) && arr.indexOf(d) === i
   );
+
   for (const dir of tryDirs) {
     try {
       if (!fs.existsSync(dir)) {
@@ -185,11 +116,16 @@ function resolveSessionSecrets(): {
       const secretFile = path.join(dir, '.session-secret');
       if (fs.existsSync(secretFile)) {
         const existing = fs.readFileSync(secretFile, 'utf8').trim();
-        if (existing.length >= 16) {
+        if (existing.length >= 32) {
+          if (!persistedFileSecret) persistedFileSecret = existing;
           accepted.add(existing);
         }
       } else {
-        fs.writeFileSync(secretFile, primary, { encoding: 'utf8', mode: 0o600 });
+        const generated =
+          envSecret.length >= 32 ? envSecret : crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
+        if (!persistedFileSecret) persistedFileSecret = generated;
+        accepted.add(generated);
       }
       if (!pinnedActiveDir) {
         activeDataDir = dir;
@@ -200,12 +136,29 @@ function resolveSessionSecrets(): {
     }
   }
 
+  if (!cachedCsprngFallbackSecret) {
+    cachedCsprngFallbackSecret = crypto.randomBytes(32).toString('hex');
+  }
+
+  const primary =
+    envSecret.length >= 32
+      ? envSecret
+      : envSecret.length >= 16
+        ? envSecret
+        : persistedFileSecret || cachedCsprngFallbackSecret;
+
+  const cloudPrimary =
+    cloudMasterEnv.length >= 16 ? cloudMasterEnv : primary;
+
+  accepted.add(primary);
+  accepted.add(cloudPrimary);
+
   const allAccepted = Array.from(accepted);
   return {
     primary,
     accepted: allAccepted,
     cloudPrimary,
-    cloudAccepted: Array.from(new Set([cloudPrimary, stableProjectKey, ...allAccepted])),
+    cloudAccepted: Array.from(new Set([cloudPrimary, ...allAccepted])),
   };
 }
 
@@ -215,6 +168,94 @@ const {
   cloudPrimary: CLOUD_SNAPSHOT_PRIMARY_KEY,
   cloudAccepted: CLOUD_SNAPSHOT_ACCEPTED_KEYS,
 } = resolveSessionSecrets();
+
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+}
+
+function isBillingSandboxAllowed(): boolean {
+  if (process.env.ALLOW_BILLING_SANDBOX === 'true') return true;
+  if (process.env.ALLOW_BILLING_SANDBOX === 'false') return false;
+  return !isProductionRuntime();
+}
+
+function getClientIpForRateLimit(req: Request): string {
+  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return xff || req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function createRateLimiter(maxRequests: number, windowMs: number, message: string) {
+  const buckets = new Map<string, { count: number; resetAt: number }>();
+  return (req: Request, res: Response, next: NextFunction) => {
+    const now = Date.now();
+    if (buckets.size > 10000) {
+      for (const [k, v] of buckets.entries()) {
+        if (v.resetAt <= now) buckets.delete(k);
+      }
+    }
+    const key = `${getClientIpForRateLimit(req)}:${req.path}`;
+    const existing = buckets.get(key);
+    if (!existing || existing.resetAt <= now) {
+      buckets.set(key, { count: 1, resetAt: now + windowMs });
+      next();
+      return;
+    }
+    if (existing.count >= maxRequests) {
+      const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({ error: message, retryAfterSec });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+}
+
+const emailOtpTokenFailures = new Map<string, { fails: number; resetAt: number }>();
+
+const authLoginLimiter = createRateLimiter(15, 15 * 60 * 1000, 'Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+const authRegisterLimiter = createRateLimiter(10, 15 * 60 * 1000, 'Trop de créations de compte depuis cette adresse. Patientez quelques minutes.');
+const authOtpLimiter = createRateLimiter(10, 15 * 60 * 1000, 'Trop de vérifications ou envois OTP. Patientez 15 minutes.');
+const authResetLimiter = createRateLimiter(8, 15 * 60 * 1000, 'Trop de demandes de réinitialisation. Patientez quelques minutes.');
+const authRestoreLimiter = createRateLimiter(20, 15 * 60 * 1000, 'Trop de tentatives de restauration de session.');
+const publicLinkLimiter = createRateLimiter(45, 15 * 60 * 1000, 'Trop de requêtes sur ce lien. Réessayez dans quelques minutes.');
+const externalUrlFetchLimiter = createRateLimiter(30, 15 * 60 * 1000, 'Trop d’imports d’URL consécutifs. Patientez un instant.');
+const academyVoiceLimiter = createRateLimiter(45, 60 * 1000, 'Trop de requêtes vocales/langues par minute. Ralentissez légèrement.');
+const trackApiLimiter = createRateLimiter(60, 60 * 1000, 'Trop d’actions enregistrées par minute.');
+
+function signPromoMediaUrl(filename: string, ttlMs = 12 * 60 * 60 * 1000): string {
+  const safeName = String(filename || '').trim();
+  const exp = String(Date.now() + ttlMs);
+  const sig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(`promo-media:${safeName}:${exp}`)
+    .digest('base64url');
+  return `/api/promo-tasks/media/${encodeURIComponent(safeName)}?m_exp=${exp}&m_sig=${encodeURIComponent(sig)}`;
+}
+
+function verifyPromoMediaSignature(filename: string, expStr: string, sigStr: string): boolean {
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || Date.now() > exp || !sigStr) return false;
+  const sigBuf = Buffer.from(sigStr);
+  return ACCEPTED_SESSION_SECRETS.some((secret) => {
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`promo-media:${filename}:${expStr}`)
+      .digest('base64url');
+    const expBuf = Buffer.from(expected);
+    return sigBuf.length === expBuf.length && crypto.timingSafeEqual(sigBuf, expBuf);
+  });
+}
+
+function withSignedPromoMediaUrl<T extends { mediaFileName?: string; mediaUrl?: string }>(item: T): T {
+  if (item?.mediaFileName) {
+    return {
+      ...item,
+      mediaUrl: signPromoMediaUrl(item.mediaFileName),
+    };
+  }
+  return item;
+}
 const TRIAL_DAYS = 3;
 const SESSION_COOKIE_NAME = 'evolys_session';
 const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
@@ -2164,13 +2205,15 @@ async function hydrateMissingUserFromCloudByIdentifier(
     try {
       const db = await getMongoDb();
       if (db) {
+        const safeKey = String(norm.canonicalKey || '');
+        const safeLocalDigits = String(norm.localDigits || '');
         const orFilters: Array<Record<string, unknown>> = [
-          { identifier_key: norm.canonicalKey },
-          { email: norm.canonicalKey },
+          { identifier_key: safeKey },
+          { email: safeKey },
         ];
-        if (!norm.isEmail && norm.localDigits) {
-          orFilters.push({ last_digits: norm.localDigits });
-          orFilters.push({ phone: norm.canonicalKey });
+        if (!norm.isEmail && safeLocalDigits) {
+          orFilters.push({ last_digits: safeLocalDigits });
+          orFilters.push({ phone: safeKey });
         }
         const docs = await db
           .collection<{ payload_encrypted?: string }>('evolys_users')
@@ -2199,15 +2242,18 @@ async function hydrateMissingUserFromCloudByIdentifier(
   const sb = getSupabaseAdminRestConfig();
   if (sb.configured && norm.canonicalKey) {
     try {
+      const sanitizePgFilterVal = (val: string) => val.replace(/[,()*\\]/g, '').trim();
+      const safeCanonical = sanitizePgFilterVal(norm.canonicalKey);
+      const safeDigits = sanitizePgFilterVal(norm.localDigits || norm.digitsOnly);
       const filters: string[] = [];
-      if (norm.isEmail) {
-        filters.push(`email.ilike.${encodeURIComponent(norm.canonicalKey)}`);
-        filters.push(`identifier_key.ilike.${encodeURIComponent(norm.canonicalKey)}`);
-      } else {
-        filters.push(`identifier_key.eq.${encodeURIComponent(norm.canonicalKey)}`);
-        if (norm.digitsOnly) {
-          filters.push(`phone.ilike.*${encodeURIComponent(norm.localDigits || norm.digitsOnly)}`);
-          filters.push(`identifier_key.ilike.*${encodeURIComponent(norm.localDigits || norm.digitsOnly)}`);
+      if (norm.isEmail && safeCanonical) {
+        filters.push(`email.ilike.${encodeURIComponent(safeCanonical)}`);
+        filters.push(`identifier_key.ilike.${encodeURIComponent(safeCanonical)}`);
+      } else if (safeCanonical) {
+        filters.push(`identifier_key.eq.${encodeURIComponent(safeCanonical)}`);
+        if (safeDigits) {
+          filters.push(`phone.ilike.*${encodeURIComponent(safeDigits)}`);
+          filters.push(`identifier_key.ilike.*${encodeURIComponent(safeDigits)}`);
         }
       }
       if (filters.length > 0) {
@@ -3479,22 +3525,24 @@ function clearSessionCookie(req: Request, res: Response): void {
 }
 
 function isSameOriginMutation(req: Request): boolean {
-  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest') {
-    return true;
-  }
   const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
     .split(',')[0]
     .trim()
     .toLowerCase();
   const origin = String(req.headers.origin || '').trim();
-  if (origin && reqHost) {
+  if (origin) {
+    return isAllowedCorsOrigin(origin, reqHost);
+  }
+  const referer = String(req.headers.referer || '').trim();
+  if (referer) {
     try {
-      return new URL(origin).host.toLowerCase() === reqHost;
+      const refOrigin = new URL(referer).origin;
+      return isAllowedCorsOrigin(refOrigin, reqHost);
     } catch {
       return false;
     }
   }
-  return false;
+  return String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest';
 }
 
 function extractRequestToken(req: Request): { token: string; usedCookieAuth: boolean } {
@@ -4399,8 +4447,12 @@ function resolveSmtpTransportSettings(params: {
   if (params.provider === 'icloud') {
     return { smtpHost: 'smtp.mail.me.com', smtpPort: 587, secure: false };
   }
-  const host = String(params.smtpHost || '').trim() || 'smtp.mail.me.com';
-  const port = Number(params.smtpPort || 587) || 587;
+  const host = String(params.smtpHost || '').trim().toLowerCase() || 'smtp.mail.me.com';
+  if (!/^[a-z0-9.-]{3,253}$/i.test(host) || isPrivateOrLocalIpOrHost(host)) {
+    throw new HttpError(400, 'Hôte SMTP personnalisé invalide ou privé non autorisé.');
+  }
+  const rawPort = Number(params.smtpPort || 587);
+  const port = Number.isInteger(rawPort) && rawPort >= 1 && rawPort <= 65535 ? rawPort : 587;
   return {
     smtpHost: host,
     smtpPort: port,
@@ -4998,8 +5050,11 @@ function handleApiError(res: Response, err: unknown) {
   }
 
   console.error('[EVOLYS API Error]', err);
-  const message =
-    err instanceof Error ? err.message : 'Une erreur inattendue est survenue lors du traitement.';
+  const message = isProductionRuntime()
+    ? 'Une erreur interne est survenue. Veuillez réessayer dans un instant.'
+    : err instanceof Error
+      ? err.message
+      : 'Une erreur inattendue est survenue lors du traitement.';
   res.status(500).json({ error: message });
 }
 
@@ -5414,27 +5469,43 @@ function verifyShareToken(token: string): {
   }
 }
 
+function getConfiguredAllowedOrigins(): Set<string> {
+  const allowed = new Set<string>();
+  const addUrl = (raw?: string) => {
+    const clean = String(raw || '').trim();
+    if (!clean || clean.includes('MY_APP_URL')) return;
+    try {
+      const u = new URL(clean);
+      if (u.protocol === 'https:' || u.protocol === 'http:') {
+        allowed.add(u.origin.toLowerCase());
+      }
+    } catch {
+      // ignore invalid origin
+    }
+  };
+  addUrl(process.env.APP_URL);
+  addUrl(process.env.VITE_API_BASE_URL);
+  for (const part of String(process.env.ALLOWED_ORIGINS || '').split(',')) {
+    addUrl(part);
+  }
+  return allowed;
+}
+
 function isAllowedClientOrigin(origin: string, reqHost?: string): boolean {
   try {
     const parsed = new URL(origin);
-    if (parsed.protocol === 'http:') {
-      return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
     }
-    if (parsed.protocol === 'https:') {
-      const envHost = (() => {
-        try {
-          return process.env.APP_URL ? new URL(process.env.APP_URL).hostname : '';
-        } catch {
-          return '';
-        }
-      })();
-      return (
-        parsed.hostname.endsWith('.run.app') ||
-        parsed.hostname.endsWith('.vercel.app') ||
-        parsed.hostname === 'localhost' ||
-        (Boolean(envHost) && parsed.hostname === envHost) ||
-        (Boolean(reqHost) && parsed.host === reqHost)
-      );
+    if (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1') {
+      return true;
+    }
+    if (reqHost && parsed.host.toLowerCase() === reqHost.trim().toLowerCase()) {
+      return true;
+    }
+    const configured = getConfiguredAllowedOrigins();
+    if (configured.has(parsed.origin.toLowerCase())) {
+      return true;
     }
     return false;
   } catch {
@@ -5576,6 +5647,7 @@ function renderOAuthPopupHtml(
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none';" />
     <title>${safeTitle}</title>
     <style>
       body { font-family: system-ui, -apple-system, sans-serif; background: #0B111E; color: #F2F5F9; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 24px; text-align: center; }
@@ -5589,10 +5661,12 @@ function renderOAuthPopupHtml(
     <div class="card">
       <h1>${safeTitle}</h1>
       <p>${safeSubtitle}</p>
-      <button type="button" onclick="window.close()">Fermer cette fenêtre</button>
+      <button type="button" id="close-oauth-btn">Fermer cette fenêtre</button>
     </div>
     <script>
       (function() {
+        var btn = document.getElementById('close-oauth-btn');
+        if (btn) btn.addEventListener('click', function() { window.close(); });
         var payload = ${safeJson};
         var targetOrigin = ${safeOrigin};
         var fallbackUrl = ${safeFallbackUrl};
@@ -5923,6 +5997,14 @@ export function createApiApp() {
   app.set('trust proxy', 1);
 
   app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=(self), microphone=(self)');
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (isHttpsRequest(req)) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
       .split(',')[0]
@@ -5937,9 +6019,15 @@ export function createApiApp() {
         'Access-Control-Allow-Headers',
         'Content-Type, Authorization, X-Requested-With'
       );
+    } else if (reqOrigin) {
+      res.setHeader('Vary', 'Origin');
     }
 
     if (req.method === 'OPTIONS') {
+      if (reqOrigin && !isAllowedCorsOrigin(reqOrigin, reqHost)) {
+        res.status(403).end();
+        return;
+      }
       res.status(204).end();
       return;
     }
@@ -5983,7 +6071,7 @@ export function createApiApp() {
   });
 
   // --- AUTH & OTP ENDPOINTS ---
-  app.post('/api/auth/register', async (req: Request, res: Response) => {
+  app.post('/api/auth/register', authRegisterLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated(true);
       const {
@@ -6022,7 +6110,7 @@ export function createApiApp() {
       }
 
       const existingUser = findUserByIdentifier(store, cleanId);
-      if (existingUser && existingUser.verified && existingUser.passwordHash) {
+      if (existingUser) {
         if (existingUser.accountStatus === 'deleted' || existingUser.accountStatus === 'suspended') {
           res.status(403).json({
             error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
@@ -6036,7 +6124,7 @@ export function createApiApp() {
         return;
       }
 
-      const uid = existingUser?.uid || `usr_${crypto.randomBytes(10).toString('hex')}`;
+      const uid = `usr_${crypto.randomBytes(10).toString('hex')}`;
       const salt = crypto.randomBytes(16).toString('hex');
       const passwordHash = hashPassword(cleanPassword, salt);
       const now = new Date();
@@ -6097,7 +6185,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/verify-otp', async (req: Request, res: Response) => {
+  app.post('/api/auth/verify-otp', authOtpLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated();
       const { pendingUid, code = '' } = req.body || {};
@@ -6189,7 +6277,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/login', async (req: Request, res: Response) => {
+  app.post('/api/auth/login', authLoginLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated();
       const {
@@ -6846,7 +6934,7 @@ export function createApiApp() {
     }
   );
 
-  app.post('/api/auth/oauth-exchange', async (req: Request, res: Response) => {
+  app.post('/api/auth/oauth-exchange', authLoginLimiter, async (req: Request, res: Response) => {
     try {
       const { ticket = '' } = req.body || {};
       const verified = consumeOAuthExchangeTicket(String(ticket || ''));
@@ -6891,7 +6979,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/cloud-restore', async (req: Request, res: Response) => {
+  app.post('/api/auth/cloud-restore', authRestoreLimiter, async (req: Request, res: Response) => {
     try {
       const {
         idToken = '',
@@ -6916,10 +7004,10 @@ export function createApiApp() {
 
       await ensureStoreHydrated();
       const store = readStore();
-      const profileEmail = String(profile?.email || verified.email || '').trim();
-      const effectiveEmail = profileEmail.endsWith('@phone.evolys.app') ? '' : profileEmail;
+      const verifiedEmail = String(verified.email || '').trim();
+      const effectiveEmail = verifiedEmail.endsWith('@phone.evolys.app') ? '' : verifiedEmail;
       const profilePhone = String(profile?.phone || '').trim();
-      const cleanIdInput = String(identifier || effectiveEmail || profilePhone || verified.uid).trim();
+      const cleanIdInput = String(effectiveEmail || profilePhone || verified.uid || identifier).trim();
 
       const ban = isIdentifierBanned(store, effectiveEmail, profilePhone, cleanIdInput, verified.uid);
       if (ban) {
@@ -6933,8 +7021,7 @@ export function createApiApp() {
       const norm = normalizeIdentifierVariants(cleanIdInput || effectiveEmail || profilePhone);
       let existing =
         store.users[verified.uid] ||
-        (effectiveEmail ? findUserByIdentifier(store, effectiveEmail) : undefined) ||
-        (profilePhone ? findUserByIdentifier(store, profilePhone) : undefined);
+        (effectiveEmail ? findUserByIdentifier(store, effectiveEmail) : undefined);
 
       if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
         res.status(403).json({
@@ -6956,37 +7043,23 @@ export function createApiApp() {
         ? hashPassword(cleanPwd, nextSalt)
         : existing?.passwordHash || crypto.randomBytes(32).toString('hex');
 
-      const cloudPlan =
-        profile?.plan === 'business' || profile?.plan === 'premium' || profile?.plan === 'standard'
-          ? profile.plan
-          : existing?.plan || 'trial';
-      const cloudStatus =
-        profile?.subscriptionStatus === 'active' ||
-        profile?.subscriptionStatus === 'expired' ||
-        profile?.subscriptionStatus === 'canceled'
-          ? profile.subscriptionStatus
-          : existing?.subscriptionStatus || 'trialing';
-
       const restoredUser: ServerUserRecord = {
         ...(existing || {}),
         uid,
         firstName: String(profile?.firstName || existing?.firstName || verified.name.split(/\s+/)[0] || 'Membre').slice(0, 100),
         lastName: String(profile?.lastName || existing?.lastName || verified.name.split(/\s+/).slice(1).join(' ') || 'EVOLYS').slice(0, 100),
         email: (effectiveEmail || existing?.email || '').slice(0, 200),
-        phone: (profilePhone || existing?.phone || '').slice(0, 40),
+        phone: (existing?.phone || profilePhone || '').slice(0, 40),
         identifierKey: existing?.identifierKey || norm.canonicalKey || (effectiveEmail || uid).toLowerCase(),
         passwordHash: nextHash,
         salt: nextSalt,
         verified: true,
         locality: String(profile?.locality || existing?.locality || "Côte d'Ivoire").slice(0, 120),
-        plan: existing?.plan && existing.plan !== 'trial' ? existing.plan : cloudPlan,
-        subscriptionStatus:
-          existing?.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
-            ? existing.subscriptionStatus
-            : cloudStatus,
-        trialStartedAt: String(profile?.trialStartedAt || existing?.trialStartedAt || now.toISOString()),
-        trialEndsAt: String(profile?.trialEndsAt || existing?.trialEndsAt || defaultTrialEnds),
-        stripeCustomerId: profile?.stripeCustomerId || existing?.stripeCustomerId,
+        plan: existing?.plan || 'trial',
+        subscriptionStatus: existing?.subscriptionStatus || 'trialing',
+        trialStartedAt: existing?.trialStartedAt || now.toISOString(),
+        trialEndsAt: existing?.trialEndsAt || defaultTrialEnds,
+        stripeCustomerId: existing?.stripeCustomerId,
         createdAt: existing?.createdAt || now.toISOString(),
       };
 
@@ -7207,7 +7280,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
+  app.post('/api/auth/forgot-password', authResetLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated();
       const rawIdentifier = String(req.body?.identifier || req.body?.email || '')
@@ -7347,7 +7420,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
+  app.post('/api/auth/reset-password', authResetLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated(true);
       const rawIdentifier = String(req.body?.identifier || req.body?.email || '')
@@ -7750,7 +7823,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/email-otp/send', async (req: Request, res: Response) => {
+  app.post('/api/auth/email-otp/send', authOtpLimiter, async (req: Request, res: Response) => {
     try {
       const resendKey = (process.env.RESEND_API_KEY || '').trim();
       const fromEmail = (process.env.RESEND_FROM_EMAIL || 'EVOLYS CV <onboarding@resend.dev>').trim();
@@ -7818,7 +7891,7 @@ export function createApiApp() {
     }
   });
 
-  app.post('/api/auth/email-otp/verify', async (req: Request, res: Response) => {
+  app.post('/api/auth/email-otp/verify', authOtpLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated();
       const { otpToken = '', otpCode = '', firstName = '', lastName = '', locality = "Côte d'Ivoire" } =
@@ -7850,6 +7923,13 @@ export function createApiApp() {
         res.status(410).json({ error: 'Code OTP expiré. Veuillez en demander un nouveau.' });
         return;
       }
+
+      const failRec = emailOtpTokenFailures.get(challengeSig);
+      if (failRec && failRec.resetAt > Date.now() && failRec.fails >= 5) {
+        res.status(429).json({ error: 'Trop de tentatives erronées sur ce code. Demandez un nouveau code OTP.' });
+        return;
+      }
+
       const suppliedHash = crypto
         .createHmac('sha256', SESSION_SECRET)
         .update(`otp:${parsed.email}:${parsed.salt}:${String(otpCode).trim()}`)
@@ -7858,9 +7938,12 @@ export function createApiApp() {
         Buffer.from(suppliedHash).length !== Buffer.from(parsed.codeHash).length ||
         !crypto.timingSafeEqual(Buffer.from(suppliedHash), Buffer.from(parsed.codeHash))
       ) {
+        const curFails = failRec && failRec.resetAt > Date.now() ? failRec.fails + 1 : 1;
+        emailOtpTokenFailures.set(challengeSig, { fails: curFails, resetAt: parsed.exp });
         res.status(401).json({ error: 'Code OTP incorrect.' });
         return;
       }
+      emailOtpTokenFailures.delete(challengeSig);
 
       const store = readStore();
       const ban = isIdentifierBanned(store, parsed.email);
@@ -7928,7 +8011,7 @@ export function createApiApp() {
   });
 
   // --- VAULT SESSION RESTORE (survives deployments & config changes without password) ---
-  app.post('/api/auth/vault-restore', async (req: Request, res: Response) => {
+  app.post('/api/auth/vault-restore', authRestoreLimiter, async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated();
       const { accountVaultToken = '', cvs = [], applications = [], locality = '' } = req.body || {};
@@ -8448,6 +8531,13 @@ export function createApiApp() {
         return;
       }
 
+      if (!isBillingSandboxAllowed()) {
+        res.status(503).json({
+          error: 'Le paiement Paystack n’est pas encore configuré sur ce serveur.',
+        });
+        return;
+      }
+
       if (!authUid) {
         res.status(401).json({ error: 'Authentification requise pour initier un paiement.' });
         return;
@@ -8641,6 +8731,11 @@ export function createApiApp() {
         verifiedPlan = wantsBusiness && txAmountSubunits >= 180000 ? 'business' : 'standard';
       } else if (!pending) {
         res.status(404).json({ error: 'Session de paiement Paystack introuvable ou expirée.' });
+        return;
+      } else if (!isBillingSandboxAllowed()) {
+        res.status(503).json({
+          error: 'La validation sandbox est désactivée en production sans confirmation Paystack.',
+        });
         return;
       } else {
         if (!authUid || (pending.uid && pending.uid !== authUid)) {
@@ -9647,7 +9742,7 @@ Retourne UNIQUEMENT un objet JSON :
   });
 
   // --- 8. Parse External Job Posting URL ---
-  app.post('/api/jobs/parse-url', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/jobs/parse-url', requireActiveSubscription, externalUrlFetchLimiter, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { url, language = 'fr' } = req.body || {};
       if (!url || typeof url !== 'string') {
@@ -9767,9 +9862,9 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
   });
 
   // Track user viewing or applying on an AI-discovered offer contact in real time
-  app.post('/api/jobs/track', (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/jobs/track', requireBearerAuth, trackApiLimiter, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const uid = resolveOptionalAuthUid(req);
+      const uid = req.authUid!;
       const b = req.body || {};
       const action: 'viewed' | 'applied' = b.action === 'applied' ? 'applied' : 'viewed';
       const companyName = String(b.companyName || b.company || '').trim().slice(0, 140);
@@ -9777,7 +9872,8 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
       const phone = b.phone ? String(b.phone).trim().slice(0, 60) : '';
       const contactInfo = b.contactInfo ? String(b.contactInfo).trim().slice(0, 240) : '';
       const jobTitle = String(b.jobTitle || '').trim().slice(0, 160);
-      const jobUrl = b.jobUrl ? String(b.jobUrl).trim().slice(0, 400) : '';
+      const rawJobUrl = b.jobUrl ? String(b.jobUrl).trim().slice(0, 400) : '';
+      const jobUrl = rawJobUrl ? validateOptionalHttpLink(rawJobUrl) : '';
       const locality = b.locality ? String(b.locality).trim().slice(0, 120) : '';
       const portalSource = b.portalSource ? String(b.portalSource).trim().slice(0, 100) : '';
 
@@ -9813,7 +9909,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
   });
 
   // --- 9. LinkedIn Profile Import (Zero-Config URL/Search + Optional OAuth 2.0) ---
-  app.post('/api/linkedin/import-url', requireActiveSubscription, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/linkedin/import-url', requireActiveSubscription, externalUrlFetchLimiter, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { profileUrl = '', language = 'fr' } = req.body || {};
       if (!profileUrl || typeof profileUrl !== 'string') {
@@ -9892,7 +9988,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
     }
   });
 
-  app.get('/api/share/ats/:token', (req: Request, res: Response) => {
+  app.get('/api/share/ats/:token', publicLinkLimiter, (req: Request, res: Response) => {
     try {
       const rawToken = String(req.params.token || '');
       if (!rawToken) {
@@ -10505,6 +10601,12 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         res.status(400).json({ error: 'Abonnement push invalide.' });
         return;
       }
+      try {
+        await validateWebPushEndpointUrl(endpoint);
+      } catch {
+        res.status(400).json({ error: 'Endpoint Web Push invalide ou privé non autorisé.' });
+        return;
+      }
 
       const store = readStore();
       const uid = req.authUid!;
@@ -10915,9 +11017,9 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
       const bannedCount = Object.keys(store.bannedIdentifiers || {}).length;
       const estimatedMrrUsd = (standardUsers * 0.99 + businessUsers * 2.99).toFixed(2);
 
-      const promoTasks = Object.values(store.promoTasks || {}).sort((a, b) =>
-        b.createdAt.localeCompare(a.createdAt)
-      );
+      const promoTasks = Object.values(store.promoTasks || {})
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(withSignedPromoMediaUrl);
       const pendingPromoTasksCount = promoTasks.filter((p) => p.status === 'pending').length;
       const boutiqueProducts = store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS];
       const boutiqueOrders = (store.boutiqueOrders || []).sort((a, b) =>
@@ -11507,6 +11609,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         smtpHost: typeof b.smtpHost === 'string' ? b.smtpHost : undefined,
         smtpPort: b.smtpPort ? Number(b.smtpPort) : undefined,
       });
+      await assertPublicHostnameResolvesSafely(smtpHost);
 
       const transporter = nodemailer.createTransport({
         host: smtpHost,
@@ -12231,6 +12334,10 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
           const htmlDoc = buildAnimatedRadarDossierHtml(relay, feedbackUrl);
           res.setHeader('Content-Type', 'text/html; charset=utf-8');
           res.setHeader(
+            'Content-Security-Policy',
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: https:; base-uri 'none'"
+          );
+          res.setHeader(
             'Content-Disposition',
             `attachment; filename="3b_Radar_Interactif_EVOLYS_${slug}.html"`
           );
@@ -12793,11 +12900,11 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
   });
 
   // --- PUBLIC RECRUITER FEEDBACK PORTAL (NEVER EXPIRES UNLESS CANDIDATE DELETED APPLICATION) ---
-  app.get('/api/recruiter/feedback/:token', (req: Request, res: Response) => {
+  app.get('/api/recruiter/feedback/:token', publicLinkLimiter, (req: Request, res: Response) => {
     try {
       const token = String(req.params.token || '').trim();
-      if (!token) {
-        res.status(400).json({ error: 'Jeton recruteur manquant.' });
+      if (!token || !/^[a-zA-Z0-9_-]{12,128}$/.test(token)) {
+        res.status(400).json({ error: 'Jeton recruteur invalide.' });
         return;
       }
       const store = readStore();
@@ -12841,9 +12948,13 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.post('/api/recruiter/feedback/:token', async (req: Request, res: Response) => {
+  app.post('/api/recruiter/feedback/:token', publicLinkLimiter, async (req: Request, res: Response) => {
     try {
       const token = String(req.params.token || '').trim();
+      if (!token || !/^[a-zA-Z0-9_-]{12,128}$/.test(token)) {
+        res.status(400).json({ error: 'Jeton recruteur invalide.' });
+        return;
+      }
       const store = readStore();
       if (store.deletedRelayTokens?.[token]) {
         res.status(410).json({
@@ -12997,7 +13108,8 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       const uid = req.authUid!;
       const mySubmissions = Object.values(store.promoTasks || {})
         .filter((item) => item.ownerUid === uid)
-        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        .map(withSignedPromoMediaUrl);
       const approvedMonthsCount = mySubmissions.filter((s) => s.status === 'approved').length;
       res.json({ submissions: mySubmissions, approvedMonthsCount });
     } catch (err) {
@@ -13107,21 +13219,47 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       });
 
       writeStore(store);
-      realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_promo_task', data: submission });
+      realtimeBus.emit('event', { targetRole: 'admin', type: 'admin_promo_task', data: withSignedPromoMediaUrl(submission) });
 
-      res.json({ ok: true, submission });
+      res.json({ ok: true, submission: withSignedPromoMediaUrl(submission) });
     } catch (err) {
       handleApiError(res, err);
     }
   });
 
-  app.get('/api/promo-tasks/media/:filename', (req: Request, res: Response) => {
+  app.get('/api/promo-tasks/media/:filename', (req: AuthenticatedRequest, res: Response) => {
     try {
       const filename = String(req.params.filename || '').trim();
       if (!/^[a-zA-Z0-9._-]+$/.test(filename)) {
         res.status(400).json({ error: 'Nom de fichier invalide.' });
         return;
       }
+      const mExp = String(req.query?.m_exp || '').trim();
+      const mSig = String(req.query?.m_sig || '').trim();
+      const hasValidSig = Boolean(mExp && mSig && verifyPromoMediaSignature(filename, mExp, mSig));
+
+      if (!hasValidSig) {
+        const uid = resolveOptionalAuthUid(req);
+        if (!uid) {
+          res.status(401).json({ error: 'Authentification requise pour accéder à ce média.' });
+          return;
+        }
+        const store = readStore();
+        const user = store.users[uid];
+        const isAdmin = Boolean(
+          isAdminEmail(user?.email || req.authProfile?.email) || isAdminEmail(user?.identifierKey)
+        );
+        if (!isAdmin) {
+          const ownsFile = Object.values(store.promoTasks || {}).some(
+            (t) => t.ownerUid === uid && t.mediaFileName === filename
+          );
+          if (!ownsFile) {
+            res.status(403).json({ error: 'Accès non autorisé à ce média.' });
+            return;
+          }
+        }
+      }
+
       const promoDir = resolvePromoMediaDir();
       const targetPath = path.resolve(promoDir, filename);
       if (!targetPath.startsWith(promoDir + path.sep) || !fs.existsSync(targetPath)) {
@@ -13136,6 +13274,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       }
       res.setHeader('Content-Type', mime);
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
       if (req.query.download === '1') {
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       } else {
@@ -13237,17 +13376,19 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           });
         }
 
-        res.json({ ok: true, submission: task, user: updatedUser });
+        res.json({ ok: true, submission: withSignedPromoMediaUrl(task), user: updatedUser });
       } catch (err) {
         handleApiError(res, err);
       }
     }
   );
 
-  function stripDocumentForClient(doc: AcademySourceDocumentServer) {
+  function stripDocumentForClient(doc: AcademySourceDocumentServer, viewerUid?: string) {
+    const isOwner = Boolean(viewerUid && doc.ownerUid === viewerUid);
     return {
       id: doc.id,
-      ownerUid: doc.ownerUid,
+      ...(isOwner ? { ownerUid: doc.ownerUid } : {}),
+      isOwner,
       authorName: doc.authorName,
       authorRole: doc.authorRole,
       isOfficialAdmin: doc.isOfficialAdmin,
@@ -13382,7 +13523,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
           return b.createdAt.localeCompare(a.createdAt);
         })
-        .map(stripDocumentForClient);
+        .map((d) => stripDocumentForClient(d, uid));
       res.json({ documents: docs });
     } catch (err) {
       handleApiError(res, err);
@@ -13470,7 +13611,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       await flushStoreToCloud(store);
       emitAdminEvent('admin_academy_update', { docId });
 
-      res.json({ ok: true, document: stripDocumentForClient(doc) });
+      res.json({ ok: true, document: stripDocumentForClient(doc, uid) });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -13571,15 +13712,26 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.get('/api/academy/community', (_req: Request, res: Response) => {
+  app.get('/api/academy/community', (req: AuthenticatedRequest, res: Response) => {
     try {
+      const uid = resolveOptionalAuthUid(req);
       const store = readStore();
-      const courses = Object.values(store.academyCommunityCourses || {}).sort((a, b) => {
-        if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
-        const enrollDiff = (b.enrollCount || 0) - (a.enrollCount || 0);
-        if (enrollDiff !== 0) return enrollDiff;
-        return b.publishedAt.localeCompare(a.publishedAt);
-      });
+      const courses = Object.values(store.academyCommunityCourses || {})
+        .sort((a, b) => {
+          if (a.isOfficialAdmin !== b.isOfficialAdmin) return a.isOfficialAdmin ? -1 : 1;
+          const enrollDiff = (b.enrollCount || 0) - (a.enrollCount || 0);
+          if (enrollDiff !== 0) return enrollDiff;
+          return b.publishedAt.localeCompare(a.publishedAt);
+        })
+        .map((c) => {
+          const isOwner = Boolean(uid && c.ownerUid === uid);
+          const { ownerUid: _omitted, ...rest } = c;
+          return {
+            ...rest,
+            ...(isOwner ? { ownerUid: c.ownerUid } : {}),
+            isOwner,
+          };
+        });
       res.json({ courses });
     } catch (err) {
       handleApiError(res, err);
@@ -13947,7 +14099,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.post('/api/academy/language-chat', async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/language-chat', academyVoiceLimiter, async (req: AuthenticatedRequest, res: Response) => {
     const targetLanguage = String(req.body?.targetLanguage || 'English').trim().slice(0, 40);
     const targetLanguageCode = String(req.body?.targetLanguageCode || 'en-US').trim().slice(0, 16);
     const level: 'beginner' | 'intermediate' | 'advanced' =
@@ -14031,7 +14183,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.get('/api/academy/language-tts', async (req: Request, res: Response) => {
+  app.get('/api/academy/language-tts', academyVoiceLimiter, async (req: Request, res: Response) => {
     try {
       const rawText = String(req.query?.text || '').trim().slice(0, 320);
       const rawLang = String(req.query?.lang || 'en').trim().toLowerCase();
@@ -14097,7 +14249,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  app.post('/api/academy/language-transcribe', async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/academy/language-transcribe', academyVoiceLimiter, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const audioBase64 = String(req.body?.audioBase64 || '');
       const mimeType = String(req.body?.mimeType || 'audio/webm');
@@ -14278,9 +14430,9 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
   app.get('/api/boutique/products', (_req: Request, res: Response) => {
     try {
       const store = readStore();
-      const products = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).filter(
-        (p) => p.active !== false
-      );
+      const products = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS])
+        .filter((p) => p.active !== false)
+        .map(({ deliveryContent: _dc, deliveryUrl: _du, ...publicFields }) => publicFields);
       res.json({ products });
     } catch (err) {
       handleApiError(res, err);
@@ -14486,6 +14638,13 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
         return;
       }
 
+      if (!isBillingSandboxAllowed()) {
+        res.status(503).json({
+          error: 'Le paiement Paystack n’est pas encore configuré sur ce serveur.',
+        });
+        return;
+      }
+
       const order: BoutiqueOrderServer = {
         id: orderId,
         ownerUid: uid,
@@ -14565,6 +14724,11 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           res.status(402).json({ error: 'Montant Paystack insuffisant pour valider cette commande.' });
           return;
         }
+      } else if (!isBillingSandboxAllowed()) {
+        res.status(503).json({
+          error: 'La validation sandbox est désactivée en production sans confirmation Paystack.',
+        });
+        return;
       }
 
       order.status = 'paid';
@@ -15451,10 +15615,6 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           }
         }
       }
-      if (!authorized && !cronSecret && process.env.VERCEL === '1' && req.headers['x-vercel-cron']) {
-        authorized = true;
-      }
-
       if (!authorized) {
         res.status(401).json({ error: 'Non autorisé : CRON_SECRET ou session administrateur requise.' });
         return;

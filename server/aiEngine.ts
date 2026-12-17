@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import dns from 'dns/promises';
 import net from 'net';
 import { buildFlagshipDomainDaysFr } from './academyCurricula.js';
 
@@ -47,6 +48,30 @@ export function isPrivateOrLocalIpOrHost(hostname: string): boolean {
   return false;
 }
 
+export async function assertPublicHostnameResolvesSafely(hostname: string): Promise<void> {
+  const cleanHost = String(hostname || '').trim().replace(/^\[|\]$/g, '');
+  if (isPrivateOrLocalIpOrHost(cleanHost)) {
+    throw new HttpError(400, 'Adresse réseau privée ou locale non autorisée.');
+  }
+  if (net.isIP(cleanHost)) {
+    return;
+  }
+  let records: Array<{ address: string }>;
+  try {
+    records = await dns.lookup(cleanHost, { all: true });
+  } catch {
+    throw new HttpError(400, 'Nom d’hôte externe introuvable ou inaccessible.');
+  }
+  if (!Array.isArray(records) || records.length === 0) {
+    throw new HttpError(400, 'Nom d’hôte externe introuvable.');
+  }
+  for (const rec of records) {
+    if (isPrivateOrLocalIpOrHost(rec.address)) {
+      throw new HttpError(400, 'Résolution DNS vers une adresse réseau privée ou locale bloquée.');
+    }
+  }
+}
+
 async function safeExternalFetch(
   initialUrl: string,
   options: RequestInit = {},
@@ -64,9 +89,7 @@ async function safeExternalFetch(
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new HttpError(400, 'Seuls les protocoles HTTP/HTTPS sont autorisés.');
     }
-    if (isPrivateOrLocalIpOrHost(parsed.hostname)) {
-      throw new HttpError(400, 'Adresse réseau privée ou locale non autorisée.');
-    }
+    await assertPublicHostnameResolvesSafely(parsed.hostname);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -6090,17 +6113,19 @@ async function resolveDirectIllustrationUrl(pageUrl: string): Promise<string | u
     return `https://images.pexels.com/photos/${pid}/pexels-photo-${pid}.jpeg?auto=compress&cs=tinysrgb&w=1000`;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
   try {
-    const r = await fetch(safe, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; EVOLYS-Academy/1.0; +https://evolys.app)',
-        Accept: 'text/html,*/*;q=0.8',
+    const r = await safeExternalFetch(
+      safe,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (compatible; EVOLYS-Academy/1.0; +https://evolys.app)',
+          Accept: 'text/html,*/*;q=0.8',
+        },
       },
-    });
+      2200,
+      3
+    );
     if (!r.ok) return undefined;
     const contentType = String(r.headers.get('content-type') || '').toLowerCase();
     if (contentType.startsWith('image/')) return safe;
@@ -6116,8 +6141,6 @@ async function resolveDirectIllustrationUrl(pageUrl: string): Promise<string | u
     return undefined;
   } catch {
     return undefined;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

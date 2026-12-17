@@ -27,8 +27,8 @@ import {
   exchangeOAuthTicketRequest,
   fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
-  getApiBaseUrl,
   getBillingProviderStatusRequest,
+  isAllowedPopupMessageOrigin,
   isUserSubscriptionExpired,
   loginAccountRequest,
   readAccountVaultToken,
@@ -204,9 +204,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const directPaystackUrl =
-    selectedPlan === 'business'
-      ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
-      : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t';
+    sanitizeHttpUrl(
+      selectedPlan === 'business'
+        ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
+        : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t'
+    ) || 'https://paystack.shop';
 
   useEffect(() => {
     if (isOpen || embedded) {
@@ -707,7 +709,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     const ticketResult = await new Promise<{ ticket: string; isNewUser: boolean }>(
       (resolve, reject) => {
         let settled = false;
-        const apiOrigin = getApiBaseUrl();
         const cleanup = () => {
           window.removeEventListener('message', onMessage);
           clearInterval(closeTimer);
@@ -715,13 +716,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         };
 
         const onMessage = (event: MessageEvent) => {
-          if (
-            event.origin !== window.location.origin &&
-            (!apiOrigin || event.origin !== apiOrigin) &&
-            !event.origin.endsWith('.vercel.app') &&
-            !event.origin.endsWith('.run.app') &&
-            !event.origin.startsWith('http://localhost')
-          ) {
+          if (!isAllowedPopupMessageOrigin(event.origin)) {
             return;
           }
           const data = event.data as
@@ -887,9 +882,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   };
 
   const resolvedPaystackUrl =
-    preparedCheckout && preparedCheckout.plan === selectedPlan
-      ? preparedCheckout.url
-      : directPaystackUrl;
+    sanitizeHttpUrl(
+      preparedCheckout && preparedCheckout.plan === selectedPlan
+        ? preparedCheckout.url
+        : directPaystackUrl
+    ) || directPaystackUrl;
 
   const handleVerifyCompletedPayment = async () => {
     setLoading(true);

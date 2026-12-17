@@ -28,6 +28,7 @@ import {
   evaluateScholarshipSimulationRequest,
   fetchScholarshipSimulationsHistoryRequest,
   openExternalUrl,
+  sanitizeHttpUrl,
   searchScholarshipsRequest,
   startScholarshipSimulationRequest,
 } from '../utils/api';
@@ -289,7 +290,7 @@ export const ScholarshipsView: React.FC<ScholarshipsViewProps> = ({
             </button>
 
             <a
-              href={simPack.officialUrl}
+              href={sanitizeHttpUrl(simPack.officialUrl)}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => {

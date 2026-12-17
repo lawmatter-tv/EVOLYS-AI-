@@ -163,8 +163,16 @@ function readInitialCachedUser(): UserAccountProfile | null {
       return null;
     }
     const raw = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-    const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
-    if (raw && token) {
+    if (Capacitor.isNativePlatform()) {
+      const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+      if (raw && token) {
+        const parsed = JSON.parse(raw) as UserAccountProfile;
+        return parsed?.uid ? parsed : null;
+      }
+      return null;
+    }
+    localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+    if (raw) {
       const parsed = JSON.parse(raw) as UserAccountProfile;
       return parsed?.uid ? parsed : null;
     }
@@ -483,10 +491,14 @@ export default function App() {
     });
   };
 
-  // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session)
+  // Account, Trial & Session Auth State (HttpOnly cookie on web; native fallback on Capacitor)
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
     try {
       if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
+      if (!Capacitor.isNativePlatform()) {
+        localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+        return null;
+      }
       const saved = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
       if (saved) setActiveApiBearerToken(saved);
       return saved || null;
@@ -499,6 +511,12 @@ export default function App() {
     try {
       if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return false;
       const hasCachedUser = Boolean(localStorage.getItem(STORAGE_ACTIVE_USER_KEY));
+      if (!Capacitor.isNativePlatform()) {
+        const hasOAuthTicket =
+          typeof window !== 'undefined' &&
+          Boolean(new URLSearchParams(window.location.search).get('evolys_oauth_ticket'));
+        return hasOAuthTicket && !hasCachedUser;
+      }
       const hasToken = Boolean(localStorage.getItem(STORAGE_SESSION_TOKEN_KEY));
       return hasToken && !hasCachedUser;
     } catch {
@@ -874,7 +892,11 @@ export default function App() {
 
       try {
         localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
-        if (effectiveToken) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, effectiveToken);
+        if (effectiveToken && Capacitor.isNativePlatform()) {
+          localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, effectiveToken);
+        } else {
+          localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+        }
         localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
       } catch {
         // Ignore storage errors
@@ -1010,13 +1032,19 @@ export default function App() {
       }
     })();
 
-    // Restore persistent session (HttpOnly cookie OR stored signed session token) across browser/iframe restarts
+    // Restore persistent session (HttpOnly cookie on web; signed token on Capacitor native)
     let savedToken: string | null = null;
-    if (!explicitlyLoggedOut) {
+    if (!explicitlyLoggedOut && Capacitor.isNativePlatform()) {
       try {
         savedToken = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
       } catch {
         savedToken = null;
+      }
+    } else if (!Capacitor.isNativePlatform()) {
+      try {
+        localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+      } catch {
+        // Ignore storage error
       }
     }
     if (savedToken) {
@@ -2008,7 +2036,11 @@ export default function App() {
 
     try {
       localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
-      if (token) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+      if (token && Capacitor.isNativePlatform()) {
+        localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+      } else {
+        localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+      }
       localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
     } catch {
       // Ignore storage error
@@ -2115,7 +2147,11 @@ export default function App() {
       setActiveApiBearerToken(newToken);
       setOtpBearerToken(newToken);
       try {
-        localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
+        if (Capacitor.isNativePlatform()) {
+          localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
+        } else {
+          localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+        }
       } catch {
         // Ignore storage error
       }
@@ -2166,7 +2202,12 @@ export default function App() {
     });
     setAnalyzeNeedsBusiness(false);
     const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
-    if (fbUser && isMatchingFirebaseUser(fbUser, nextUser) && !isFirestoreWriteQuotaExhausted()) {
+    if (
+      fbUser &&
+      nextUser.isAdmin &&
+      isMatchingFirebaseUser(fbUser, nextUser) &&
+      !isFirestoreWriteQuotaExhausted()
+    ) {
       ensureFirestoreUserProfile(fbUser, nextUser, userLocality)
         .then(() => {
           ensuredFirestoreUidRef.current = fbUser.uid;
