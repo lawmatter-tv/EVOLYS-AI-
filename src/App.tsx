@@ -112,6 +112,7 @@ import { Ani1NavGlyph, EvolysSquircleIcon } from './components/EvolysSquircleIco
 import {
   SeasonalAmbientOverlay,
   SeasonalBrandDoodle,
+  SeasonalDoodleBanner,
 } from './components/SeasonalDoodleLayer';
 import {
   getActiveSeasonalEvent,
@@ -171,6 +172,52 @@ const STORAGE_EXPLICIT_LOGOUT_KEY = 'evolys_explicit_logout_v1';
 const STORAGE_PUBLIC_STATS_KEY = 'evolys_public_stats_cache_v1';
 const STORAGE_NOTIF_PROMPT_DISMISSED_KEY = 'evolys_notif_prompt_dismissed_v1';
 
+function isEmbeddedPreviewFrame(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function readStoredSessionToken(): string | null {
+  try {
+    if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
+    if (Capacitor.isNativePlatform() || isEmbeddedPreviewFrame()) {
+      return (
+        localStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
+        sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
+        null
+      );
+    }
+    return (
+      sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
+      localStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function persistStoredSessionToken(token: string | null): void {
+  try {
+    if (!token) {
+      sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+      return;
+    }
+    sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+    if (Capacitor.isNativePlatform() || isEmbeddedPreviewFrame()) {
+      localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage error
+  }
+}
+
 function readInitialCachedUser(): UserAccountProfile | null {
   try {
     if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') {
@@ -178,14 +225,13 @@ function readInitialCachedUser(): UserAccountProfile | null {
     }
     const raw = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
     if (Capacitor.isNativePlatform()) {
-      const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+      const token = readStoredSessionToken();
       if (raw && token) {
         const parsed = JSON.parse(raw) as UserAccountProfile;
         return parsed?.uid ? parsed : null;
       }
       return null;
     }
-    localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as UserAccountProfile;
       return parsed?.uid ? parsed : null;
@@ -447,6 +493,7 @@ export default function App() {
     readSeasonalPreviewId()
   );
   const [seasonalBurstTick, setSeasonalBurstTick] = useState(0);
+  const [seasonalBannerForceTick, setSeasonalBannerForceTick] = useState(0);
   const [seasonalClockTick, setSeasonalClockTick] = useState(0);
   const [targetRole, setTargetRole] = useState<string>(
     () => initialCachedUser?.targetRole || readScopedRole(initialCachedUser?.uid)
@@ -511,34 +558,22 @@ export default function App() {
     });
   };
 
-  // Account, Trial & Session Auth State (HttpOnly cookie on web; native fallback on Capacitor)
+  // Account, Trial & Session Auth State (HttpOnly cookie + sessionStorage/iframe persistence)
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
-    try {
-      if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
-      if (!Capacitor.isNativePlatform()) {
-        localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-        return null;
-      }
-      const saved = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
-      if (saved) setActiveApiBearerToken(saved);
-      return saved || null;
-    } catch {
-      return null;
-    }
+    const saved = readStoredSessionToken();
+    if (saved) setActiveApiBearerToken(saved);
+    return saved;
   });
   const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(() => initialCachedUser);
   const [authChecking, setAuthChecking] = useState<boolean>(() => {
     try {
       if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return false;
       const hasCachedUser = Boolean(localStorage.getItem(STORAGE_ACTIVE_USER_KEY));
-      if (!Capacitor.isNativePlatform()) {
-        const hasOAuthTicket =
-          typeof window !== 'undefined' &&
-          Boolean(new URLSearchParams(window.location.search).get('evolys_oauth_ticket'));
-        return hasOAuthTicket && !hasCachedUser;
-      }
-      const hasToken = Boolean(localStorage.getItem(STORAGE_SESSION_TOKEN_KEY));
-      return hasToken && !hasCachedUser;
+      const hasToken = Boolean(readStoredSessionToken());
+      const hasOAuthTicket =
+        typeof window !== 'undefined' &&
+        Boolean(new URLSearchParams(window.location.search).get('evolys_oauth_ticket'));
+      return (hasToken || hasOAuthTicket) && !hasCachedUser;
     } catch {
       return false;
     }
@@ -1248,7 +1283,10 @@ export default function App() {
         try {
           const res = await getMeRequest(savedToken);
           if (!unmounted && res?.user) {
-            const effectiveToken = res.token || savedToken;
+            const effectiveToken = res.token || savedToken || '';
+            if (effectiveToken) {
+              persistStoredSessionToken(effectiveToken);
+            }
             if (res.accountVaultToken) {
               saveAccountVaultTokens([res.user.email, res.user.phone], res.accountVaultToken);
             }
@@ -1368,9 +1406,18 @@ export default function App() {
 
           // Only drop cached session if server explicitly rejected all tokens (401/403), NEVER on network/5xx offline errors
           if (status === 401 || status === 403) {
+            const hadCachedSession = Boolean(
+              (() => {
+                try {
+                  return localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
+                } catch {
+                  return null;
+                }
+              })()
+            );
             hydratedUidRef.current = null;
+            persistStoredSessionToken(null);
             try {
-              localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
               localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
             } catch {
               // Ignore storage error
@@ -1380,6 +1427,13 @@ export default function App() {
             setOtpBearerToken(null);
             setHistory([]);
             setApplications([]);
+            if (hadCachedSession) {
+              setAccountStatusNotice(
+                isEn
+                  ? 'Your previous session expired after a server security update. Please sign back in with Google, Email OTP, or your password.'
+                  : 'Votre session précédente a expiré suite à une mise à jour de sécurité du serveur. Reconnectez-vous en 1 clic avec Google, Code e-mail ou votre mot de passe.'
+              );
+            }
           }
         }
       } finally {
@@ -2083,11 +2137,7 @@ export default function App() {
 
     try {
       localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
-      if (token && Capacitor.isNativePlatform()) {
-        localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
-      } else {
-        localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-      }
+      persistStoredSessionToken(token || null);
       localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
     } catch {
       // Ignore storage error
@@ -2271,7 +2321,7 @@ export default function App() {
     syncedFirestoreAppSigsRef.current.clear();
     try {
       localStorage.setItem(STORAGE_EXPLICIT_LOGOUT_KEY, '1');
-      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
+      persistStoredSessionToken(null);
       localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
     } catch {
       // Ignore storage error
@@ -2856,6 +2906,7 @@ export default function App() {
               event={activeSeasonalEvent}
               language={language}
               onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
+              onReopenBanner={() => setSeasonalBannerForceTick((n) => n + 1)}
             />
           </div>
 
@@ -3503,6 +3554,15 @@ export default function App() {
             )}
           </div>
         </div>
+        {activeSeasonalEvent && (
+          <div
+            aria-hidden="true"
+            className="h-[2px] w-full opacity-90"
+            style={{
+              background: `linear-gradient(90deg, ${activeSeasonalEvent.accentFrom}, ${activeSeasonalEvent.accentTo}, ${activeSeasonalEvent.accentFrom})`,
+            }}
+          />
+        )}
       </header>
 
       <OfflineIndicator language={language} />
@@ -3690,6 +3750,15 @@ export default function App() {
               )}
             </div>
 
+            {activeSeasonalEvent && (
+              <SeasonalDoodleBanner
+                event={activeSeasonalEvent}
+                language={language}
+                onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
+                forceShowTick={seasonalBannerForceTick}
+              />
+            )}
+
             {accountStatusNotice && (
               <div
                 role="alert"
@@ -3721,6 +3790,16 @@ export default function App() {
           </div>
         ) : (
           <>
+            {activeSeasonalEvent && (
+              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
+                <SeasonalDoodleBanner
+                  event={activeSeasonalEvent}
+                  language={language}
+                  onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
+                  forceShowTick={seasonalBannerForceTick}
+                />
+              </div>
+            )}
             {notifPermission === 'default' && !notifPromptDismissed && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
                 <div className="p-3.5 tg-group flex flex-wrap items-center justify-between gap-2 text-xs">

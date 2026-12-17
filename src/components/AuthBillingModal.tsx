@@ -1026,18 +1026,32 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
           >
             <p>{error}</p>
             {loginFallbackAction === 'not_found' && authMode === 'login' && (
-              <button
-                type="button"
-                onClick={() => {
-                  setError(null);
-                  setNotice(null);
-                  setLoginFallbackAction('none');
-                  setAuthMode('register');
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
-              >
-                {isEn ? 'Create a new account with this identifier' : 'Créer un nouveau compte avec cet identifiant'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setNotice(null);
+                    setLoginFallbackAction('none');
+                    void handleSocialAuthSubmit('google');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-semibold cursor-pointer hover:opacity-90 transition-opacity"
+                >
+                  {isEn ? 'Continue with Google' : 'Continuer avec Google'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError(null);
+                    setNotice(null);
+                    setLoginFallbackAction('none');
+                    setAuthMode('register');
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
+                >
+                  {isEn ? 'Create a new account with this identifier' : 'Créer un compte avec cet identifiant'}
+                </button>
+              </div>
             )}
             {loginFallbackAction === 'password_not_set' && authMode === 'login' && (
               <button

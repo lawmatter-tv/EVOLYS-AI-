@@ -61,7 +61,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#E11D48',
     accentTo: '#15803D',
     badgeColor: '#DC2626',
-    particleColors: ['#FFFFFF', '#BAE6FD', '#FDE047', '#FB7185'],
+    particleColors: ['#0EA5E9', '#DC2626', '#16A34A', '#D97706'],
     particleKind: 'snow',
   },
   {
@@ -79,7 +79,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#F59E0B',
     accentTo: '#1D4ED8',
     badgeColor: '#D97706',
-    particleColors: ['#FBBF24', '#60A5FA', '#F472B6', '#34D399'],
+    particleColors: ['#D97706', '#2563EB', '#DB2777', '#059669'],
     particleKind: 'fireworks',
   },
   {
@@ -97,7 +97,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#EC4899',
     accentTo: '#BE123C',
     badgeColor: '#E11D48',
-    particleColors: ['#FB7185', '#F472B6', '#FDA4AF', '#FDE047'],
+    particleColors: ['#E11D48', '#EC4899', '#F43F5E', '#D97706'],
     particleKind: 'hearts',
   },
   {
@@ -115,7 +115,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#7C3AED',
     accentTo: '#DB2777',
     badgeColor: '#7C3AED',
-    particleColors: ['#A78BFA', '#F472B6', '#FACC15', '#C084FC'],
+    particleColors: ['#7C3AED', '#DB2777', '#CA8A04', '#9333EA'],
     particleKind: 'mimosa',
   },
   {
@@ -133,7 +133,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#10B981',
     accentTo: '#38BDF8',
     badgeColor: '#059669',
-    particleColors: ['#F9A8D4', '#93C5FD', '#FDE047', '#6EE7B7'],
+    particleColors: ['#EC4899', '#0284C7', '#CA8A04', '#16A34A'],
     particleKind: 'eggs',
   },
   {
@@ -151,7 +151,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#16A34A',
     accentTo: '#0D9488',
     badgeColor: '#15803D',
-    particleColors: ['#FFFFFF', '#86EFAC', '#4ADE80', '#FDE68A'],
+    particleColors: ['#16A34A', '#0D9488', '#059669', '#CA8A04'],
     particleKind: 'lilies',
   },
   {
@@ -169,7 +169,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#6366F1',
     accentTo: '#F97316',
     badgeColor: '#4F46E5',
-    particleColors: ['#818CF8', '#FB923C', '#FACC15', '#38BDF8'],
+    particleColors: ['#4F46E5', '#EA580C', '#CA8A04', '#0284C7'],
     particleKind: 'notes',
   },
   {
@@ -187,7 +187,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#EA580C',
     accentTo: '#0284C7',
     badgeColor: '#D97706',
-    particleColors: ['#FB923C', '#FBBF24', '#38BDF8', '#F87171'],
+    particleColors: ['#EA580C', '#D97706', '#0284C7', '#DC2626'],
     particleKind: 'leaves',
   },
   {
@@ -205,7 +205,7 @@ export const ALL_SEASONAL_EVENTS: SeasonalEventConfig[] = [
     accentFrom: '#EA580C',
     accentTo: '#6D28D9',
     badgeColor: '#EA580C',
-    particleColors: ['#FB923C', '#A855F7', '#FACC15', '#CBD5E1'],
+    particleColors: ['#EA580C', '#7C3AED', '#CA8A04', '#475569'],
     particleKind: 'spooky',
   },
 ];

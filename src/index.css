@@ -528,6 +528,41 @@
   will-change: transform;
 }
 
+@keyframes evolysDoodleSway {
+  0%,
+  100% {
+    transform: rotate(-3deg);
+  }
+  50% {
+    transform: rotate(3.5deg);
+  }
+}
+
+@keyframes evolysGarlandGlow {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.16);
+  }
+}
+
+.animate-doodle-sway {
+  transform-origin: top center;
+  animation: evolysDoodleSway 3.8s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-garland-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: evolysGarlandGlow 2.1s ease-in-out var(--glow-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -1763,9 +1763,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const handleConnectAndRestoreFirestore = async () => {
+    setSyncingVault(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (!canRunAdminFirestoreRealtime()) {
+        const fbUser = await connectAdminGoogleSync();
+        if (!fbUser || !canRunAdminFirestoreRealtime()) {
+          throw new Error(
+            isEn
+              ? 'Please sign in with the verified Admin Google account (artifexoption@gmail.com or evolys.support@icloud.com).'
+              : 'Connectez-vous avec le compte Google Administrateur vérifié (artifexoption@gmail.com ou evolys.support@icloud.com).'
+          );
+        }
+      }
+
+      const [fbUsers, cloudSnap] = await Promise.all([
+        listAllFirestoreUsersForAdmin().catch(() => []),
+        loadAdminCloudBackupFromFirestore().catch(() => null),
+      ]);
+
+      const restoreRes = await adminCloudRestoreStoreRequest(bearerToken, {
+        payloadJson: cloudSnap?.payloadJson || '',
+        firestoreUsers: fbUsers.length > 0 ? fbUsers : undefined,
+      });
+
+      await loadOverview(false, true);
+      setLastCloudSyncAt(new Date().toLocaleTimeString('fr-FR'));
+      const warnSuffix = (restoreRes as { warning?: string }).warning
+        ? ` (${(restoreRes as { warning?: string }).warning})`
+        : '';
+      setNotice(
+        (isEn
+          ? `Firestore synced: ${restoreRes.usersCount} user(s) and ${restoreRes.contactsCount} contact(s) active.`
+          : `Synchronisation Firestore terminée : ${restoreRes.usersCount} compte(s) et ${restoreRes.contactsCount} contact(s) restaurés dans la base.`) +
+          warnSuffix
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : isEn
+            ? 'Could not restore accounts from Firestore.'
+            : 'Impossible de restaurer les comptes depuis Firestore.'
+      );
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
   const handleManualCloudBackup = async () => {
     if (!auth.currentUser) {
-      setError('Connectez-vous avec votre compte Google/Firebase Admin pour synchroniser le coffre cloud.');
+      await handleConnectAndRestoreFirestore();
       return;
     }
     if (isFirestoreWriteQuotaExhausted()) {
@@ -2092,6 +2142,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </button>
           </div>
         </div>
+
+        {isFirebaseCloudEnabled() && !canRunAdminFirestoreRealtime() && (
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent)]/30">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-xs font-bold text-[var(--accent-text)]">
+                {isEn
+                  ? 'Firestore Cloud Sync Disconnected'
+                  : 'Synchronisation Cloud Firestore en attente'}
+              </p>
+              <p className="text-[11.5px] text-[var(--text-secondary)]">
+                {isEn
+                  ? 'Connect your verified Admin Google account to pull saved users and backups from Firestore into the server.'
+                  : 'Connectez votre compte Google Admin pour restaurer les utilisateurs et sauvegardes enregistrés dans Firestore.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleConnectAndRestoreFirestore()}
+              disabled={syncingVault}
+              className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full bg-[var(--accent)] text-white text-xs font-semibold shadow-xs hover:opacity-90 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {syncingVault ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Cloud className="w-3.5 h-3.5" />
+              )}
+              {isEn ? 'Connect & Restore Accounts' : 'Restaurer les comptes Firestore'}
+            </button>
+          </div>
+        )}
 
         <div className="pt-2 border-t border-[var(--border-hairline)]">
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 p-1.5 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-2xl w-full">

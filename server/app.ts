@@ -120,12 +120,6 @@ function resolveSessionSecrets(): {
           if (!persistedFileSecret) persistedFileSecret = existing;
           accepted.add(existing);
         }
-      } else {
-        const generated =
-          envSecret.length >= 32 ? envSecret : crypto.randomBytes(32).toString('hex');
-        fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
-        if (!persistedFileSecret) persistedFileSecret = generated;
-        accepted.add(generated);
       }
       if (!pinnedActiveDir) {
         activeDataDir = dir;
@@ -135,6 +129,24 @@ function resolveSessionSecrets(): {
       // Ignore directory permission or read-only filesystem error
     }
   }
+
+  const secretToPersist =
+    envSecret.length >= 32
+      ? envSecret
+      : persistedFileSecret || crypto.randomBytes(32).toString('hex');
+
+  for (const dir of tryDirs) {
+    try {
+      const secretFile = path.join(dir, '.session-secret');
+      if (!fs.existsSync(secretFile)) {
+        fs.writeFileSync(secretFile, secretToPersist, { encoding: 'utf8', mode: 0o600 });
+      }
+    } catch {
+      // Ignore read-only filesystem error
+    }
+  }
+  if (!persistedFileSecret) persistedFileSecret = secretToPersist;
+  accepted.add(secretToPersist);
 
   if (!cachedCsprngFallbackSecret) {
     cachedCsprngFallbackSecret = crypto.randomBytes(32).toString('hex');
@@ -11290,8 +11302,13 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         syncWorkspaceRelayApp(store, merged);
       };
 
+      let snapshotDecryptWarning: string | undefined;
       if (typeof payloadJson === 'string' && payloadJson.trim()) {
         const snapshot = decryptCloudStoreSnapshot(payloadJson);
+        if (!snapshot) {
+          snapshotDecryptWarning =
+            'Archive chiffrée avec une ancienne clé serveur : les utilisateurs Firestore non chiffrés sont restaurés, mais les mots de passe locaux devront être réinitialisés via Google ou Code e-mail.';
+        }
         if (snapshot) {
           for (const [uid, rec] of Object.entries(snapshot.users || {})) {
             if (isAutomatedTestUserRecord(rec)) continue;
@@ -11553,6 +11570,7 @@ Retourne UNIQUEMENT : { "title": string, "body": string }`,
         usersCount: Object.keys(store.users || {}).length,
         contactsCount: Object.keys(store.companyContacts || {}).length,
         applicationsCount: Object.keys(store.relayApplications || {}).length,
+        ...(snapshotDecryptWarning ? { warning: snapshotDecryptWarning } : {}),
       });
     } catch (err) {
       handleApiError(res, err);
