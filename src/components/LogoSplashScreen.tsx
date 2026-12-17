@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppLanguage } from '../types';
+import { SeasonalEventConfig } from '../utils/seasonalEvents';
+import { EvolysEmblem } from './EvolysEmblem';
 
 interface LogoSplashScreenProps {
   language: AppLanguage;
+  seasonalEvent?: SeasonalEventConfig | null;
   onFinish: () => void;
 }
 
@@ -14,6 +17,7 @@ const SPLASH_STORAGE_KEY = 'evolys_splash_shown';
 
 export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
   language,
+  seasonalEvent = null,
   onFinish,
 }) => {
   const [visible, setVisible] = useState<boolean>(() => {
@@ -64,7 +68,6 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
       return () => window.clearTimeout(reducedTimer);
     }
 
-    // Safety ceiling so splash never blocks the app if a device suspends video playback
     const safetyTimer = window.setTimeout(() => dismiss(false), 6200);
 
     const video = videoRef.current;
@@ -85,7 +88,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
 
   useEffect(() => {
     if (!visible || !useStaticFallback || prefersReducedMotion) return;
-    const fallbackTimer = window.setTimeout(() => dismiss(false), 900);
+    const fallbackTimer = window.setTimeout(() => dismiss(false), 950);
     return () => window.clearTimeout(fallbackTimer);
   }, [visible, useStaticFallback, prefersReducedMotion, dismiss]);
 
@@ -122,8 +125,11 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
               initial={{ scale: 0.92, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col items-center justify-center px-6"
+              className="flex flex-col items-center justify-center gap-3 px-6"
             >
+              {seasonalEvent && (
+                <EvolysEmblem size={52} mood="happy" seasonalEvent={seasonalEvent} />
+              )}
               {!imgError ? (
                 <img
                   src={SPLASH_FALLBACK_LOGO_SRC}
@@ -136,6 +142,20 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
                   EVOLYS
                 </span>
               )}
+            </motion.div>
+          )}
+
+          {seasonalEvent && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.15, duration: 0.35 }}
+              className="fixed bottom-16 sm:bottom-10 left-1/2 -translate-x-1/2 flex items-center gap-2.5 px-3.5 py-2 rounded-2xl bg-white/88 border border-slate-900/10 shadow-sm backdrop-blur-md pointer-events-none max-w-[90vw]"
+            >
+              <EvolysEmblem size={24} mood="happy" seasonalEvent={seasonalEvent} />
+              <span className="text-xs font-semibold text-slate-800 whitespace-nowrap truncate">
+                {isEn ? seasonalEvent.titleEn : seasonalEvent.titleFr}
+              </span>
             </motion.div>
           )}
 

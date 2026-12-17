@@ -110,6 +110,20 @@ import { EvolysEmblem } from './components/EvolysEmblem';
 import { LogoSplashScreen } from './components/LogoSplashScreen';
 import { Ani1NavGlyph, EvolysSquircleIcon } from './components/EvolysSquircleIcon';
 import {
+  SeasonalAmbientOverlay,
+  SeasonalBrandDoodle,
+} from './components/SeasonalDoodleLayer';
+import {
+  getActiveSeasonalEvent,
+  readSeasonalMode,
+  readSeasonalPreviewId,
+  SeasonalEventId,
+  SeasonalMode,
+  syncDynamicSeasonalFavicon,
+  writeSeasonalMode,
+  writeSeasonalPreviewId,
+} from './utils/seasonalEvents';
+import {
   AlertTriangle,
   Bell,
   CheckCircle2,
@@ -428,6 +442,12 @@ export default function App() {
     if (saved === 'dark' || saved === 'light') return saved;
     return 'light';
   });
+  const [seasonalMode, setSeasonalMode] = useState<SeasonalMode>(() => readSeasonalMode());
+  const [seasonalPreviewId, setSeasonalPreviewId] = useState<SeasonalEventId | null>(() =>
+    readSeasonalPreviewId()
+  );
+  const [seasonalBurstTick, setSeasonalBurstTick] = useState(0);
+  const [seasonalClockTick, setSeasonalClockTick] = useState(0);
   const [targetRole, setTargetRole] = useState<string>(
     () => initialCachedUser?.targetRole || readScopedRole(initialCachedUser?.uid)
   );
@@ -649,6 +669,33 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_LANG_KEY, language);
   }, [language]);
+
+  const activeSeasonalEvent = React.useMemo(
+    () => getActiveSeasonalEvent(seasonalMode, seasonalPreviewId),
+    [seasonalMode, seasonalPreviewId, seasonalClockTick]
+  );
+
+  useEffect(() => {
+    writeSeasonalMode(seasonalMode);
+  }, [seasonalMode]);
+
+  useEffect(() => {
+    writeSeasonalPreviewId(seasonalPreviewId);
+  }, [seasonalPreviewId]);
+
+  useEffect(() => {
+    syncDynamicSeasonalFavicon(activeSeasonalEvent);
+  }, [activeSeasonalEvent]);
+
+  useEffect(() => {
+    const refreshCalendar = () => setSeasonalClockTick((t) => t + 1);
+    const interval = window.setInterval(refreshCalendar, 3_600_000);
+    window.addEventListener('focus', refreshCalendar);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshCalendar);
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_THEME_KEY, themeMode);
@@ -2739,9 +2786,14 @@ export default function App() {
       {showSplash && (
         <LogoSplashScreen
           language={language}
+          seasonalEvent={activeSeasonalEvent}
           onFinish={() => setShowSplash(false)}
         />
       )}
+      <SeasonalAmbientOverlay
+        event={activeSeasonalEvent}
+        burstTick={seasonalBurstTick}
+      />
       {/* Subtle Telegram Blue Ambient Light Layer */}
       <div
         aria-hidden="true"
@@ -2773,32 +2825,39 @@ export default function App() {
       {/* Frosted Liquid Glass Top Bar */}
       <header className="sticky top-0 z-30 w-full tg-glass border-b border-[var(--border-hairline)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Zone 1: EVOLYS Brand Mark */}
-          <button
-            type="button"
-            onClick={() => {
-              if (sharedReport || sharedError) {
-                setSharedReport(null);
-                setSharedError(null);
-                window.history.replaceState({}, document.title, window.location.pathname);
-              }
-              setActiveView(currentAnalysis ? 'analysis' : 'import');
-            }}
-            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
-          >
-            {!logoLoadError ? (
-              <img
-                src="/assets/aistudio/image_74900d68.png"
-                alt="EVOLYS"
-                onError={() => setLogoLoadError(true)}
-                className="h-5 sm:h-6 w-auto object-contain dark:brightness-125"
-              />
-            ) : (
-              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--accent-text)]">
-                EVOLYS
-              </span>
-            )}
-          </button>
+          {/* Zone 1: EVOLYS Brand Mark + Adaptive Seasonal Doodle */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                if (sharedReport || sharedError) {
+                  setSharedReport(null);
+                  setSharedError(null);
+                  window.history.replaceState({}, document.title, window.location.pathname);
+                }
+                setActiveView(currentAnalysis ? 'analysis' : 'import');
+              }}
+              className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
+            >
+              {!logoLoadError ? (
+                <img
+                  src="/assets/aistudio/image_74900d68.png"
+                  alt="EVOLYS"
+                  onError={() => setLogoLoadError(true)}
+                  className="h-5 sm:h-6 w-auto object-contain dark:brightness-125"
+                />
+              ) : (
+                <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--accent-text)]">
+                  EVOLYS
+                </span>
+              )}
+            </button>
+            <SeasonalBrandDoodle
+              event={activeSeasonalEvent}
+              language={language}
+              onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
+            />
+          </div>
 
           {/* Zone 2: Clean Desktop Navigation (ani1 interactive animations + ani2 squircle menu rows) */}
           {currentUser && (
@@ -3600,7 +3659,11 @@ export default function App() {
           <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12 space-y-6">
             <div className="text-center max-w-2xl mx-auto space-y-2.5">
               <div className="flex justify-center">
-                <EvolysEmblem size={52} mood="happy" />
+                <EvolysEmblem
+                  size={52}
+                  mood="happy"
+                  seasonalEvent={activeSeasonalEvent}
+                />
               </div>
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                 {isEn
@@ -4191,6 +4254,10 @@ export default function App() {
                 onLanguageChange={setLanguage}
                 themeMode={themeMode}
                 onThemeModeChange={setThemeMode}
+                seasonalMode={seasonalMode}
+                onSeasonalModeChange={setSeasonalMode}
+                seasonalPreviewId={seasonalPreviewId}
+                onSeasonalPreviewChange={setSeasonalPreviewId}
                 targetRole={targetRole}
                 onTargetRoleChange={setTargetRole}
                 userLocality={userLocality}

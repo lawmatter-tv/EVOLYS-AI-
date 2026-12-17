@@ -16,8 +16,10 @@ import {
   MapPin,
   Moon,
   Palette,
+  RotateCcw,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Sun,
   Target,
   Trash2,
@@ -33,12 +35,23 @@ import { isUserSubscriptionExpired } from '../utils/api';
 import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
 import { EvolysSquircleIcon } from './EvolysSquircleIcon';
+import { EvolysEmblem } from './EvolysEmblem';
+import {
+  ALL_SEASONAL_EVENTS,
+  getCalendarSeasonalEvent,
+  SeasonalEventId,
+  SeasonalMode,
+} from '../utils/seasonalEvents';
 
 interface SettingsViewProps {
   language: AppLanguage;
   onLanguageChange: (lang: AppLanguage) => void;
   themeMode: AppThemeMode;
   onThemeModeChange: (mode: AppThemeMode) => void;
+  seasonalMode: SeasonalMode;
+  onSeasonalModeChange: (mode: SeasonalMode) => void;
+  seasonalPreviewId: SeasonalEventId | null;
+  onSeasonalPreviewChange: (id: SeasonalEventId | null) => void;
   targetRole: string;
   onTargetRoleChange: (role: string) => void;
   userLocality: string;
@@ -65,6 +78,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLanguageChange,
   themeMode,
   onThemeModeChange,
+  seasonalMode,
+  onSeasonalModeChange,
+  seasonalPreviewId,
+  onSeasonalPreviewChange,
   targetRole,
   onTargetRoleChange,
   userLocality,
@@ -85,6 +102,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onClearLocalData,
 }) => {
   const isEn = language === 'en';
+  const calendarEvent = getCalendarSeasonalEvent();
   const [confirmClear, setConfirmClear] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
@@ -619,6 +637,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          <div className="px-4 py-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-8 h-8 rounded-[10px] bg-gradient-to-br from-[#F59E0B] to-[#EC4899] flex items-center justify-center text-white shrink-0 shadow-2xs">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <span className="block text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'Seasonal Icon & Animations' : 'Icône & Animations événementielles'}
+                  </span>
+                  <span className="block text-[11.5px] text-[var(--text-secondary)]">
+                    {seasonalMode === 'off'
+                      ? isEn
+                        ? 'Disabled — classic EVOLYS icon active'
+                        : 'Désactivé — icône EVOLYS classique'
+                      : seasonalPreviewId
+                        ? isEn
+                          ? 'Previewing selected seasonal theme'
+                          : 'Aperçu manuel d’un événement activé'
+                        : calendarEvent
+                          ? isEn
+                            ? `Active period: ${calendarEvent.titleEn}`
+                            : `Période active : ${calendarEvent.titleFr}`
+                          : isEn
+                            ? 'Automatic calendar activation during holidays'
+                            : 'Activation automatique selon le calendrier des fêtes'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 p-1 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-full shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onSeasonalModeChange('auto')}
+                  className={`min-h-[30px] px-3 py-1 text-xs rounded-full transition-all cursor-pointer ${
+                    seasonalMode === 'auto'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-xs'
+                      : 'font-medium text-[var(--text-secondary)]'
+                  }`}
+                >
+                  Auto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onSeasonalModeChange('off')}
+                  className={`min-h-[30px] px-3 py-1 text-xs rounded-full transition-all cursor-pointer ${
+                    seasonalMode === 'off'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold shadow-xs'
+                      : 'font-medium text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {isEn ? 'Off' : 'Non'}
+                </button>
+              </div>
+            </div>
+
+            {seasonalMode === 'auto' && (
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] font-medium text-[var(--text-tertiary)]">
+                    {isEn
+                      ? 'Test any seasonal icon & animation right now:'
+                      : 'Prévisualiser un événement et son icône :'}
+                  </span>
+                  {seasonalPreviewId && (
+                    <button
+                      type="button"
+                      onClick={() => onSeasonalPreviewChange(null)}
+                      className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-[var(--accent-text)] hover:underline cursor-pointer"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      {isEn ? 'Back to Auto' : 'Revenir à Auto'}
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {ALL_SEASONAL_EVENTS.map((ev) => {
+                    const isSelected =
+                      seasonalPreviewId === ev.id ||
+                      (!seasonalPreviewId && calendarEvent?.id === ev.id);
+                    return (
+                      <button
+                        key={ev.id}
+                        type="button"
+                        onClick={() => {
+                          onSeasonalPreviewChange(
+                            seasonalPreviewId === ev.id ? null : ev.id
+                          );
+                        }}
+                        className={`min-h-[44px] px-2.5 py-2 rounded-[13px] border text-left flex items-center gap-2 transition-all active:scale-[0.98] cursor-pointer ${
+                          isSelected
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] text-[var(--text-primary)] hover:border-[var(--accent)]/40'
+                        }`}
+                      >
+                        <EvolysEmblem size={24} mood="happy" seasonalEvent={ev} />
+                        <span className="min-w-0">
+                          <span className="block text-[11.5px] font-semibold leading-tight truncate">
+                            {isEn ? ev.shortTagEn : ev.shortTagFr}
+                          </span>
+                          <span className="block text-[10px] text-[var(--text-tertiary)] truncate">
+                            {isEn ? ev.periodLabelEn : ev.periodLabelFr}
+                          </span>
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </section>
       </div>
