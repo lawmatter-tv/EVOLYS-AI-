@@ -110,21 +110,6 @@ import { EvolysEmblem } from './components/EvolysEmblem';
 import { LogoSplashScreen } from './components/LogoSplashScreen';
 import { Ani1NavGlyph, EvolysSquircleIcon } from './components/EvolysSquircleIcon';
 import {
-  SeasonalAmbientOverlay,
-  SeasonalBrandDoodle,
-  SeasonalDoodleBanner,
-} from './components/SeasonalDoodleLayer';
-import {
-  getActiveSeasonalEvent,
-  readSeasonalMode,
-  readSeasonalPreviewId,
-  SeasonalEventId,
-  SeasonalMode,
-  syncDynamicSeasonalFavicon,
-  writeSeasonalMode,
-  writeSeasonalPreviewId,
-} from './utils/seasonalEvents';
-import {
   AlertTriangle,
   Bell,
   CheckCircle2,
@@ -172,67 +157,14 @@ const STORAGE_EXPLICIT_LOGOUT_KEY = 'evolys_explicit_logout_v1';
 const STORAGE_PUBLIC_STATS_KEY = 'evolys_public_stats_cache_v1';
 const STORAGE_NOTIF_PROMPT_DISMISSED_KEY = 'evolys_notif_prompt_dismissed_v1';
 
-function isEmbeddedPreviewFrame(): boolean {
-  try {
-    return typeof window !== 'undefined' && window.self !== window.top;
-  } catch {
-    return true;
-  }
-}
-
-function readStoredSessionToken(): string | null {
-  try {
-    if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
-    if (Capacitor.isNativePlatform() || isEmbeddedPreviewFrame()) {
-      return (
-        localStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
-        sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
-        null
-      );
-    }
-    return (
-      sessionStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
-      localStorage.getItem(STORAGE_SESSION_TOKEN_KEY) ||
-      null
-    );
-  } catch {
-    return null;
-  }
-}
-
-function persistStoredSessionToken(token: string | null): void {
-  try {
-    if (!token) {
-      sessionStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-      return;
-    }
-    sessionStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
-    if (Capacitor.isNativePlatform() || isEmbeddedPreviewFrame()) {
-      localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
-    } else {
-      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-    }
-  } catch {
-    // Ignore storage error
-  }
-}
-
 function readInitialCachedUser(): UserAccountProfile | null {
   try {
     if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') {
       return null;
     }
     const raw = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-    if (Capacitor.isNativePlatform()) {
-      const token = readStoredSessionToken();
-      if (raw && token) {
-        const parsed = JSON.parse(raw) as UserAccountProfile;
-        return parsed?.uid ? parsed : null;
-      }
-      return null;
-    }
-    if (raw) {
+    const token = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+    if (raw && token) {
       const parsed = JSON.parse(raw) as UserAccountProfile;
       return parsed?.uid ? parsed : null;
     }
@@ -488,13 +420,6 @@ export default function App() {
     if (saved === 'dark' || saved === 'light') return saved;
     return 'light';
   });
-  const [seasonalMode, setSeasonalMode] = useState<SeasonalMode>(() => readSeasonalMode());
-  const [seasonalPreviewId, setSeasonalPreviewId] = useState<SeasonalEventId | null>(() =>
-    readSeasonalPreviewId()
-  );
-  const [seasonalBurstTick, setSeasonalBurstTick] = useState(0);
-  const [seasonalBannerForceTick, setSeasonalBannerForceTick] = useState(0);
-  const [seasonalClockTick, setSeasonalClockTick] = useState(0);
   const [targetRole, setTargetRole] = useState<string>(
     () => initialCachedUser?.targetRole || readScopedRole(initialCachedUser?.uid)
   );
@@ -558,22 +483,24 @@ export default function App() {
     });
   };
 
-  // Account, Trial & Session Auth State (HttpOnly cookie + sessionStorage/iframe persistence)
+  // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session)
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
-    const saved = readStoredSessionToken();
-    if (saved) setActiveApiBearerToken(saved);
-    return saved;
+    try {
+      if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
+      const saved = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
+      if (saved) setActiveApiBearerToken(saved);
+      return saved || null;
+    } catch {
+      return null;
+    }
   });
   const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(() => initialCachedUser);
   const [authChecking, setAuthChecking] = useState<boolean>(() => {
     try {
       if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return false;
       const hasCachedUser = Boolean(localStorage.getItem(STORAGE_ACTIVE_USER_KEY));
-      const hasToken = Boolean(readStoredSessionToken());
-      const hasOAuthTicket =
-        typeof window !== 'undefined' &&
-        Boolean(new URLSearchParams(window.location.search).get('evolys_oauth_ticket'));
-      return (hasToken || hasOAuthTicket) && !hasCachedUser;
+      const hasToken = Boolean(localStorage.getItem(STORAGE_SESSION_TOKEN_KEY));
+      return hasToken && !hasCachedUser;
     } catch {
       return false;
     }
@@ -704,33 +631,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_LANG_KEY, language);
   }, [language]);
-
-  const activeSeasonalEvent = React.useMemo(
-    () => getActiveSeasonalEvent(seasonalMode, seasonalPreviewId),
-    [seasonalMode, seasonalPreviewId, seasonalClockTick]
-  );
-
-  useEffect(() => {
-    writeSeasonalMode(seasonalMode);
-  }, [seasonalMode]);
-
-  useEffect(() => {
-    writeSeasonalPreviewId(seasonalPreviewId);
-  }, [seasonalPreviewId]);
-
-  useEffect(() => {
-    syncDynamicSeasonalFavicon(activeSeasonalEvent);
-  }, [activeSeasonalEvent]);
-
-  useEffect(() => {
-    const refreshCalendar = () => setSeasonalClockTick((t) => t + 1);
-    const interval = window.setInterval(refreshCalendar, 3_600_000);
-    window.addEventListener('focus', refreshCalendar);
-    return () => {
-      window.clearInterval(interval);
-      window.removeEventListener('focus', refreshCalendar);
-    };
-  }, []);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_THEME_KEY, themeMode);
@@ -974,11 +874,7 @@ export default function App() {
 
       try {
         localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
-        if (effectiveToken && Capacitor.isNativePlatform()) {
-          localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, effectiveToken);
-        } else {
-          localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-        }
+        if (effectiveToken) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, effectiveToken);
         localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
       } catch {
         // Ignore storage errors
@@ -1114,19 +1010,13 @@ export default function App() {
       }
     })();
 
-    // Restore persistent session (HttpOnly cookie on web; signed token on Capacitor native)
+    // Restore persistent session (HttpOnly cookie OR stored signed session token) across browser/iframe restarts
     let savedToken: string | null = null;
-    if (!explicitlyLoggedOut && Capacitor.isNativePlatform()) {
+    if (!explicitlyLoggedOut) {
       try {
         savedToken = localStorage.getItem(STORAGE_SESSION_TOKEN_KEY);
       } catch {
         savedToken = null;
-      }
-    } else if (!Capacitor.isNativePlatform()) {
-      try {
-        localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-      } catch {
-        // Ignore storage error
       }
     }
     if (savedToken) {
@@ -1283,10 +1173,7 @@ export default function App() {
         try {
           const res = await getMeRequest(savedToken);
           if (!unmounted && res?.user) {
-            const effectiveToken = res.token || savedToken || '';
-            if (effectiveToken) {
-              persistStoredSessionToken(effectiveToken);
-            }
+            const effectiveToken = res.token || savedToken;
             if (res.accountVaultToken) {
               saveAccountVaultTokens([res.user.email, res.user.phone], res.accountVaultToken);
             }
@@ -1406,18 +1293,9 @@ export default function App() {
 
           // Only drop cached session if server explicitly rejected all tokens (401/403), NEVER on network/5xx offline errors
           if (status === 401 || status === 403) {
-            const hadCachedSession = Boolean(
-              (() => {
-                try {
-                  return localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-                } catch {
-                  return null;
-                }
-              })()
-            );
             hydratedUidRef.current = null;
-            persistStoredSessionToken(null);
             try {
+              localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
               localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
             } catch {
               // Ignore storage error
@@ -1427,13 +1305,6 @@ export default function App() {
             setOtpBearerToken(null);
             setHistory([]);
             setApplications([]);
-            if (hadCachedSession) {
-              setAccountStatusNotice(
-                isEn
-                  ? 'Your previous session expired after a server security update. Please sign back in with Google, Email OTP, or your password.'
-                  : 'Votre session précédente a expiré suite à une mise à jour de sécurité du serveur. Reconnectez-vous en 1 clic avec Google, Code e-mail ou votre mot de passe.'
-              );
-            }
           }
         }
       } finally {
@@ -2137,7 +2008,7 @@ export default function App() {
 
     try {
       localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
-      persistStoredSessionToken(token || null);
+      if (token) localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, token);
       localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(user));
     } catch {
       // Ignore storage error
@@ -2244,11 +2115,7 @@ export default function App() {
       setActiveApiBearerToken(newToken);
       setOtpBearerToken(newToken);
       try {
-        if (Capacitor.isNativePlatform()) {
-          localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
-        } else {
-          localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
-        }
+        localStorage.setItem(STORAGE_SESSION_TOKEN_KEY, newToken);
       } catch {
         // Ignore storage error
       }
@@ -2299,12 +2166,7 @@ export default function App() {
     });
     setAnalyzeNeedsBusiness(false);
     const fbUser = isFirebaseCloudEnabled() ? auth.currentUser : null;
-    if (
-      fbUser &&
-      nextUser.isAdmin &&
-      isMatchingFirebaseUser(fbUser, nextUser) &&
-      !isFirestoreWriteQuotaExhausted()
-    ) {
+    if (fbUser && isMatchingFirebaseUser(fbUser, nextUser) && !isFirestoreWriteQuotaExhausted()) {
       ensureFirestoreUserProfile(fbUser, nextUser, userLocality)
         .then(() => {
           ensuredFirestoreUidRef.current = fbUser.uid;
@@ -2321,7 +2183,7 @@ export default function App() {
     syncedFirestoreAppSigsRef.current.clear();
     try {
       localStorage.setItem(STORAGE_EXPLICIT_LOGOUT_KEY, '1');
-      persistStoredSessionToken(null);
+      localStorage.removeItem(STORAGE_SESSION_TOKEN_KEY);
       localStorage.removeItem(STORAGE_ACTIVE_USER_KEY);
     } catch {
       // Ignore storage error
@@ -2836,14 +2698,9 @@ export default function App() {
       {showSplash && (
         <LogoSplashScreen
           language={language}
-          seasonalEvent={activeSeasonalEvent}
           onFinish={() => setShowSplash(false)}
         />
       )}
-      <SeasonalAmbientOverlay
-        event={activeSeasonalEvent}
-        burstTick={seasonalBurstTick}
-      />
       {/* Subtle Telegram Blue Ambient Light Layer */}
       <div
         aria-hidden="true"
@@ -2875,40 +2732,32 @@ export default function App() {
       {/* Frosted Liquid Glass Top Bar */}
       <header className="sticky top-0 z-30 w-full tg-glass border-b border-[var(--border-hairline)]">
         <div className="max-w-7xl mx-auto px-3 sm:px-5 lg:px-8 h-14 flex items-center justify-between gap-2 sm:gap-4">
-          {/* Zone 1: EVOLYS Brand Mark + Adaptive Seasonal Doodle */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                if (sharedReport || sharedError) {
-                  setSharedReport(null);
-                  setSharedError(null);
-                  window.history.replaceState({}, document.title, window.location.pathname);
-                }
-                setActiveView(currentAnalysis ? 'analysis' : 'import');
-              }}
-              className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
-            >
-              {!logoLoadError ? (
-                <img
-                  src="/assets/aistudio/image_74900d68.png"
-                  alt="EVOLYS"
-                  onError={() => setLogoLoadError(true)}
-                  className="h-5 sm:h-6 w-auto object-contain dark:brightness-125"
-                />
-              ) : (
-                <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--accent-text)]">
-                  EVOLYS
-                </span>
-              )}
-            </button>
-            <SeasonalBrandDoodle
-              event={activeSeasonalEvent}
-              language={language}
-              onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
-              onReopenBanner={() => setSeasonalBannerForceTick((n) => n + 1)}
-            />
-          </div>
+          {/* Zone 1: EVOLYS Brand Mark */}
+          <button
+            type="button"
+            onClick={() => {
+              if (sharedReport || sharedError) {
+                setSharedReport(null);
+                setSharedError(null);
+                window.history.replaceState({}, document.title, window.location.pathname);
+              }
+              setActiveView(currentAnalysis ? 'analysis' : 'import');
+            }}
+            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
+          >
+            {!logoLoadError ? (
+              <img
+                src="/assets/aistudio/image_74900d68.png"
+                alt="EVOLYS"
+                onError={() => setLogoLoadError(true)}
+                className="h-5 sm:h-6 w-auto object-contain dark:brightness-125"
+              />
+            ) : (
+              <span className="font-display text-base sm:text-lg font-bold tracking-tight text-[var(--accent-text)]">
+                EVOLYS
+              </span>
+            )}
+          </button>
 
           {/* Zone 2: Clean Desktop Navigation (ani1 interactive animations + ani2 squircle menu rows) */}
           {currentUser && (
@@ -3554,15 +3403,6 @@ export default function App() {
             )}
           </div>
         </div>
-        {activeSeasonalEvent && (
-          <div
-            aria-hidden="true"
-            className="h-[2px] w-full opacity-90"
-            style={{
-              background: `linear-gradient(90deg, ${activeSeasonalEvent.accentFrom}, ${activeSeasonalEvent.accentTo}, ${activeSeasonalEvent.accentFrom})`,
-            }}
-          />
-        )}
       </header>
 
       <OfflineIndicator language={language} />
@@ -3719,11 +3559,7 @@ export default function App() {
           <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12 space-y-6">
             <div className="text-center max-w-2xl mx-auto space-y-2.5">
               <div className="flex justify-center">
-                <EvolysEmblem
-                  size={52}
-                  mood="happy"
-                  seasonalEvent={activeSeasonalEvent}
-                />
+                <EvolysEmblem size={52} mood="happy" />
               </div>
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                 {isEn
@@ -3749,15 +3585,6 @@ export default function App() {
                 </p>
               )}
             </div>
-
-            {activeSeasonalEvent && (
-              <SeasonalDoodleBanner
-                event={activeSeasonalEvent}
-                language={language}
-                onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
-                forceShowTick={seasonalBannerForceTick}
-              />
-            )}
 
             {accountStatusNotice && (
               <div
@@ -3790,16 +3617,6 @@ export default function App() {
           </div>
         ) : (
           <>
-            {activeSeasonalEvent && (
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
-                <SeasonalDoodleBanner
-                  event={activeSeasonalEvent}
-                  language={language}
-                  onCelebrate={() => setSeasonalBurstTick((n) => n + 1)}
-                  forceShowTick={seasonalBannerForceTick}
-                />
-              </div>
-            )}
             {notifPermission === 'default' && !notifPromptDismissed && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-3">
                 <div className="p-3.5 tg-group flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -4333,10 +4150,6 @@ export default function App() {
                 onLanguageChange={setLanguage}
                 themeMode={themeMode}
                 onThemeModeChange={setThemeMode}
-                seasonalMode={seasonalMode}
-                onSeasonalModeChange={setSeasonalMode}
-                seasonalPreviewId={seasonalPreviewId}
-                onSeasonalPreviewChange={setSeasonalPreviewId}
                 targetRole={targetRole}
                 onTargetRoleChange={setTargetRole}
                 userLocality={userLocality}

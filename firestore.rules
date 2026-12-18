@@ -37,7 +37,7 @@ service cloud.firestore {
     }
 
     // --- Validation Blueprints ---
-    function isValidUserProfileData(data, userId) {
+    function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
           'uid', 'firstName', 'lastName', 'email', 'authMethod',
           'plan', 'subscriptionStatus', 'trialStartedAt', 'trialEndsAt',
@@ -50,6 +50,7 @@ service cloud.firestore {
         ])
         && isValidId(data.uid)
         && data.uid == userId
+        && data.uid == request.auth.uid
         && data.firstName is string && data.firstName.size() <= 100
         && data.lastName is string && data.lastName.size() <= 100
         && data.email is string && data.email.size() <= 200
@@ -63,11 +64,6 @@ service cloud.firestore {
         && (!('stripeCustomerId' in data) || (data.stripeCustomerId is string && data.stripeCustomerId.size() <= 120))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
-    }
-
-    function isValidUserProfile(data, userId) {
-      return isValidUserProfileData(data, userId)
-        && data.uid == request.auth.uid;
     }
 
     function isValidCvDocument(data, userId, cvId) {
@@ -263,27 +259,18 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow update: if isValidId(userId)
-        && isValidUserProfileData(incoming(), userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().authMethod == existing().authMethod
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (
-            // Action: Owner updates personal profile details only (subscription plan is immutable client-side)
-            isOwner(userId)
-            && incoming().plan == existing().plan
-            && incoming().subscriptionStatus == existing().subscriptionStatus
-            && incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'phone', 'locality', 'updatedAt'])
-          )
+          // Action: Update profile details & locality
+          incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'phone', 'locality', 'updatedAt'])
           ||
-          (
-            // Action: Verified Admin manages subscription plan or account details
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'firstName', 'lastName', 'phone', 'locality', 'plan', 'subscriptionStatus', 'stripeCustomerId', 'updatedAt'
-            ])
-          )
+          // Action: Update subscription plan / billing state
+          incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'subscriptionStatus', 'stripeCustomerId', 'updatedAt'])
         );
 
       allow delete: if isValidId(userId) && isAdmin();
@@ -380,8 +367,7 @@ service cloud.firestore {
     }
 
     match /admin_backups/{backupId} {
-      allow get: if isValidId(backupId) && isAdmin();
-      allow list: if isAdmin();
+      allow get, list: if isValidId(backupId) && isAdmin();
 
       allow create: if isValidId(backupId)
         && isAdmin()
@@ -414,26 +400,14 @@ service cloud.firestore {
         && isSignedIn()
         && isValidLiveContact(incoming(), contactId)
         && incoming().id == existing().id
-        && incoming().reporterUid == existing().reporterUid
-        && incoming().companyName == existing().companyName
-        && incoming().source == existing().source
-        && incoming().addedAt == existing().addedAt
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (
-            isAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'email', 'phone', 'contactInfo', 'lastJobTitle', 'jobUrl', 'locality',
-              'portalSource', 'viewedByUsers', 'appliedByUsers', 'updatedAt'
-            ])
-          )
-          ||
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'viewedByUsers', 'appliedByUsers', 'updatedAt'
-            ])
-          )
+          isAdmin()
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'phone', 'contactInfo', 'lastJobTitle', 'jobUrl', 'locality',
+            'portalSource', 'viewedByUsers', 'appliedByUsers', 'updatedAt'
+          ])
         );
 
       allow delete: if isValidId(contactId) && isAdmin();
@@ -458,7 +432,6 @@ service cloud.firestore {
         && isValidLiveRelay(incoming(), relayId)
         && incoming().id == existing().id
         && incoming().ownerUid == existing().ownerUid
-        && incoming().recruiterToken == existing().recruiterToken
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([

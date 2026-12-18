@@ -1608,7 +1608,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                               </div>
                               <h3 className="text-base font-bold text-[var(--text-primary)] mt-1.5 leading-snug">
                                 <a
-                                  href={sanitizeHttpUrl(redirectUrl)}
+                                  href={redirectUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   onClick={() =>
@@ -1652,7 +1652,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
                               </div>
                             </div>
                             <a
-                              href={sanitizeHttpUrl(redirectUrl)}
+                              href={redirectUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               onClick={() =>
@@ -1732,7 +1732,7 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
 
                         <div className="pt-3 border-t border-[var(--border-hairline)] flex flex-wrap gap-2">
                           <a
-                            href={sanitizeHttpUrl(redirectUrl)}
+                            href={redirectUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             onClick={() => handleDirectRedirectApply(job)}

@@ -576,13 +576,8 @@ export async function ensureFirestoreUserProfile(
 
     await setDoc(ref, profilePayload);
 
-    // Non-admin subscription plans are synced strictly server-side; only verified Admins may sync plan overrides client-side
-    if (
-      canRunAdminFirestoreRealtime() &&
-      seed?.plan &&
-      seed.plan !== 'trial' &&
-      seed.subscriptionStatus
-    ) {
+    // If caller already had an active paid plan on backend, sync plan via allowed transition update
+    if (seed?.plan && seed.plan !== 'trial' && seed.subscriptionStatus) {
       await updateDoc(ref, {
         plan: seed.plan,
         subscriptionStatus: seed.subscriptionStatus,

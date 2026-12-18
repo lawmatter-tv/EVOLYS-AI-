@@ -125,22 +125,6 @@ export function isUserSubscriptionExpired(user?: UserAccountProfile | null): boo
   return false;
 }
 
-export function isAllowedPopupMessageOrigin(origin: string): boolean {
-  if (!origin || typeof window === 'undefined') return false;
-  if (origin === window.location.origin) return true;
-  const apiOrigin = getApiBaseUrl();
-  if (apiOrigin && origin === apiOrigin) return true;
-  try {
-    const parsed = new URL(origin);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
-    );
-  } catch {
-    return false;
-  }
-}
-
 export function sanitizeHttpUrl(raw?: string | null): string | undefined {
   const val = String(raw || '').trim();
   if (!val) return undefined;
@@ -1011,7 +995,12 @@ export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePay
     };
 
     const onMessage = (event: MessageEvent) => {
-      if (!isAllowedPopupMessageOrigin(event.origin)) {
+      if (
+        event.origin !== window.location.origin &&
+        !event.origin.endsWith('.run.app') &&
+        !event.origin.endsWith('.vercel.app') &&
+        !event.origin.startsWith('http://localhost')
+      ) {
         return;
       }
       const data = event.data as

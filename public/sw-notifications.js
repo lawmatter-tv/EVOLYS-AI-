@@ -54,20 +54,6 @@ async function writeSwState(key, value) {
   }
 }
 
-async function deleteSwState(key) {
-  try {
-    const db = await openEvolysSwDb();
-    await new Promise((resolve) => {
-      const tx = db.transaction(EVOLYS_STATE_STORE, 'readwrite');
-      tx.objectStore(EVOLYS_STATE_STORE).delete(key);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
-    });
-  } catch {
-    // Ignore IDB delete failures
-  }
-}
-
 async function getAllOfflineReminders() {
   try {
     const db = await openEvolysSwDb();
@@ -197,14 +183,20 @@ async function syncMissedNotificationsFromServer() {
     return;
   }
 
+  const bearerToken = await readSwState('bearerToken', '');
   const apiBaseUrl = await readSwState('apiBaseUrl', '');
 
   const base = typeof apiBaseUrl === 'string' && apiBaseUrl ? apiBaseUrl.replace(/\/+$/, '') : '';
   const url = `${base}/api/notifications`;
 
   try {
+    const headers = {};
+    if (typeof bearerToken === 'string' && bearerToken) {
+      headers.Authorization = `Bearer ${bearerToken}`;
+    }
     const resp = await fetch(url, {
       method: 'GET',
+      headers,
       credentials: 'include',
     });
     if (!resp.ok) return;
@@ -266,9 +258,7 @@ self.addEventListener('periodicsync', (event) => {
 
 // 4. Wake-up reminder check on SW activation or cached fetches (works 100% offline)
 self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    Promise.all([deleteSwState('bearerToken'), checkAndFireDueOfflineReminders()])
-  );
+  event.waitUntil(checkAndFireDueOfflineReminders());
 });
 
 self.addEventListener('fetch', () => {
@@ -292,7 +282,9 @@ self.addEventListener('message', (event) => {
   if (payload.type === 'SYNC_EVOLYS_STATE') {
     event.waitUntil(
       (async () => {
-        await deleteSwState('bearerToken');
+        if (typeof payload.bearerToken === 'string' && payload.bearerToken) {
+          await writeSwState('bearerToken', payload.bearerToken);
+        }
         if (typeof payload.apiBaseUrl === 'string') {
           await writeSwState('apiBaseUrl', payload.apiBaseUrl);
         }
@@ -333,6 +325,7 @@ self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil(
     (async () => {
       try {
+        const bearerToken = await readSwState('bearerToken', '');
         const apiBaseUrl = await readSwState('apiBaseUrl', '');
         const base = typeof apiBaseUrl === 'string' && apiBaseUrl ? apiBaseUrl.replace(/\/+$/, '') : '';
         let newSub = event.newSubscription;
@@ -358,9 +351,13 @@ self.addEventListener('pushsubscriptionchange', (event) => {
           }
         }
         if (newSub) {
+          const headers = { 'Content-Type': 'application/json' };
+          if (typeof bearerToken === 'string' && bearerToken) {
+            headers.Authorization = `Bearer ${bearerToken}`;
+          }
           await fetch(`${base}/api/notifications/push-subscribe`, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             credentials: 'include',
             body: JSON.stringify({ subscription: newSub.toJSON() }),
           });

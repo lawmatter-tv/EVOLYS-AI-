@@ -1,5 +1,4 @@
 import crypto from 'crypto';
-import { assertPublicHostnameResolvesSafely } from './aiEngine.js';
 
 export interface VapidKeysPair {
   publicKey: string;
@@ -118,37 +117,21 @@ export function encryptWebPushPayload(
   return Buffer.concat([salt, rsBuf, idLenBuf, asPublic, ciphertext, authTag]);
 }
 
-export async function validateWebPushEndpointUrl(endpoint: string): Promise<URL> {
-  let parsed: URL;
-  try {
-    parsed = new URL(String(endpoint || '').trim());
-  } catch {
-    throw new Error('Invalid push endpoint URL');
-  }
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Push endpoint must use HTTPS');
-  }
-  await assertPublicHostnameResolvesSafely(parsed.hostname);
-  return parsed;
-}
-
 export async function sendWebPushNotification(
   subscription: PushSubscriptionRecord,
   payload: Record<string, unknown>,
   vapid: VapidKeysPair & { subject: string }
 ): Promise<{ ok: boolean; status: number; gone?: boolean }> {
   try {
-    const parsedEndpoint = await validateWebPushEndpointUrl(subscription.endpoint);
     const body = encryptWebPushPayload(
       JSON.stringify(payload),
       subscription.keys.p256dh,
       subscription.keys.auth
     );
-    const authorization = createVapidAuthHeader(parsedEndpoint.toString(), vapid);
+    const authorization = createVapidAuthHeader(subscription.endpoint, vapid);
 
-    const resp = await fetch(parsedEndpoint.toString(), {
+    const resp = await fetch(subscription.endpoint, {
       method: 'POST',
-      redirect: 'manual',
       headers: {
         Authorization: authorization,
         'Content-Encoding': 'aes128gcm',

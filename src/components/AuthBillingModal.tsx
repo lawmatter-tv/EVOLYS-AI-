@@ -27,8 +27,8 @@ import {
   exchangeOAuthTicketRequest,
   fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
+  getApiBaseUrl,
   getBillingProviderStatusRequest,
-  isAllowedPopupMessageOrigin,
   isUserSubscriptionExpired,
   loginAccountRequest,
   readAccountVaultToken,
@@ -204,11 +204,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
   const directPaystackUrl =
-    sanitizeHttpUrl(
-      selectedPlan === 'business'
-        ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
-        : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t'
-    ) || 'https://paystack.shop';
+    selectedPlan === 'business'
+      ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
+      : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t';
 
   useEffect(() => {
     if (isOpen || embedded) {
@@ -709,6 +707,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     const ticketResult = await new Promise<{ ticket: string; isNewUser: boolean }>(
       (resolve, reject) => {
         let settled = false;
+        const apiOrigin = getApiBaseUrl();
         const cleanup = () => {
           window.removeEventListener('message', onMessage);
           clearInterval(closeTimer);
@@ -716,7 +715,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         };
 
         const onMessage = (event: MessageEvent) => {
-          if (!isAllowedPopupMessageOrigin(event.origin)) {
+          if (
+            event.origin !== window.location.origin &&
+            (!apiOrigin || event.origin !== apiOrigin) &&
+            !event.origin.endsWith('.vercel.app') &&
+            !event.origin.endsWith('.run.app') &&
+            !event.origin.startsWith('http://localhost')
+          ) {
             return;
           }
           const data = event.data as
@@ -882,11 +887,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   };
 
   const resolvedPaystackUrl =
-    sanitizeHttpUrl(
-      preparedCheckout && preparedCheckout.plan === selectedPlan
-        ? preparedCheckout.url
-        : directPaystackUrl
-    ) || directPaystackUrl;
+    preparedCheckout && preparedCheckout.plan === selectedPlan
+      ? preparedCheckout.url
+      : directPaystackUrl;
 
   const handleVerifyCompletedPayment = async () => {
     setLoading(true);
@@ -1026,32 +1029,18 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
           >
             <p>{error}</p>
             {loginFallbackAction === 'not_found' && authMode === 'login' && (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setNotice(null);
-                    setLoginFallbackAction('none');
-                    void handleSocialAuthSubmit('google');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--accent)] text-white text-[11px] font-semibold cursor-pointer hover:opacity-90 transition-opacity"
-                >
-                  {isEn ? 'Continue with Google' : 'Continuer avec Google'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError(null);
-                    setNotice(null);
-                    setLoginFallbackAction('none');
-                    setAuthMode('register');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
-                >
-                  {isEn ? 'Create a new account with this identifier' : 'Créer un compte avec cet identifiant'}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setError(null);
+                  setNotice(null);
+                  setLoginFallbackAction('none');
+                  setAuthMode('register');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-strong)] text-[11px] font-semibold cursor-pointer hover:bg-[var(--bg-grouped)] transition-colors"
+              >
+                {isEn ? 'Create a new account with this identifier' : 'Créer un nouveau compte avec cet identifiant'}
+              </button>
             )}
             {loginFallbackAction === 'password_not_set' && authMode === 'login' && (
               <button

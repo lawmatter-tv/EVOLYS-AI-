@@ -110,6 +110,7 @@ export async function subscribeDeviceToWebPush(
       swTarget.postMessage({
         type: 'SYNC_EVOLYS_STATE',
         vapidPublicKey: publicKey,
+        bearerToken: bearerToken || '',
         apiBaseUrl: getApiBaseUrl() || '',
       });
     }
@@ -165,6 +166,7 @@ export async function syncSwNotificationState(params: {
     if (!target) return;
     target.postMessage({
       type: 'SYNC_EVOLYS_STATE',
+      bearerToken: params.bearerToken || '',
       apiBaseUrl: getApiBaseUrl() || '',
       seenIds: params.seenIds.slice(-120),
       notifications: params.notifications.slice(0, 60),
