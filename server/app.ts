@@ -13,6 +13,7 @@ import { Db, MongoClient } from 'mongodb';
 import { createClerkClient, verifyToken } from '@clerk/express';
 import {
   analyzeCvLocally,
+  assertPublicExternalHostname,
   AutoApplyAgentDraftOutput,
   AutoApplyAgentMatchOutput,
   companyCompatibilityLocally,
@@ -158,11 +159,13 @@ function resolveSessionSecrets(): {
   cloudPrimary: string;
   cloudAccepted: string[];
 } {
-  const accepted = new Set<string>();
+  const sessionAccepted = new Set<string>();
   const envSecret = (process.env.AUTH_SESSION_SECRET || '').trim();
   const cloudMasterEnv = (process.env.EVOLYS_CLOUD_MASTER_KEY || '').trim();
-  const { primary: deterministicPrimary, stableProjectKey, variants } = deriveDeterministicSecretVariants();
-  const primary = envSecret.length >= 16 ? envSecret : deterministicPrimary;
+  const { stableProjectKey, variants } = deriveDeterministicSecretVariants();
+  const publicVariantSet = new Set(variants);
+
+  // Cloud snapshot keys preserve backward-compatibility for decrypting legacy MongoDB documents
   const cloudPrimary =
     cloudMasterEnv.length >= 16
       ? cloudMasterEnv
@@ -170,10 +173,29 @@ function resolveSessionSecrets(): {
         ? envSecret
         : stableProjectKey;
 
-  accepted.add(primary);
-  accepted.add(cloudPrimary);
-  for (const v of variants) accepted.add(v);
+  // Session HMAC signing key MUST NEVER rely on public firebase-applet-config.json
+  const privateEnvParts = [
+    process.env.EVOLYS_CLOUD_MASTER_KEY,
+    process.env.MONGODB_URI,
+    process.env.CLERK_SECRET_KEY,
+    process.env.GEMINI_API_KEY,
+    process.env.PAYSTACK_SECRET_KEY,
+    process.env.STRIPE_SECRET_KEY,
+    process.env.RESEND_API_KEY,
+    process.env.SUPABASE_SERVICE_ROLE_KEY,
+  ]
+    .map((v) => String(v || '').trim())
+    .filter((v) => v.length >= 8 && !v.startsWith('MY_'));
 
+  const derivedPrivateServerKey =
+    privateEnvParts.length > 0
+      ? crypto
+          .createHmac('sha256', 'evolys-private-session-v3')
+          .update(privateEnvParts.join('::'))
+          .digest('hex')
+      : '';
+
+  let fileSecret = '';
   let pinnedActiveDir = false;
   const tryDirs = [CUSTOM_STORE_DIR, DEFAULT_DATA_DIR, FALLBACK_TMP_DIR].filter(
     (d, i, arr) => Boolean(d) && arr.indexOf(d) === i
@@ -186,11 +208,24 @@ function resolveSessionSecrets(): {
       const secretFile = path.join(dir, '.session-secret');
       if (fs.existsSync(secretFile)) {
         const existing = fs.readFileSync(secretFile, 'utf8').trim();
-        if (existing.length >= 16) {
-          accepted.add(existing);
+        if (existing.length >= 16 && !publicVariantSet.has(existing)) {
+          fileSecret = existing;
+          sessionAccepted.add(existing);
+        } else {
+          // Rotate away from predictable public-config-derived legacy secret files
+          const rotated = crypto.randomBytes(32).toString('hex');
+          fs.writeFileSync(secretFile, rotated, { encoding: 'utf8', mode: 0o600 });
+          if (!fileSecret) fileSecret = rotated;
+          sessionAccepted.add(rotated);
         }
       } else {
-        fs.writeFileSync(secretFile, primary, { encoding: 'utf8', mode: 0o600 });
+        const generated =
+          envSecret.length >= 16
+            ? envSecret
+            : derivedPrivateServerKey || crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(secretFile, generated, { encoding: 'utf8', mode: 0o600 });
+        if (!fileSecret) fileSecret = generated;
+        sessionAccepted.add(generated);
       }
       if (!pinnedActiveDir) {
         activeDataDir = dir;
@@ -201,12 +236,27 @@ function resolveSessionSecrets(): {
     }
   }
 
-  const allAccepted = Array.from(accepted);
+  const primary =
+    envSecret.length >= 16
+      ? envSecret
+      : derivedPrivateServerKey || fileSecret || crypto.randomBytes(32).toString('hex');
+
+  sessionAccepted.add(primary);
+  if (derivedPrivateServerKey) {
+    sessionAccepted.add(derivedPrivateServerKey);
+  }
+  if (envSecret.length >= 16) {
+    sessionAccepted.add(envSecret);
+  }
+
+  const allSessionAccepted = Array.from(sessionAccepted);
   return {
     primary,
-    accepted: allAccepted,
+    accepted: allSessionAccepted,
     cloudPrimary,
-    cloudAccepted: Array.from(new Set([cloudPrimary, stableProjectKey, ...allAccepted])),
+    cloudAccepted: Array.from(
+      new Set([cloudPrimary, stableProjectKey, ...variants, ...allSessionAccepted])
+    ),
   };
 }
 
@@ -475,6 +525,8 @@ interface ServerUserRecord {
   totpLastUsedStep?: number;
   totpFailedAttempts?: number;
   totpLockedUntil?: number;
+  loginFailedAttempts?: number;
+  loginLockedUntil?: number;
   locality: string;
   plan: 'trial' | 'standard' | 'business' | 'premium' | 'free';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
@@ -3640,22 +3692,24 @@ function clearSessionCookie(req: Request, res: Response): void {
 }
 
 function isSameOriginMutation(req: Request): boolean {
-  if (String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest') {
-    return true;
-  }
   const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
     .split(',')[0]
     .trim()
     .toLowerCase();
   const origin = String(req.headers.origin || '').trim();
-  if (origin && reqHost) {
+  if (origin) {
+    return isAllowedCorsOrigin(origin, reqHost);
+  }
+  const referer = String(req.headers.referer || '').trim();
+  if (referer) {
     try {
-      return new URL(origin).host.toLowerCase() === reqHost;
+      const refOrigin = new URL(referer).origin;
+      return isAllowedCorsOrigin(refOrigin, reqHost);
     } catch {
       return false;
     }
   }
-  return false;
+  return String(req.headers['x-requested-with'] || '').toLowerCase() === 'xmlhttprequest';
 }
 
 function extractRequestToken(req: Request): { token: string; usedCookieAuth: boolean } {
@@ -3873,8 +3927,19 @@ function requireActiveSubscription(req: AuthenticatedRequest, res: Response, nex
 function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const store = readStore();
   const user = req.authUid ? store.users[req.authUid] : undefined;
-  const email = user?.email || req.authProfile?.email || '';
-  const idKey = user?.identifierKey || '';
+  if (
+    !user ||
+    !user.verified ||
+    user.accountStatus === 'deleted' ||
+    user.accountStatus === 'suspended'
+  ) {
+    res.status(403).json({
+      error: 'Accès réservé au compte administrateur EVOLYS.',
+    });
+    return;
+  }
+  const email = user.email || '';
+  const idKey = user.identifierKey || '';
   if (!isAdminEmail(email) && !isAdminEmail(idKey)) {
     res.status(403).json({
       error: 'Accès réservé au compte administrateur EVOLYS.',
@@ -5108,6 +5173,13 @@ function validateSafeExternalUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
+async function validateSafeExternalUrlAsync(rawUrl: string): Promise<string> {
+  const validated = validateSafeExternalUrl(rawUrl);
+  const parsed = new URL(validated);
+  await assertPublicExternalHostname(parsed.hostname);
+  return validated;
+}
+
 function getLanguageDirective(language: 'fr' | 'en'): string {
   return language === 'en'
     ? 'Respond strictly in clear, professional English.'
@@ -5123,7 +5195,7 @@ function handleApiError(res: Response, err: unknown) {
   const errObj = err as { type?: string; status?: number; statusCode?: number; message?: string } | null;
   if (errObj?.type === 'entity.too.large' || errObj?.status === 413) {
     res.status(413).json({
-      error: 'Le fichier envoyé dépasse la taille maximale autorisée (10 Mo). Veuillez compresser votre CV ou coller son texte.',
+      error: 'Le fichier envoyé dépasse la taille maximale autorisée. Veuillez compresser votre CV ou coller son texte.',
     });
     return;
   }
@@ -5140,9 +5212,9 @@ function handleApiError(res: Response, err: unknown) {
   }
 
   console.error('[EVOLYS API Error]', err);
-  const message =
-    err instanceof Error ? err.message : 'Une erreur inattendue est survenue lors du traitement.';
-  res.status(500).json({ error: message });
+  res.status(500).json({
+    error: 'Une erreur interne est survenue lors du traitement. Veuillez réessayer dans quelques instants.',
+  });
 }
 
 function getPaystackConfig() {
@@ -5663,20 +5735,44 @@ function isAllowedClientOrigin(origin: string, reqHost?: string): boolean {
       return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
     }
     if (parsed.protocol === 'https:') {
-      const envHost = (() => {
+      const normalizedReqHost = String(reqHost || '').split(',')[0].trim().toLowerCase();
+      if (normalizedReqHost && parsed.host.toLowerCase() === normalizedReqHost) {
+        return true;
+      }
+      const allowedHosts = new Set<string>(['localhost', '127.0.0.1']);
+      for (const candidate of [
+        process.env.APP_URL,
+        process.env.VITE_API_BASE_URL,
+        lastKnownAppOrigin,
+      ]) {
+        const raw = String(candidate || '').trim();
+        if (!raw || raw.startsWith('MY_')) continue;
         try {
-          return process.env.APP_URL ? new URL(process.env.APP_URL).hostname : '';
+          allowedHosts.add(new URL(raw).hostname.toLowerCase());
         } catch {
-          return '';
+          // Ignore malformed candidate URL
         }
-      })();
-      return (
-        parsed.hostname.endsWith('.run.app') ||
-        parsed.hostname.endsWith('.vercel.app') ||
-        parsed.hostname === 'localhost' ||
-        (Boolean(envHost) && parsed.hostname === envHost) ||
-        (Boolean(reqHost) && parsed.host === reqHost)
-      );
+      }
+      for (const hostVar of [
+        process.env.VERCEL_URL,
+        process.env.VERCEL_BRANCH_URL,
+        process.env.VERCEL_PROJECT_PRODUCTION_URL,
+      ]) {
+        const h = String(hostVar || '').trim().toLowerCase();
+        if (h) allowedHosts.add(h.replace(/^https?:\/\//, '').split('/')[0]);
+      }
+      const extraOrigins = String(process.env.ALLOWED_CORS_ORIGINS || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const item of extraOrigins) {
+        try {
+          allowedHosts.add(new URL(item).hostname.toLowerCase());
+        } catch {
+          allowedHosts.add(item.toLowerCase());
+        }
+      }
+      return allowedHosts.has(parsed.hostname.toLowerCase());
     }
     return false;
   } catch {
@@ -5811,8 +5907,8 @@ function renderOAuthPopupHtml(
   const validatedFallback =
     fallbackRedirectUrl && isAllowedClientOrigin(fallbackRedirectUrl) ? fallbackRedirectUrl : '';
   const safeFallbackUrl = JSON.stringify(validatedFallback).replace(/</g, '\\u003c');
-  const safeTitle = title.replace(/[<>&]/g, '');
-  const safeSubtitle = subtitle.replace(/[<>&]/g, '');
+  const safeTitle = escapeHtml(title);
+  const safeSubtitle = escapeHtml(subtitle);
   return `<!DOCTYPE html>
 <html lang="fr">
   <head>
@@ -6160,11 +6256,104 @@ function isAllowedCorsOrigin(origin: string, reqHost?: string): boolean {
 
 let lastKnownAppOrigin = (process.env.APP_URL || '').trim();
 
+const UNSAFE_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizeUntrustedInput(value: unknown, depth = 0): unknown {
+  if (depth > 20 || value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    return value.includes('\0') ? value.replace(/\0/g, '') : value;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      value[i] = sanitizeUntrustedInput(value[i], depth + 1);
+    }
+    return value;
+  }
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    for (const key of Object.keys(obj)) {
+      if (UNSAFE_OBJECT_KEYS.has(key) || key.startsWith('$') || key.includes('\0')) {
+        delete obj[key];
+        continue;
+      }
+      obj[key] = sanitizeUntrustedInput(obj[key], depth + 1);
+    }
+    return obj;
+  }
+  return value;
+}
+
+const rateLimitBuckets = new Map<string, number[]>();
+
+function getClientIpKey(req: Request): string {
+  const forwarded = String(req.headers['x-forwarded-for'] || '')
+    .split(',')[0]
+    .trim();
+  return (forwarded || req.ip || req.socket?.remoteAddress || 'unknown').slice(0, 80);
+}
+
+function createSlidingWindowLimiter(opts: {
+  keyPrefix: string;
+  windowMs: number;
+  maxRequests: number;
+  message: string;
+  skip?: (req: Request) => boolean;
+}) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'OPTIONS' || opts.skip?.(req)) {
+      next();
+      return;
+    }
+    const now = Date.now();
+    const cutoff = now - opts.windowMs;
+    const key = `${opts.keyPrefix}:${getClientIpKey(req)}`;
+
+    if (rateLimitBuckets.size > 10000) {
+      for (const [k, stamps] of rateLimitBuckets.entries()) {
+        const recent = stamps.filter((t) => t > cutoff);
+        if (recent.length === 0) {
+          rateLimitBuckets.delete(k);
+        } else {
+          rateLimitBuckets.set(k, recent);
+        }
+        if (rateLimitBuckets.size <= 8000) break;
+      }
+    }
+
+    const existing = (rateLimitBuckets.get(key) || []).filter((t) => t > cutoff);
+    if (existing.length >= opts.maxRequests) {
+      const oldest = existing[0] || now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + opts.windowMs - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfterSec));
+      res.status(429).json({
+        error: opts.message,
+        code: 'RATE_LIMIT_EXCEEDED',
+        retryAfterSeconds: retryAfterSec,
+      });
+      return;
+    }
+    existing.push(now);
+    rateLimitBuckets.set(key, existing);
+    next();
+  };
+}
+
+const emailOtpChallenges = new Map<string, { attempts: number; used: boolean; exp: number }>();
+
 export function createApiApp() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
 
   app.use((req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=(), payment=(), usb=()');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    if (isHttpsRequest(req)) {
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+    }
+
     const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
     const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
       .split(',')[0]
@@ -6174,7 +6363,7 @@ export function createApiApp() {
       res.setHeader('Access-Control-Allow-Origin', reqOrigin);
       res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Credentials', 'true');
-      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
         'Content-Type, Authorization, X-Requested-With'
@@ -6196,6 +6385,95 @@ export function createApiApp() {
       },
     })
   );
+
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    if (req.body && typeof req.body === 'object') {
+      sanitizeUntrustedInput(req.body);
+    }
+    if (req.query && typeof req.query === 'object') {
+      sanitizeUntrustedInput(req.query);
+    }
+    next();
+  });
+
+  app.use(
+    '/api',
+    createSlidingWindowLimiter({
+      keyPrefix: 'global',
+      windowMs: 60 * 1000,
+      maxRequests: 240,
+      message: 'Trop de requêtes envoyées en peu de temps. Veuillez patienter quelques secondes.',
+      skip: (req) =>
+        req.path === '/health' ||
+        req.path === '/events/stream' ||
+        req.path === '/paystack/webhook',
+    })
+  );
+
+  const authFlowLimiter = createSlidingWindowLimiter({
+    keyPrefix: 'auth_flow',
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 25,
+    message: 'Trop de tentatives de connexion détectées. Veuillez patienter quelques minutes avant de réessayer.',
+  });
+  for (const authPath of [
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/auth/vault-restore',
+    '/api/auth/clerk-bridge',
+    '/api/auth/firebase-bridge',
+    '/api/auth/supabase-bridge',
+    '/api/auth/cloud-restore',
+    '/api/auth/oauth-exchange',
+  ]) {
+    app.use(authPath, authFlowLimiter);
+  }
+
+  const strictOtpLimiter = createSlidingWindowLimiter({
+    keyPrefix: 'auth_otp',
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 10,
+    message: 'Trop de demandes de code ou de réinitialisation. Patientez quelques minutes.',
+  });
+  for (const otpPath of [
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+    '/api/auth/verify-otp',
+    '/api/auth/resend-otp',
+    '/api/auth/email-otp/send',
+    '/api/auth/email-otp/verify',
+    '/api/auth/2fa',
+  ]) {
+    app.use(otpPath, strictOtpLimiter);
+  }
+
+  const aiHeavyLimiter = createSlidingWindowLimiter({
+    keyPrefix: 'ai_heavy',
+    windowMs: 5 * 60 * 1000,
+    maxRequests: 45,
+    message: 'Limite d’appels IA atteinte temporairement. Patientez un instant avant de relancer.',
+  });
+  for (const aiPath of [
+    '/api/cv',
+    '/api/jobs/search',
+    '/api/jobs/parse-url',
+    '/api/linkedin/import-url',
+    '/api/scholarships',
+    '/api/freelance',
+    '/api/academy/language-tts',
+    '/api/academy/language-transcribe',
+  ]) {
+    app.use(aiPath, aiHeavyLimiter);
+  }
+
+  const publicPortalLimiter = createSlidingWindowLimiter({
+    keyPrefix: 'public_portal',
+    windowMs: 5 * 60 * 1000,
+    maxRequests: 30,
+    message: 'Trop de requêtes sur ce portail public. Veuillez patienter quelques minutes.',
+  });
+  app.use('/api/recruiter/feedback', publicPortalLimiter);
+  app.use('/api/share/ats', publicPortalLimiter);
 
   app.use((req: Request, _res: Response, next: NextFunction) => {
     const resolved = resolveAppOrigin(req);
@@ -6548,8 +6826,32 @@ export function createApiApp() {
         return;
       }
 
+      if (user.loginLockedUntil && Date.now() < user.loginLockedUntil) {
+        const waitMin = Math.max(1, Math.ceil((user.loginLockedUntil - Date.now()) / 60000));
+        res.status(429).json({
+          error: `Trop de tentatives de mot de passe incorrectes. Réessayez dans ${waitMin} minute(s) ou connectez-vous avec Google / Apple.`,
+          code: 'LOGIN_TEMPORARILY_LOCKED',
+        });
+        return;
+      }
+
       if (!verifyPassword(String(password), user.salt, user.passwordHash)) {
-        res.status(401).json({ error: 'Mot de passe incorrect pour cet identifiant.' });
+        const nextFails = (user.loginFailedAttempts || 0) + 1;
+        if (nextFails >= 8) {
+          user.loginFailedAttempts = 0;
+          user.loginLockedUntil = Date.now() + 10 * 60 * 1000;
+        } else {
+          user.loginFailedAttempts = nextFails;
+        }
+        store.users[user.uid] = user;
+        writeStore(store);
+        await flushStoreToCloud(store, [user.uid]);
+        res.status(nextFails >= 8 ? 429 : 401).json({
+          error:
+            nextFails >= 8
+              ? 'Trop de tentatives erronées. Connexion par mot de passe verrouillée pendant 10 minutes.'
+              : 'Mot de passe incorrect pour cet identifiant.',
+        });
         return;
       }
 
@@ -6562,6 +6864,11 @@ export function createApiApp() {
       }
 
       let userDirty = false;
+      if (user.loginFailedAttempts || user.loginLockedUntil) {
+        delete user.loginFailedAttempts;
+        delete user.loginLockedUntil;
+        userDirty = true;
+      }
       if (!user.verified) {
         user.verified = true;
         delete user.otpCode;
@@ -8254,16 +8561,28 @@ export function createApiApp() {
         return;
       }
 
-      const otpCode = String(crypto.randomInt(100000, 999999));
+      const otpCode = String(crypto.randomInt(100000, 1000000));
       const salt = crypto.randomBytes(12).toString('hex');
+      const jti = crypto.randomBytes(12).toString('hex');
       const exp = Date.now() + 10 * 60 * 1000;
       const codeHash = crypto
         .createHmac('sha256', SESSION_SECRET)
         .update(`otp:${cleanEmail}:${salt}:${otpCode}`)
         .digest('hex');
 
+      if (emailOtpChallenges.size > 5000) {
+        const nowTs = Date.now();
+        for (const [cid, cdata] of emailOtpChallenges.entries()) {
+          if (cdata.used || nowTs > cdata.exp) {
+            emailOtpChallenges.delete(cid);
+          }
+          if (emailOtpChallenges.size <= 3500) break;
+        }
+      }
+      emailOtpChallenges.set(jti, { attempts: 0, used: false, exp });
+
       const challengePayload = Buffer.from(
-        JSON.stringify({ email: cleanEmail, salt, codeHash, exp })
+        JSON.stringify({ jti, email: cleanEmail, salt, codeHash, exp })
       ).toString('base64url');
       const challengeSig = crypto
         .createHmac('sha256', SESSION_SECRET)
@@ -8282,7 +8601,7 @@ export function createApiApp() {
           subject: 'Votre code de connexion EVOLYS CV Studio',
           html: `<div style="font-family:sans-serif;padding:24px;max-width:480px;margin:auto;">
             <h2 style="color:#0a4d30;">EVOLYS CV Studio</h2>
-            <p>Bonjour ${String(firstName).replace(/[<>&]/g, '')},</p>
+            <p>Bonjour ${escapeHtml(String(firstName || 'Candidat').slice(0, 80))},</p>
             <p>Voici votre code OTP à 6 chiffres (valable 10 minutes) :</p>
             <p style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#0a4d30;">${otpCode}</p>
           </div>`,
@@ -8326,6 +8645,7 @@ export function createApiApp() {
         return;
       }
       const parsed = JSON.parse(Buffer.from(challengePayload, 'base64url').toString('utf8')) as {
+        jti?: string;
         email: string;
         salt: string;
         codeHash: string;
@@ -8333,6 +8653,16 @@ export function createApiApp() {
       };
       if (Date.now() > parsed.exp) {
         res.status(410).json({ error: 'Code OTP expiré. Veuillez en demander un nouveau.' });
+        return;
+      }
+      const challenge = parsed.jti ? emailOtpChallenges.get(parsed.jti) : undefined;
+      if (challenge?.used) {
+        res.status(410).json({ error: 'Ce code OTP a déjà été utilisé. Demandez un nouveau code.' });
+        return;
+      }
+      if (challenge && challenge.attempts >= 5) {
+        challenge.used = true;
+        res.status(429).json({ error: 'Trop de tentatives erronées. Veuillez demander un nouveau code.' });
         return;
       }
       const suppliedHash = crypto
@@ -8343,8 +8673,14 @@ export function createApiApp() {
         Buffer.from(suppliedHash).length !== Buffer.from(parsed.codeHash).length ||
         !crypto.timingSafeEqual(Buffer.from(suppliedHash), Buffer.from(parsed.codeHash))
       ) {
+        if (challenge) {
+          challenge.attempts += 1;
+        }
         res.status(401).json({ error: 'Code OTP incorrect.' });
         return;
+      }
+      if (challenge) {
+        challenge.used = true;
       }
 
       const store = readStore();
@@ -10163,7 +10499,7 @@ Retourne UNIQUEMENT un objet JSON :
         return;
       }
 
-      const safeUrl = validateSafeExternalUrl(url);
+      const safeUrl = await validateSafeExternalUrlAsync(url);
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
 
       let scraped: {
@@ -10330,7 +10666,7 @@ Extrais les informations structurées de cette offre d'emploi web, y compris les
         });
         return;
       }
-      const safeUrl = validateSafeExternalUrl(profileUrl);
+      const safeUrl = await validateSafeExternalUrlAsync(profileUrl);
       const lang: 'fr' | 'en' = language === 'en' ? 'en' : 'fr';
       const result = await extractLinkedInPublicProfile(safeUrl, lang);
       res.json(result);

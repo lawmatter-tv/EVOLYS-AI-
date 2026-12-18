@@ -539,12 +539,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         };
 
         const onMessage = (event: MessageEvent) => {
+          if (event.source !== popup) return;
           if (
             event.origin !== window.location.origin &&
-            (!apiOrigin || event.origin !== apiOrigin) &&
-            !event.origin.endsWith('.vercel.app') &&
-            !event.origin.endsWith('.run.app') &&
-            !event.origin.startsWith('http://localhost')
+            (!apiOrigin || event.origin !== apiOrigin)
           ) {
             return;
           }

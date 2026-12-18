@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import dns from 'dns/promises';
 import net from 'net';
 import { buildFlagshipDomainDaysFr } from './academyCurricula.js';
 
@@ -37,6 +38,7 @@ export function isPrivateOrLocalIpOrHost(hostname: string): boolean {
   if (net.isIPv6(lower)) {
     if (
       lower === '::1' ||
+      lower === '::' ||
       lower.startsWith('fc') ||
       lower.startsWith('fd') ||
       lower.startsWith('fe80')
@@ -47,7 +49,28 @@ export function isPrivateOrLocalIpOrHost(hostname: string): boolean {
   return false;
 }
 
-async function safeExternalFetch(
+export async function assertPublicExternalHostname(hostname: string): Promise<void> {
+  if (isPrivateOrLocalIpOrHost(hostname)) {
+    throw new HttpError(400, 'Adresse réseau privée ou locale non autorisée.');
+  }
+  const bare = String(hostname || '').trim().replace(/^\[|\]$/g, '');
+  if (net.isIP(bare)) {
+    return;
+  }
+  try {
+    const records = await dns.lookup(bare, { all: true });
+    for (const rec of records) {
+      if (isPrivateOrLocalIpOrHost(rec.address)) {
+        throw new HttpError(400, 'Résolution DNS vers une adresse privée ou locale non autorisée.');
+      }
+    }
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    // Allow normal fetch error handling if transient DNS lookup fails
+  }
+}
+
+export async function safeExternalFetch(
   initialUrl: string,
   options: RequestInit = {},
   timeoutMs = 10000,
@@ -64,9 +87,7 @@ async function safeExternalFetch(
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
       throw new HttpError(400, 'Seuls les protocoles HTTP/HTTPS sont autorisés.');
     }
-    if (isPrivateOrLocalIpOrHost(parsed.hostname)) {
-      throw new HttpError(400, 'Adresse réseau privée ou locale non autorisée.');
-    }
+    await assertPublicExternalHostname(parsed.hostname);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -6088,17 +6109,19 @@ async function resolveDirectIllustrationUrl(pageUrl: string): Promise<string | u
     return `https://images.pexels.com/photos/${pid}/pexels-photo-${pid}.jpeg?auto=compress&cs=tinysrgb&w=1000`;
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2200);
   try {
-    const r = await fetch(safe, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (compatible; EVOLYS-Academy/1.0; +https://evolys.app)',
-        Accept: 'text/html,*/*;q=0.8',
+    const r = await safeExternalFetch(
+      safe,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (compatible; EVOLYS-Academy/1.0; +https://evolys.app)',
+          Accept: 'text/html,*/*;q=0.8',
+        },
       },
-    });
+      2200,
+      3
+    );
     if (!r.ok) return undefined;
     const contentType = String(r.headers.get('content-type') || '').toLowerCase();
     if (contentType.startsWith('image/')) return safe;
@@ -6114,8 +6137,6 @@ async function resolveDirectIllustrationUrl(pageUrl: string): Promise<string | u
     return undefined;
   } catch {
     return undefined;
-  } finally {
-    clearTimeout(timer);
   }
 }
 

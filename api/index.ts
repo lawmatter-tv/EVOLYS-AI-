@@ -17,11 +17,9 @@ export default function handler(req: Request, res: Response) {
   } catch (err) {
     console.error('[EVOLYS Vercel Handler Error]', err);
     if (!res.headersSent) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Erreur interne lors de l’initialisation du serveur EVOLYS.';
-      res.status(500).json({ error: message });
+      res.status(500).json({
+        error: 'Erreur interne lors de l’initialisation du serveur EVOLYS.',
+      });
     }
   }
 }

@@ -495,10 +495,33 @@ export function buildAnimatedRadarDossierHtml(
   feedbackUrl: string
 ): string {
   const d = relay.adminDossier;
-  const radar =
+  const clampPct = (v: unknown, fallback = 0): number => {
+    const num = Number(v);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(num)));
+  };
+  const safeAtsScore = clampPct(d.atsScore, 0);
+  const safeMatchScore = clampPct(d.matchScore, 0);
+  const safeFeedbackUrl = (() => {
+    const raw = String(feedbackUrl || '').trim();
+    if (!raw) return '';
+    if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+    try {
+      const parsed = new URL(raw);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : '';
+    } catch {
+      return '';
+    }
+  })();
+
+  const rawRadar =
     d.radarScores && d.radarScores.length >= 5
       ? d.radarScores
-      : computeOptimisticRadarScores(d.atsScore, d.matchScore);
+      : computeOptimisticRadarScores(safeAtsScore, safeMatchScore);
+  const radar = rawRadar.map((item) => ({
+    axis: String(item.axis || ''),
+    score: clampPct(item.score, 50),
+  }));
 
   const cx = 190;
   const cy = 165;
@@ -588,8 +611,8 @@ export function buildAnimatedRadarDossierHtml(
       <h1 style="margin:6px 0 4px;font-size:24px;">${escapeHtmlSafe(relay.candidateName)}</h1>
       <p style="margin:0;font-size:14px;opacity:.95;">Poste visé : <strong>${escapeHtmlSafe(relay.jobTitle)}</strong> chez <strong>${escapeHtmlSafe(relay.company)}</strong></p>
       <div class="kpi-row">
-        <div class="kpi"><div style="font-size:11px;opacity:.85;">Score ATS</div><div style="font-size:20px;font-weight:800;">${d.atsScore}/100</div></div>
-        <div class="kpi"><div style="font-size:11px;opacity:.85;">Compatibilité Offre</div><div style="font-size:20px;font-weight:800;">${d.matchScore}%</div></div>
+        <div class="kpi"><div style="font-size:11px;opacity:.85;">Score ATS</div><div style="font-size:20px;font-weight:800;">${safeAtsScore}/100</div></div>
+        <div class="kpi"><div style="font-size:11px;opacity:.85;">Compatibilité Offre</div><div style="font-size:20px;font-weight:800;">${safeMatchScore}%</div></div>
         <div class="kpi"><div style="font-size:11px;opacity:.85;">Verdict IA</div><div style="font-size:14px;font-weight:700;margin-top:3px;">${escapeHtmlSafe(d.overallVerdict)}</div></div>
       </div>
     </div>
@@ -638,9 +661,9 @@ export function buildAnimatedRadarDossierHtml(
       </div>
 
       ${
-        feedbackUrl
+        safeFeedbackUrl
           ? `<div style="text-align:center;margin:20px 0 8px;">
-               <a href="${escapeHtmlSafe(feedbackUrl)}" style="display:inline-block;background:#0a4d30;color:#fff;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:700;font-size:14px;">Répondre à cette candidature (Oui / Non & Planifier un entretien)</a>
+               <a href="${escapeHtmlSafe(safeFeedbackUrl)}" style="display:inline-block;background:#0a4d30;color:#fff;text-decoration:none;padding:14px 28px;border-radius:12px;font-weight:700;font-size:14px;">Répondre à cette candidature (Oui / Non & Planifier un entretien)</a>
              </div>`
           : ''
       }

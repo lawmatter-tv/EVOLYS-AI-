@@ -1008,12 +1008,12 @@ export async function connectLinkedInViaOAuthPopup(): Promise<LinkedInProfilePay
       clearTimeout(timeoutTimer);
     };
 
+    const apiOrigin = getApiBaseUrl();
     const onMessage = (event: MessageEvent) => {
+      if (event.source !== popup) return;
       if (
         event.origin !== window.location.origin &&
-        !event.origin.endsWith('.run.app') &&
-        !event.origin.endsWith('.vercel.app') &&
-        !event.origin.startsWith('http://localhost')
+        (!apiOrigin || event.origin !== apiOrigin)
       ) {
         return;
       }
