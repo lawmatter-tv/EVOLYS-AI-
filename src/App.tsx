@@ -110,6 +110,16 @@ import { LogoSplashScreen } from './components/LogoSplashScreen';
 import { Ani1NavGlyph, EvolysSquircleIcon } from './components/EvolysSquircleIcon';
 import { useEvolysClerkAuth } from './components/ClerkRootProvider';
 import {
+  SeasonalAmbientOverlay,
+  SeasonalDoodleCard,
+} from './components/SeasonalDoodleLayer';
+import {
+  applySeasonalBrowserChrome,
+  getActiveSeasonalEvent,
+  readSeasonalFxEnabled,
+  writeSeasonalFxEnabled,
+} from './utils/seasonalEvents';
+import {
   AlertTriangle,
   Bell,
   CheckCircle2,
@@ -420,6 +430,24 @@ export default function App() {
     if (saved === 'dark' || saved === 'light') return saved;
     return 'light';
   });
+  const [seasonalDayKey, setSeasonalDayKey] = useState<string>(() => {
+    const now = new Date();
+    return `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  });
+  const [seasonalAnimationsEnabled, setSeasonalAnimationsEnabled] = useState<boolean>(() =>
+    readSeasonalFxEnabled()
+  );
+  const activeSeasonalEvent = useMemo(
+    () => getActiveSeasonalEvent(new Date()),
+    [seasonalDayKey]
+  );
+  const toggleSeasonalAnimations = () => {
+    setSeasonalAnimationsEnabled((prev) => {
+      const next = !prev;
+      writeSeasonalFxEnabled(next);
+      return next;
+    });
+  };
   const [targetRole, setTargetRole] = useState<string>(
     () => initialCachedUser?.targetRole || readScopedRole(initialCachedUser?.uid)
   );
@@ -645,11 +673,18 @@ export default function App() {
     localStorage.setItem(STORAGE_THEME_KEY, themeMode);
     document.documentElement.setAttribute('data-theme', themeMode);
     document.documentElement.style.colorScheme = themeMode === 'light' ? 'light' : 'dark';
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', themeMode === 'dark' ? '#07090d' : '#f2f2f7');
-    }
-  }, [themeMode]);
+    applySeasonalBrowserChrome(activeSeasonalEvent, themeMode, language);
+  }, [themeMode, activeSeasonalEvent, language]);
+
+  useEffect(() => {
+    const checkDayRollover = () => {
+      const now = new Date();
+      const key = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+      setSeasonalDayKey((prev) => (prev === key ? prev : key));
+    };
+    const interval = window.setInterval(checkDayRollover, 60_000);
+    return () => window.clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (!currentUser?.uid || hydratedUidRef.current !== currentUser.uid) return;
@@ -2644,6 +2679,10 @@ export default function App() {
           onFinish={() => setShowSplash(false)}
         />
       )}
+      <SeasonalAmbientOverlay
+        event={activeSeasonalEvent}
+        enabled={seasonalAnimationsEnabled}
+      />
       {/* Subtle Telegram Blue Ambient Light Layer */}
       <div
         aria-hidden="true"
@@ -2686,8 +2725,11 @@ export default function App() {
               }
               setActiveView(currentAnalysis ? 'analysis' : 'import');
             }}
-            className="flex items-center whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
+            className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
           >
+            {activeSeasonalEvent && (
+              <EvolysEmblem size={28} mood="happy" />
+            )}
             {!logoLoadError ? (
               <img
                 src="/assets/aistudio/image_74900d68.png"
@@ -3510,6 +3552,14 @@ export default function App() {
               </div>
             )}
 
+            <SeasonalDoodleCard
+              event={activeSeasonalEvent}
+              language={language}
+              animationsEnabled={seasonalAnimationsEnabled}
+              onToggleAnimations={toggleSeasonalAnimations}
+              compact
+            />
+
             <AuthBillingModal
               isOpen
               embedded
@@ -3709,27 +3759,40 @@ export default function App() {
             {false ? null : (
               <>
                 {activeView === 'import' && (
-                  <ImportLanding
-                    key={`import-${currentUser.uid}`}
-                    language={language}
-                    targetRole={targetRole}
-                    onTargetRoleChange={setTargetRole}
-                    isAnalyzing={isAnalyzing}
-                    error={analyzeError}
-                    onAnalyzeFile={handleAnalyzeFile}
-                    onAnalyzeText={handleAnalyzeText}
-                    onCreateCvFromScratch={handleCreateCvFromScratch}
-                    onCreateFromVoice={handleCreateFromVoice}
-                    voiceTranscript={lastVoiceTranscript}
-                    history={history}
-                    onSelectHistory={handleSelectHistory}
-                    currentUser={currentUser}
-                    redeemedLinkedInProfile={linkedInRedirectProfile}
-                    isBusinessUpgradeRequired={analyzeNeedsBusiness}
-                    onOpenBusinessUpgrade={() => openBillingForPlan('business')}
-                    applications={applications}
-                    onOpenApplications={() => navigateToView('applications')}
-                  />
+                  <div className="space-y-4">
+                    {activeSeasonalEvent && (
+                      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+                        <SeasonalDoodleCard
+                          event={activeSeasonalEvent}
+                          language={language}
+                          animationsEnabled={seasonalAnimationsEnabled}
+                          onToggleAnimations={toggleSeasonalAnimations}
+                          compact
+                        />
+                      </div>
+                    )}
+                    <ImportLanding
+                      key={`import-${currentUser.uid}`}
+                      language={language}
+                      targetRole={targetRole}
+                      onTargetRoleChange={setTargetRole}
+                      isAnalyzing={isAnalyzing}
+                      error={analyzeError}
+                      onAnalyzeFile={handleAnalyzeFile}
+                      onAnalyzeText={handleAnalyzeText}
+                      onCreateCvFromScratch={handleCreateCvFromScratch}
+                      onCreateFromVoice={handleCreateFromVoice}
+                      voiceTranscript={lastVoiceTranscript}
+                      history={history}
+                      onSelectHistory={handleSelectHistory}
+                      currentUser={currentUser}
+                      redeemedLinkedInProfile={linkedInRedirectProfile}
+                      isBusinessUpgradeRequired={analyzeNeedsBusiness}
+                      onOpenBusinessUpgrade={() => openBillingForPlan('business')}
+                      applications={applications}
+                      onOpenApplications={() => navigateToView('applications')}
+                    />
+                  </div>
                 )}
 
                 {activeView === 'analysis' && currentAnalysis && (
@@ -3977,6 +4040,9 @@ export default function App() {
                 applicationsCount={applications.length}
                 historyCount={history.length}
                 onClearLocalData={handleClearLocalData}
+                activeSeasonalEvent={activeSeasonalEvent}
+                seasonalAnimationsEnabled={seasonalAnimationsEnabled}
+                onToggleSeasonalAnimations={toggleSeasonalAnimations}
               />
             )}
 

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { AppLanguage } from '../types';
+import { getActiveSeasonalEvent } from '../utils/seasonalEvents';
+import { EvolysEmblem } from './EvolysEmblem';
 
 interface LogoSplashScreenProps {
   language: AppLanguage;
@@ -90,6 +92,7 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
   }, [visible, useStaticFallback, prefersReducedMotion, dismiss]);
 
   const isEn = language === 'en';
+  const seasonalEvent = getActiveSeasonalEvent();
 
   return (
     <AnimatePresence>
@@ -103,6 +106,15 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
           className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden select-none cursor-pointer evolys-splash-backdrop"
           aria-label="EVOLYS"
         >
+          {seasonalEvent && (
+            <div
+              className="fixed top-6 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/85 border border-slate-900/10 shadow-sm backdrop-blur-md text-xs font-semibold text-slate-800 whitespace-nowrap"
+            >
+              <EvolysEmblem size={22} mood="happy" />
+              <span>{seasonalEvent.title[isEn ? 'en' : 'fr']}</span>
+            </div>
+          )}
+
           {!useStaticFallback ? (
             <div className="relative w-full h-full flex items-center justify-center overflow-hidden">
               <video
@@ -122,14 +134,15 @@ export const LogoSplashScreen: React.FC<LogoSplashScreenProps> = ({
               initial={{ scale: 0.92, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col items-center justify-center px-6"
+              className="flex flex-col items-center justify-center gap-3 px-6"
             >
+              <EvolysEmblem size={64} mood="happy" />
               {!imgError ? (
                 <img
                   src={SPLASH_FALLBACK_LOGO_SRC}
                   alt="EVOLYS"
                   onError={() => setImgError(true)}
-                  className="h-12 sm:h-16 w-auto object-contain"
+                  className="h-10 sm:h-14 w-auto object-contain"
                 />
               ) : (
                 <span className="font-display text-4xl font-extrabold tracking-tight text-[#007AFF]">

@@ -17,6 +17,7 @@ import {
   Palette,
   ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Sun,
   Target,
   Trash2,
@@ -30,6 +31,7 @@ import { requestBrowserNotificationPermission } from '../utils/notifications';
 import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
 import { EvolysSquircleIcon } from './EvolysSquircleIcon';
+import { SeasonalEventInfo } from '../utils/seasonalEvents';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -55,6 +57,9 @@ interface SettingsViewProps {
   applicationsCount: number;
   historyCount: number;
   onClearLocalData: () => void;
+  activeSeasonalEvent?: SeasonalEventInfo | null;
+  seasonalAnimationsEnabled?: boolean;
+  onToggleSeasonalAnimations?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -80,6 +85,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   applicationsCount,
   historyCount,
   onClearLocalData,
+  activeSeasonalEvent,
+  seasonalAnimationsEnabled = true,
+  onToggleSeasonalAnimations,
 }) => {
   const isEn = language === 'en';
   const [confirmClear, setConfirmClear] = useState(false);
@@ -587,6 +595,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               })}
             </div>
           </div>
+
+          {onToggleSeasonalAnimations && (
+            <div className="p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <Sparkles className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                    {isEn ? 'Seasonal Doodle Animations' : 'Animations saisonnières (Google Doodle)'}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {activeSeasonalEvent
+                      ? `${activeSeasonalEvent.title[isEn ? 'en' : 'fr']} · ${activeSeasonalEvent.periodLabel[isEn ? 'en' : 'fr']}`
+                      : isEn
+                        ? 'Activates automatically on holidays & key dates'
+                        : 'S’active automatiquement lors des fêtes et dates clés'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleSeasonalAnimations}
+                aria-pressed={seasonalAnimationsEnabled}
+                className={`min-h-[34px] px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
+                  seasonalAnimationsEnabled
+                    ? 'bg-[var(--accent)] text-white'
+                    : 'bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                }`}
+              >
+                {seasonalAnimationsEnabled
+                  ? isEn
+                    ? 'Enabled'
+                    : 'Activées'
+                  : isEn
+                    ? 'Paused'
+                    : 'En pause'}
+              </button>
+            </div>
+          )}
         </section>
       </div>
 
