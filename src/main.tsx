@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
+import { ClerkRootProvider } from './components/ClerkRootProvider.tsx';
 import './index.css';
 
 // Register auto-updating Service Worker so desktop & mobile receive every new update automatically
@@ -53,6 +54,8 @@ if (import.meta.env.DEV && typeof navigator !== 'undefined' && 'serviceWorker' i
 
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <App />
+    <ClerkRootProvider>
+      <App />
+    </ClerkRootProvider>
   </ErrorBoundary>
 );

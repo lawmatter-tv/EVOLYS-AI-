@@ -10,6 +10,7 @@ import { fileURLToPath } from 'url';
 import zlib from 'zlib';
 import QRCode from 'qrcode';
 import { Db, MongoClient } from 'mongodb';
+import { createClerkClient, verifyToken } from '@clerk/express';
 import {
   analyzeCvLocally,
   AutoApplyAgentDraftOutput,
@@ -5265,6 +5266,106 @@ function getAppleOAuthConfig() {
   return { clientId, teamId, keyId, privateKey, clientSecret, hasKeyPair, configured };
 }
 
+const EVOLYS_CLERK_APP_ID = 'app_3Nd0iKm6tvElo7i7zPvUQl398I7';
+
+function getClerkServerConfig() {
+  const secretKey = (process.env.CLERK_SECRET_KEY || '').trim();
+  const publishableKey = (
+    process.env.CLERK_PUBLISHABLE_KEY ||
+    process.env.VITE_CLERK_PUBLISHABLE_KEY ||
+    ''
+  ).trim();
+  const validSecret = Boolean(
+    secretKey && secretKey.startsWith('sk_') && !secretKey.startsWith('MY_')
+  );
+  const validPublishable = Boolean(
+    publishableKey && publishableKey.startsWith('pk_') && !publishableKey.startsWith('MY_')
+  );
+  return {
+    appId: EVOLYS_CLERK_APP_ID,
+    secretKey,
+    publishableKey: validPublishable ? publishableKey : '',
+    configured: validSecret,
+    frontendConfigured: validPublishable,
+    fullyConfigured: validSecret && validPublishable,
+  };
+}
+
+function findUserByClerkId(store: StoreShape, clerkUserId: string): ServerUserRecord | undefined {
+  const cleanClerkId = String(clerkUserId || '').trim();
+  if (!cleanClerkId) return undefined;
+  const directPrefixed = store.users[`clerk_${cleanClerkId}`];
+  if (directPrefixed) return directPrefixed;
+  for (const user of Object.values(store.users)) {
+    if (user && user.clerkUserId === cleanClerkId) {
+      return user;
+    }
+  }
+  return undefined;
+}
+
+async function hydrateMissingUserFromCloudByClerkOrEmail(
+  store: StoreShape,
+  clerkUserId: string,
+  verifiedEmails: string[],
+  verifiedPhone?: string
+): Promise<ServerUserRecord | undefined> {
+  const fromStore =
+    findUserByClerkId(store, clerkUserId) ||
+    verifiedEmails.map((em) => findUserByIdentifier(store, em)).find(Boolean) ||
+    (verifiedPhone ? findUserByIdentifier(store, verifiedPhone) : undefined);
+  if (fromStore) return fromStore;
+
+  const mongo = getMongoConfig();
+  if (mongo.configured) {
+    try {
+      const db = await getMongoDb();
+      if (db) {
+        const orFilters: Array<Record<string, unknown>> = [{ clerk_user_id: clerkUserId }];
+        for (const em of verifiedEmails) {
+          orFilters.push({ email: em });
+          orFilters.push({ identifier_key: em });
+        }
+        if (verifiedPhone) {
+          const normPhone = normalizeIdentifierVariants(verifiedPhone);
+          if (normPhone.canonicalKey) {
+            orFilters.push({ identifier_key: normPhone.canonicalKey });
+            orFilters.push({ phone: normPhone.canonicalKey });
+          }
+          if (normPhone.localDigits) {
+            orFilters.push({ last_digits: normPhone.localDigits });
+          }
+        }
+        const docs = await db
+          .collection<{ payload_encrypted?: string }>('evolys_users')
+          .find({ $or: orFilters })
+          .limit(10)
+          .toArray();
+        let merged = false;
+        for (const doc of docs) {
+          if (doc.payload_encrypted) {
+            const rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
+            if (rec && mergeSingleUserIntoStore(store, rec)) {
+              merged = true;
+            }
+          }
+        }
+        if (merged) {
+          writeStore(store);
+        }
+      }
+    } catch {
+      // Non-fatal fallback
+    }
+  }
+
+  return (
+    findUserByClerkId(store, clerkUserId) ||
+    verifiedEmails.map((em) => findUserByIdentifier(store, em)).find(Boolean) ||
+    (verifiedPhone ? findUserByIdentifier(store, verifiedPhone) : undefined)
+  );
+}
+
 function generateAppleClientSecret(cfg: ReturnType<typeof getAppleOAuthConfig>): string {
   if (cfg.clientSecret && !cfg.clientSecret.startsWith('MY_')) {
     return cfg.clientSecret;
@@ -6509,10 +6610,15 @@ export function createApiApp() {
     const sb = getSupabaseServerConfig();
     const gOAuth = getGoogleOAuthConfig();
     const aOAuth = getAppleOAuthConfig();
+    const clerkCfg = getClerkServerConfig();
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
     const resendReady = Boolean(resendKey && !resendKey.startsWith('MY_'));
     res.json({
       instantBackend: true,
+      clerkConfigured: clerkCfg.fullyConfigured,
+      clerkSecretConfigured: clerkCfg.configured,
+      clerkPublishableKey: clerkCfg.publishableKey || undefined,
+      clerkAppId: clerkCfg.appId,
       googleOAuthConfigured: gOAuth.configured,
       appleOAuthConfigured: aOAuth.configured,
       supabaseConfigured: sb.configured,
@@ -7677,6 +7783,231 @@ export function createApiApp() {
         token,
         accountVaultToken,
         user: sanitizeUserResponse(user),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  app.post('/api/auth/clerk-bridge', async (req: Request, res: Response) => {
+    try {
+      const clerkCfg = getClerkServerConfig();
+      if (!clerkCfg.configured) {
+        res.status(503).json({
+          error: 'Clerk Auth non configuré sur le serveur (CLERK_SECRET_KEY manquant).',
+        });
+        return;
+      }
+
+      const bodyToken = typeof req.body?.clerkToken === 'string' ? req.body.clerkToken.trim() : '';
+      const authHeader = String(req.headers.authorization || '').trim();
+      const headerToken = authHeader.toLowerCase().startsWith('bearer ')
+        ? authHeader.slice(7).trim()
+        : '';
+      const rawToken = bodyToken || headerToken;
+      if (!rawToken) {
+        res.status(400).json({ error: 'Jeton de session Clerk manquant.' });
+        return;
+      }
+
+      let verifiedClaims: { sub?: string } | null = null;
+      try {
+        verifiedClaims = (await verifyToken(rawToken, {
+          secretKey: clerkCfg.secretKey,
+        })) as { sub?: string };
+      } catch {
+        res.status(401).json({ error: 'Session Clerk invalide ou expirée.' });
+        return;
+      }
+
+      const clerkUserId = String(verifiedClaims?.sub || '').trim();
+      if (!clerkUserId) {
+        res.status(401).json({ error: 'Identifiant utilisateur Clerk manquant.' });
+        return;
+      }
+
+      const clerk = createClerkClient({
+        secretKey: clerkCfg.secretKey,
+        ...(clerkCfg.publishableKey ? { publishableKey: clerkCfg.publishableKey } : {}),
+      });
+      const clerkUser = await clerk.users.getUser(clerkUserId).catch(() => null);
+      if (!clerkUser) {
+        res.status(401).json({ error: 'Compte Clerk introuvable ou révoqué.' });
+        return;
+      }
+
+      const emailObjs = Array.isArray(clerkUser.emailAddresses) ? clerkUser.emailAddresses : [];
+      const primaryEmailObj =
+        emailObjs.find((e) => e.id === clerkUser.primaryEmailAddressId) || emailObjs[0];
+      const verifiedEmailObjs = emailObjs.filter(
+        (e) => e.verification?.status === 'verified' && e.emailAddress
+      );
+      const verifiedEmails = Array.from(
+        new Set(
+          verifiedEmailObjs
+            .map((e) => String(e.emailAddress || '').trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      const cleanEmail = String(
+        (primaryEmailObj?.verification?.status === 'verified'
+          ? primaryEmailObj.emailAddress
+          : verifiedEmails[0]) || ''
+      )
+        .trim()
+        .toLowerCase()
+        .slice(0, 200);
+
+      const phoneObjs = Array.isArray(clerkUser.phoneNumbers) ? clerkUser.phoneNumbers : [];
+      const primaryPhoneObj =
+        phoneObjs.find((p) => p.id === clerkUser.primaryPhoneNumberId) || phoneObjs[0];
+      const cleanPhone = String(
+        (primaryPhoneObj?.verification?.status === 'verified'
+          ? primaryPhoneObj.phoneNumber
+          : phoneObjs.find((p) => p.verification?.status === 'verified')?.phoneNumber) || ''
+      )
+        .trim()
+        .slice(0, 40);
+
+      const externalAccounts = Array.isArray(clerkUser.externalAccounts)
+        ? clerkUser.externalAccounts
+        : [];
+      const providers = externalAccounts.map((acc) => String(acc.provider || '').toLowerCase());
+      const hasApple = providers.some((p) => p.includes('apple'));
+      const hasGoogle = providers.some((p) => p.includes('google'));
+      const authMethod: 'google' | 'apple' | 'email_otp' = hasApple
+        ? 'apple'
+        : hasGoogle
+          ? 'google'
+          : 'email_otp';
+
+      if (!cleanEmail && !cleanPhone && externalAccounts.length === 0) {
+        res.status(403).json({
+          error: 'Veuillez vérifier votre adresse e-mail ou votre numéro de téléphone dans Clerk avant de continuer.',
+        });
+        return;
+      }
+
+      await ensureStoreHydrated();
+      const store = readStore();
+
+      const ban = isIdentifierBanned(store, cleanEmail, cleanPhone, clerkUserId, `clerk_${clerkUserId}`);
+      if (ban) {
+        res.status(403).json({
+          error: `Accès refusé : ${ban.reason}`,
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const existing = await hydrateMissingUserFromCloudByClerkOrEmail(
+        store,
+        clerkUserId,
+        verifiedEmails,
+        cleanPhone
+      );
+
+      if (existing && (existing.accountStatus === 'deleted' || existing.accountStatus === 'suspended')) {
+        res.status(403).json({
+          error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
+          code: 'ACCOUNT_BANNED',
+        });
+        return;
+      }
+
+      const localityInput =
+        typeof req.body?.locality === 'string' && req.body.locality.trim()
+          ? req.body.locality.trim()
+          : "Côte d'Ivoire";
+      const now = new Date();
+      const nowIso = now.toISOString();
+      const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
+      const fallbackName = cleanEmail ? cleanEmail.split('@')[0] : 'Membre EVOLYS';
+      const firstName = String(clerkUser.firstName || existing?.firstName || fallbackName).slice(0, 100);
+      const lastName = String(clerkUser.lastName || existing?.lastName || 'EVOLYS').slice(0, 100);
+      const safeUid =
+        existing?.uid ||
+        `clerk_${clerkUserId}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+      const isNewUser = !existing;
+
+      const userRecord: ServerUserRecord = existing || {
+        uid: safeUid,
+        firstName,
+        lastName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        identifierKey: (cleanEmail || cleanPhone || safeUid).toLowerCase(),
+        passwordHash: '',
+        salt: '',
+        verified: true,
+        locality: localityInput.slice(0, 120),
+        plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
+        subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
+        freeAccessSince: EVOLYS_FREE_MODE ? nowIso : undefined,
+        clerkUserId,
+        trialStartedAt: nowIso,
+        trialEndsAt: trialEnds.toISOString(),
+        photoDataUrl: clerkUser.imageUrl ? String(clerkUser.imageUrl).slice(0, 600) : '',
+        authSource: `clerk:${authMethod}`,
+        createdAt: nowIso,
+      };
+
+      // Preserve existing MongoDB fields & attach Clerk link non-destructively
+      userRecord.clerkUserId = clerkUserId;
+      if (!userRecord.email && cleanEmail) userRecord.email = cleanEmail;
+      if (!userRecord.phone && cleanPhone) userRecord.phone = cleanPhone;
+      if ((!userRecord.firstName || userRecord.firstName === 'Membre') && clerkUser.firstName) {
+        userRecord.firstName = String(clerkUser.firstName).slice(0, 100);
+      }
+      if ((!userRecord.lastName || userRecord.lastName === 'EVOLYS') && clerkUser.lastName) {
+        userRecord.lastName = String(clerkUser.lastName).slice(0, 100);
+      }
+      if (!userRecord.photoDataUrl && clerkUser.imageUrl) {
+        userRecord.photoDataUrl = String(clerkUser.imageUrl).slice(0, 600);
+      }
+      userRecord.verified = true;
+      userRecord.lastSeenAt = nowIso;
+      userRecord.authSource = userRecord.authSource || `clerk:${authMethod}`;
+      syncUserSubscriptionExpiration(store, userRecord);
+      store.users[safeUid] = userRecord;
+      if (!store.workspaces[safeUid]) {
+        store.workspaces[safeUid] = { cvs: [], applications: [] };
+      }
+      if (isNewUser) {
+        emitWelcomeNotificationOnce(store, userRecord);
+      }
+      recordUserActivity(
+        store,
+        safeUid,
+        'login',
+        `Connexion ${authMethod === 'apple' ? 'Apple' : authMethod === 'google' ? 'Google' : 'Clerk'} (Clerk)`,
+        userRecord.email || userRecord.phone || safeUid,
+        'import'
+      );
+      writeStore(store);
+      await flushStoreToCloud(store, [safeUid]);
+
+      emitAdminEvent(isNewUser ? 'admin_user_registered' : 'admin_users_update', {
+        uid: safeUid,
+        name: `${userRecord.firstName} ${userRecord.lastName}`.trim(),
+        email: userRecord.email,
+        authSource: userRecord.authSource,
+      });
+
+      const token = signAuthToken(userRecord);
+      const accountVaultToken = userRecord.passwordHash
+        ? encryptAccountVault(userRecord)
+        : undefined;
+      setSessionCookie(req, res, token);
+      res.json({
+        token,
+        accountVaultToken,
+        isNewUser,
+        provider: authMethod,
+        user: {
+          ...sanitizeUserResponse(userRecord),
+          authMethod,
+        },
       });
     } catch (err) {
       handleApiError(res, err);

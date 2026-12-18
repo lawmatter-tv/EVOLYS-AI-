@@ -8,7 +8,6 @@ import {
   Cloud,
   Copy,
   CreditCard,
-  ExternalLink,
   Gift,
   Globe,
   HelpCircle,
@@ -29,7 +28,6 @@ import { AppLanguage, AppThemeMode, UserAccountProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { requestBrowserNotificationPermission } from '../utils/notifications';
 import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
-import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
 import { EvolysSquircleIcon } from './EvolysSquircleIcon';
 
@@ -88,13 +86,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => isAcademySoundMuted());
-  const [cloudProviderDisabled] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('evolys_cloud_provider_disabled') === '1';
-    } catch {
-      return false;
-    }
-  });
   const [pushPerm, setPushPerm] = useState<NotificationPermission>(() =>
     typeof window !== 'undefined' && 'Notification' in window
       ? Notification.permission
@@ -218,36 +209,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <EvolysSquircleIcon variant="cloud" tone="green" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
-                    {isEn ? 'Multi-Device Cloud Sync' : 'Synchronisation Cloud'}
+                    {isEn ? 'MongoDB & Clerk Cloud Sync' : 'Synchronisation MongoDB & Clerk'}
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] truncate">
                     {currentUser.authMethod === 'google'
-                      ? isEn
-                        ? `Google Cloud · ${currentUser.email || currentUser.phone}`
-                        : `Google Cloud · ${currentUser.email || currentUser.phone}`
-                      : cloudProviderDisabled && currentUser.isAdmin
-                        ? isEn
-                          ? 'Enable Email/Password in Firebase Console'
-                          : 'Activez E-mail/Mot de passe dans Firebase'
-                        : cloudProviderDisabled
-                          ? isEn
-                            ? 'Connect Google to sync across devices'
-                            : 'Connectez Google pour synchroniser'
-                          : `${currentUser.email || currentUser.phone}`}
+                      ? `Google · ${currentUser.email || currentUser.phone}`
+                      : currentUser.authMethod === 'apple'
+                        ? `Apple · ${currentUser.email || currentUser.phone}`
+                        : `MongoDB · ${currentUser.email || currentUser.phone}`}
                   </p>
                 </div>
               </div>
-              {cloudProviderDisabled && currentUser.isAdmin && currentUser.authMethod !== 'google' ? (
-                <a
-                  href={FIREBASE_CONSOLE_PROVIDERS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0"
-                >
-                  <span>{isEn ? 'Firebase' : 'Activer'}</span>
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-              ) : currentUser.authMethod === 'google' || !cloudProviderDisabled ? (
+              {currentUser.authMethod === 'google' ||
+              currentUser.authMethod === 'apple' ||
+              currentUser.clerkUserId ? (
                 <span className="text-[13px] font-medium text-[#34C759] dark:text-[#30D158] shrink-0">
                   {isEn ? 'Active' : 'Actif'}
                 </span>
@@ -257,7 +232,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onClick={() => onOpenAccountModal('account')}
                   className="text-xs font-semibold text-[var(--accent-text)] hover:underline shrink-0 cursor-pointer"
                 >
-                  {isEn ? 'Connect Google' : 'Google'}
+                  {isEn ? 'Google / Apple' : 'Google / Apple'}
                 </button>
               )}
             </div>

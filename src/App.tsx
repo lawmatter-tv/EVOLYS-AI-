@@ -16,9 +16,9 @@ import {
 } from './types';
 import {
   analyzeCvRequest,
+  bridgeClerkSessionRequest,
   bridgeSupabaseSessionRequest,
   clearNotificationsRequest,
-  cloudRestoreSessionRequest,
   confirmCheckoutSessionRequest,
   createCvFromScratchRequest,
   createCvFromVoiceRequest,
@@ -58,7 +58,6 @@ import {
 } from './lib/supabaseAuth';
 import {
   auth,
-  consumeFirebaseRedirectResult,
   ensureFirestoreUserProfile,
   firebaseSignOut,
   getAcademyStateFromFirestore,
@@ -109,6 +108,7 @@ import { FreelanceHubView } from './components/FreelanceHubView';
 import { EvolysEmblem } from './components/EvolysEmblem';
 import { LogoSplashScreen } from './components/LogoSplashScreen';
 import { Ani1NavGlyph, EvolysSquircleIcon } from './components/EvolysSquircleIcon';
+import { useEvolysClerkAuth } from './components/ClerkRootProvider';
 import {
   AlertTriangle,
   Bell,
@@ -483,7 +483,16 @@ export default function App() {
     });
   };
 
-  // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session)
+  // Account, Trial & Session Auth State (HttpOnly cookie + persistent localStorage session + Clerk)
+  const {
+    clerkEnabled,
+    clerkLoaded,
+    clerkSignedIn,
+    clerkUserId,
+    signOutClerk,
+    getClerkSessionToken,
+  } = useEvolysClerkAuth();
+  const clerkBridgeInFlightRef = useRef<string | null>(null);
   const [otpBearerToken, setOtpBearerToken] = useState<string | null>(() => {
     try {
       if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return null;
@@ -1075,55 +1084,15 @@ export default function App() {
           }
         }
 
-        const redirectRes = isFirebaseCloudEnabled()
-          ? await consumeFirebaseRedirectResult().catch(() => null)
-          : null;
-        if (unmounted) return;
-        if (redirectRes?.gmailAccessToken) {
-          setGmailAccessToken(redirectRes.gmailAccessToken);
-        }
-        if (redirectRes?.user && isFirebaseCloudEnabled()) {
-          try {
-            localStorage.removeItem(STORAGE_EXPLICIT_LOGOUT_KEY);
-          } catch {
-            // Ignore storage error
-          }
-          try {
-            const idToken = await redirectRes.user.getIdToken();
-            const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
-              ensureFirestoreUserProfile(
-                redirectRes.user,
-                { authMethod: 'google', locality: userLocality },
-                userLocality
-              ).catch(() => undefined),
-              listCvsFromFirestore(redirectRes.user.uid).catch(() => []),
-              listApplicationsFromFirestore(redirectRes.user.uid).catch(() => []),
-              getAcademyStateFromFirestore(redirectRes.user.uid).catch(() => null),
-            ]);
-            const restored = await cloudRestoreSessionRequest({
-              idToken,
-              identifier: profile?.email || redirectRes.user.email || undefined,
-              profile,
-              cvs: cloudCvs,
-              applications: cloudApps,
-              academy: cloudAcademy,
-            });
-            if (!unmounted && restored?.user) {
-              if (restored.accountVaultToken) {
-                saveAccountVaultTokens(
-                  [restored.user.email, restored.user.phone],
-                  restored.accountVaultToken
-                );
-              }
-              await activateAccountWorkspace(restored.user, restored.token, {
-                cvs: cloudCvs,
-                apps: cloudApps,
-              });
-              return;
-            }
-          } catch (redirectErr) {
-            console.warn('[EVOLYS Redirect Session Restore]', redirectErr);
-          }
+        if (params.get('clerk_auth') === '1') {
+          params.delete('clerk_auth');
+          const nextSearch = params.toString();
+          window.history.replaceState(
+            {},
+            document.title,
+            nextSearch ? `${window.location.pathname}?${nextSearch}` : window.location.pathname
+          );
+          if (!unmounted) setAuthModalOpen(true);
         }
 
         if (explicitlyLoggedOut) {
@@ -1164,65 +1133,8 @@ export default function App() {
             return;
           }
 
-          // Attempt seamless recovery if encrypted local Vault token (or opted-in Firebase session) exists
+          // Attempt seamless recovery if encrypted local Vault token exists
           if (status === 401 || status === 403 || status === 404 || !savedToken) {
-            if (isFirebaseCloudEnabled()) {
-              try {
-                if (typeof (auth as { authStateReady?: () => Promise<void> }).authStateReady === 'function') {
-                  await (auth as { authStateReady: () => Promise<void> }).authStateReady();
-                }
-              } catch {
-                // Ignore authStateReady error
-              }
-              const fbUser = auth.currentUser;
-              if (fbUser) {
-                try {
-                  const idToken = await fbUser.getIdToken();
-                  let cachedUser: UserAccountProfile | undefined;
-                  try {
-                    const rawCached = localStorage.getItem(STORAGE_ACTIVE_USER_KEY);
-                    const parsedCached = rawCached ? (JSON.parse(rawCached) as UserAccountProfile) : undefined;
-                    if (parsedCached && isMatchingFirebaseUser(fbUser, parsedCached)) {
-                      cachedUser = parsedCached;
-                    }
-                  } catch {
-                    cachedUser = undefined;
-                  }
-                  const scopedFallbackCvs = readScopedHistory(cachedUser?.uid || fbUser.uid);
-                  const scopedFallbackApps = readScopedApps(cachedUser?.uid || fbUser.uid);
-                  const [profile, cloudCvs, cloudApps, cloudAcademy] = await Promise.all([
-                    ensureFirestoreUserProfile(fbUser, cachedUser, userLocality).catch(() => cachedUser),
-                    listCvsFromFirestore(fbUser.uid).catch(() => []),
-                    listApplicationsFromFirestore(fbUser.uid).catch(() => []),
-                    getAcademyStateFromFirestore(fbUser.uid).catch(() => null),
-                  ]);
-                  const restored = await cloudRestoreSessionRequest({
-                    idToken,
-                    identifier: profile?.email || fbUser.email || undefined,
-                    profile,
-                    cvs: mergeCloudCvs(cloudCvs, scopedFallbackCvs),
-                    applications: mergeCloudApplications(cloudApps, scopedFallbackApps),
-                    academy: cloudAcademy,
-                  });
-                  if (!unmounted && restored?.user) {
-                    if (restored.accountVaultToken) {
-                      saveAccountVaultTokens(
-                        [restored.user.email, restored.user.phone],
-                        restored.accountVaultToken
-                      );
-                    }
-                    await activateAccountWorkspace(restored.user, restored.token, {
-                      cvs: cloudCvs,
-                      apps: cloudApps,
-                    });
-                    return;
-                  }
-                } catch {
-                  // Fall through to Vault token recovery
-                }
-              }
-            }
-
             // Try local encrypted Account Vault token(s) so deployments never log users out
             const vaultTokens = readAllAccountVaultTokens();
             for (const vt of vaultTokens) {
@@ -1284,6 +1196,80 @@ export default function App() {
       window.removeEventListener('evolys:navigate', onCustomNav);
     };
   }, []);
+
+  // Bridge active Clerk session (Google / Apple) with MongoDB backend non-destructively
+  useEffect(() => {
+    if (!clerkEnabled || !clerkLoaded || !clerkSignedIn || !clerkUserId) {
+      return;
+    }
+    try {
+      if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') {
+        return;
+      }
+    } catch {
+      // Ignore storage error
+    }
+    if (currentUser?.clerkUserId === clerkUserId && hydratedUidRef.current === currentUser.uid) {
+      return;
+    }
+    if (clerkBridgeInFlightRef.current === clerkUserId) {
+      return;
+    }
+
+    let cancelled = false;
+    clerkBridgeInFlightRef.current = clerkUserId;
+    void (async () => {
+      try {
+        const clerkToken = await getClerkSessionToken();
+        if (!clerkToken || cancelled) return;
+        const bridged = await bridgeClerkSessionRequest({
+          clerkToken,
+          locality: userLocality,
+        });
+        if (cancelled || !bridged?.user) return;
+        if (bridged.accountVaultToken) {
+          saveAccountVaultTokens(
+            [bridged.user.email, bridged.user.phone],
+            bridged.accountVaultToken
+          );
+        }
+        await handleOtpLoginSuccess(
+          bridged.user,
+          bridged.token,
+          Boolean(bridged.isNewUser)
+        );
+      } catch (err) {
+        if (cancelled) return;
+        const code = (err as { code?: string })?.code;
+        if (code === 'ACCOUNT_BANNED') {
+          setAccountStatusNotice(
+            err instanceof Error
+              ? err.message
+              : 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.'
+          );
+          await signOutClerk().catch(() => {});
+        }
+      } finally {
+        if (clerkBridgeInFlightRef.current === clerkUserId) {
+          clerkBridgeInFlightRef.current = null;
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    clerkEnabled,
+    clerkLoaded,
+    clerkSignedIn,
+    clerkUserId,
+    currentUser?.clerkUserId,
+    currentUser?.uid,
+    getClerkSessionToken,
+    signOutClerk,
+    userLocality,
+  ]);
 
   // Verify returning Paystack checkout session (plan OR boutique order) and return user to dashboard
   useEffect(() => {
@@ -2171,6 +2157,7 @@ export default function App() {
 
     await Promise.allSettled([
       logoutAccountRequest(),
+      signOutClerk(),
       ...(isFirebaseCloudEnabled() ? [firebaseSignOut()] : []),
       signOutSupabase(),
     ]);

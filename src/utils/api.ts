@@ -675,6 +675,10 @@ export function disableTwoFactorRequest(
 
 export function fetchAuthProvidersStatusRequest(): Promise<{
   instantBackend: boolean;
+  clerkConfigured?: boolean;
+  clerkSecretConfigured?: boolean;
+  clerkPublishableKey?: string;
+  clerkAppId?: string;
   googleOAuthConfigured?: boolean;
   appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
@@ -891,6 +895,10 @@ export function fetchSharedAtsRequest(
 // --- Firebase-Free Auth Alternatives (Direct Google/Apple OAuth, Supabase Bridge & Resend Email OTP) ---
 export interface AuthProvidersStatus {
   instantBackend: boolean;
+  clerkConfigured?: boolean;
+  clerkSecretConfigured?: boolean;
+  clerkPublishableKey?: string;
+  clerkAppId?: string;
   googleOAuthConfigured?: boolean;
   appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
@@ -902,6 +910,19 @@ export interface AuthProvidersStatus {
 
 export function getAuthProvidersStatusRequest(): Promise<AuthProvidersStatus> {
   return requestJson('/api/auth/providers-status', { method: 'GET' });
+}
+
+export function bridgeClerkSessionRequest(payload: {
+  clerkToken: string;
+  locality?: string;
+}): Promise<{
+  token: string;
+  accountVaultToken?: string;
+  isNewUser?: boolean;
+  provider?: 'google' | 'apple' | 'email_otp';
+  user: UserAccountProfile;
+}> {
+  return requestJson('/api/auth/clerk-bridge', { body: payload });
 }
 
 export function bridgeSupabaseSessionRequest(payload: {
