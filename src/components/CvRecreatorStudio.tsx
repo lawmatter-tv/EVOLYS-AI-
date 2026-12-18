@@ -628,8 +628,8 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
                     className="min-h-[36px] inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
                   >
                     {isEn
-                      ? 'Upgrade to Business Plan ($2.99/mo)'
-                      : 'Passer au compte Business (2,99 $/mois)'}
+                      ? 'Open Business Workspace (Free)'
+                      : 'Ouvrir l’Espace Business (Gratuit)'}
                   </button>
                 )}
               </div>

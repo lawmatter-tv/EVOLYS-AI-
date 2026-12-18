@@ -1553,10 +1553,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
       setNotice(
         plan === 'trial'
-          ? 'Compte repassé en essai 3 jours.'
+          ? 'Compte basculé sur l’accès gratuit standard.'
           : plan === 'business'
-            ? 'Compte activé sur l’offre Business (2,99 $/mois).'
-            : 'Compte activé sur le forfait Personnel (0,99 $/mois).'
+            ? 'Accès Business / Agence activé (Gratuit).'
+            : 'Accès Personnel activé (Gratuit).'
       );
       await loadOverview(true);
     } catch (err) {
@@ -2256,19 +2256,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 {overview.stats.standardUsers ?? overview.stats.subscribedUsers} perso ·{' '}
                 {overview.stats.businessUsers ?? 0} business
               </span>{' '}
-              · {overview.stats.nonSubscribedUsers} essai
+              · {overview.stats.nonSubscribedUsers} accès gratuit
             </p>
           </div>
 
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-              {isEn ? 'Est. MRR ($0.99 & $2.99)' : 'Revenu mensuel estimé'}
+              {isEn ? 'Legacy MRR Archive' : 'Archive MRR (Historique)'}
             </p>
             <p className="text-2xl font-bold font-mono-tabular text-[var(--accent-text)]">
               {overview.stats.estimatedMrrUsd} $
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
-              0,99 $ Perso & 2,99 $ Business · Paystack
+              App désormais 100% gratuite · Historique conservé
             </p>
           </div>
 
@@ -3184,12 +3184,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {(
                 [
                   { id: 'all', label: `Tous (${overview.stats.totalUsers})` },
-                  { id: 'subscribed', label: `Abonnés (${overview.stats.subscribedUsers})` },
-                  { id: 'business', label: `Business 2,99 $ (${overview.stats.businessUsers ?? 0})` },
+                  { id: 'subscribed', label: `Anciens abonnés (${overview.stats.subscribedUsers})` },
+                  { id: 'business', label: `Business / Agence (${overview.stats.businessUsers ?? 0})` },
                   { id: 'warned', label: `Avertis (${overview.stats.warnedUsersCount ?? 0})` },
                   {
                     id: 'non_subscribed',
-                    label: `Essai (${overview.stats.nonSubscribedUsers})`,
+                    label: `Accès gratuit (${overview.stats.nonSubscribedUsers})`,
                   },
                 ] as const
               ).map((f) => (
@@ -3299,10 +3299,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           }
                         >
                           {isBiz
-                            ? 'Business · 2,99 $/mois'
+                            ? 'Ancien Business · 100% Gratuit'
                             : isPerso
-                              ? 'Personnel · 0,99 $/mois'
-                              : 'Essai 3j / Gratuit'}
+                              ? 'Ancien Abonné · 100% Gratuit'
+                              : 'Accès 100% Gratuit'}
                         </span>
                         {isWarned && (
                           <span
@@ -3379,7 +3379,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => void handleSetUserPlan(u.uid, 'standard')}
                         className="min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
                       >
-                        Activer 0,99 $
+                        Statut Perso
                       </button>
                     )}
                     {!isBiz && (
@@ -3389,7 +3389,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => void handleSetUserPlan(u.uid, 'business')}
                         className="min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] cursor-pointer"
                       >
-                        Business 2,99 $
+                        Statut Business
                       </button>
                     )}
                     {(isPerso || isBiz) && !u.isAdmin && (
@@ -3399,7 +3399,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         onClick={() => void handleSetUserPlan(u.uid, 'trial')}
                         className="min-h-[32px] px-3 py-1 text-[11px] font-medium rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] cursor-pointer"
                       >
-                        Essai 3j
+                        Accès Gratuit
                       </button>
                     )}
                     {!u.isAdmin && (
@@ -3802,13 +3802,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
               <ShieldAlert className="w-4 h-4" />
               {isEn
-                ? 'AI Anti-Commercial Surveillance ($0.99 Personal vs $2.99 Business)'
-                : 'Traque IA anti-abus commercial (0,99 $ Personnel vs 2,99 $ Business)'}
+                ? 'AI Anti-Abuse Moderation & Legacy Logs'
+                : 'Modération IA & Historique anti-abus'}
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
               {isEn
-                ? 'Every attempt by a trial or $0.99 user to edit/recreate someone else’s CV is blocked in real time and reported here. Warn the user, upgrade them to Business ($2.99), or permanently delete & ban their account.'
-                : 'Toute tentative d’un compte gratuit ou 0,99 $ de modifier ou recréer le CV d’une autre personne est bloquée et signalée ici en direct. Avertissez le compte, passez-le en Business (2,99 $) ou supprimez-le définitivement.'}
+                ? 'EVOLYS is now 100% free (Personal & Business unlocked). Historical alerts remain visible here for moderation.'
+                : 'EVOLYS est désormais 100 % gratuit (Personnel et Business débloqués). Les signalements historiques restent consultables ici pour la modération.'}
             </p>
           </div>
 
@@ -3816,10 +3816,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-10 text-center space-y-2">
               <ShieldCheck className="w-8 h-8 text-[var(--accent-text)] mx-auto opacity-80" />
               <p className="text-sm font-bold text-[var(--text-primary)]">
-                Aucun abus commercial détecté pour le moment
+                Aucun incident détecté pour le moment
               </p>
               <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-                Dès qu’un utilisateur à 0,99 $ tente de traiter le CV d’un tiers, l’IA bloque l’action et remonte les preuves ici immédiatement.
+                L’espace multi-clients Business étant désormais gratuit, tous les utilisateurs disposent d’un accès complet sans restriction commerciale.
               </p>
             </div>
           ) : (
@@ -3922,7 +3922,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               onClick={() => void handleSetUserPlan(inc.uid, 'business')}
                               className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer"
                             >
-                              Passer Business (2,99 $)
+                              Activer Statut Business
                             </button>
                             {confirmDeleteUid === inc.uid ? (
                               <button
@@ -4953,7 +4953,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 onChange={(e) => setProdFreeAccess(e.target.checked)}
                 className="rounded border-[var(--border-strong)] accent-[var(--accent)]"
               />
-              <span>Accessible sans abonnement (même après essai gratuit)</span>
+              <span>Accessible gratuitement à tous les membres EVOLYS</span>
             </label>
             <textarea
               rows={3}

@@ -79,7 +79,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
           tips: [
             'Local country portals prioritized before remote/global offers',
             'Direct offer URL links + external URL/text tailoring',
-            '3-day free trial active — $0.99/mo (600 FCFA) full access via Paystack',
+            '100% free access — all CV, ATS, PDF & job search tools included',
           ],
         },
       ]
@@ -129,7 +129,7 @@ export const OnboardingGuideModal: React.FC<OnboardingGuideModalProps> = ({
           tips: [
             'Sites locaux prioritaires avant les offres internationales',
             'Liens directs vers chaque annonce + suivi de candidatures',
-            'Essai gratuit de 3 jours inclus — puis 0,99 $/mois (600 FCFA) via Paystack',
+            '100 % gratuit — tous les outils CV, ATS, PDF et recherche d’emploi inclus',
           ],
         },
       ];

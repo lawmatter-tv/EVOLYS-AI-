@@ -29,7 +29,6 @@ import { AppLanguage, AppThemeMode, UserAccountProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { requestBrowserNotificationPermission } from '../utils/notifications';
 import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
-import { isUserSubscriptionExpired } from '../utils/api';
 import { FIREBASE_CONSOLE_PROVIDERS_URL } from '../firebase';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
 import { EvolysSquircleIcon } from './EvolysSquircleIcon';
@@ -112,22 +111,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const hasLegacyPaidPlan =
+    currentUser?.plan === 'business' ||
+    currentUser?.plan === 'premium' ||
+    currentUser?.plan === 'standard';
+
   const planLabel = currentUser
-    ? isUserSubscriptionExpired(currentUser)
+    ? hasLegacyPaidPlan
       ? isEn
-        ? '3-Day Trial Expired'
-        : 'Essai expiré'
-      : currentUser.plan === 'business' || currentUser.plan === 'premium'
-        ? isEn
-          ? 'EVOLYS Business ($2.99/mo)'
-          : 'Compte Business (2,99 $/m)'
-        : currentUser.plan === 'standard'
-          ? isEn
-            ? 'EVOLYS Personal ($0.99/mo)'
-            : 'Forfait Personnel (0,99 $/m)'
-          : isEn
-            ? '3-Day Free Trial'
-            : 'Essai gratuit 3 jours'
+        ? '100% Free (Legacy Member)'
+        : '100% Gratuit (Ancien abonné)'
+      : isEn
+        ? '100% Free Access'
+        : 'Accès 100% Gratuit'
     : isEn
       ? 'Guest Mode'
       : 'Session invitée';
@@ -205,7 +201,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             className="min-h-[34px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer shadow-xs"
           >
             <CreditCard className="w-3.5 h-3.5" />
-            {isEn ? 'Plans' : 'Forfaits'}
+            {isEn ? 'Free Access' : 'Accès Gratuit'}
           </button>
         </div>
       </div>
@@ -276,13 +272,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {isEn ? 'EVOLYS Business' : 'Espace Business & Agence'}
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] truncate">
-                    {currentUser.plan === 'business' || currentUser.plan === 'premium' || currentUser.isAdmin
-                      ? isEn
-                        ? 'Multi-client dossiers unlocked'
-                        : 'Dossiers multi-clients débloqués'
-                      : isEn
-                        ? 'Manage client CVs ($2.99/mo)'
-                        : 'Service CV multi-clients (2,99 $/m)'}
+                    {isEn
+                      ? 'Multi-client dossiers unlocked (100% Free)'
+                      : 'Dossiers multi-clients débloqués (100% Gratuit)'}
                   </p>
                 </div>
               </div>

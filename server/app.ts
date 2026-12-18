@@ -215,7 +215,8 @@ const {
   cloudPrimary: CLOUD_SNAPSHOT_PRIMARY_KEY,
   cloudAccepted: CLOUD_SNAPSHOT_ACCEPTED_KEYS,
 } = resolveSessionSecrets();
-const TRIAL_DAYS = 3;
+const TRIAL_DAYS = 0;
+const EVOLYS_FREE_MODE = true;
 const SESSION_COOKIE_NAME = 'evolys_session';
 const SESSION_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -412,7 +413,7 @@ interface AbuseIncidentServer {
   uid: string;
   userEmail: string;
   userName: string;
-  plan: 'trial' | 'standard' | 'business' | 'premium';
+  plan: 'trial' | 'standard' | 'business' | 'premium' | 'free';
   action: 'analyze' | 'recreate' | 'tailor' | 'cover_letter';
   accountOwnerName: string;
   detectedCvName: string;
@@ -474,8 +475,10 @@ interface ServerUserRecord {
   totpFailedAttempts?: number;
   totpLockedUntil?: number;
   locality: string;
-  plan: 'trial' | 'standard' | 'business' | 'premium';
+  plan: 'trial' | 'standard' | 'business' | 'premium' | 'free';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
+  freeAccessSince?: string;
+  clerkUserId?: string;
   accountStatus?: 'active' | 'warned' | 'suspended' | 'deleted';
   warningCount?: number;
   abuseRiskScore?: number;
@@ -1238,12 +1241,33 @@ function getMongoConfig(): { uri: string; dbName: string; configured: boolean } 
 
 let mongoClientPromise: Promise<MongoClient> | null = null;
 let mongoClientUriCache = '';
+let mongoIndexesEnsured = false;
+
+async function ensureMongoIndexes(db: Db): Promise<void> {
+  if (mongoIndexesEnsured) return;
+  mongoIndexesEnsured = true;
+  try {
+    await Promise.all([
+      db.collection('evolys_users').createIndex({ identifier_key: 1 }, { background: true }),
+      db.collection('evolys_users').createIndex({ email: 1 }, { background: true }),
+      db.collection('evolys_users').createIndex({ last_digits: 1 }, { background: true }),
+      db.collection('evolys_users').createIndex({ clerk_user_id: 1 }, { sparse: true, background: true }),
+      db.collection('evolys_users').createIndex({ updated_at: -1 }, { background: true }),
+      db.collection('evolys_workspaces').createIndex({ uid: 1 }, { background: true }),
+      db.collection('evolys_workspaces').createIndex({ updated_at: -1 }, { background: true }),
+      db.collection('evolys_activity_logs').createIndex({ uid: 1, createdAt: -1 }, { background: true }),
+    ]);
+  } catch {
+    // Non-fatal: existing Atlas tiers or legacy indexes may already exist
+  }
+}
 
 async function getMongoDb(): Promise<Db | null> {
   const cfg = getMongoConfig();
   if (!cfg.configured) return null;
   if (!mongoClientPromise || mongoClientUriCache !== cfg.uri) {
     mongoClientUriCache = cfg.uri;
+    mongoIndexesEnsured = false;
     const client = new MongoClient(cfg.uri, {
       maxPoolSize: 5,
       serverSelectionTimeoutMS: 5000,
@@ -1255,7 +1279,9 @@ async function getMongoDb(): Promise<Db | null> {
     });
   }
   const connected = await mongoClientPromise;
-  return connected.db(cfg.dbName);
+  const db = connected.db(cfg.dbName);
+  void ensureMongoIndexes(db);
+  return db;
 }
 
 type CloudPersistenceDriverName =
@@ -1361,6 +1387,7 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
   const changed =
     (!existing.passwordHash && Boolean(rec.passwordHash)) ||
     (!existing.totpEnabled && Boolean(rec.totpEnabled)) ||
+    (!existing.clerkUserId && Boolean(rec.clerkUserId)) ||
     (existing.plan === 'trial' && rec.plan !== 'trial') ||
     (existing.subscriptionStatus === 'trialing' && rec.subscriptionStatus !== 'trialing');
   store.users[rec.uid] = {
@@ -1368,6 +1395,8 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
     ...existing,
     email: existing.email || rec.email || '',
     phone: existing.phone || rec.phone || '',
+    clerkUserId: existing.clerkUserId || rec.clerkUserId,
+    freeAccessSince: existing.freeAccessSince || rec.freeAccessSince,
     passwordHash: mergedPasswordHash,
     salt: mergedSalt,
     resetCodeHash: mergedResetHash,
@@ -1386,6 +1415,9 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
         : rec.subscriptionStatus || existing.subscriptionStatus,
     paystackReference: existing.paystackReference || rec.paystackReference,
     stripeCustomerId: existing.stripeCustomerId || rec.stripeCustomerId,
+    photoDataUrl: existing.photoDataUrl || rec.photoDataUrl,
+    targetRole: existing.targetRole || rec.targetRole,
+    headline: existing.headline || rec.headline,
     lastSeenAt:
       String(existing.lastSeenAt || '').localeCompare(String(rec.lastSeenAt || '')) >= 0
         ? existing.lastSeenAt
@@ -2013,17 +2045,78 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
     }
 
     const userDocs = await db
-      .collection<{ _id: string; payload_encrypted?: string }>('evolys_users')
+      .collection<{
+        _id: string;
+        uid?: string;
+        email?: string;
+        phone?: string;
+        identifier_key?: string;
+        first_name?: string;
+        last_name?: string;
+        locality?: string;
+        auth_source?: string;
+        clerk_user_id?: string;
+        plan?: string;
+        subscription_status?: string;
+        legacy_plan?: string;
+        legacy_subscription_status?: string;
+        archived_paystack_ref?: string;
+        archived_stripe_id?: string;
+        verified?: boolean;
+        created_at?: string;
+        payload_encrypted?: string;
+      }>('evolys_users')
       .find({})
       .sort({ updated_at: -1 })
-      .limit(2000)
+      .limit(10000)
       .toArray();
     for (const doc of userDocs) {
+      let rec: ServerUserRecord | null = null;
       if (doc.payload_encrypted) {
-        const rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
-        if (rec && mergeSingleUserIntoStore(store, rec)) {
-          changed = true;
-        }
+        rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
+      }
+      if (!rec && (doc.uid || doc._id)) {
+        // Non-destructive metadata fallback if encryption secret rotated
+        const fallbackUid = String(doc.uid || doc._id).trim();
+        const rawPlan = doc.legacy_plan || doc.plan || 'free';
+        const safePlan: ServerUserRecord['plan'] =
+          rawPlan === 'standard' ||
+          rawPlan === 'business' ||
+          rawPlan === 'premium' ||
+          rawPlan === 'trial' ||
+          rawPlan === 'free'
+            ? rawPlan
+            : 'free';
+        const rawSub = doc.legacy_subscription_status || doc.subscription_status || 'active';
+        const safeSub: ServerUserRecord['subscriptionStatus'] =
+          rawSub === 'active' || rawSub === 'trialing' || rawSub === 'expired' || rawSub === 'canceled'
+            ? rawSub
+            : 'active';
+        const nowIso = new Date().toISOString();
+        rec = {
+          uid: fallbackUid,
+          firstName: String(doc.first_name || 'Membre').slice(0, 100),
+          lastName: String(doc.last_name || 'EVOLYS').slice(0, 100),
+          email: String(doc.email || '').trim().toLowerCase(),
+          phone: String(doc.phone || '').trim(),
+          identifierKey: String(doc.identifier_key || doc.email || doc.phone || fallbackUid).toLowerCase(),
+          passwordHash: '',
+          salt: '',
+          verified: doc.verified !== false,
+          locality: String(doc.locality || "Côte d'Ivoire").slice(0, 120),
+          plan: safePlan,
+          subscriptionStatus: safeSub,
+          clerkUserId: doc.clerk_user_id ? String(doc.clerk_user_id) : undefined,
+          paystackReference: doc.archived_paystack_ref ? String(doc.archived_paystack_ref) : undefined,
+          stripeCustomerId: doc.archived_stripe_id ? String(doc.archived_stripe_id) : undefined,
+          authSource: doc.auth_source ? String(doc.auth_source) : undefined,
+          trialStartedAt: String(doc.created_at || nowIso),
+          trialEndsAt: String(doc.created_at || nowIso),
+          createdAt: String(doc.created_at || nowIso),
+        };
+      }
+      if (rec && mergeSingleUserIntoStore(store, rec)) {
+        changed = true;
       }
     }
 
@@ -2031,7 +2124,7 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
       .collection<{ _id: string; uid?: string; payload_encrypted?: string }>('evolys_workspaces')
       .find({})
       .sort({ updated_at: -1 })
-      .limit(600)
+      .limit(5000)
       .toArray();
     for (const wdoc of wsDocs) {
       const wuid = String(wdoc.uid || wdoc._id || '').trim();
@@ -2250,11 +2343,22 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
   if (!mongo.configured && !sb.configured && !kv.configured) return;
 
   try {
-    // Preserve caller's just-modified priority users so pre-flush cloud merge never reverts fresh mutations (e.g. password reset)
+    // Preserve caller's just-modified priority users & workspaces so pre-flush cloud merge never reverts fresh mutations
     const preservedPriorityUsers = new Map<string, ServerUserRecord>();
+    const preservedPriorityWorkspaces = new Map<string, { cvs: unknown[]; applications: unknown[] }>();
+    const preservedPriorityAcademy = new Map<string, AcademyStateServer>();
     for (const puid of priorityUserUids || []) {
       if (puid && store.users[puid]) {
         preservedPriorityUsers.set(puid, { ...store.users[puid] });
+      }
+      if (puid && store.workspaces[puid]) {
+        preservedPriorityWorkspaces.set(puid, {
+          cvs: [...(store.workspaces[puid].cvs || [])],
+          applications: [...(store.workspaces[puid].applications || [])],
+        });
+      }
+      if (puid && store.academy[puid]) {
+        preservedPriorityAcademy.set(puid, { ...store.academy[puid] });
       }
     }
 
@@ -2267,6 +2371,12 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
       ]);
       for (const [puid, localRec] of preservedPriorityUsers.entries()) {
         store.users[puid] = localRec;
+      }
+      for (const [puid, localWs] of preservedPriorityWorkspaces.entries()) {
+        store.workspaces[puid] = localWs;
+      }
+      for (const [puid, localAc] of preservedPriorityAcademy.entries()) {
+        store.academy[puid] = localAc;
       }
       writeStore(store);
     }
@@ -2581,10 +2691,12 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
 
         const prioritySet = new Set(priorityUserUids || []);
         const allCleanUsers = Object.values(store.users || {}).filter((u) => !isAutomatedTestUserRecord(u));
+        const sortByRecency = (a: ServerUserRecord, b: ServerUserRecord) =>
+          String(b.lastSeenAt || b.createdAt || '').localeCompare(String(a.lastSeenAt || a.createdAt || ''));
         const prioritizedUsers = [
           ...allCleanUsers.filter((u) => prioritySet.has(u.uid)),
-          ...allCleanUsers.filter((u) => !prioritySet.has(u.uid)),
-        ].slice(0, 1000);
+          ...allCleanUsers.filter((u) => !prioritySet.has(u.uid)).sort(sortByRecency),
+        ].slice(0, 5000);
 
         if (prioritizedUsers.length > 0) {
           const userOps = prioritizedUsers.map((u) => {
@@ -2604,8 +2716,19 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
                     phone: u.phone || '',
                     identifier_key: (u.identifierKey || u.email || u.phone || u.uid).toLowerCase(),
                     last_digits: lastDigits,
-                    plan: u.plan || 'trial',
-                    subscription_status: u.subscriptionStatus || 'trialing',
+                    first_name: u.firstName || '',
+                    last_name: u.lastName || '',
+                    locality: u.locality || "Côte d'Ivoire",
+                    auth_source: u.authSource || (u.passwordHash ? 'password' : 'oauth'),
+                    verified: Boolean(u.verified),
+                    clerk_user_id: u.clerkUserId || undefined,
+                    plan: u.plan || 'free',
+                    subscription_status: u.subscriptionStatus || 'active',
+                    legacy_plan: u.plan || 'free',
+                    legacy_subscription_status: u.subscriptionStatus || 'active',
+                    archived_paystack_ref: u.paystackReference || undefined,
+                    archived_stripe_id: u.stripeCustomerId || undefined,
+                    created_at: u.createdAt || nowIso,
                     payload_encrypted: encryptCloudRecord(cleanU),
                     updated_at: nowIso,
                   },
@@ -2614,12 +2737,28 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
               },
             };
           });
-          await db.collection<{ _id: string }>('evolys_users').bulkWrite(userOps, { ordered: false });
+          for (let i = 0; i < userOps.length; i += 500) {
+            await db
+              .collection<{ _id: string }>('evolys_users')
+              .bulkWrite(userOps.slice(i, i + 500), { ordered: false });
+          }
         }
 
         const wsEntries = Object.entries(store.workspaces || {})
           .filter(([wuid]) => Boolean(store.users[wuid]) && !isAutomatedTestUserRecord(store.users[wuid]))
-          .slice(0, 400);
+          .sort(([uidA, wsA], [uidB, wsB]) => {
+            const pDiff = (prioritySet.has(uidB) ? 1 : 0) - (prioritySet.has(uidA) ? 1 : 0);
+            if (pDiff !== 0) return pDiff;
+            const scoreA = (wsA.cvs?.length || 0) + (wsA.applications?.length || 0) + (store.academy[uidA]?.courses?.length || 0);
+            const scoreB = (wsB.cvs?.length || 0) + (wsB.applications?.length || 0) + (store.academy[uidB]?.courses?.length || 0);
+            if ((scoreB > 0 ? 1 : 0) !== (scoreA > 0 ? 1 : 0)) {
+              return (scoreB > 0 ? 1 : 0) - (scoreA > 0 ? 1 : 0);
+            }
+            return String(store.users[uidB]?.lastSeenAt || '').localeCompare(
+              String(store.users[uidA]?.lastSeenAt || '')
+            );
+          })
+          .slice(0, 2500);
         if (wsEntries.length > 0) {
           const wsOps = wsEntries.map(([wuid, ws]) => ({
             updateOne: {
@@ -2638,7 +2777,11 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
               upsert: true,
             },
           }));
-          await db.collection<{ _id: string }>('evolys_workspaces').bulkWrite(wsOps, { ordered: false });
+          for (let i = 0; i < wsOps.length; i += 250) {
+            await db
+              .collection<{ _id: string }>('evolys_workspaces')
+              .bulkWrite(wsOps.slice(i, i + 250), { ordered: false });
+          }
         }
 
         const recentActivities = (store.activityLogs || []).slice(0, 100);
@@ -2940,7 +3083,7 @@ interface EncryptedAccountVaultPayload {
   passwordHash: string;
   salt: string;
   locality: string;
-  plan: 'trial' | 'standard' | 'business' | 'premium';
+  plan: 'trial' | 'standard' | 'business' | 'premium' | 'free';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
   trialStartedAt: string;
   trialEndsAt: string;
@@ -3305,6 +3448,14 @@ function evaluateSubscriptionAccess(
   if (admin) {
     return { allowed: true, expired: false, isAdmin: true, effectiveStatus: 'active' };
   }
+  if (EVOLYS_FREE_MODE) {
+    return {
+      allowed: true,
+      expired: false,
+      isAdmin: false,
+      effectiveStatus: 'active',
+    };
+  }
   if (user.subscriptionStatus === 'expired' || user.subscriptionStatus === 'canceled') {
     return {
       allowed: false,
@@ -3336,7 +3487,7 @@ function evaluateSubscriptionAccess(
 }
 
 function syncUserSubscriptionExpiration(store: StoreShape, user?: ServerUserRecord | null): boolean {
-  if (!user) return false;
+  if (!user || EVOLYS_FREE_MODE) return false;
   const access = evaluateSubscriptionAccess(user);
   if (access.expired && !access.isAdmin && user.subscriptionStatus !== 'expired' && user.subscriptionStatus !== 'canceled') {
     user.subscriptionStatus = 'expired';
@@ -3351,6 +3502,7 @@ function isBusinessPlanUser(
     ServerUserRecord,
     | 'plan'
     | 'subscriptionStatus'
+    | 'accountStatus'
     | 'email'
     | 'identifierKey'
     | 'trialEndsAt'
@@ -3360,6 +3512,8 @@ function isBusinessPlanUser(
   >
 ): boolean {
   if (!user) return false;
+  if (user.accountStatus === 'suspended' || user.accountStatus === 'deleted') return false;
+  if (EVOLYS_FREE_MODE) return true;
   if (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)) return true;
   const access = evaluateSubscriptionAccess(user);
   if (!access.allowed) return false;
@@ -3399,7 +3553,13 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     authMethod: 'password' as const,
     locality: user.locality,
     plan: user.plan,
-    subscriptionStatus: access.isAdmin ? user.subscriptionStatus : access.effectiveStatus,
+    subscriptionStatus: EVOLYS_FREE_MODE
+      ? 'active'
+      : access.isAdmin
+        ? user.subscriptionStatus
+        : access.effectiveStatus,
+    freeAccessSince: user.freeAccessSince || undefined,
+    clerkUserId: user.clerkUserId || undefined,
     trialStartedAt: user.trialStartedAt,
     trialEndsAt: user.trialEndsAt,
     stripeCustomerId: user.stripeCustomerId,
@@ -3680,6 +3840,10 @@ async function requireBearerAuth(req: AuthenticatedRequest, res: Response, next:
 
 function requireActiveSubscription(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   requireBearerAuth(req, res, () => {
+    if (EVOLYS_FREE_MODE) {
+      next();
+      return;
+    }
     const store = readStore();
     const user = req.authUid ? store.users[req.authUid] : undefined;
     if (user) {
@@ -3691,7 +3855,7 @@ function requireActiveSubscription(req: AuthenticatedRequest, res: Response, nex
       if (!access.allowed) {
         res.status(402).json({
           error:
-            'Votre essai gratuit de 3 jours est terminé. Activez votre forfait Personnel (0,99 $/mois) ou Business (2,99 $/mois) pour continuer sur EVOLYS.',
+            'Votre abonnement est expiré.',
           code: 'SUBSCRIPTION_REQUIRED',
           subscriptionStatus: access.effectiveStatus,
           trialEndsAt: user.trialEndsAt,
@@ -3701,29 +3865,6 @@ function requireActiveSubscription(req: AuthenticatedRequest, res: Response, nex
       next();
       return;
     }
-
-    if (req.authProfile) {
-      const p = req.authProfile;
-      if (!isAdminEmail(p.email)) {
-        const endMs = Date.parse(String(p.trialEndsAt || ''));
-        const isTrial = p.plan === 'trial' || p.subscriptionStatus === 'trialing';
-        if (
-          p.subscriptionStatus === 'expired' ||
-          p.subscriptionStatus === 'canceled' ||
-          (isTrial && Number.isFinite(endMs) && endMs > 0 && Date.now() >= endMs)
-        ) {
-          res.status(402).json({
-            error:
-              'Votre essai gratuit de 3 jours est terminé. Activez votre forfait Personnel (0,99 $/mois) ou Business (2,99 $/mois) pour continuer sur EVOLYS.',
-            code: 'SUBSCRIPTION_REQUIRED',
-            subscriptionStatus: 'expired',
-            trialEndsAt: p.trialEndsAt,
-          });
-          return;
-        }
-      }
-    }
-
     next();
   });
 }
@@ -3945,8 +4086,8 @@ function emitWelcomeNotificationOnce(store: StoreShape, user: ServerUserRecord):
     {
       title: 'Bienvenue dans les alertes intelligentes EVOLYS',
       body:
-        user.plan === 'trial'
-          ? `Votre essai gratuit (${daysLeft} jour${daysLeft > 1 ? 's' : ''}) est actif. Importez ou créez votre CV et postulez en 1 clic sur les offres locales (${user.locality}).`
+        EVOLYS_FREE_MODE || user.plan === 'free'
+          ? `Votre accès complet et 100 % gratuit à EVOLYS est prêt. Importez ou créez votre CV et postulez en 1 clic sur les offres locales (${user.locality}).`
           : `Votre espace EVOLYS est prêt. Recevez ici en direct le suivi de vos candidatures et convocations d’entretien.`,
       category: 'coach',
       actionView: 'tools',
@@ -5661,10 +5802,6 @@ async function evaluateCvCommercialAbuse(params: {
   const user = store.users[uid];
   if (!user) return { allowed: true };
 
-  if (isBusinessPlanUser(user)) {
-    return { allowed: true };
-  }
-
   if (user.accountStatus === 'suspended' || user.accountStatus === 'deleted') {
     return {
       allowed: false,
@@ -5674,6 +5811,10 @@ async function evaluateCvCommercialAbuse(params: {
         code: 'ACCOUNT_BANNED',
       },
     };
+  }
+
+  if (EVOLYS_FREE_MODE || isBusinessPlanUser(user)) {
+    return { allowed: true };
   }
 
   const parsedFallback =
@@ -5967,6 +6108,7 @@ export function createApiApp() {
     res.json({
       ok: true,
       service: 'evolys-cv-studio',
+      freeMode: EVOLYS_FREE_MODE,
       trialDays: TRIAL_DAYS,
       runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-server',
     });
@@ -6022,7 +6164,7 @@ export function createApiApp() {
       }
 
       const existingUser = findUserByIdentifier(store, cleanId);
-      if (existingUser && existingUser.verified && existingUser.passwordHash) {
+      if (existingUser) {
         if (existingUser.accountStatus === 'deleted' || existingUser.accountStatus === 'suspended') {
           res.status(403).json({
             error: 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.',
@@ -6031,16 +6173,19 @@ export function createApiApp() {
           return;
         }
         res.status(409).json({
-          error: 'Un compte existe déjà avec cet identifiant. Cliquez sur « Se connecter ».',
+          error:
+            existingUser.passwordHash
+              ? 'Un compte existe déjà avec cet identifiant. Cliquez sur « Se connecter ».'
+              : 'Un compte existe déjà avec cet identifiant (connexion sociale ou restaurée). Utilisez « Se connecter » ou « Mot de passe oublié ».',
         });
         return;
       }
 
-      const uid = existingUser?.uid || `usr_${crypto.randomBytes(10).toString('hex')}`;
+      const uid = `usr_${crypto.randomBytes(10).toString('hex')}`;
       const salt = crypto.randomBytes(16).toString('hex');
       const passwordHash = hashPassword(cleanPassword, salt);
       const now = new Date();
-      const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
+      const nowIso = now.toISOString();
 
       const newUser: ServerUserRecord = {
         uid,
@@ -6053,13 +6198,14 @@ export function createApiApp() {
         salt,
         verified: true,
         locality: String(locality || "Côte d'Ivoire").slice(0, 120),
-        plan: 'trial',
-        subscriptionStatus: 'trialing',
-        trialStartedAt: now.toISOString(),
-        trialEndsAt: trialEnds.toISOString(),
+        plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
+        subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
+        freeAccessSince: EVOLYS_FREE_MODE ? nowIso : undefined,
+        trialStartedAt: nowIso,
+        trialEndsAt: nowIso,
         authSource: 'password',
-        lastSeenAt: now.toISOString(),
-        createdAt: now.toISOString(),
+        lastSeenAt: nowIso,
+        createdAt: nowIso,
       };
       store.users[uid] = newUser;
       if (!store.workspaces[uid]) {
@@ -6416,6 +6562,7 @@ export function createApiApp() {
     const firstName = String(params.firstName || nameParts[0] || 'Membre').slice(0, 100);
     const lastName = String(params.lastName || nameParts.slice(1).join(' ') || 'EVOLYS').slice(0, 100);
     const now = new Date();
+    const nowIso = now.toISOString();
     const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
     const uid = existing?.uid || providerUid;
     const isNewUser = !existing;
@@ -6431,13 +6578,14 @@ export function createApiApp() {
       salt: '',
       verified: true,
       locality: String(params.locality || "Côte d'Ivoire").slice(0, 120),
-      plan: 'trial',
-      subscriptionStatus: 'trialing',
-      trialStartedAt: now.toISOString(),
+      plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
+      subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
+      freeAccessSince: EVOLYS_FREE_MODE ? nowIso : undefined,
+      trialStartedAt: nowIso,
       trialEndsAt: trialEnds.toISOString(),
       photoDataUrl: params.picture ? String(params.picture).slice(0, 600) : '',
       authSource: params.provider,
-      createdAt: now.toISOString(),
+      createdAt: nowIso,
     };
     if (!userRecord.email && cleanEmail) userRecord.email = cleanEmail;
     if (params.picture && !userRecord.photoDataUrl) {
@@ -6957,15 +7105,18 @@ export function createApiApp() {
         : existing?.passwordHash || crypto.randomBytes(32).toString('hex');
 
       const cloudPlan =
-        profile?.plan === 'business' || profile?.plan === 'premium' || profile?.plan === 'standard'
+        profile?.plan === 'business' ||
+        profile?.plan === 'premium' ||
+        profile?.plan === 'standard' ||
+        profile?.plan === 'free'
           ? profile.plan
-          : existing?.plan || 'trial';
+          : existing?.plan || (EVOLYS_FREE_MODE ? 'free' : 'trial');
       const cloudStatus =
         profile?.subscriptionStatus === 'active' ||
         profile?.subscriptionStatus === 'expired' ||
         profile?.subscriptionStatus === 'canceled'
           ? profile.subscriptionStatus
-          : existing?.subscriptionStatus || 'trialing';
+          : existing?.subscriptionStatus || (EVOLYS_FREE_MODE ? 'active' : 'trialing');
 
       const restoredUser: ServerUserRecord = {
         ...(existing || {}),
@@ -6984,6 +7135,7 @@ export function createApiApp() {
           existing?.subscriptionStatus && existing.subscriptionStatus !== 'trialing'
             ? existing.subscriptionStatus
             : cloudStatus,
+        freeAccessSince: existing?.freeAccessSince || (EVOLYS_FREE_MODE ? now.toISOString() : undefined),
         trialStartedAt: String(profile?.trialStartedAt || existing?.trialStartedAt || now.toISOString()),
         trialEndsAt: String(profile?.trialEndsAt || existing?.trialEndsAt || defaultTrialEnds),
         stripeCustomerId: profile?.stripeCustomerId || existing?.stripeCustomerId,
@@ -7612,8 +7764,9 @@ export function createApiApp() {
         salt: crypto.randomBytes(16).toString('hex'),
         verified: true,
         locality: String(locality || "Côte d'Ivoire").slice(0, 120),
-        plan: 'trial',
-        subscriptionStatus: 'trialing',
+        plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
+        subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
+        freeAccessSince: EVOLYS_FREE_MODE ? now.toISOString() : undefined,
         trialStartedAt: now.toISOString(),
         trialEndsAt: trialEnds.toISOString(),
         authSource: `supabase:${String(sbUser.app_metadata?.provider || 'email')}`,
@@ -7711,8 +7864,9 @@ export function createApiApp() {
         salt: '',
         verified: true,
         locality: String(locality || "Côte d'Ivoire").slice(0, 120),
-        plan: 'trial',
-        subscriptionStatus: 'trialing',
+        plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
+        subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
+        freeAccessSince: EVOLYS_FREE_MODE ? now.toISOString() : undefined,
         trialStartedAt: now.toISOString(),
         trialEndsAt: trialEnds.toISOString(),
         photoDataUrl: verified.picture || '',
@@ -7894,8 +8048,9 @@ export function createApiApp() {
           salt,
           verified: true,
           locality: String(locality || "Côte d'Ivoire").slice(0, 120),
-          plan: 'trial',
-          subscriptionStatus: 'trialing',
+          plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
+          subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
+          freeAccessSince: EVOLYS_FREE_MODE ? now.toISOString() : undefined,
           trialStartedAt: now.toISOString(),
           trialEndsAt: new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000).toISOString(),
           authSource: 'email_otp',
@@ -8264,20 +8419,27 @@ export function createApiApp() {
     res.json({ ok: true, applications: store.workspaces[uid].applications });
   });
 
-  // --- BILLING & SUBSCRIPTIONS VIA PAYSTACK ($0.99 Personal & $2.99 Business plans after 3-day Trial) ---
+  // --- BILLING & SUBSCRIPTIONS (EVOLYS is 100% Free; legacy payment archives preserved) ---
   app.get('/api/billing/provider-status', (_req: Request, res: Response) => {
     const ps = getPaystackConfig();
     res.json({
+      freeMode: EVOLYS_FREE_MODE,
       provider: 'paystack',
-      configured: ps.configured,
-      publicKeyConfigured: Boolean(ps.publicKey && !ps.publicKey.startsWith('MY_')),
-      publicKey: ps.publicKey && !ps.publicKey.startsWith('MY_') ? ps.publicKey : undefined,
+      configured: EVOLYS_FREE_MODE ? false : ps.configured,
+      publicKeyConfigured: EVOLYS_FREE_MODE
+        ? false
+        : Boolean(ps.publicKey && !ps.publicKey.startsWith('MY_')),
+      publicKey:
+        !EVOLYS_FREE_MODE && ps.publicKey && !ps.publicKey.startsWith('MY_')
+          ? ps.publicKey
+          : undefined,
       environment: ps.environment,
       apiBaseUrl: ps.apiBaseUrl,
-      trialDays: TRIAL_DAYS,
+      trialDays: EVOLYS_FREE_MODE ? 0 : TRIAL_DAYS,
       plans: {
-        standard: { usd: '0.99', xof: 600, pageUrl: ps.essentielPageUrl },
-        business: { usd: '2.99', xof: 1800, pageUrl: ps.businessPageUrl },
+        free: { usd: '0.00', xof: 0 },
+        standard: { usd: '0.00', xof: 0 },
+        business: { usd: '0.00', xof: 0 },
       },
       endpoints: {
         createCheckout: '/api/billing/create-checkout-session',
@@ -8289,6 +8451,21 @@ export function createApiApp() {
 
   app.post('/api/billing/create-checkout-session', async (req: AuthenticatedRequest, res: Response) => {
     try {
+      if (EVOLYS_FREE_MODE) {
+        res.json({
+          freeMode: true,
+          mode: 'free',
+          provider: 'paystack',
+          sessionId: `free_${crypto.randomBytes(8).toString('hex')}`,
+          plan: 'free',
+          subscriptionStatus: 'active',
+          amountUsd: '0.00',
+          amountXof: 0,
+          message:
+            'EVOLYS est désormais 100% gratuit. Toutes les fonctionnalités sont déjà débloquées sans paiement.',
+        });
+        return;
+      }
       const {
         plan: requestedPlan = 'standard',
         paymentMethod = 'paystack_hosted',
@@ -14274,14 +14451,23 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
     }
   });
 
-  // --- EVOLYS BOUTIQUE STOREFRONT & PAYSTACK CHECKOUT ---
+  // --- EVOLYS BOUTIQUE STOREFRONT (100% Free Mode; historical orders preserved) ---
   app.get('/api/boutique/products', (_req: Request, res: Response) => {
     try {
       const store = readStore();
-      const products = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).filter(
+      const rawProducts = (store.boutiqueProducts || [...DEFAULT_BOUTIQUE_PRODUCTS]).filter(
         (p) => p.active !== false
       );
-      res.json({ products });
+      const products = EVOLYS_FREE_MODE
+        ? rawProducts.map((p) => ({
+            ...p,
+            priceUsd: 0,
+            priceXof: 0,
+            freeAccessWithoutSubscription: true,
+            badge: p.badge || 'Gratuit · Inclus',
+          }))
+        : rawProducts;
+      res.json({ products, freeMode: EVOLYS_FREE_MODE });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -14318,7 +14504,7 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
           (o.status === 'paid' || o.status === 'fulfilled') &&
           o.items.some((item) => item.productId === pid)
       );
-      const isFreeOpen = Boolean(product.freeAccessWithoutSubscription || product.priceXof === 0);
+      const isFreeOpen = Boolean(EVOLYS_FREE_MODE || product.freeAccessWithoutSubscription || product.priceXof === 0);
       const user = store.users[uid];
       const isAdmin = Boolean(user && (isAdminEmail(user.email) || isAdminEmail(user.identifierKey)));
       const hasAccess = isFreeOpen || Boolean(paidOrder) || isAdmin;
@@ -14394,6 +14580,55 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
         });
         totalXof += prod.priceXof * qty;
         totalUsd += prod.priceUsd * qty;
+      }
+
+      if (EVOLYS_FREE_MODE) {
+        const freeItems: BoutiqueOrderItemServer[] = [];
+        for (const raw of rawItems.slice(0, 20)) {
+          const pid = String(raw?.productId || '').trim();
+          const qty = Math.max(1, Math.min(10, Math.floor(Number(raw?.quantity || 1))));
+          const prod = catalog.find((p) => p.id === pid && p.active !== false);
+          if (!prod) continue;
+          freeItems.push({
+            productId: prod.id,
+            title: prod.title,
+            quantity: qty,
+            unitPriceXof: 0,
+            unitPriceUsd: 0,
+          });
+        }
+        if (freeItems.length === 0) {
+          res.status(400).json({ error: 'Aucun article valide sélectionné.' });
+          return;
+        }
+        const sessionId = `btq_free_${crypto.randomBytes(8).toString('hex')}`;
+        const order: BoutiqueOrderServer = {
+          id: `ord_${crypto.randomBytes(7).toString('hex')}`,
+          ownerUid: uid,
+          buyerName: `${user.firstName} ${user.lastName}`.trim(),
+          buyerEmail: user.email || user.phone || '',
+          items: freeItems,
+          totalXof: 0,
+          totalUsd: 0,
+          status: 'fulfilled',
+          paymentMode: 'sandbox',
+          sessionId,
+          createdAt: new Date().toISOString(),
+          paidAt: new Date().toISOString(),
+        };
+        store.boutiqueOrders = [order, ...(store.boutiqueOrders || [])].slice(0, 300);
+        writeStore(store);
+        await flushStoreToCloud(store, [uid]);
+        res.json({
+          freeMode: true,
+          mode: 'free',
+          sessionId,
+          orderId: order.id,
+          totalXof: 0,
+          totalUsd: 0,
+          order,
+        });
+        return;
       }
 
       if (orderItems.length === 0 || totalXof <= 0) {

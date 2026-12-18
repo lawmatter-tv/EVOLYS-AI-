@@ -623,7 +623,7 @@ export default function App() {
   const [sharedLoading, setSharedLoading] = useState(false);
   const [sharedError, setSharedError] = useState<string | null>(null);
 
-  const [trialNowTick, setTrialNowTick] = useState(0);
+  const [trialNowTick] = useState(0);
   const subscriptionExpired = isUserSubscriptionExpired(currentUser) && trialNowTick >= 0;
 
   const isEn = language === 'en';
@@ -667,51 +667,11 @@ export default function App() {
   }, [otpBearerToken]);
 
   useEffect(() => {
-    const onSubRequired = () => {
-      setCurrentUser((prev) => {
-        if (!prev || prev.isAdmin) return prev;
-        const updated = { ...prev, subscriptionStatus: 'expired' as const };
-        try {
-          localStorage.setItem(STORAGE_ACTIVE_USER_KEY, JSON.stringify(updated));
-        } catch {
-          // Ignore storage error
-        }
-        return updated;
-      });
-    };
+    // Mode 100% gratuit : aucun compte n'est verrouillé pour expiration d'abonnement
+    const onSubRequired = () => {};
     window.addEventListener('evolys:subscription-required', onSubRequired);
     return () => window.removeEventListener('evolys:subscription-required', onSubRequired);
   }, []);
-
-  useEffect(() => {
-    if (!currentUser || currentUser.isAdmin) return;
-    if (currentUser.subscriptionStatus === 'expired' || currentUser.subscriptionStatus === 'canceled') {
-      return;
-    }
-    const endMs = Date.parse(String(currentUser.trialEndsAt || ''));
-    if (!Number.isFinite(endMs) || endMs <= 0) return;
-
-    const remaining = endMs - Date.now();
-    if (remaining <= 0) {
-      setTrialNowTick((t) => t + 1);
-      return;
-    }
-
-    const intervalId = window.setInterval(() => {
-      if (Date.now() >= endMs) {
-        setTrialNowTick((t) => t + 1);
-      }
-    }, 30000);
-    const timeoutId =
-      remaining < 2147483647
-        ? window.setTimeout(() => setTrialNowTick((t) => t + 1), remaining + 250)
-        : null;
-
-    return () => {
-      window.clearInterval(intervalId);
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
-    };
-  }, [currentUser?.uid, currentUser?.trialEndsAt, currentUser?.subscriptionStatus, currentUser?.isAdmin]);
 
   useEffect(() => {
     const handleOutsideClick = (event: PointerEvent) => {
@@ -1367,13 +1327,9 @@ export default function App() {
               const isBiz = res.plan === 'business' || res.plan === 'premium';
               setActiveView(isBiz ? 'business' : currentAnalysis ? 'analysis' : 'import');
               setPaymentReturnNotice(
-                isBiz
-                  ? isEn
-                    ? 'EVOLYS Business ($2.99/mo · 1,800 FCFA) is now active on your dashboard!'
-                    : 'Votre abonnement EVOLYS Business (1 800 FCFA/mois) est actif sur votre tableau de bord !'
-                  : isEn
-                    ? 'EVOLYS Essential ($0.99/mo · 600 FCFA) is now active on your dashboard!'
-                    : 'Votre abonnement EVOLYS Essentiel (600 FCFA/mois) est actif sur votre tableau de bord !'
+                isEn
+                  ? 'EVOLYS is now 100% free — all Personal & Business tools are active on your dashboard!'
+                  : 'EVOLYS est désormais 100 % gratuit : tous vos outils sont actifs sur votre tableau de bord !'
               );
             }
           })
@@ -3114,7 +3070,7 @@ export default function App() {
                       className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
                       <EvolysSquircleIcon variant="check" tone="pink" size="xs" />
-                      {isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement'}
+                      {isEn ? 'Free Access & Tools' : 'Accès 100% Gratuit'}
                     </button>
                     <button
                       type="button"
@@ -3125,7 +3081,7 @@ export default function App() {
                       className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
                       <EvolysSquircleIcon variant="building" tone="purple" size="xs" />
-                      {isEn ? 'Business Workspace' : 'Espace Business (2,99 $)'}
+                      {isEn ? 'Business Workspace (Free)' : 'Espace Business (Gratuit)'}
                     </button>
                     <button
                       type="button"
@@ -3329,46 +3285,12 @@ export default function App() {
                         : 'standard'
                     )
                   }
-                  title={
-                    subscriptionExpired
-                      ? isEn
-                        ? 'Trial expired'
-                        : 'Essai expiré'
-                      : currentUser.plan === 'business' || currentUser.plan === 'premium'
-                        ? 'Business'
-                        : currentUser.plan === 'standard'
-                          ? isEn
-                            ? 'Personal'
-                            : 'Personnel'
-                          : isEn
-                            ? '3d Trial'
-                            : 'Essai 3j'
-                  }
-                  className={`hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tg-glass-pill active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    subscriptionExpired
-                      ? 'text-[var(--status-err)]'
-                      : 'text-[var(--accent-text)]'
-                  }`}
+                  title={isEn ? '100% Free Access' : 'Accès 100% Gratuit'}
+                  className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tg-glass-pill active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer text-[var(--accent-text)]"
                 >
-                  {subscriptionExpired ? (
-                    <Lock className="w-3.5 h-3.5 shrink-0" />
-                  ) : (
-                    <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                  )}
+                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
                   <span className="hidden xl:inline">
-                    {subscriptionExpired
-                      ? isEn
-                        ? 'Trial expired'
-                        : 'Essai expiré'
-                      : currentUser.plan === 'business' || currentUser.plan === 'premium'
-                        ? 'Business'
-                        : currentUser.plan === 'standard'
-                          ? isEn
-                            ? 'Personal'
-                            : 'Personnel'
-                          : isEn
-                            ? '3d Trial'
-                            : 'Essai 3j'}
+                    {isEn ? '100% Free' : '100% Gratuit'}
                   </span>
                 </button>
 
@@ -3563,8 +3485,8 @@ export default function App() {
               </div>
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                 {isEn
-                  ? 'EVOLYS · 3-Day Free Trial · Personal $0.99/mo · Business $2.99/mo'
-                  : 'EVOLYS · 3 jours gratuits · Personnel 0,99 $/mois · Business 2,99 $/mois'}
+                  ? 'EVOLYS · 100% Free · ATS Resume, Jobs & Career Suite'
+                  : 'EVOLYS · 100% Gratuit · CV ATS, Offres d’emploi & Coaching'}
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
                 {isEn
@@ -3719,10 +3641,10 @@ export default function App() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => openBillingForPlan('business')}
+                    onClick={() => navigateToView('business')}
                     className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.98] text-white font-semibold cursor-pointer whitespace-nowrap transition-all"
                   >
-                    {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $)'}
+                    {isEn ? 'Open Business Workspace (Free)' : 'Espace Business (Gratuit)'}
                   </button>
                 </div>
               </div>
@@ -3782,123 +3704,22 @@ export default function App() {
             {subscriptionExpired && (
               <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
                 <div
-                  role="alert"
+                  role="status"
                   className="p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
                   style={{
-                    backgroundColor: 'var(--status-err-bg)',
-                    color: 'var(--status-err)',
+                    backgroundColor: 'var(--status-ok-bg)',
+                    color: 'var(--status-ok)',
                     borderColor: 'var(--border-hairline)',
                   }}
                 >
-                  <div className="flex items-start gap-2.5 min-w-0">
-                    <Lock className="w-4 h-4 shrink-0 mt-0.5" />
-                    <div>
-                      <p className="font-semibold">
-                        {isEn
-                          ? 'Your 3-day free trial has expired'
-                          : 'Votre essai gratuit de 3 jours est terminé'}
-                      </p>
-                      <p className="text-xs opacity-90 mt-0.5">
-                        {isEn
-                          ? 'Your CVs and applied/shortlisted offers remain safely saved. Activate Personal ($0.99/mo) or Business ($2.99/mo) to continue.'
-                          : 'Vos CV et vos offres postulées/retenues restent enregistrés. Activez le forfait Personnel (0,99 $/mois) ou Business (2,99 $/mois) pour continuer.'}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {activeView !== 'boutique' && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToView('boutique')}
-                        className="min-h-[34px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] font-semibold text-xs cursor-pointer"
-                      >
-                        <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                        <span>{isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}</span>
-                      </button>
-                    )}
-                    {activeView !== 'applications' && (
-                      <button
-                        type="button"
-                        onClick={() => navigateToView('applications')}
-                        className="min-h-[34px] px-3 py-1.5 rounded-full bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)] font-semibold text-xs cursor-pointer"
-                      >
-                        {isEn ? 'My Applications' : 'Mes candidatures'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openBillingForPlan('standard')}
-                      className="min-h-[34px] px-4 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white font-semibold text-xs cursor-pointer"
-                    >
-                      {isEn ? 'Activate Plan' : 'Activer mon abonnement'}
-                    </button>
-                  </div>
+                  <p className="font-semibold">
+                    {isEn ? 'EVOLYS 100% Free Access Active' : 'Accès EVOLYS 100 % Gratuit Actif'}
+                  </p>
                 </div>
               </div>
             )}
 
-            {subscriptionExpired &&
-            !['applications', 'missions', 'settings', 'boutique', 'admin'].includes(activeView) ? (
-              <div className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6">
-                <div className="tg-group p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="space-y-1">
-                    <p className="text-xs font-semibold text-[var(--status-err)]">
-                      {isEn ? 'Subscription Required' : 'Abonnement requis'}
-                    </p>
-                    <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
-                      {isEn
-                        ? 'Your 3-day free trial has ended'
-                        : 'Votre période d’essai gratuit de 3 jours est terminée'}
-                    </h1>
-                    <p className="text-xs sm:text-sm text-[var(--text-secondary)]">
-                      {isEn
-                        ? 'Choose a plan below via Paystack (Card or Mobile Money) or complete a Promo Mission to unlock 1 free month.'
-                        : 'Choisissez votre forfait ci-dessous via Paystack (Carte ou Mobile Money) ou complétez une Mission EVOLYS pour gagner +1 mois gratuit.'}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => navigateToView('boutique')}
-                      className="min-h-[36px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
-                    >
-                      <ShoppingBag className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                      <span>{isEn ? 'EVOLYS Boutique' : 'Boutique EVOLYS'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateToView('applications')}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-primary)] cursor-pointer"
-                    >
-                      {isEn ? 'Applied & Shortlisted' : 'Offres postulées & retenues'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => navigateToView('missions')}
-                      className="min-h-[36px] px-3.5 py-1.5 rounded-full bg-[var(--accent-soft)] text-xs font-semibold text-[var(--accent-text)] cursor-pointer"
-                    >
-                      {isEn ? '+1 Free Month Mission' : '+1 mois gratuit (Missions)'}
-                    </button>
-                  </div>
-                </div>
-
-                <AuthBillingModal
-                  isOpen
-                  embedded
-                  initialTab="billing"
-                  initialPlanChoice={authBillingPlanChoice}
-                  language={language}
-                  currentUser={currentUser}
-                  bearerToken={otpBearerToken}
-                  defaultLocality={userLocality}
-                  onClose={() => {}}
-                  onOtpLoginSuccess={handleOtpLoginSuccess}
-                  onProfileUpdated={handleProfileUpdated}
-                  onPlanActivated={handlePlanActivated}
-                  onLogout={handleLogout}
-                />
-              </div>
-            ) : (
+            {false ? null : (
               <>
                 {activeView === 'import' && (
                   <ImportLanding
@@ -4458,14 +4279,14 @@ export default function App() {
                     },
                     {
                       id: 'business' as const,
-                      label: isEn ? 'Business Agency ($2.99/mo)' : 'Espace Business (2,99 $)',
+                      label: isEn ? 'Business Agency (Free)' : 'Espace Business (Gratuit)',
                       variant: 'building' as const,
                       tone: 'purple' as const,
                       run: () => navigateToView('business'),
                     },
                     {
                       id: 'billing' as const,
-                      label: isEn ? 'Plans & Subscription' : 'Forfaits & Abonnement',
+                      label: isEn ? '100% Free Access' : 'Accès 100% Gratuit',
                       variant: 'check' as const,
                       tone: 'pink' as const,
                       run: () =>
@@ -4566,8 +4387,8 @@ export default function App() {
           </p>
           <p>
             {isEn
-              ? 'EVOLYS Employability Suite — 3-day free trial, Personal $0.99/mo & Business $2.99/mo'
-              : 'EVOLYS Employabilité — 3j gratuits, Personnel 0,99 $/mois & Business 2,99 $/mois'}
+              ? 'EVOLYS Employability Suite — 100% Free Access for All Candidates & Agencies'
+              : 'EVOLYS Employabilité — Accès 100% Gratuit pour Candidats & Agences'}
           </p>
         </div>
       </footer>

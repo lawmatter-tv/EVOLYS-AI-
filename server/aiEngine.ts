@@ -2058,11 +2058,11 @@ export function draftCreativeAdminMailLocally(opts: CreativeAdminDraftOptions): 
   // User Newsletter or Push Notification
   const segTag =
     segment === 'trial'
-      ? 'pendant votre essai gratuit'
+      ? 'sur votre espace gratuit EVOLYS'
       : segment === 'expired'
         ? 'pour relancer votre compte EVOLYS'
         : segment === 'subscribed'
-          ? 'en avant-première pour nos membres actifs'
+          ? 'en avant-première pour nos membres fidèles'
           : 'sur votre espace EVOLYS';
 
   if (opts.audience === 'notification') {
@@ -2144,9 +2144,7 @@ export function draftCreativeAdminMailLocally(opts: CreativeAdminDraftOptions): 
     const opener = pick(openers[tone] || openers.warm_motivating, 1);
     const goalPhrase =
       objective === 'convert_pro'
-        ? segment === 'expired'
-          ? `Activez votre forfait (dès 0,99 $/mois) ou complétez une Mission Promo pour réactiver tous vos outils.`
-          : `Passez à l’accès complet pour débloquer l’envoi illimité et la lettre sur mesure.`
+        ? `Profitez de tous vos outils EVOLYS désormais 100 % gratuits : CV ATS, exports PDF et candidatures illimitées.`
         : objective === 'announce_feature'
           ? `Découvrez les dernières améliorations disponibles directement dans l’application.`
           : `C’est le moment idéal pour agir : ${ctaLine}.`;
@@ -2195,14 +2193,14 @@ export function draftCreativeAdminMailLocally(opts: CreativeAdminDraftOptions): 
 
   const middleParagraph =
     segment === 'trial'
-      ? `Vous êtes actuellement en période d’essai gratuit : profitez-en à 100 % pour auditer votre CV, exporter votre version PDF haute densité et postuler en un clic aux offres locales.`
+      ? `Votre espace EVOLYS est désormais 100 % gratuit : profitez-en sans limite pour auditer votre CV, exporter votre version PDF haute densité et postuler en un clic aux offres locales.`
       : segment === 'subscribed'
-        ? `Merci pour votre confiance en tant que membre abonné EVOLYS. Vos outils prioritaires (recherche locale illimitée, brouillons IA et simulateur d’entretien) sont pleinement prêts.`
-        : `De nouvelles annonces locales, exercices pratiques Skill Academy et améliorations ATS viennent d’être déployés pour accélérer vos résultats.`;
+        ? `Merci pour votre confiance en tant que membre EVOLYS. Tous vos outils (recherche locale illimitée, espace Business, brouillons IA et simulateur d’entretien) sont pleinement gratuits.`
+        : `De nouvelles annonces locales, exercices pratiques Skill Academy et améliorations ATS viennent d’être déployés gratuitement pour accélérer vos résultats.`;
 
   const goalBlock =
     objective === 'convert_pro'
-      ? `Si vous souhaitez conserver l’ensemble de ces outils sans interruption (forfait Personnel à 0,99 $/mois ou +1 mois offert via les Missions Promo), vous pouvez activer votre formule en 30 secondes depuis l’application.`
+      ? `L’ensemble des outils EVOLYS (audit ATS, espace Business multi-CV et Boutique) est désormais 100 % gratuit : profitez-en dès maintenant depuis votre tableau de bord.`
       : objective === 'announce_feature'
         ? `Nouveauté à tester dès aujourd’hui : ${ctaLine} et recevez vos alertes directement même hors de l’application.`
         : `Votre prochaine étape simple aujourd’hui : ${ctaLine}.`;

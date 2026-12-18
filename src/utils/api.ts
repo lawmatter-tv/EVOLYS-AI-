@@ -111,17 +111,8 @@ export async function openExternalUrl(url: string): Promise<void> {
   window.location.assign(safeUrl);
 }
 
-export function isUserSubscriptionExpired(user?: UserAccountProfile | null): boolean {
-  if (!user || user.isAdmin) return false;
-  if (user.subscriptionStatus === 'expired' || user.subscriptionStatus === 'canceled') {
-    return true;
-  }
-  if (user.plan === 'trial' || user.subscriptionStatus === 'trialing') {
-    const endMs = Date.parse(String(user.trialEndsAt || ''));
-    if (Number.isFinite(endMs) && endMs > 0 && Date.now() >= endMs) {
-      return true;
-    }
-  }
+export function isUserSubscriptionExpired(_user?: UserAccountProfile | null): boolean {
+  // EVOLYS est désormais 100% gratuit : aucun verrou d'expiration n'est appliqué
   return false;
 }
 
@@ -744,9 +735,10 @@ export function syncWorkspaceDataRequest(
   return requestJson('/api/workspace/sync', { body: payload, bearerToken });
 }
 
-// --- Subscription Billing (Paystack: $0.99 Personal & $2.99 Business Plans + 3-Day Free Trial) ---
+// --- EVOLYS Free Access & Legacy Billing Provider Status ---
 export interface BillingProviderStatus {
-  provider: 'paystack';
+  freeMode?: boolean;
+  provider: 'paystack' | 'free';
   configured: boolean;
   publicKeyConfigured: boolean;
   publicKey?: string;
@@ -754,6 +746,7 @@ export interface BillingProviderStatus {
   apiBaseUrl: string;
   trialDays?: number;
   plans: {
+    free?: { usd: string; xof: number };
     standard: { usd: string; xof: number; pageUrl?: string };
     business?: { usd: string; xof: number; pageUrl?: string };
     premium?: { usd: string; xof: number; pageUrl?: string };

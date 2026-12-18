@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   Building2,
-  Check,
   CheckCircle2,
   Download,
   FileEdit,
@@ -65,11 +64,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
   onLoadClientIntoStudio,
 }) => {
   const isEn = language === 'en';
-  const isBusiness =
-    Boolean(currentUser.isAdmin) ||
-    ((currentUser.plan === 'business' || currentUser.plan === 'premium') &&
-      (currentUser.subscriptionStatus === 'active' ||
-        currentUser.subscriptionStatus === 'trialing'));
+  const isBusiness = Boolean(currentUser);
 
   const [clients, setClients] = useState<BusinessClientRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -303,74 +298,26 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 sm:p-10 space-y-6">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <Building2 className="w-4 h-4" />
-            {isEn ? 'EVOLYS Business & Agency · $2.99/mo' : 'EVOLYS Business & Agence · 2,99 $/mois'}
+            {isEn ? 'EVOLYS Business & Agency · 100% Free' : 'EVOLYS Business & Agence · 100% Gratuit'}
           </div>
 
           <div className="space-y-2">
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
               {isEn
                 ? 'Manage & recreate CVs for your clients professionally'
-                : 'Créez et gérez les CV de vos clients en toute légalité'}
+                : 'Créez et gérez les CV de vos clients gratuitement'}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
               {isEn
-                ? 'The $0.99/mo Personal plan is strictly limited to your own CV. If you edit, format, or recreate CVs for other people as a service, upgrade to the EVOLYS Business Account ($2.99/mo · 1,800 FCFA).'
-                : 'Le forfait Personnel à 0,99 $/mois est strictement réservé à votre propre CV. Si vous modifiez ou créez des CV pour d’autres personnes (prestation, secrétariat, cybercafé, cabinet RH), activez le compte Business à 2,99 $/mois (1 800 FCFA).'}
+                ? 'EVOLYS Business & Agency multi-client workspace is now 100% free for every signed-in member.'
+                : 'L’espace Business & Agence multi-clients EVOLYS est désormais 100 % gratuit pour tous les membres connectés.'}
             </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[
-              {
-                title: isEn ? 'Unlimited Client CVs' : 'CV clients illimités',
-                desc: isEn
-                  ? 'Analyze, rebuild, tailor and export CVs for all your clients seamlessly.'
-                  : 'Analysez, recréez, adaptez et exportez les CV de tous vos clients sans limite.',
-              },
-              {
-                title: isEn ? 'Dedicated Client Dossiers' : 'Portefeuille dossiers clients',
-                desc: isEn
-                  ? 'Store each client’s CV, contact details, target role, ATS score and private agency notes.'
-                  : 'Conservez chaque dossier client (coordonnées, poste visé, score ATS, notes) dans votre espace.',
-              },
-              {
-                title: isEn ? '1-Click Client PDF Pack' : 'Export PDF ATS par client',
-                desc: isEn
-                  ? 'Generate clean ATS-ready PDFs and tailored cover letters per client in seconds.'
-                  : 'Générez des PDF ATS et lettres de motivation sur mesure pour chaque client en 1 clic.',
-              },
-              {
-                title: isEn ? 'Commercial Usage License' : 'Licence commerciale incluse',
-                desc: isEn
-                  ? 'Full multi-candidate workspace tailored for freelancers, typing centers and HR firms.'
-                  : 'Espace conçu pour les prestataires CV, secrétariats professionnels et cabinets RH.',
-              },
-            ].map((item) => (
-              <div
-                key={item.title}
-                className="p-4 rounded-[18px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] space-y-1.5"
-              >
-                <div className="flex items-center gap-2 text-xs font-bold text-[var(--accent-text)]">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>{item.title}</span>
-                </div>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">{item.desc}</p>
-              </div>
-            ))}
           </div>
 
           <div className="pt-4 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hairline)]">
             <div>
               <p className="text-lg font-extrabold font-mono-tabular text-[var(--text-primary)]">
-                2,99 $ / mois{' '}
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">
-                  (≈ 1 800 FCFA via Paystack)
-                </span>
-              </p>
-              <p className="text-[11px] text-[var(--text-secondary)]">
-                {isEn
-                  ? 'Instant activation after Paystack checkout'
-                  : 'Activation immédiate après paiement Paystack'}
+                {isEn ? '0 $ / Free Access' : '0 $ · Accès Gratuit'}
               </p>
             </div>
             <button
@@ -379,7 +326,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
               className="min-h-[46px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
-              {isEn ? 'Upgrade to Business ($2.99/mo)' : 'Passer au compte Business (2,99 $/mois)'}
+              {isEn ? 'View Free Access Details' : 'Voir les avantages gratuits'}
             </button>
           </div>
         </div>
@@ -451,7 +398,11 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             {isEn ? 'Agency License' : 'Licence Business'}
           </p>
           <p className="text-sm font-bold text-[var(--accent-text)] pt-1">
-            {currentUser.isAdmin ? 'Admin Illimité' : 'Business Actif · 2,99 $/mois'}
+            {currentUser.isAdmin
+              ? 'Admin Illimité'
+              : isEn
+                ? '100% Free · Agency Unlocked'
+                : '100% Gratuit · Espace Agence débloqué'}
           </p>
         </div>
       </div>

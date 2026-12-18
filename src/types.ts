@@ -335,7 +335,7 @@ export interface SavedCvHistoryItem {
 }
 
 export type AuthMethod = 'password' | 'google' | 'apple' | 'email_otp';
-export type SubscriptionPlan = 'trial' | 'standard' | 'business' | 'premium';
+export type SubscriptionPlan = 'trial' | 'standard' | 'business' | 'premium' | 'free';
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired' | 'canceled';
 export type AccountModerationStatus = 'active' | 'warned' | 'suspended' | 'deleted';
 
@@ -349,6 +349,8 @@ export interface UserAccountProfile {
   locality: string;
   plan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;
+  freeAccessSince?: string;
+  clerkUserId?: string;
   trialStartedAt: string;
   trialEndsAt: string;
   stripeCustomerId?: string;

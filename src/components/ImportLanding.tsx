@@ -1941,8 +1941,8 @@ export const ImportLanding: React.FC<ImportLandingProps> = ({
                   className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
                 >
                   {isEn
-                    ? 'Upgrade to Business Plan ($2.99/mo)'
-                    : 'Passer au compte Business (2,99 $/mois)'}
+                    ? 'Open Business Workspace (Free)'
+                    : 'Ouvrir l’Espace Business (Gratuit)'}
                 </button>
               )}
             </div>

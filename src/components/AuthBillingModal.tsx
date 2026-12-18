@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Copy,
   CreditCard,
-  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
@@ -19,24 +18,18 @@ import {
 } from 'lucide-react';
 import { AppLanguage, SubscriptionPlan, UserAccountProfile } from '../types';
 import {
-  BillingProviderStatus,
   cloudRestoreSessionRequest,
-  confirmCheckoutSessionRequest,
-  createCheckoutSessionRequest,
   disableTwoFactorRequest,
   exchangeOAuthTicketRequest,
   fetchAuthProvidersStatusRequest,
   forgotPasswordRequest,
   getApiBaseUrl,
-  getBillingProviderStatusRequest,
-  isUserSubscriptionExpired,
   loginAccountRequest,
   readAccountVaultToken,
   readAllAccountVaultTokens,
   registerAccountRequest,
   resetPasswordRequest,
   resolveApiUrl,
-  sanitizeHttpUrl,
   saveAccountVaultTokens,
   setupTwoFactorRequest,
   verifyTwoFactorSetupRequest,
@@ -137,7 +130,7 @@ async function storeBrowserPasswordCredential(
 export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   isOpen,
   initialTab = 'account',
-  initialPlanChoice = 'standard',
+  initialPlanChoice: _initialPlanChoice = 'standard',
   embedded = false,
   language,
   currentUser,
@@ -146,12 +139,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   onClose,
   onOtpLoginSuccess,
   onProfileUpdated,
-  onPlanActivated,
+  onPlanActivated: _onPlanActivated,
   onLogout,
 }) => {
   const isEn = language === 'en';
   const [tab, setTab] = useState<'account' | 'billing'>(initialTab);
-  const [selectedPlan, setSelectedPlan] = useState<'standard' | 'business'>(initialPlanChoice);
   const [authMode, setAuthMode] = useState<'register' | 'login' | 'forgot'>(() => readAuthHint().mode);
   const [forgotStep, setForgotStep] = useState<'identify' | 'verify'>('identify');
   const [forgotMethod, setForgotMethod] = useState<'totp' | 'email' | 'recovery_code' | null>(null);
@@ -178,7 +170,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [showDisable2faForm, setShowDisable2faForm] = useState(false);
   const [disable2faSecretInput, setDisable2faSecretInput] = useState('');
 
-  const [providerStatus, setProviderStatus] = useState<BillingProviderStatus | null>(null);
   const [authProviders, setAuthProviders] = useState<{
     googleOAuthConfigured: boolean;
     appleOAuthConfigured: boolean;
@@ -190,12 +181,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     supabaseConfigured: false,
     passwordResetEmailConfigured: false,
   });
-  const [preparedCheckout, setPreparedCheckout] = useState<{
-    plan: 'standard' | 'business';
-    url: string;
-    sessionId: string;
-  } | null>(null);
-  const [awaitingPaymentReturn, setAwaitingPaymentReturn] = useState(false);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -203,19 +188,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   const [loginFallbackAction, setLoginFallbackAction] = useState<'none' | 'not_found' | 'password_not_set'>('none');
 
   const isInIframe = typeof window !== 'undefined' && window.self !== window.top;
-  const directPaystackUrl =
-    selectedPlan === 'business'
-      ? providerStatus?.plans?.business?.pageUrl || 'https://paystack.shop/pay/b02czkbb73'
-      : providerStatus?.plans?.standard?.pageUrl || 'https://paystack.shop/pay/i1ym0xne1t';
 
   useEffect(() => {
     if (isOpen || embedded) {
       setTab(initialTab);
-      setSelectedPlan(
-        initialPlanChoice === 'business' || currentUser?.plan === 'business'
-          ? 'business'
-          : 'standard'
-      );
       setError(null);
       if (defaultLocality) setLocality(defaultLocality);
       const hint = readAuthHint();
@@ -236,85 +212,14 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         )
         .catch(() => {});
     }
-  }, [isOpen, embedded, initialTab, initialPlanChoice, currentUser?.plan, defaultLocality]);
-
-  useEffect(() => {
-    if ((isOpen || embedded) && tab === 'billing' && !providerStatus) {
-      getBillingProviderStatusRequest()
-        .then((status) => setProviderStatus(status))
-        .catch(() => {});
-    }
-  }, [isOpen, embedded, tab, providerStatus]);
-
-  useEffect(() => {
-    if ((!isOpen && !embedded) || tab !== 'billing') {
-      return;
-    }
-    let cancelled = false;
-    setPreparedCheckout((prev) => (prev && prev.plan === selectedPlan ? prev : null));
-    createCheckoutSessionRequest({
-      plan: selectedPlan,
-      email: currentUser?.email || identifier,
-      phone: currentUser?.phone,
-      firstName: currentUser?.firstName || firstName,
-      lastName: currentUser?.lastName || lastName,
-      uid: currentUser?.uid,
-      successUrl: window.location.href,
-      cancelUrl: window.location.href,
-    })
-      .then((session) => {
-        if (cancelled) return;
-        const rawUrl = session.checkoutUrl || session.paymentPageUrl || '';
-        const safeUrl = sanitizeHttpUrl(rawUrl);
-        if (!safeUrl || !safeUrl.startsWith('https://')) return;
-        try {
-          const parsedHost = new URL(safeUrl).hostname.toLowerCase();
-          const isPaystackHost =
-            parsedHost === 'paystack.com' ||
-            parsedHost.endsWith('.paystack.com') ||
-            parsedHost === 'paystack.shop' ||
-            parsedHost.endsWith('.paystack.shop');
-          if (isPaystackHost) {
-            setPreparedCheckout({
-              plan: selectedPlan,
-              url: safeUrl,
-              sessionId: session.sessionId,
-            });
-          }
-        } catch {
-          // Keep directPaystackUrl fallback
-        }
-      })
-      .catch(() => {
-        // Silently fall back to direct Paystack Shop redirect URL
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    isOpen,
-    embedded,
-    tab,
-    selectedPlan,
-    currentUser?.uid,
-    currentUser?.email,
-    currentUser?.phone,
-    currentUser?.firstName,
-    currentUser?.lastName,
-  ]);
+  }, [isOpen, embedded, initialTab, defaultLocality]);
 
   if (!isOpen && !embedded) return null;
 
-  const trialExpired = isUserSubscriptionExpired(currentUser);
-  const daysRemaining = currentUser
-    ? Math.max(
-        0,
-        Math.ceil(
-          (new Date(currentUser.trialEndsAt).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
-        )
-      )
-    : 3;
+  const hasLegacyPaidPlan =
+    currentUser?.plan === 'business' ||
+    currentUser?.plan === 'premium' ||
+    currentUser?.plan === 'standard';
 
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -357,8 +262,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       await onOtpLoginSuccess(res.user, res.token, true);
       setNotice(
         isEn
-          ? 'Account created! Your 3-day free trial is now active.'
-          : 'Compte créé ! Votre essai gratuit de 3 jours est actif.'
+          ? 'Account created! Your full 100% free EVOLYS access is active.'
+          : 'Compte créé ! Votre accès complet et 100 % gratuit à EVOLYS est actif.'
       );
     } catch (err) {
       const status = (err as { status?: number })?.status;
@@ -886,48 +791,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     }
   };
 
-  const resolvedPaystackUrl =
-    preparedCheckout && preparedCheckout.plan === selectedPlan
-      ? preparedCheckout.url
-      : directPaystackUrl;
-
-  const handleVerifyCompletedPayment = async () => {
-    setLoading(true);
-    setError(null);
-    setNotice(null);
-    try {
-      const res = await confirmCheckoutSessionRequest({
-        sessionId:
-          preparedCheckout && preparedCheckout.plan === selectedPlan
-            ? preparedCheckout.sessionId
-            : undefined,
-        verifyLatestByEmail: true,
-        plan: selectedPlan,
-        uid: currentUser?.uid,
-      });
-      await onPlanActivated(res.plan, res.stripeCustomerId);
-      setAwaitingPaymentReturn(false);
-      setNotice(
-        res.plan === 'business' || res.plan === 'premium'
-          ? isEn
-            ? 'EVOLYS Business Plan ($2.99/mo · 1,800 FCFA) activated! Returning to your workspace.'
-            : 'Compte Business EVOLYS (1 800 FCFA/mois) activé sur votre tableau de bord !'
-          : isEn
-            ? 'EVOLYS Essential Plan ($0.99/mo · 600 FCFA) activated!'
-            : 'Forfait Essentiel EVOLYS (600 FCFA/mois) activé avec succès !'
-      );
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : isEn
-            ? 'No confirmed Paystack transaction found yet. Complete payment on Paystack first.'
-            : 'Aucun paiement Paystack validé détecté pour l’instant. Finalisez le paiement sur la page Paystack.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  // Mode 100% gratuit : aucun paiement Paystack requis
 
   const personalFeatures = isEn
     ? [
@@ -994,8 +858,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <span className="sm:hidden">{isEn ? 'Plans' : 'Forfaits'}</span>
-            <span className="hidden sm:inline">{isEn ? 'Plans · $0.99 / $2.99' : 'Forfaits · 0,99 $ / 2,99 $'}</span>
+            <span className="sm:hidden">{isEn ? 'Free Access' : 'Accès Gratuit'}</span>
+            <span className="hidden sm:inline">{isEn ? '100% Free Access' : 'Accès 100% Gratuit'}</span>
           </button>
         </div>
 
@@ -1103,24 +967,16 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[16px]">
                     <p className="text-xs text-[var(--text-secondary)]">
-                      {isEn ? 'Active Plan' : 'Formule active'}
+                      {isEn ? 'Active Access' : 'Statut d’accès'}
                     </p>
-                    <p className={`text-sm font-semibold mt-1 ${trialExpired ? 'text-[var(--status-err)]' : 'text-[var(--accent-text)]'}`}>
-                      {trialExpired
+                    <p className="text-sm font-semibold mt-1 text-[var(--accent-text)]">
+                      {hasLegacyPaidPlan
                         ? isEn
-                          ? '3-Day Trial Expired — Subscription Required'
-                          : 'Essai gratuit expiré — Abonnement requis'
-                        : currentUser.plan === 'business' || currentUser.plan === 'premium'
-                          ? isEn
-                            ? 'EVOLYS Business ($2.99/mo)'
-                            : 'Compte Business (2,99 $/mois)'
-                          : currentUser.plan === 'standard'
-                            ? isEn
-                              ? 'EVOLYS Personal ($0.99/mo)'
-                              : 'Forfait Personnel (0,99 $/mois)'
-                            : isEn
-                              ? `3-Day Free Trial (${daysRemaining}d left)`
-                              : `Essai gratuit 3 jours (${daysRemaining}j restants)`}
+                          ? '100% Free · Legacy Supporter'
+                          : '100% Gratuit (Ancien membre abonné)'
+                        : isEn
+                          ? 'EVOLYS 100% Free Access'
+                          : 'EVOLYS 100% Gratuit · Accès complet'}
                     </p>
                   </div>
                   <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[16px]">
@@ -1329,8 +1185,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 >
                   <CreditCard className="w-4 h-4" />
                   {isEn
-                    ? 'Manage subscription ($0.99 Personal / $2.99 Business)'
-                    : 'Gérer mon forfait (0,99 $ Personnel / 2,99 $ Business)'}
+                    ? 'View 100% Free EVOLYS Features'
+                    : 'Voir tous mes outils inclus (100% Gratuit)'}
                 </button>
               </div>
             ) : (
@@ -1461,8 +1317,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     >
                       {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
                       {isEn
-                        ? 'Create account & start 3-day free trial'
-                        : 'Créer mon compte & démarrer mes 3j gratuits'}
+                        ? 'Create my free EVOLYS account'
+                        : 'Créer mon compte gratuitement'}
                     </button>
                   </form>
                 )}
@@ -1677,65 +1533,41 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
         {tab === 'billing' && (
           <div className="space-y-4">
-            <div className="p-3.5 bg-[var(--accent-soft)] rounded-[16px] flex items-center justify-between gap-3">
+            <div className="p-4 bg-[var(--accent-soft)] rounded-[18px] flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold text-[var(--accent-text)] uppercase tracking-wider">
-                  {isEn ? 'Choose Your EVOLYS Plan' : 'Choisissez votre formule EVOLYS'}
+                  {isEn ? 'EVOLYS Is Now 100% Free' : 'EVOLYS est désormais 100% gratuit'}
                 </p>
-                <p className="text-xs text-[var(--text-primary)] mt-0.5">
-                  {currentUser
-                    ? currentUser.plan === 'business' || currentUser.plan === 'premium'
-                      ? isEn
-                        ? 'Current status: Business Agency Plan ($2.99/mo)'
-                        : 'Statut actuel : Compte Business actif (2,99 $/mois)'
-                      : currentUser.plan === 'standard'
-                        ? isEn
-                          ? 'Current status: Personal Plan ($0.99/mo)'
-                          : 'Statut actuel : Forfait Personnel actif (0,99 $/mois)'
-                        : trialExpired
-                          ? isEn
-                            ? 'Current status: 3-day free trial expired — Activate a plan to continue'
-                            : 'Statut actuel : Essai gratuit de 3 jours expiré — Activez un forfait pour continuer'
-                          : isEn
-                            ? `Current status: Free Trial (${daysRemaining}d left)`
-                            : `Statut actuel : Essai gratuit (${daysRemaining} jours restants)`
+                <p className="text-xs text-[var(--text-primary)] mt-1 leading-relaxed">
+                  {hasLegacyPaidPlan
+                    ? isEn
+                      ? 'Thank you for being an early paid subscriber — your account history is preserved and every EVOLYS feature is now free with no recurring charges.'
+                      : 'Merci pour votre soutien passé : votre historique d’abonné est conservé et tous les outils EVOLYS sont désormais accessibles gratuitement sans renouvellement.'
                     : isEn
-                      ? '3-day trial included, then $0.99/mo Personal or $2.99/mo Business.'
-                      : 'Essai 3 jours inclus, puis 0,99 $/mois Personnel ou 2,99 $/mois Business.'}
+                      ? 'All Personal, Business Multi-Client & Boutique resources are completely free for every EVOLYS member.'
+                      : 'Tous les outils Personnel, Business Multi-Clients et Boutique EVOLYS sont désormais entièrement gratuits pour tous.'}
                 </p>
               </div>
-              <ShieldCheck className="w-5 h-5 text-[var(--accent-text)] shrink-0" />
+              <ShieldCheck className="w-6 h-6 text-[var(--accent-text)] shrink-0" />
             </div>
 
-            {/* Two-Tier Plan Selector: $0.99 Personal vs $2.99 Business */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedPlan('standard');
-                  setAwaitingPaymentReturn(false);
-                }}
-                className={`p-4 rounded-[18px] border text-left space-y-3 transition-all cursor-pointer active:scale-[0.99] ${
-                  selectedPlan === 'standard'
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)]/40'
-                }`}
-              >
+              <div className="p-4 rounded-[18px] border border-[var(--accent)] bg-[var(--accent-soft)]/35 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span className="text-sm font-bold text-[var(--text-primary)]">
-                      {isEn ? 'Personal' : 'Personnel'}
+                      {isEn ? 'Personal Suite' : 'Espace Personnel'}
                     </span>
                     <p className="text-[11px] text-[var(--text-secondary)]">
-                      {isEn ? 'Your own CV only' : 'Usage personnel unique'}
+                      {isEn ? 'Full individual career suite' : 'Parcours individuel complet'}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
                     <span className="font-mono-tabular text-lg font-bold text-[var(--accent-text)]">
-                      $0.99
+                      0 $
                     </span>
                     <p className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                      ≈ {providerStatus?.plans?.standard?.xof || 600} FCFA/m
+                      {isEn ? 'Free' : 'Gratuit'}
                     </p>
                   </div>
                 </div>
@@ -1747,20 +1579,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     </li>
                   ))}
                 </ul>
-              </button>
+              </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedPlan('business');
-                  setAwaitingPaymentReturn(false);
-                }}
-                className={`p-4 rounded-[18px] border text-left space-y-3 transition-all cursor-pointer active:scale-[0.99] ${
-                  selectedPlan === 'business'
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)]/40'
-                }`}
-              >
+              <div className="p-4 rounded-[18px] border border-[var(--accent)] bg-[var(--accent-soft)]/35 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-1.5">
@@ -1768,19 +1589,19 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         {isEn ? 'Business Agency' : 'Business & Agence'}
                       </span>
                       <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white">
-                        Pro
+                        {isEn ? 'Free' : 'Inclus'}
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--text-secondary)]">
-                      {isEn ? 'Create & edit client CVs' : 'Service CV multi-clients'}
+                      {isEn ? 'Multi-client CVs & dossiers' : 'Service CV multi-clients'}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
                     <span className="font-mono-tabular text-lg font-bold text-[var(--accent-text)]">
-                      $2.99
+                      0 $
                     </span>
                     <p className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                      ≈ {providerStatus?.plans?.business?.xof || 1800} FCFA/m
+                      {isEn ? 'Free' : 'Gratuit'}
                     </p>
                   </div>
                 </div>
@@ -1792,94 +1613,19 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     </li>
                   ))}
                 </ul>
+              </div>
+            </div>
+
+            {!embedded && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs sm:text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-[14px] transition-all cursor-pointer"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                {isEn ? 'Continue to EVOLYS' : 'Continuer sur EVOLYS'}
               </button>
-            </div>
-
-            <div className="p-3 rounded-[14px] bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)]">
-              {isEn
-                ? 'Personal Plan ($0.99/mo) covers your individual career. Choose Business ($2.99/mo) to manage multiple candidates or clients.'
-                : 'Le forfait Personnel (0,99 $/mois) accompagne votre parcours individuel. Pour gérer plusieurs candidats ou clients, optez pour EVOLYS Business (2,99 $/mois).'}
-            </div>
-
-            {/* Direct Paystack Redirect Checkout */}
-            <div className="space-y-3 pt-1">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-[var(--text-primary)]">
-                  {isEn
-                    ? 'Secure Checkout via Paystack (Card or Mobile Money)'
-                    : 'Paiement sécurisé Paystack (Carte bancaire ou Mobile Money)'}
-                </p>
-                <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[var(--bg-grouped)] text-[var(--text-secondary)] shrink-0">
-                  {isEn ? 'Encrypted' : 'Sécurisé'}
-                </span>
-              </div>
-
-              <div className="space-y-2">
-                <a
-                  href={resolvedPaystackUrl}
-                  target={isInIframe ? '_blank' : '_self'}
-                  rel={isInIframe ? 'noopener noreferrer' : undefined}
-                  onClick={() => {
-                    setError(null);
-                    setAwaitingPaymentReturn(true);
-                    setNotice(
-                      isInIframe
-                        ? isEn
-                          ? 'Paystack checkout opened in a secure tab. After paying, click verify below or return via Paystack redirect.'
-                          : 'Page Paystack ouverte dans un onglet sécurisé. Une fois le paiement validé, revenez automatiquement ou cliquez sur « Vérifier mon paiement ».'
-                        : isEn
-                          ? 'Redirecting to Paystack Live Checkout...'
-                          : 'Redirection vers la page de paiement sécurisée Paystack...'
-                    );
-                  }}
-                  className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-[14px] transition-all cursor-pointer"
-                >
-                  <ExternalLink className="w-4 h-4" />
-                  {selectedPlan === 'business'
-                    ? isEn
-                      ? 'Continue to Paystack — Business $2.99 (1,800 FCFA/mo)'
-                      : 'Continuer vers Paystack — Business 2,99 $ (1 800 FCFA/mois)'
-                    : isEn
-                      ? 'Continue to Paystack — Essential $0.99 (600 FCFA/mo)'
-                      : 'Continuer vers Paystack — Essentiel 0,99 $ (600 FCFA/mois)'}
-                </a>
-
-                {awaitingPaymentReturn && currentUser && (
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={handleVerifyCompletedPayment}
-                    className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-90 rounded-[14px] transition-all cursor-pointer disabled:opacity-60"
-                  >
-                    {loading ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                    )}
-                    {isEn
-                      ? 'I have completed payment · Verify & Activate'
-                      : 'J’ai effectué le paiement · Vérifier et activer'}
-                  </button>
-                )}
-
-                <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)] px-1">
-                  <span>
-                    {isEn
-                      ? 'Automatic return to your dashboard after payment.'
-                      : 'Retour automatique vers votre tableau de bord après paiement.'}
-                  </span>
-                  <a
-                    href={directPaystackUrl}
-                    target={isInIframe ? '_blank' : '_self'}
-                    rel={isInIframe ? 'noopener noreferrer' : undefined}
-                    onClick={() => setAwaitingPaymentReturn(true)}
-                    className="font-semibold text-[var(--accent-text)] hover:underline whitespace-nowrap"
-                  >
-                    {isEn ? 'Direct Paystack link' : 'Lien Paystack direct'}
-                  </a>
-                </div>
-              </div>
-            </div>
+            )}
           </div>
         )}
       </div>
