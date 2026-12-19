@@ -40,6 +40,7 @@ import {
 import { JobPostingsManager } from './JobPostingsManager';
 import { AtsPipelineView } from './AtsPipelineView';
 import { OrgBillingView } from './OrgBillingView';
+import { OrgIntegrationsView } from './OrgIntegrationsView';
 
 interface CompanyWorkspaceViewProps {
   language: AppLanguage;
@@ -48,7 +49,7 @@ interface CompanyWorkspaceViewProps {
   onBackToCandidate?: () => void;
 }
 
-type WorkspaceTab = 'profile' | 'team' | 'audit' | 'offers' | 'ats' | 'billing';
+type WorkspaceTab = 'profile' | 'team' | 'audit' | 'offers' | 'ats' | 'billing' | 'integrations';
 
 const ROLE_LABELS: Record<OrgMemberRole, { fr: string; en: string }> = {
   owner: { fr: 'Propriétaire', en: 'Owner' },
@@ -774,6 +775,7 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
             { id: 'offers', label: isEn ? 'Free Jobs' : 'Offres gratuites', show: true },
             { id: 'ats', label: 'ATS', show: permissionsSet.has('applications:read_full') || permissionsSet.has('applications:read_basic') },
             { id: 'billing', label: isEn ? 'ATS Billing' : 'Abonnement ATS', show: permissionsSet.has('org:billing_read') },
+            { id: 'integrations', label: isEn ? 'HR API & Webhooks' : 'Intégrations RH', show: permissionsSet.has('integrations:manage') },
             { id: 'audit', label: isEn ? 'Activity Log' : 'Journal d’activité', show: permissionsSet.has('org:audit_read') },
           ] as Array<{ id: WorkspaceTab; label: string; show: boolean }>
         )
@@ -1276,6 +1278,15 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           orgId={currentOrg.id}
           businessEmail={currentOrg.businessEmail}
           permissions={permissionsSet}
+          language={language}
+          bearerToken={bearerToken}
+        />
+      )}
+
+      {/* TAB: EXTERNAL HR INTEGRATIONS */}
+      {activeTab === 'integrations' && currentOrg && (
+        <OrgIntegrationsView
+          orgId={currentOrg.id}
           language={language}
           bearerToken={bearerToken}
         />

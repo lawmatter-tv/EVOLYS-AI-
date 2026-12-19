@@ -3982,6 +3982,12 @@ export default function App() {
                 currentUser={currentUser}
                 bearerToken={otpBearerToken}
                 gmailConnected={Boolean(gmailAccessToken || currentUser.gmailAppConnected)}
+                gmailAccessToken={gmailAccessToken}
+                onConnectGmail={handleConnectGmail}
+                onDisconnectGmail={() => {
+                  setGmailAccessToken(null);
+                  void import('./firebase').then((fb) => fb.clearCachedGmailAccessToken());
+                }}
                 onProfileUpdated={(updated) => handleProfileUpdated(updated)}
                 onOpenAccountModal={(tab) => openAccountModal(tab)}
                 onOpenProfileModal={() => setProfileModalOpen(true)}

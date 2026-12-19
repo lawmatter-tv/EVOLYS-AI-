@@ -37,6 +37,7 @@ import {
   readSeasonalVariantPreference,
 } from '../utils/seasonalEvents';
 import { dispatchSeasonalVariantChange } from './SeasonalDoodleLayer';
+import { EmailOAuthConnectionsCard } from './EmailOAuthConnectionsCard';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -51,6 +52,9 @@ interface SettingsViewProps {
   bearerToken?: string | null;
   onProfileUpdated?: (user: UserAccountProfile) => void;
   gmailConnected: boolean;
+  gmailAccessToken?: string | null;
+  onConnectGmail?: () => Promise<void>;
+  onDisconnectGmail?: () => void;
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
   onOpenProfileModal?: () => void;
   onOpenBusiness?: () => void;
@@ -79,6 +83,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
   bearerToken,
   onProfileUpdated,
+  gmailAccessToken = null,
+  onConnectGmail,
+  onDisconnectGmail,
   onOpenAccountModal,
   onOpenProfileModal,
   onOpenBusiness,
@@ -441,12 +448,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </section>
       </div>
 
-      {/* Gmail Connect Card */}
+      {/* Gmail OAuth & Outlook Connect Card */}
       {currentUser && (
-        <div className="space-y-1.5">
+        <div className="space-y-3">
           <p className="px-4 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-tertiary)]">
-            {isEn ? 'Gmail Automation' : 'Connexion Gmail'}
+            {isEn ? 'Email Connections (Gmail & Outlook)' : 'Connexions Messagerie (Gmail & Outlook)'}
           </p>
+          {onConnectGmail && onDisconnectGmail && (
+            <EmailOAuthConnectionsCard
+              language={language}
+              gmailAccessToken={gmailAccessToken}
+              gmailEmail={currentUser.email}
+              onConnectGmail={onConnectGmail}
+              onDisconnectGmail={onDisconnectGmail}
+            />
+          )}
           <GmailAppConnectCard
             compact
             bearerToken={bearerToken}

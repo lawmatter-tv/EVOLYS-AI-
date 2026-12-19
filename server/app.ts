@@ -76,6 +76,8 @@ import { createOrganizationsRouter } from './modules/orgs/router.js';
 import { createJobsRouter } from './modules/jobs/router.js';
 import { createAtsRouter } from './modules/ats/router.js';
 import { createOrgBillingRouter } from './modules/billing/router.js';
+import { createOutlookOAuthRouter } from './modules/emailOAuth/outlookRouter.js';
+import { createIntegrationsRouter } from './modules/integrations/router.js';
 import {
   generateVapidKeys,
   PushSubscriptionRecord,
@@ -17137,6 +17139,17 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
   app.use(
     '/api',
     createOrgBillingRouter({
+      requireBearerAuth: requireBearerAuth as express.RequestHandler,
+    })
+  );
+
+  // Module M6 — Microsoft Outlook / Graph OAuth 2.0 (root mount for /auth/microsoft/callback)
+  app.use(createOutlookOAuthRouter());
+
+  // Module M7 — External HR connectors (scoped API keys, SSRF-safe signed webhooks, partner v1 API)
+  app.use(
+    '/api',
+    createIntegrationsRouter({
       requireBearerAuth: requireBearerAuth as express.RequestHandler,
     })
   );

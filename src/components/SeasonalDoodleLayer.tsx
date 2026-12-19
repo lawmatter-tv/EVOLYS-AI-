@@ -12,6 +12,7 @@ import {
   writeSeasonalVariantPreference,
 } from '../utils/seasonalEvents';
 import { EvolysEmblem } from './EvolysEmblem';
+import { SeasonalMiniScene } from './SeasonalMiniScene';
 
 export const SEASONAL_VARIANT_EVENT = 'evolys:seasonal-variant-change';
 
@@ -471,6 +472,15 @@ export const SeasonalDoodleCard: React.FC<SeasonalDoodleCardProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+      </div>
+
+      {/* Interactive frosted pixel-art seasonal diorama (e.g. Noël miniature ice-hockey rink) */}
+      <div className="relative mt-3">
+        <SeasonalMiniScene
+          eventId={event.id}
+          enabled={animationsEnabled}
+          language={language}
+        />
       </div>
     </section>
   );
