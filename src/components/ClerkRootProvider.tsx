@@ -1,5 +1,6 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ClerkFailed,
   ClerkProvider,
   HandleSSOCallback,
   useAuth,
@@ -12,6 +13,7 @@ import { fetchAuthProvidersStatusRequest } from '../utils/api';
 export interface EvolysClerkContextValue {
   clerkEnabled: boolean;
   clerkLoaded: boolean;
+  clerkFailed: boolean;
   clerkSignedIn: boolean;
   clerkUserId: string | null;
   clerkEmail: string | null;
@@ -27,6 +29,7 @@ export interface EvolysClerkContextValue {
 const DEFAULT_CONTEXT: EvolysClerkContextValue = {
   clerkEnabled: false,
   clerkLoaded: true,
+  clerkFailed: false,
   clerkSignedIn: false,
   clerkUserId: null,
   clerkEmail: null,
@@ -34,12 +37,12 @@ const DEFAULT_CONTEXT: EvolysClerkContextValue = {
   isSsoCallbackRoute: false,
   signInWithGoogle: async () => {
     throw new Error(
-      'Clerk n’est pas encore activé (VITE_CLERK_PUBLISHABLE_KEY manquant).'
+      'Clerk n’est pas encore détecté sur cet environnement (VITE_CLERK_PUBLISHABLE_KEY manquant ou redéploiement requis).'
     );
   },
   signInWithApple: async () => {
     throw new Error(
-      'Clerk n’est pas encore activé (VITE_CLERK_PUBLISHABLE_KEY manquant).'
+      'Clerk n’est pas encore détecté sur cet environnement (VITE_CLERK_PUBLISHABLE_KEY manquant ou redéploiement requis).'
     );
   },
   openClerkSignInModal: () => {},
@@ -70,6 +73,31 @@ function isSsoCallbackLocation(): boolean {
   return window.location.pathname.replace(/\/+$/, '') === '/sso-callback';
 }
 
+function formatClerkSsoError(
+  rawMessage: string,
+  strategy: 'oauth_google' | 'oauth_apple'
+): string {
+  const providerLabel = strategy === 'oauth_google' ? 'Google' : 'Apple';
+  const msg = (rawMessage || '').trim();
+  const lower = msg.toLowerCase();
+
+  if (
+    lower.includes('not enabled') ||
+    lower.includes('strategy_not_enabled') ||
+    lower.includes('unsupported') ||
+    lower.includes('not allowed')
+  ) {
+    return `La connexion ${providerLabel} n’est pas encore activée ou autorisée dans votre tableau de bord Clerk (Configure > SSO connections > ${providerLabel}).`;
+  }
+  if (lower.includes('already signed in') || lower.includes('session already exists')) {
+    return 'Une session Clerk est déjà active sur ce navigateur. Actualisez la page pour ouvrir votre compte EVOLYS.';
+  }
+  if (lower.includes('origin') || lower.includes('domain') || lower.includes('unauthorized')) {
+    return `Ce domaine (${window.location.origin}) n’est pas encore autorisé dans votre instance Clerk. Vérifiez que votre clé correspond bien à l’environnement (Test vs Production).`;
+  }
+  return msg || `Impossible de démarrer la connexion ${providerLabel} via Clerk.`;
+}
+
 const ClerkSsoCallbackScreen: React.FC = () => {
   const finishNavigation = useCallback(() => {
     try {
@@ -79,6 +107,7 @@ const ClerkSsoCallbackScreen: React.FC = () => {
           window.location.origin
         );
         window.close();
+        return;
       }
     } catch {
       // Ignore cross-window errors
@@ -87,7 +116,7 @@ const ClerkSsoCallbackScreen: React.FC = () => {
   }, []);
 
   return (
-    <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg-app)] p-6">
+    <div className="min-h-[100dvh] flex items-center justify-center bg-[var(--bg-canvas)] p-6">
       <div className="w-full max-w-sm rounded-[24px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-6 text-center shadow-[var(--shadow-soft)] space-y-3">
         <div className="w-10 h-10 mx-auto rounded-full border-2 border-[var(--accent)] border-t-transparent animate-spin" />
         <p className="text-sm font-semibold text-[var(--text-primary)]">
@@ -110,12 +139,42 @@ const ClerkSsoCallbackScreen: React.FC = () => {
   );
 };
 
+const ClerkFailureFlag: React.FC<{ onFailed: () => void }> = ({ onFailed }) => {
+  useEffect(() => {
+    onFailed();
+  }, [onFailed]);
+  return null;
+};
+
 const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isLoaded, isSignedIn, userId, getToken, signOut } = useAuth();
   const { user } = useUser();
   const clerk = useClerk();
   const { signIn } = useSignIn();
   const isSsoCallbackRoute = isSsoCallbackLocation();
+  const [clerkFailed, setClerkFailed] = useState(false);
+
+  const clerkRef = useRef(clerk);
+  clerkRef.current = clerk;
+  const signInRef = useRef(signIn);
+  signInRef.current = signIn;
+  const clerkFailedRef = useRef(clerkFailed);
+  clerkFailedRef.current = clerkFailed;
+
+  const markClerkFailed = useCallback(() => {
+    setClerkFailed(true);
+  }, []);
+
+  useEffect(() => {
+    if (isLoaded) return;
+    const statusTimer = window.setTimeout(() => {
+      const currentStatus = (clerkRef.current as unknown as { status?: string })?.status;
+      if (currentStatus === 'error') {
+        setClerkFailed(true);
+      }
+    }, 3500);
+    return () => window.clearTimeout(statusTimer);
+  }, [isLoaded]);
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
@@ -129,22 +188,56 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('message', onMessage);
   }, [getToken]);
 
+  const waitForClerkReady = useCallback(async (timeoutMs = 5000): Promise<boolean> => {
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      if (clerkFailedRef.current) return false;
+      const c = clerkRef.current;
+      const status = (c as unknown as { status?: string })?.status;
+      if (status === 'error') {
+        setClerkFailed(true);
+        return false;
+      }
+      if (c?.loaded) return true;
+      await new Promise((r) => window.setTimeout(r, 120));
+    }
+    return Boolean(clerkRef.current?.loaded);
+  }, []);
+
   const startSsoStrategy = useCallback(
     async (strategy: 'oauth_google' | 'oauth_apple') => {
+      const providerLabel = strategy === 'oauth_google' ? 'Google' : 'Apple';
       try {
         localStorage.removeItem('evolys_explicit_logout_v1');
       } catch {
         // Ignore storage error
       }
-      if (!clerk.loaded || !signIn) {
-        clerk.openSignIn();
-        return;
+
+      if (clerkFailedRef.current) {
+        throw new Error(
+          `Impossible de charger le module Clerk sur ce domaine (${window.location.origin}). Vérifiez votre clé VITE_CLERK_PUBLISHABLE_KEY (Test vs Production), la configuration DNS/domaines dans Clerk, ou désactivez temporairement un bloqueur de scripts.`
+        );
       }
 
+      const ready = clerkRef.current?.loaded ? true : await waitForClerkReady(5000);
+      if (!ready) {
+        throw new Error(
+          `Clerk met trop de temps à s’initialiser sur ${window.location.origin}. Vérifiez que VITE_CLERK_PUBLISHABLE_KEY est valide pour ce domaine (Test vs Production), puis rechargez la page.`
+        );
+      }
+
+      const activeClerk = clerkRef.current;
+      const activeSignIn = signInRef.current;
       const origin = window.location.origin;
       const redirectUrl = `${origin}/`;
       const redirectCallbackUrl = `${origin}/sso-callback`;
       const inIframe = window.self !== window.top;
+
+      // Check if user already has an active Clerk session — avoid silent SSO rejection
+      if (activeClerk.user?.id || activeClerk.session?.id) {
+        await getToken({ skipCache: true }).catch(() => {});
+        return;
+      }
 
       let popup: Window | undefined;
       if (inIframe) {
@@ -155,20 +248,13 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         if (!opened) {
           throw new Error(
-            'Fenêtre pop-up bloquée par le navigateur. Autorisez les pop-ups pour vous connecter avec Google ou Apple, ou utilisez votre e-mail / téléphone ci-dessous.'
+            `La fenêtre pop-up ${providerLabel} a été bloquée par le navigateur. Autorisez les pop-ups ou ouvrez l’application directement dans un onglet navigateur.`
           );
         }
         popup = opened;
       }
 
-      const res = await signIn.sso({
-        strategy,
-        redirectUrl,
-        redirectCallbackUrl,
-        ...(popup ? { popup } : {}),
-      });
-
-      if (res?.error) {
+      const closePopupSafely = () => {
         if (popup && !popup.closed) {
           try {
             popup.close();
@@ -176,14 +262,93 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
             // Ignore close error
           }
         }
-        throw new Error(
-          res.error.longMessage ||
-            res.error.message ||
-            'Impossible de démarrer la connexion sociale Clerk.'
-        );
+      };
+
+      // Primary path: @clerk/react v6 signIn.sso()
+      if (activeSignIn && typeof activeSignIn.sso === 'function') {
+        try {
+          const res = await activeSignIn.sso({
+            strategy,
+            redirectUrl,
+            redirectCallbackUrl,
+            ...(popup ? { popup } : {}),
+          });
+
+          if (res?.error) {
+            closePopupSafely();
+            throw new Error(
+              formatClerkSsoError(
+                res.error.longMessage || res.error.message || '',
+                strategy
+              )
+            );
+          }
+          // When not in iframe, if Clerk hasn't started navigating shortly, open the Clerk modal cleanly
+          if (!inIframe) {
+            window.setTimeout(() => {
+              if (document.visibilityState === 'visible' && !activeClerk.session?.id) {
+                try {
+                  activeClerk.openSignIn({
+                    forceRedirectUrl: redirectUrl,
+                  });
+                } catch {
+                  // Ignore if already navigating
+                }
+              }
+            }, 1200);
+          }
+          return;
+        } catch (err) {
+          closePopupSafely();
+          const msg = err instanceof Error ? err.message : String(err || '');
+          // If it's a clearly diagnosed Clerk config error, show it immediately
+          if (
+            msg.includes('n’est pas encore activée') ||
+            msg.includes('n’est pas encore autorisé') ||
+            msg.includes('session Clerk est déjà active')
+          ) {
+            throw err;
+          }
+          // Otherwise fallback cleanly to Clerk's built-in SignIn modal (handles Google/Apple directly)
+          try {
+            activeClerk.openSignIn({ forceRedirectUrl: redirectUrl });
+            return;
+          } catch {
+            throw new Error(formatClerkSsoError(msg, strategy));
+          }
+        }
       }
+
+      // Secondary fallback: legacy authenticateWithRedirect if present on clerk.client.signIn
+      const legacySignIn = (
+        activeClerk as unknown as {
+          client?: {
+            signIn?: {
+              authenticateWithRedirect?: (params: {
+                strategy: 'oauth_google' | 'oauth_apple';
+                redirectUrl: string;
+                redirectUrlComplete: string;
+              }) => Promise<void>;
+            };
+          };
+        }
+      )?.client?.signIn;
+
+      if (legacySignIn && typeof legacySignIn.authenticateWithRedirect === 'function') {
+        closePopupSafely();
+        await legacySignIn.authenticateWithRedirect({
+          strategy,
+          redirectUrl: redirectCallbackUrl,
+          redirectUrlComplete: redirectUrl,
+        });
+        return;
+      }
+
+      closePopupSafely();
+      // Final fallback: open Clerk's native prebuilt Sign-In modal (never silently no-op!)
+      activeClerk.openSignIn({ forceRedirectUrl: redirectUrl });
     },
-    [clerk, signIn]
+    [getToken, waitForClerkReady]
   );
 
   const signInWithGoogle = useCallback(async () => {
@@ -200,10 +365,10 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {
       // Ignore storage error
     }
-    if (clerk.loaded) {
-      clerk.openSignIn();
+    if (clerkRef.current?.loaded) {
+      clerkRef.current.openSignIn({ forceRedirectUrl: `${window.location.origin}/` });
     }
-  }, [clerk]);
+  }, []);
 
   const signOutClerk = useCallback(async () => {
     if (isSignedIn) {
@@ -234,6 +399,7 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
     return {
       clerkEnabled: true,
       clerkLoaded: Boolean(isLoaded),
+      clerkFailed,
       clerkSignedIn: Boolean(isSignedIn),
       clerkUserId: userId || null,
       clerkEmail: primaryEmail,
@@ -246,6 +412,7 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
       getClerkSessionToken,
     };
   }, [
+    clerkFailed,
     getClerkSessionToken,
     isLoaded,
     isSignedIn,
@@ -270,7 +437,14 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   }
 
-  return <EvolysClerkContext.Provider value={value}>{children}</EvolysClerkContext.Provider>;
+  return (
+    <EvolysClerkContext.Provider value={value}>
+      <ClerkFailed>
+        <ClerkFailureFlag onFailed={markClerkFailed} />
+      </ClerkFailed>
+      {children}
+    </EvolysClerkContext.Provider>
+  );
 };
 
 export const ClerkRootProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {

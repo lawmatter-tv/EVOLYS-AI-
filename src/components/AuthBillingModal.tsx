@@ -184,6 +184,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
   });
 
   const [loading, setLoading] = useState(false);
+  const [socialLoading, setSocialLoading] = useState<'google' | 'apple' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [loginFallbackAction, setLoginFallbackAction] = useState<'none' | 'not_found' | 'password_not_set'>('none');
@@ -620,6 +621,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   const handleSocialAuthSubmit = async (provider: 'google' | 'apple') => {
     setLoading(true);
+    setSocialLoading(provider);
     setError(null);
     setNotice(null);
     const targetLocality = locality.trim() || defaultLocality || "Côte d'Ivoire";
@@ -698,6 +700,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       );
     } finally {
       setLoading(false);
+      setSocialLoading(null);
     }
   };
 
@@ -1122,8 +1125,17 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       <GoogleSignInButton
                         onClick={() => void handleSocialAuthSubmit('google')}
                         disabled={loading}
+                        loading={socialLoading === 'google'}
                         fullWidth
-                        label={isEn ? 'Continue with Google' : 'Continuer avec Google'}
+                        label={
+                          socialLoading === 'google'
+                            ? isEn
+                              ? 'Connecting to Google…'
+                              : 'Connexion Google…'
+                            : isEn
+                              ? 'Continue with Google'
+                              : 'Continuer avec Google'
+                        }
                       />
                       <button
                         type="button"
@@ -1131,14 +1143,26 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                         disabled={loading}
                         className="w-full min-h-[46px] inline-flex items-center justify-center gap-2.5 px-4 py-2.5 text-xs sm:text-sm font-semibold text-[var(--text-primary)] bg-[var(--bg-grouped)] hover:bg-[var(--bg-elevated)] border border-[var(--border-strong)] active:scale-[0.985] rounded-xl transition-all cursor-pointer disabled:opacity-60"
                       >
-                        <svg
-                          viewBox="0 0 24 24"
-                          aria-hidden="true"
-                          className="w-4 h-4 fill-current shrink-0"
-                        >
-                          <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
-                        </svg>
-                        <span>{isEn ? 'Continue with Apple' : 'Continuer avec Apple'}</span>
+                        {socialLoading === 'apple' ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[var(--accent-text)] shrink-0" />
+                        ) : (
+                          <svg
+                            viewBox="0 0 24 24"
+                            aria-hidden="true"
+                            className="w-4 h-4 fill-current shrink-0"
+                          >
+                            <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8 1.18-.24 2.31-.93 3.57-.84 1.51.12 2.65.72 3.4 1.8-3.12 1.87-2.38 5.98.48 7.13-.57 1.5-1.31 2.99-2.54 4.09l.01-.01zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z" />
+                          </svg>
+                        )}
+                        <span>
+                          {socialLoading === 'apple'
+                            ? isEn
+                              ? 'Connecting to Apple…'
+                              : 'Connexion Apple…'
+                            : isEn
+                              ? 'Continue with Apple'
+                              : 'Continuer avec Apple'}
+                        </span>
                       </button>
                     </div>
                     <div className="flex items-center gap-3 text-[11px] text-[var(--text-tertiary)]">
