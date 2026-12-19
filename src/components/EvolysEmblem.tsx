@@ -9,6 +9,10 @@ interface EvolysEmblemProps {
   disableSeasonal?: boolean;
 }
 
+/**
+ * Official EVOLYS app emblem: blue circle with the signature white 4-point concave diamond/star cutout
+ * matching the "O" of the EVOLYS logo, topped with seasonal ornaments (e.g., Santa hat for Noël).
+ */
 export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
   size = 56,
   mood = 'guide',
@@ -25,8 +29,8 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
         ? seasonalOverride
         : getActiveSeasonalEvent()?.id ?? null;
 
-  const orbGradId = `evolysTgOrb-${uid}`;
-  const festiveRimGradId = `evolysFestiveRim-${uid}`;
+  const orbGradId = `evolysOrb-${uid}`;
+  const festiveRimGradId = `evolysRim-${uid}`;
   const fill = isRetry ? 'var(--status-err)' : 'var(--accent)';
 
   return (
@@ -45,7 +49,7 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
       >
         <defs>
           <linearGradient id={orbGradId} x1="12" y1="10" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor={isRetry ? '#FF6961' : '#38AEFF'} />
+            <stop offset="0%" stopColor={isRetry ? '#FF6961' : '#1A8CFF'} />
             <stop offset="100%" stopColor={isRetry ? '#D70015' : fill} />
           </linearGradient>
           <linearGradient id={festiveRimGradId} x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
@@ -98,72 +102,64 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
           </linearGradient>
         </defs>
 
-        {/* Seasonal subtle halo ring */}
+        {/* Subtle festive outer ring when a seasonal event is active */}
         {activeEvent && (
           <circle
             cx="32"
-            cy="33"
-            r="28.5"
+            cy="34"
+            r="27.5"
             stroke={`url(#${festiveRimGradId})`}
-            strokeWidth="2.4"
-            strokeDasharray={activeEvent === 'noel' ? '7 4' : undefined}
-            opacity="0.9"
+            strokeWidth="2.2"
+            strokeDasharray={activeEvent === 'noel' ? '6 4' : undefined}
+            opacity="0.92"
           />
         )}
 
-        {/* Signature EVOLYS Blue Orb & Ascending Bars */}
-        <circle cx="32" cy="33" r={activeEvent ? 25.5 : 28} fill={`url(#${orbGradId})`} />
-        <rect x="19.5" y="35.5" width="5.8" height="11.5" rx="2.9" fill="#FFFFFF" />
-        <rect x="29.1" y="28" width="5.8" height="19" rx="2.9" fill="#FFFFFF" />
-        <rect x="38.7" y="20.5" width="5.8" height="26.5" rx="2.9" fill="#FFFFFF" />
+        {/* Official EVOLYS Circle Mark */}
+        <circle cx="32" cy="34" r={activeEvent ? 24.5 : 27} fill={`url(#${orbGradId})`} />
 
-        {/* Noël (Christmas): tilted Santa hat, white fur trim, pom-pom & golden star */}
+        {/* Signature EVOLYS White 4-Point Concave Star Cutout */}
+        <path
+          d="M32 16.5 C34.1 26.8, 39.2 31.9, 49.5 34 C39.2 36.1, 34.1 41.2, 32 51.5 C29.9 41.2, 24.8 36.1, 14.5 34 C24.8 31.9, 29.9 26.8, 32 16.5 Z"
+          fill="#FFFFFF"
+        />
+
+        {/* Noël (Christmas): tilted red Santa hat with white fur brim & pom-pom directly on the EVOLYS icon */}
         {activeEvent === 'noel' && (
           <g className="evolys-doodle-bob">
             <path
-              d="M15 15 C19 2, 37 1, 47 10.5 L39 17.5 L16 17 Z"
+              d="M14.5 17 C19.5 1.5, 39.5 1.5, 49.5 12.5 L40 19 L16 18.5 Z"
               fill="#D62828"
               stroke="#991B1B"
-              strokeWidth="0.9"
+              strokeWidth="1"
               strokeLinejoin="round"
             />
             <rect
-              x="13.5"
-              y="14"
-              width="27"
-              height="5.8"
-              rx="2.9"
+              x="12.5"
+              y="15"
+              width="29"
+              height="6.2"
+              rx="3.1"
               fill="#FFFFFF"
-              stroke="#E2E8F0"
+              stroke="#CBD5E1"
               strokeWidth="0.9"
             />
-            <circle cx="47.5" cy="10.5" r="4" fill="#FFFFFF" stroke="#E2E8F0" strokeWidth="0.9" />
-            <path
-              d="M52 16 L53.5 19.6 L57 21 L53.5 22.4 L52 26 L50.5 22.4 L47 21 L50.5 19.6 Z"
-              fill="#FBBF24"
-              className="evolys-doodle-twinkle"
-            />
-            <circle cx="11" cy="24" r="1.7" fill="#FFFFFF" opacity="0.9" />
+            <circle cx="50.5" cy="12.5" r="4.4" fill="#FFFFFF" stroke="#CBD5E1" strokeWidth="0.9" />
           </g>
         )}
 
-        {/* Nouvel An: golden crown & sparkles */}
+        {/* Nouvel An: golden crown */}
         {activeEvent === 'nouvel_an' && (
           <g className="evolys-doodle-bob">
             <path
-              d="M21 12 L24.5 4.5 L32 9.5 L39.5 4.5 L43 12 Z"
+              d="M21 14 L24.5 6 L32 11 L39.5 6 L43 14 Z"
               fill="#FBBF24"
               stroke="#B45309"
               strokeWidth="0.9"
               strokeLinejoin="round"
             />
-            <circle cx="24.5" cy="4.2" r="1.5" fill="#FEF3C7" />
-            <circle cx="39.5" cy="4.2" r="1.5" fill="#FEF3C7" />
-            <path
-              d="M52 12 L53.3 15.2 L56.5 16.5 L53.3 17.8 L52 21 L50.7 17.8 L47.5 16.5 L50.7 15.2 Z"
-              fill="#FDE68A"
-              className="evolys-doodle-twinkle"
-            />
+            <circle cx="24.5" cy="5.6" r="1.5" fill="#FEF3C7" />
+            <circle cx="39.5" cy="5.6" r="1.5" fill="#FEF3C7" />
           </g>
         )}
 
@@ -171,7 +167,7 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
         {activeEvent === 'saint_valentin' && (
           <g className="evolys-doodle-bob">
             <path
-              d="M47 10.5 C44.5 7.5, 39.5 8.5, 39.5 12 C39.5 15.5, 47 20, 47 20 C47 20, 54.5 15.5, 54.5 12 C54.5 8.5, 49.5 7.5, 47 10.5 Z"
+              d="M47 11.5 C44.5 8.5, 39.5 9.5, 39.5 13 C39.5 16.5, 47 21, 47 21 C47 21, 54.5 16.5, 54.5 13 C54.5 9.5, 49.5 8.5, 47 11.5 Z"
               fill="#FB7185"
               stroke="#FFFFFF"
               strokeWidth="1.2"
@@ -179,34 +175,34 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
           </g>
         )}
 
-        {/* Journée Internationale des Droits des Femmes: botanical floral trio */}
+        {/* Journée Internationale des Droits des Femmes: floral accents */}
         {activeEvent === 'journee_femme' && (
           <g className="evolys-doodle-bob">
-            <circle cx="47" cy="11" r="3.4" fill="#EC4899" stroke="#FFFFFF" strokeWidth="1" />
-            <circle cx="52.5" cy="15.5" r="2.8" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1" />
-            <circle cx="42" cy="15" r="2.7" fill="#A855F7" stroke="#FFFFFF" strokeWidth="1" />
+            <circle cx="47" cy="12" r="3.4" fill="#EC4899" stroke="#FFFFFF" strokeWidth="1" />
+            <circle cx="52.5" cy="16.5" r="2.8" fill="#F59E0B" stroke="#FFFFFF" strokeWidth="1" />
+            <circle cx="42" cy="16" r="2.7" fill="#A855F7" stroke="#FFFFFF" strokeWidth="1" />
           </g>
         )}
 
-        {/* Pâques: pastel spring ears & blossom */}
+        {/* Pâques: pastel spring ears */}
         {activeEvent === 'paques' && (
           <g className="evolys-doodle-bob">
             <ellipse
-              cx="26"
-              cy="8"
+              cx="25.5"
+              cy="9"
               rx="3.2"
               ry="7"
-              transform="rotate(-14 26 8)"
+              transform="rotate(-14 25.5 9)"
               fill="#F9A8D4"
               stroke="#FFFFFF"
               strokeWidth="1.1"
             />
             <ellipse
-              cx="38"
-              cy="8"
+              cx="38.5"
+              cy="9"
               rx="3.2"
               ry="7"
-              transform="rotate(14 38 8)"
+              transform="rotate(14 38.5 9)"
               fill="#F9A8D4"
               stroke="#FFFFFF"
               strokeWidth="1.1"
@@ -218,25 +214,24 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
         {activeEvent === 'fete_travail' && (
           <g className="evolys-doodle-bob">
             <path
-              d="M39 14 C44 8, 50 9, 53 14"
+              d="M39 15 C44 9, 50 10, 53 15"
               stroke="#10B981"
               strokeWidth="2.2"
               strokeLinecap="round"
             />
-            <circle cx="43" cy="14" r="2.4" fill="#FFFFFF" stroke="#10B981" strokeWidth="0.9" />
-            <circle cx="49" cy="12" r="2.4" fill="#FFFFFF" stroke="#10B981" strokeWidth="0.9" />
+            <circle cx="43" cy="15" r="2.4" fill="#FFFFFF" stroke="#10B981" strokeWidth="0.9" />
+            <circle cx="49" cy="13" r="2.4" fill="#FFFFFF" stroke="#10B981" strokeWidth="0.9" />
           </g>
         )}
 
-        {/* Halloween: glowing crescent & twilight spark */}
+        {/* Halloween: glowing crescent */}
         {activeEvent === 'halloween' && (
           <g className="evolys-doodle-bob">
             <path
-              d="M46 8 A5.2 5.2 0 1 0 53 15 A4 4 0 1 1 46 8 Z"
+              d="M46 9 A5.2 5.2 0 1 0 53 16 A4 4 0 1 1 46 9 Z"
               fill="#FACC15"
-              className="evolys-doodle-twinkle"
             />
-            <circle cx="14" cy="15" r="2" fill="#EA580C" />
+            <circle cx="14" cy="16" r="2" fill="#EA580C" />
           </g>
         )}
       </svg>

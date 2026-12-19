@@ -768,8 +768,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <span className="sm:hidden">{isEn ? 'Free Access' : 'Accès Gratuit'}</span>
-            <span className="hidden sm:inline">{isEn ? '100% Free Access' : 'Accès 100% Gratuit'}</span>
+            <span className="sm:hidden">{isEn ? 'Tools' : 'Outils'}</span>
+            <span className="hidden sm:inline">{isEn ? 'Included Tools' : 'Outils inclus'}</span>
           </button>
         </div>
 
@@ -882,11 +882,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     <p className="text-sm font-semibold mt-1 text-[var(--accent-text)]">
                       {hasLegacyPaidPlan
                         ? isEn
-                          ? '100% Free · Legacy Supporter'
-                          : '100% Gratuit (Ancien membre abonné)'
+                          ? 'Active Member · Legacy Supporter'
+                          : 'Membre actif (Ancien abonné)'
                         : isEn
-                          ? 'EVOLYS 100% Free Access'
-                          : 'EVOLYS 100% Gratuit · Accès complet'}
+                          ? 'EVOLYS Active Member'
+                          : 'Membre EVOLYS actif'}
                     </p>
                   </div>
                   <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[16px]">
@@ -1094,9 +1094,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-[14px] transition-all cursor-pointer"
                 >
                   <CreditCard className="w-4 h-4" />
-                  {isEn
-                    ? 'View 100% Free EVOLYS Features'
-                    : 'Voir tous mes outils inclus (100% Gratuit)'}
+                  {isEn ? 'View Included EVOLYS Tools' : 'Voir tous mes outils inclus'}
                 </button>
               </div>
             ) : (
@@ -1480,16 +1478,16 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
             <div className="p-4 bg-[var(--accent-soft)] rounded-[18px] flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] font-semibold text-[var(--accent-text)] uppercase tracking-wider">
-                  {isEn ? 'EVOLYS Is Now 100% Free' : 'EVOLYS est désormais 100% gratuit'}
+                  {isEn ? 'All EVOLYS Workspaces Included' : 'Tous les espaces EVOLYS inclus'}
                 </p>
                 <p className="text-xs text-[var(--text-primary)] mt-1 leading-relaxed">
                   {hasLegacyPaidPlan
                     ? isEn
-                      ? 'Thank you for being an early paid subscriber — your account history is preserved and every EVOLYS feature is now free with no recurring charges.'
-                      : 'Merci pour votre soutien passé : votre historique d’abonné est conservé et tous les outils EVOLYS sont désormais accessibles gratuitement sans renouvellement.'
+                      ? 'Thank you for your past support — your account history is preserved and all EVOLYS workspaces remain unlocked.'
+                      : 'Merci pour votre soutien passé : votre historique d’abonné est conservé et tous vos espaces EVOLYS restent actifs.'
                     : isEn
-                      ? 'All Personal, Business Multi-Client & Boutique resources are completely free for every EVOLYS member.'
-                      : 'Tous les outils Personnel, Business Multi-Clients et Boutique EVOLYS sont désormais entièrement gratuits pour tous.'}
+                      ? 'Personal, Business Multi-Client & Boutique resources are included in your EVOLYS account.'
+                      : 'Les espaces Personnel, Business Multi-Clients et Boutique EVOLYS sont directement inclus dans votre compte.'}
                 </p>
               </div>
               <ShieldCheck className="w-6 h-6 text-[var(--accent-text)] shrink-0" />
@@ -1504,14 +1502,6 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     </span>
                     <p className="text-[11px] text-[var(--text-secondary)]">
                       {isEn ? 'Full individual career suite' : 'Parcours individuel complet'}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-mono-tabular text-lg font-bold text-[var(--accent-text)]">
-                      0 $
-                    </span>
-                    <p className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                      {isEn ? 'Free' : 'Gratuit'}
                     </p>
                   </div>
                 </div>
@@ -1532,20 +1522,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       <span className="text-sm font-bold text-[var(--text-primary)]">
                         {isEn ? 'Business Agency' : 'Business & Agence'}
                       </span>
-                      <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-full bg-[var(--accent)] text-white">
-                        {isEn ? 'Free' : 'Inclus'}
-                      </span>
                     </div>
                     <p className="text-[11px] text-[var(--text-secondary)]">
                       {isEn ? 'Multi-client CVs & dossiers' : 'Service CV multi-clients'}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-mono-tabular text-lg font-bold text-[var(--accent-text)]">
-                      0 $
-                    </span>
-                    <p className="font-mono-tabular text-[10px] text-[var(--text-secondary)]">
-                      {isEn ? 'Free' : 'Gratuit'}
                     </p>
                   </div>
                 </div>

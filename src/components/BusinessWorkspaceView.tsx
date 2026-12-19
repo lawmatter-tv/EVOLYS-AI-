@@ -298,35 +298,30 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 sm:p-10 space-y-6">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <Building2 className="w-4 h-4" />
-            {isEn ? 'EVOLYS Business & Agency · 100% Free' : 'EVOLYS Business & Agence · 100% Gratuit'}
+            {isEn ? 'EVOLYS Business & Agency' : 'EVOLYS Business & Agence'}
           </div>
 
           <div className="space-y-2">
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
               {isEn
                 ? 'Manage & recreate CVs for your clients professionally'
-                : 'Créez et gérez les CV de vos clients gratuitement'}
+                : 'Créez et gérez les CV de vos clients'}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
               {isEn
-                ? 'EVOLYS Business & Agency multi-client workspace is now 100% free for every signed-in member.'
-                : 'L’espace Business & Agence multi-clients EVOLYS est désormais 100 % gratuit pour tous les membres connectés.'}
+                ? 'EVOLYS Business & Agency multi-client workspace is ready for every signed-in member.'
+                : 'L’espace Business & Agence multi-clients EVOLYS est prêt pour tous les membres connectés.'}
             </p>
           </div>
 
-          <div className="pt-4 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hairline)]">
-            <div>
-              <p className="text-lg font-extrabold font-mono-tabular text-[var(--text-primary)]">
-                {isEn ? '0 $ / Free Access' : '0 $ · Accès Gratuit'}
-              </p>
-            </div>
+          <div className="pt-4 flex flex-wrap items-center justify-end gap-4 border-t border-[var(--border-hairline)]">
             <button
               type="button"
               onClick={onOpenBusinessBilling}
               className="min-h-[46px] inline-flex items-center gap-2 px-6 py-2.5 text-sm font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
-              {isEn ? 'View Free Access Details' : 'Voir les avantages gratuits'}
+              {isEn ? 'Open Workspace' : 'Ouvrir l’espace'}
             </button>
           </div>
         </div>
@@ -401,8 +396,8 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             {currentUser.isAdmin
               ? 'Admin Illimité'
               : isEn
-                ? '100% Free · Agency Unlocked'
-                : '100% Gratuit · Espace Agence débloqué'}
+                ? 'Agency Workspace Active'
+                : 'Espace Agence actif'}
           </p>
         </div>
       </div>

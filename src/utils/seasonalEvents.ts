@@ -416,19 +416,17 @@ export function buildSeasonalFaviconDataUrl(event: SeasonalEventInfo | null): st
     case 'noel':
       ringColor = '#D62828';
       ornamentSvg = `
-        <circle cx="32" cy="34" r="25" fill="none" stroke="#15803D" stroke-width="2.5" stroke-dasharray="6 4" opacity="0.92"/>
-        <path d="M17 17 C21 5, 37 4, 46 13 L39 20 L18 19 Z" fill="#D62828"/>
-        <rect x="15" y="16" width="26" height="5.5" rx="2.75" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
-        <circle cx="47" cy="13" r="4" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.8"/>
-        <path d="M51 17 L52.5 20.5 L56 22 L52.5 23.5 L51 27 L49.5 23.5 L46 22 L49.5 20.5 Z" fill="#FBBF24"/>
+        <circle cx="32" cy="34" r="26" fill="none" stroke="#15803D" stroke-width="2.2" stroke-dasharray="6 4" opacity="0.92"/>
+        <path d="M14.5 17 C19.5 1.5, 39.5 1.5, 49.5 12.5 L40 19 L16 18.5 Z" fill="#D62828" stroke="#991B1B" stroke-width="0.9" stroke-linejoin="round"/>
+        <rect x="12.5" y="15" width="29" height="6" rx="3" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.9"/>
+        <circle cx="50.5" cy="12.5" r="4.2" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="0.9"/>
       `;
       break;
     case 'nouvel_an':
       ringColor = '#F59E0B';
       ornamentSvg = `
-        <circle cx="32" cy="34" r="25" fill="none" stroke="#FBBF24" stroke-width="2" stroke-dasharray="4 4"/>
-        <path d="M22 14 L26 7 L32 12 L38 7 L42 14 Z" fill="#FBBF24" stroke="#B45309" stroke-width="0.8"/>
-        <path d="M51 12 L52.2 15 L55.2 16.2 L52.2 17.4 L51 20.4 L49.8 17.4 L46.8 16.2 L49.8 15 Z" fill="#FDE68A"/>
+        <circle cx="32" cy="34" r="26" fill="none" stroke="#FBBF24" stroke-width="2" stroke-dasharray="4 4"/>
+        <path d="M21 14 L24.5 6 L32 11 L39.5 6 L43 14 Z" fill="#FBBF24" stroke="#B45309" stroke-width="0.9"/>
       `;
       break;
     case 'saint_valentin':
@@ -440,7 +438,7 @@ export function buildSeasonalFaviconDataUrl(event: SeasonalEventInfo | null): st
     case 'journee_femme':
       ringColor = '#7C3AED';
       ornamentSvg = `
-        <circle cx="32" cy="34" r="25" fill="none" stroke="#EC4899" stroke-width="2" opacity="0.85"/>
+        <circle cx="32" cy="34" r="26" fill="none" stroke="#EC4899" stroke-width="2" opacity="0.85"/>
         <circle cx="48" cy="14" r="3.4" fill="#EC4899"/>
         <circle cx="53" cy="18" r="2.8" fill="#F59E0B"/>
         <circle cx="45" cy="19" r="2.6" fill="#A855F7"/>
@@ -464,7 +462,7 @@ export function buildSeasonalFaviconDataUrl(event: SeasonalEventInfo | null): st
     case 'halloween':
       ringColor = '#EA580C';
       ornamentSvg = `
-        <circle cx="32" cy="34" r="25" fill="none" stroke="#EA580C" stroke-width="2.2" opacity="0.88"/>
+        <circle cx="32" cy="34" r="26" fill="none" stroke="#EA580C" stroke-width="2.2" opacity="0.88"/>
         <path d="M48 10 A5.5 5.5 0 1 0 54 17 A4.2 4.2 0 1 1 48 10 Z" fill="#FACC15"/>
       `;
       break;
@@ -473,14 +471,12 @@ export function buildSeasonalFaviconDataUrl(event: SeasonalEventInfo | null): st
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
     <defs>
       <linearGradient id="g" x1="12" y1="10" x2="52" y2="58" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stop-color="#38AEFF"/>
+        <stop offset="0%" stop-color="#1A8CFF"/>
         <stop offset="100%" stop-color="#007AFF"/>
       </linearGradient>
     </defs>
-    <circle cx="32" cy="34" r="24" fill="url(#g)" stroke="${ringColor}" stroke-width="2"/>
-    <rect x="20" y="36" width="5.5" height="11" rx="2.75" fill="#FFFFFF"/>
-    <rect x="29.2" y="29" width="5.5" height="18" rx="2.75" fill="#FFFFFF"/>
-    <rect x="38.5" y="22" width="5.5" height="25" rx="2.75" fill="#FFFFFF"/>
+    <circle cx="32" cy="34" r="24.5" fill="url(#g)" stroke="${ringColor}" stroke-width="1.8"/>
+    <path d="M32 16.5 C34.1 26.8, 39.2 31.9, 49.5 34 C39.2 36.1, 34.1 41.2, 32 51.5 C29.9 41.2, 24.8 36.1, 14.5 34 C24.8 31.9, 29.9 26.8, 32 16.5 Z" fill="#FFFFFF"/>
     ${ornamentSvg}
   </svg>`;
 

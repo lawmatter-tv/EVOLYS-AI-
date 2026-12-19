@@ -133,8 +133,6 @@ import {
   ShieldCheck,
   ShoppingBag,
   Sun,
-  UserCheck,
-  Users,
   X,
 } from 'lucide-react';
 
@@ -1349,8 +1347,8 @@ export default function App() {
               setActiveView(isBiz ? 'business' : currentAnalysis ? 'analysis' : 'import');
               setPaymentReturnNotice(
                 isEn
-                  ? 'EVOLYS is now 100% free — all Personal & Business tools are active on your dashboard!'
-                  : 'EVOLYS est désormais 100 % gratuit : tous vos outils sont actifs sur votre tableau de bord !'
+                  ? 'All Personal & Business tools are active on your dashboard!'
+                  : 'Tous vos outils sont actifs sur votre tableau de bord !'
               );
             }
           })
@@ -3089,28 +3087,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        openBillingForPlan(
-                          currentUser.plan === 'business' || currentUser.plan === 'premium'
-                            ? 'business'
-                            : 'standard'
-                        );
-                        setOpenNavDropdown(null);
-                      }}
-                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
-                    >
-                      <EvolysSquircleIcon variant="check" tone="pink" size="xs" />
-                      {isEn ? 'Free Access & Tools' : 'Accès 100% Gratuit'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
                         navigateToView('business');
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
                       <EvolysSquircleIcon variant="building" tone="purple" size="xs" />
-                      {isEn ? 'Business Workspace (Free)' : 'Espace Business (Gratuit)'}
+                      {isEn ? 'Business Workspace' : 'Espace Business'}
                     </button>
                     <button
                       type="button"
@@ -3132,7 +3115,7 @@ export default function App() {
                       className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
                       <EvolysSquircleIcon variant="gift" tone="amber" size="xs" />
-                      {isEn ? 'Promo Missions (+1 Free Mo.)' : 'Missions (+1 mois gratuit)'}
+                      {isEn ? 'Missions' : 'Missions'}
                     </button>
                     <button
                       type="button"
@@ -3166,21 +3149,6 @@ export default function App() {
 
           {/* Zone 3: Glass Controls + Profile + Primary Action */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {!currentUser && publicStats.registeredUsersCount > 0 && (
-              <span
-                title={
-                  isEn
-                    ? `${publicStats.registeredUsersCount} registered EVOLYS members`
-                    : `${publicStats.registeredUsersCount} utilisateurs inscrits sur EVOLYS`
-                }
-                className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold font-mono-tabular text-[var(--text-secondary)] tg-glass-pill rounded-full whitespace-nowrap"
-              >
-                <Users className="w-3 h-3 text-[var(--accent-text)] shrink-0" />
-                <span>
-                  {publicStats.registeredUsersCount} {isEn ? 'users' : 'inscrits'}
-                </span>
-              </span>
-            )}
             {!currentUser && (
               <button
                 type="button"
@@ -3303,24 +3271,6 @@ export default function App() {
                     </span>
                   )}
                   <span className="hidden 2xl:inline">{currentUser.firstName}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    openBillingForPlan(
-                      currentUser.plan === 'business' || currentUser.plan === 'premium'
-                        ? 'business'
-                        : 'standard'
-                    )
-                  }
-                  title={isEn ? '100% Free Access' : 'Accès 100% Gratuit'}
-                  className="hidden sm:inline-flex min-h-[34px] items-center gap-1.5 px-2.5 py-1 text-xs font-semibold tg-glass-pill active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer text-[var(--accent-text)]"
-                >
-                  <UserCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden xl:inline">
-                    {isEn ? '100% Free' : '100% Gratuit'}
-                  </span>
                 </button>
 
                 <PWAInstallButton variant="header" language={language} />
@@ -3514,8 +3464,8 @@ export default function App() {
               </div>
               <p className="text-xs font-bold uppercase tracking-wider text-[var(--accent-text)]">
                 {isEn
-                  ? 'EVOLYS · 100% Free · ATS Resume, Jobs & Career Suite'
-                  : 'EVOLYS · 100% Gratuit · CV ATS, Offres d’emploi & Coaching'}
+                  ? 'EVOLYS · ATS Resume, Jobs & Career Suite'
+                  : 'EVOLYS · CV ATS, Offres d’emploi & Coaching'}
               </p>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)]">
                 {isEn
@@ -3527,14 +3477,6 @@ export default function App() {
                   ? 'Your CVs, ATS audits, and tailored local applications stay saved safely on your device and account.'
                   : 'Vos CV, audits ATS, exports PDF et offres locales ciblées restent enregistrés sur votre compte même après fermeture de l’app.'}
               </p>
-              {publicStats.registeredUsersCount > 0 && (
-                <p className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-strong)] text-xs font-bold font-mono-tabular text-[var(--text-primary)]">
-                  <Users className="w-3.5 h-3.5 text-[var(--accent-text)]" />
-                  {isEn
-                    ? `${publicStats.registeredUsersCount} registered members on EVOLYS`
-                    : `${publicStats.registeredUsersCount} inscrits sur la plateforme EVOLYS`}
-                </p>
-              )}
             </div>
 
             {accountStatusNotice && (
@@ -3681,7 +3623,7 @@ export default function App() {
                     onClick={() => navigateToView('business')}
                     className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.98] text-white font-semibold cursor-pointer whitespace-nowrap transition-all"
                   >
-                    {isEn ? 'Open Business Workspace (Free)' : 'Espace Business (Gratuit)'}
+                    {isEn ? 'Open Business Workspace' : 'Espace Business'}
                   </button>
                 </div>
               </div>
@@ -3734,24 +3676,6 @@ export default function App() {
                       ×
                     </button>
                   </div>
-                </div>
-              </div>
-            )}
-
-            {subscriptionExpired && (
-              <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
-                <div
-                  role="status"
-                  className="p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm"
-                  style={{
-                    backgroundColor: 'var(--status-ok-bg)',
-                    color: 'var(--status-ok)',
-                    borderColor: 'var(--border-hairline)',
-                  }}
-                >
-                  <p className="font-semibold">
-                    {isEn ? 'EVOLYS 100% Free Access Active' : 'Accès EVOLYS 100 % Gratuit Actif'}
-                  </p>
                 </div>
               </div>
             )}
@@ -4318,7 +4242,7 @@ export default function App() {
                   {[
                     {
                       id: 'missions' as const,
-                      label: isEn ? 'Promo Missions (+1 Free Month)' : 'Missions (+1 mois gratuit)',
+                      label: isEn ? 'Missions' : 'Missions',
                       variant: 'gift' as const,
                       tone: 'amber' as const,
                       run: () => navigateToView('missions'),
@@ -4332,22 +4256,10 @@ export default function App() {
                     },
                     {
                       id: 'business' as const,
-                      label: isEn ? 'Business Agency (Free)' : 'Espace Business (Gratuit)',
+                      label: isEn ? 'Business Agency' : 'Espace Business',
                       variant: 'building' as const,
                       tone: 'purple' as const,
                       run: () => navigateToView('business'),
-                    },
-                    {
-                      id: 'billing' as const,
-                      label: isEn ? '100% Free Access' : 'Accès 100% Gratuit',
-                      variant: 'check' as const,
-                      tone: 'pink' as const,
-                      run: () =>
-                        openBillingForPlan(
-                          currentUser.plan === 'business' || currentUser.plan === 'premium'
-                            ? 'business'
-                            : 'standard'
-                        ),
                     },
                     {
                       id: 'settings' as const,
@@ -4440,8 +4352,8 @@ export default function App() {
           </p>
           <p>
             {isEn
-              ? 'EVOLYS Employability Suite — 100% Free Access for All Candidates & Agencies'
-              : 'EVOLYS Employabilité — Accès 100% Gratuit pour Candidats & Agences'}
+              ? 'EVOLYS Employability Suite — Candidates & Agencies'
+              : 'EVOLYS Employabilité — Candidats & Agences'}
           </p>
         </div>
       </footer>

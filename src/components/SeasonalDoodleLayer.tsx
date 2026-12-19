@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pause, Play, Sparkles, X } from 'lucide-react';
+import { Pause, Play, X } from 'lucide-react';
 import { AppLanguage } from '../types';
 import { SeasonalEventId, SeasonalEventInfo } from '../utils/seasonalEvents';
 import { EvolysEmblem } from './EvolysEmblem';
@@ -308,7 +308,6 @@ export const SeasonalDoodleCard: React.FC<SeasonalDoodleCardProps> = ({
                 className="inline-flex items-center gap-1 text-[11px] font-bold uppercase tracking-[0.06em]"
                 style={{ color: event.primaryColor }}
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 {event.badgeText[isEn ? 'en' : 'fr']}
               </span>
               <span className="text-[11px] font-mono-tabular font-semibold text-[var(--text-tertiary)]">

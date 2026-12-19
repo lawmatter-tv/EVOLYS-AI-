@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import {
   BellRing,
   Building2,
+  CalendarDays,
   Camera,
   Check,
   ChevronRight,
   Cloud,
   Copy,
-  CreditCard,
   Gift,
   Globe,
   HelpCircle,
@@ -17,7 +17,6 @@ import {
   Palette,
   ShieldCheck,
   ShoppingBag,
-  Sparkles,
   Sun,
   Target,
   Trash2,
@@ -118,11 +117,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const planLabel = currentUser
     ? hasLegacyPaidPlan
       ? isEn
-        ? '100% Free (Legacy Member)'
-        : '100% Gratuit (Ancien abonné)'
+        ? 'EVOLYS Member (Legacy)'
+        : 'Membre EVOLYS (Ancien abonné)'
       : isEn
-        ? '100% Free Access'
-        : 'Accès 100% Gratuit'
+        ? 'EVOLYS Member'
+        : 'Membre EVOLYS'
     : isEn
       ? 'Guest Mode'
       : 'Session invitée';
@@ -190,17 +189,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <button
             type="button"
             onClick={() => onOpenAccountModal('account')}
-            className="min-h-[34px] px-4 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] hover:opacity-90 active:scale-[0.985] rounded-full transition-all cursor-pointer"
+            className="min-h-[34px] px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer shadow-xs"
           >
             {currentUser ? (isEn ? 'Manage Account' : 'Gérer le compte') : isEn ? 'Sign In' : 'Créer / Connexion'}
-          </button>
-          <button
-            type="button"
-            onClick={() => onOpenAccountModal('billing')}
-            className="min-h-[34px] inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.985] rounded-full transition-all cursor-pointer shadow-xs"
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            {isEn ? 'Free Access' : 'Accès Gratuit'}
           </button>
         </div>
       </div>
@@ -256,8 +247,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] truncate">
                     {isEn
-                      ? 'Multi-client dossiers unlocked (100% Free)'
-                      : 'Dossiers multi-clients débloqués (100% Gratuit)'}
+                      ? 'Multi-client dossiers & agency workspace'
+                      : 'Dossiers multi-clients et espace agence'}
                   </p>
                 </div>
               </div>
@@ -599,7 +590,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {onToggleSeasonalAnimations && (
             <div className="p-4 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <Sparkles className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                <CalendarDays className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
                 <div className="min-w-0">
                   <p className="text-[13px] font-medium text-[var(--text-primary)]">
                     {isEn ? 'Seasonal Doodle Animations' : 'Animations saisonnières (Google Doodle)'}
