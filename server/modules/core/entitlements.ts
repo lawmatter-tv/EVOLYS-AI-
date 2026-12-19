@@ -45,13 +45,21 @@ export interface OrgEntitlementDecision {
  * Flexible entitlement check backed by Paystack-managed org subscriptions.
  * Pricing is intentionally NOT hardcoded here — plans are configured in env/DB (M5).
  */
+export function isPaystackAtsEnforced(): boolean {
+  if ((process.env.EVOLYS_ATS_ENFORCE_BILLING || '').trim().toLowerCase() === 'true') {
+    return true;
+  }
+  return isPaystackAtsPricingConfigured();
+}
+
 export function evaluateOrgEntitlement(
   subscription: Pick<
     OrgSubscriptionRecord,
     'status' | 'currentPeriodEnd' | 'gracePeriodEnd' | 'enabledFeatures'
   > | null | undefined,
   feature: OrgAtsFeature,
-  nowMs = Date.now()
+  nowMs = Date.now(),
+  options?: { enforceBilling?: boolean }
 ): OrgEntitlementDecision {
   if (FREE_COMPANY_FEATURES.has(feature)) {
     return {
@@ -61,7 +69,17 @@ export function evaluateOrgEntitlement(
     };
   }
 
+  const enforce =
+    options?.enforceBilling !== undefined ? options.enforceBilling : isPaystackAtsEnforced();
+
   if (!subscription || subscription.status === 'none') {
+    if (!enforce) {
+      return {
+        allowed: true,
+        isFreeFeature: false,
+        effectiveStatus: 'none',
+      };
+    }
     return {
       allowed: false,
       isFreeFeature: false,

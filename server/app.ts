@@ -74,6 +74,8 @@ import { ensureB2BIndexes } from './db/mongo.js';
 import { createPlatformCoreRouter } from './modules/core/router.js';
 import { createOrganizationsRouter } from './modules/orgs/router.js';
 import { createJobsRouter } from './modules/jobs/router.js';
+import { createAtsRouter } from './modules/ats/router.js';
+import { createOrgBillingRouter } from './modules/billing/router.js';
 import {
   generateVapidKeys,
   PushSubscriptionRecord,
@@ -6413,6 +6415,7 @@ export function createApiApp() {
         req.path === '/platform/health' ||
         req.path === '/events/stream' ||
         req.path === '/billing/paystack-webhook' ||
+        req.path === '/billing/paystack-org-webhook' ||
         req.path === '/paystack/webhook',
     })
   );
@@ -17118,6 +17121,22 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
   app.use(
     '/api',
     createJobsRouter({
+      requireBearerAuth: requireBearerAuth as express.RequestHandler,
+    })
+  );
+
+  // Module M4 — Native ATS (explainable scoring, pipeline, notes, interviews, analytics, CSV export)
+  app.use(
+    '/api',
+    createAtsRouter({
+      requireBearerAuth: requireBearerAuth as express.RequestHandler,
+    })
+  );
+
+  // Module M5 — Flexible monthly ATS billing via Paystack
+  app.use(
+    '/api',
+    createOrgBillingRouter({
       requireBearerAuth: requireBearerAuth as express.RequestHandler,
     })
   );

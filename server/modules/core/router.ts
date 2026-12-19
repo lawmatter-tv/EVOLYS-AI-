@@ -34,10 +34,10 @@ export function createPlatformCoreRouter(deps: PlatformCoreRouterDeps) {
       freeJobPostingEnabled: true,
       modules: {
         m1Core: 'ready',
-        m2OrganizationsRbac: 'planned',
-        m3FreeJobPostings: 'planned',
-        m4NativeAts: 'planned',
-        m5PaystackAtsBilling: 'planned',
+        m2OrganizationsRbac: 'ready',
+        m3FreeJobPostings: 'ready',
+        m4NativeAts: 'ready',
+        m5PaystackAtsBilling: 'ready',
       },
     });
   });

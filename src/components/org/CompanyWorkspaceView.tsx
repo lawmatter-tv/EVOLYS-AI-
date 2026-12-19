@@ -38,6 +38,8 @@ import {
   type OrgMembershipSummary,
 } from '../../utils/orgApi';
 import { JobPostingsManager } from './JobPostingsManager';
+import { AtsPipelineView } from './AtsPipelineView';
+import { OrgBillingView } from './OrgBillingView';
 
 interface CompanyWorkspaceViewProps {
   language: AppLanguage;
@@ -46,7 +48,7 @@ interface CompanyWorkspaceViewProps {
   onBackToCandidate?: () => void;
 }
 
-type WorkspaceTab = 'profile' | 'team' | 'audit' | 'offers';
+type WorkspaceTab = 'profile' | 'team' | 'audit' | 'offers' | 'ats' | 'billing';
 
 const ROLE_LABELS: Record<OrgMemberRole, { fr: string; en: string }> = {
   owner: { fr: 'Propriétaire', en: 'Owner' },
@@ -769,8 +771,10 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           [
             { id: 'profile', label: isEn ? 'Profile & Verification' : 'Profil & Vérification', show: true },
             { id: 'team', label: isEn ? 'Team & Roles' : 'Équipe & Rôles', show: permissionsSet.has('members:read') },
+            { id: 'offers', label: isEn ? 'Free Jobs' : 'Offres gratuites', show: true },
+            { id: 'ats', label: 'ATS', show: permissionsSet.has('applications:read_full') || permissionsSet.has('applications:read_basic') },
+            { id: 'billing', label: isEn ? 'ATS Billing' : 'Abonnement ATS', show: permissionsSet.has('org:billing_read') },
             { id: 'audit', label: isEn ? 'Activity Log' : 'Journal d’activité', show: permissionsSet.has('org:audit_read') },
-            { id: 'offers', label: isEn ? 'Jobs & ATS' : 'Offres & ATS', show: true },
           ] as Array<{ id: WorkspaceTab; label: string; show: boolean }>
         )
           .filter((t) => t.show)
@@ -1250,6 +1254,27 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           orgId={currentOrg.id}
           defaultCountry={currentOrg.country}
           defaultSector={currentOrg.sector}
+          permissions={permissionsSet}
+          language={language}
+          bearerToken={bearerToken}
+        />
+      )}
+
+      {/* TAB: NATIVE ATS */}
+      {activeTab === 'ats' && currentOrg && (
+        <AtsPipelineView
+          orgId={currentOrg.id}
+          permissions={permissionsSet}
+          language={language}
+          bearerToken={bearerToken}
+        />
+      )}
+
+      {/* TAB: ATS BILLING (PAYSTACK) */}
+      {activeTab === 'billing' && currentOrg && (
+        <OrgBillingView
+          orgId={currentOrg.id}
+          businessEmail={currentOrg.businessEmail}
           permissions={permissionsSet}
           language={language}
           bearerToken={bearerToken}

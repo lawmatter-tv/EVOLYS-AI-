@@ -30,7 +30,13 @@ import { requestBrowserNotificationPermission } from '../utils/notifications';
 import { isAcademySoundMuted, playTapSound, setAcademySoundMuted } from '../utils/soundFx';
 import { GmailAppConnectCard } from './GmailAppConnectCard';
 import { EvolysSquircleIcon } from './EvolysSquircleIcon';
-import { SeasonalEventInfo } from '../utils/seasonalEvents';
+import {
+  SEASONAL_VARIANTS_BY_EVENT,
+  SeasonalEventInfo,
+  SeasonalVariantPreference,
+  readSeasonalVariantPreference,
+} from '../utils/seasonalEvents';
+import { dispatchSeasonalVariantChange } from './SeasonalDoodleLayer';
 
 interface SettingsViewProps {
   language: AppLanguage;
@@ -89,6 +95,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleSeasonalAnimations,
 }) => {
   const isEn = language === 'en';
+  const [seasonalVariantPref, setSeasonalVariantPref] = useState<SeasonalVariantPreference>(() =>
+    readSeasonalVariantPreference()
+  );
+
+  const handleSelectSeasonalVariant = (pref: SeasonalVariantPreference) => {
+    setSeasonalVariantPref(pref);
+    dispatchSeasonalVariantChange(pref);
+  };
   const [confirmClear, setConfirmClear] = useState(false);
   const [showLegalModal, setShowLegalModal] = useState<'privacy' | 'terms' | null>(null);
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
@@ -588,40 +602,71 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {onToggleSeasonalAnimations && (
-            <div className="p-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <CalendarDays className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
-                <div className="min-w-0">
-                  <p className="text-[13px] font-medium text-[var(--text-primary)]">
-                    {isEn ? 'Seasonal Doodle Animations' : 'Animations saisonnières (Google Doodle)'}
-                  </p>
-                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
-                    {activeSeasonalEvent
-                      ? `${activeSeasonalEvent.title[isEn ? 'en' : 'fr']} · ${activeSeasonalEvent.periodLabel[isEn ? 'en' : 'fr']}`
-                      : isEn
-                        ? 'Activates automatically on holidays & key dates'
-                        : 'S’active automatiquement lors des fêtes et dates clés'}
-                  </p>
+            <div className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <CalendarDays className="w-4 h-4 text-[var(--accent-text)] shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-[13px] font-medium text-[var(--text-primary)]">
+                      {isEn ? 'Seasonal Animations' : 'Animations saisonnières'}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                      {activeSeasonalEvent
+                        ? `${activeSeasonalEvent.title[isEn ? 'en' : 'fr']} · ${activeSeasonalEvent.periodLabel[isEn ? 'en' : 'fr']}`
+                        : isEn
+                          ? 'Activates automatically on holidays & key dates'
+                          : 'S’active automatiquement lors des fêtes et dates clés'}
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={onToggleSeasonalAnimations}
+                  aria-pressed={seasonalAnimationsEnabled}
+                  className={`min-h-[34px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 cursor-pointer ${
+                    seasonalAnimationsEnabled
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {seasonalAnimationsEnabled
+                    ? isEn
+                      ? 'Enabled'
+                      : 'Activées'
+                    : isEn
+                      ? 'Paused'
+                      : 'En pause'}
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={onToggleSeasonalAnimations}
-                aria-pressed={seasonalAnimationsEnabled}
-                className={`min-h-[34px] px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all shrink-0 cursor-pointer ${
-                  seasonalAnimationsEnabled
-                    ? 'bg-[var(--accent)] text-white'
-                    : 'bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                }`}
-              >
-                {seasonalAnimationsEnabled
-                  ? isEn
-                    ? 'Enabled'
-                    : 'Activées'
-                  : isEn
-                    ? 'Paused'
-                    : 'En pause'}
-              </button>
+              {seasonalAnimationsEnabled && activeSeasonalEvent && (
+                <div className="flex flex-wrap items-center gap-1.5 pl-7">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectSeasonalVariant('auto')}
+                    className={`min-h-[30px] px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                      seasonalVariantPref === 'auto'
+                        ? 'bg-[var(--accent)] text-white'
+                        : 'bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {isEn ? 'Auto (daily)' : 'Auto (quotidien)'}
+                  </button>
+                  {SEASONAL_VARIANTS_BY_EVENT[activeSeasonalEvent.id].map((variant, idx) => (
+                    <button
+                      key={variant.id}
+                      type="button"
+                      onClick={() => handleSelectSeasonalVariant(idx as 0 | 1 | 2)}
+                      className={`min-h-[30px] px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                        seasonalVariantPref === idx
+                          ? 'bg-[var(--accent)] text-white'
+                          : 'bg-[var(--bg-grouped)] border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {variant.label[isEn ? 'en' : 'fr']}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </section>

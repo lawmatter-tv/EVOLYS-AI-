@@ -39,8 +39,280 @@ export interface SeasonalEventInfo {
 }
 
 export const SEASONAL_FX_STORAGE_KEY = 'evolys_seasonal_fx_enabled_v1';
+export const SEASONAL_VARIANT_STORAGE_KEY = 'evolys_seasonal_variant_v1';
 export const DEFAULT_FAVICON_HREF = '/favicon.png?v=20261214';
 export const DEFAULT_APPLE_TOUCH_ICON_HREF = '/apple-touch-icon.png?v=20261214';
+
+export type SeasonalVariantMotion = 'fall' | 'rise' | 'drift' | 'twinkle';
+export type SeasonalParticleShape = 'flake' | 'dot' | 'star' | 'heart' | 'petal' | 'ribbon';
+export type SeasonalVariantPreference = 'auto' | 0 | 1 | 2;
+
+export interface SeasonalVariantSpec {
+  id: string;
+  label: {
+    fr: string;
+    en: string;
+  };
+  motion: SeasonalVariantMotion;
+  shapes: SeasonalParticleShape[];
+  colors: string[];
+  particleCount: number;
+  showTopGlow: boolean;
+  topGlowGradient?: string;
+}
+
+export const SEASONAL_VARIANTS_BY_EVENT: Record<SeasonalEventId, SeasonalVariantSpec[]> = {
+  noel: [
+    {
+      id: 'noel_soft_snow',
+      label: { fr: 'Neige douce', en: 'Soft snowfall' },
+      motion: 'fall',
+      shapes: ['flake', 'dot', 'star'],
+      colors: ['#FFFFFF', '#7DD3FC', '#FBBF24'],
+      particleCount: 24,
+      showTopGlow: true,
+      topGlowGradient:
+        'linear-gradient(90deg, #D62828 0%, #FBBF24 25%, #15803D 50%, #38AEFF 75%, #D62828 100%)',
+    },
+    {
+      id: 'noel_aurora_drift',
+      label: { fr: 'Brise polaire', en: 'Polar drift' },
+      motion: 'drift',
+      shapes: ['flake', 'star', 'dot'],
+      colors: ['#E0F2FE', '#34D399', '#FDE68A'],
+      particleCount: 22,
+      showTopGlow: true,
+      topGlowGradient:
+        'linear-gradient(90deg, #0EA5E9 0%, #10B981 35%, #FBBF24 70%, #0EA5E9 100%)',
+    },
+    {
+      id: 'noel_festive_twinkle',
+      label: { fr: 'Lumières de fête', en: 'Holiday lights' },
+      motion: 'twinkle',
+      shapes: ['star', 'dot', 'flake'],
+      colors: ['#FBBF24', '#F87171', '#FFFFFF', '#34D399'],
+      particleCount: 20,
+      showTopGlow: true,
+      topGlowGradient:
+        'linear-gradient(90deg, #D62828 0%, #F59E0B 50%, #15803D 100%)',
+    },
+  ],
+  nouvel_an: [
+    {
+      id: 'ny_star_rise',
+      label: { fr: 'Étincelles montantes', en: 'Rising sparkles' },
+      motion: 'rise',
+      shapes: ['star', 'dot'],
+      colors: ['#F59E0B', '#38BDF8', '#FDE68A'],
+      particleCount: 24,
+      showTopGlow: true,
+      topGlowGradient: 'linear-gradient(90deg, #F59E0B 0%, #38BDF8 50%, #FDE68A 100%)',
+    },
+    {
+      id: 'ny_confetti_fall',
+      label: { fr: 'Pluie de rubans', en: 'Ribbon confetti' },
+      motion: 'fall',
+      shapes: ['ribbon', 'star', 'dot'],
+      colors: ['#FBBF24', '#007AFF', '#FFFFFF', '#34D399'],
+      particleCount: 26,
+      showTopGlow: false,
+    },
+    {
+      id: 'ny_midnight_glow',
+      label: { fr: 'Éclat minuit', en: 'Midnight shimmer' },
+      motion: 'twinkle',
+      shapes: ['star', 'dot'],
+      colors: ['#FDE68A', '#F59E0B', '#38BDF8'],
+      particleCount: 20,
+      showTopGlow: true,
+      topGlowGradient: 'linear-gradient(90deg, #007AFF 0%, #F59E0B 50%, #007AFF 100%)',
+    },
+  ],
+  saint_valentin: [
+    {
+      id: 'val_hearts_rise',
+      label: { fr: 'Envolée de cœurs', en: 'Rising hearts' },
+      motion: 'rise',
+      shapes: ['heart', 'petal'],
+      colors: ['#E11D48', '#FB7185', '#FDA4AF'],
+      particleCount: 22,
+      showTopGlow: false,
+    },
+    {
+      id: 'val_petal_drift',
+      label: { fr: 'Pluie de pétales', en: 'Petal breeze' },
+      motion: 'drift',
+      shapes: ['petal', 'heart'],
+      colors: ['#FB7185', '#F43F5E', '#FECDD3'],
+      particleCount: 24,
+      showTopGlow: false,
+    },
+    {
+      id: 'val_gentle_pulse',
+      label: { fr: 'Halo corail', en: 'Coral glow' },
+      motion: 'twinkle',
+      shapes: ['heart', 'dot'],
+      colors: ['#E11D48', '#FDA4AF', '#FFFFFF'],
+      particleCount: 18,
+      showTopGlow: true,
+      topGlowGradient: 'linear-gradient(90deg, #FB7185 0%, #E11D48 50%, #FDA4AF 100%)',
+    },
+  ],
+  journee_femme: [
+    {
+      id: 'iwd_constellation',
+      label: { fr: 'Constellation', en: 'Constellation' },
+      motion: 'rise',
+      shapes: ['star', 'petal'],
+      colors: ['#7C3AED', '#EC4899', '#F59E0B'],
+      particleCount: 22,
+      showTopGlow: true,
+      topGlowGradient: 'linear-gradient(90deg, #7C3AED 0%, #EC4899 50%, #F59E0B 100%)',
+    },
+    {
+      id: 'iwd_floral_drift',
+      label: { fr: 'Brise florale', en: 'Floral breeze' },
+      motion: 'drift',
+      shapes: ['petal', 'dot'],
+      colors: ['#EC4899', '#A855F7', '#FBBF24'],
+      particleCount: 24,
+      showTopGlow: false,
+    },
+    {
+      id: 'iwd_radiant_pulse',
+      label: { fr: 'Rayonnement', en: 'Radiant shimmer' },
+      motion: 'twinkle',
+      shapes: ['star', 'dot'],
+      colors: ['#7C3AED', '#EC4899', '#FDE68A'],
+      particleCount: 20,
+      showTopGlow: false,
+    },
+  ],
+  paques: [
+    {
+      id: 'eas_petal_fall',
+      label: { fr: 'Pétales de printemps', en: 'Spring petals' },
+      motion: 'fall',
+      shapes: ['petal', 'dot'],
+      colors: ['#10B981', '#F472B6', '#FBBF24'],
+      particleCount: 22,
+      showTopGlow: false,
+    },
+    {
+      id: 'eas_spring_rise',
+      label: { fr: 'Éclosion douce', en: 'Spring bloom' },
+      motion: 'rise',
+      shapes: ['petal', 'star'],
+      colors: ['#34D399', '#F9A8D4', '#FDE68A'],
+      particleCount: 20,
+      showTopGlow: false,
+    },
+    {
+      id: 'eas_meadow_twinkle',
+      label: { fr: 'Éclats printaniers', en: 'Meadow sparkle' },
+      motion: 'twinkle',
+      shapes: ['dot', 'star'],
+      colors: ['#10B981', '#F472B6', '#FBBF24'],
+      particleCount: 18,
+      showTopGlow: false,
+    },
+  ],
+  fete_travail: [
+    {
+      id: 'may_spring_drift',
+      label: { fr: 'Brin de muguet', en: 'Spring drift' },
+      motion: 'drift',
+      shapes: ['petal', 'dot'],
+      colors: ['#10B981', '#FFFFFF', '#F59E0B'],
+      particleCount: 20,
+      showTopGlow: false,
+    },
+    {
+      id: 'may_meadow_rise',
+      label: { fr: 'Élan positif', en: 'Rising bloom' },
+      motion: 'rise',
+      shapes: ['petal', 'star'],
+      colors: ['#059669', '#34D399', '#FBBF24'],
+      particleCount: 20,
+      showTopGlow: false,
+    },
+    {
+      id: 'may_sunlit_twinkle',
+      label: { fr: 'Clarté de mai', en: 'Sunlit glow' },
+      motion: 'twinkle',
+      shapes: ['dot', 'star'],
+      colors: ['#10B981', '#FDE68A'],
+      particleCount: 18,
+      showTopGlow: false,
+    },
+  ],
+  halloween: [
+    {
+      id: 'hal_autumn_drift',
+      label: { fr: 'Brume d’automne', en: 'Autumn drift' },
+      motion: 'drift',
+      shapes: ['petal', 'star', 'dot'],
+      colors: ['#EA580C', '#A855F7', '#FACC15'],
+      particleCount: 22,
+      showTopGlow: false,
+    },
+    {
+      id: 'hal_lantern_rise',
+      label: { fr: 'Lanternes célestes', en: 'Rising lanterns' },
+      motion: 'rise',
+      shapes: ['dot', 'star'],
+      colors: ['#F97316', '#FACC15', '#7C3AED'],
+      particleCount: 20,
+      showTopGlow: true,
+      topGlowGradient: 'linear-gradient(90deg, #EA580C 0%, #7C3AED 50%, #FACC15 100%)',
+    },
+    {
+      id: 'hal_moon_twinkle',
+      label: { fr: 'Nuit étoilée', en: 'Starlit night' },
+      motion: 'twinkle',
+      shapes: ['star', 'dot'],
+      colors: ['#FACC15', '#A855F7', '#EA580C'],
+      particleCount: 20,
+      showTopGlow: false,
+    },
+  ],
+};
+
+export function readSeasonalVariantPreference(): SeasonalVariantPreference {
+  try {
+    const raw = localStorage.getItem(SEASONAL_VARIANT_STORAGE_KEY);
+    if (raw === '0' || raw === '1' || raw === '2') {
+      return Number(raw) as 0 | 1 | 2;
+    }
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function writeSeasonalVariantPreference(pref: SeasonalVariantPreference): void {
+  try {
+    localStorage.setItem(SEASONAL_VARIANT_STORAGE_KEY, String(pref));
+  } catch {
+    // Ignore storage unavailability
+  }
+}
+
+export function resolveSeasonalVariant(
+  eventId: SeasonalEventId,
+  preference: SeasonalVariantPreference = 'auto',
+  now: Date = new Date()
+): SeasonalVariantSpec {
+  const list = SEASONAL_VARIANTS_BY_EVENT[eventId];
+  if (preference !== 'auto' && list[preference]) {
+    return list[preference];
+  }
+  const dayStart = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const yearStart = Date.UTC(now.getFullYear(), 0, 1);
+  const dayOfYear = Math.floor((dayStart - yearStart) / 86_400_000);
+  const idx = ((dayOfYear % list.length) + list.length) % list.length;
+  return list[idx];
+}
 
 /**
  * Computes Gregorian Easter Sunday for a given year using the Anonymous Gregorian Computus.
