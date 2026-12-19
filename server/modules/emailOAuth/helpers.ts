@@ -201,7 +201,8 @@ export function parseCookieHeader(headerValue: string | undefined): Record<strin
 
 export function sanitizeEmailAddress(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
-  const clean = raw.replace(/[\r\n\0]+/g, '').trim();
+  if (/[\r\n\0]/.test(raw)) return null;
+  const clean = raw.trim();
   if (!clean || clean.length > 200) return null;
   return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean) ? clean : null;
 }

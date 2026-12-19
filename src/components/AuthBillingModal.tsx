@@ -684,11 +684,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         return;
       }
 
-      // Honest setup guidance when Clerk keys are not yet injected in env / Vercel
+      // Friendly message when social sign-in is not yet activated in this environment
       setError(
         isEn
-          ? `${provider === 'google' ? 'Google' : 'Apple'} sign-in via Clerk (app_3Nd0iKm6tvElo7i7zPvUQl398I7) activates as soon as VITE_CLERK_PUBLISHABLE_KEY & CLERK_SECRET_KEY are set in your environment. You can already sign in with your email or phone below — MongoDB saves everything.`
-          : `La connexion ${provider === 'google' ? 'Google' : 'Apple'} via Clerk (app_3Nd0iKm6tvElo7i7zPvUQl398I7) s’active dès que VITE_CLERK_PUBLISHABLE_KEY et CLERK_SECRET_KEY sont renseignées dans vos variables d’environnement. En attendant, connectez-vous par e-mail ou téléphone ci-dessous : vos données MongoDB sont conservées.`
+          ? `${provider === 'google' ? 'Google' : 'Apple'} sign-in is not yet activated here. You can sign in right now with your email or phone below — all your data is saved.`
+          : `La connexion ${provider === 'google' ? 'Google' : 'Apple'} sera activée très bientôt. En attendant, connectez-vous par e-mail ou téléphone ci-dessous : toutes vos données sont conservées.`
       );
     } catch (err) {
       setError(

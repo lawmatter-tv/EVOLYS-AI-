@@ -38,6 +38,9 @@ export function createPlatformCoreRouter(deps: PlatformCoreRouterDeps) {
         m3FreeJobPostings: 'ready',
         m4NativeAts: 'ready',
         m5PaystackAtsBilling: 'ready',
+        m6EmailOAuth: 'ready',
+        m7HrIntegrations: 'ready',
+        m8SeasonalAnimations: 'ready',
       },
     });
   });

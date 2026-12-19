@@ -258,8 +258,6 @@ export const EmailOAuthConnectionsCard: React.FC<EmailOAuthConnectionsCardProps>
 
   const inputClass =
     'w-full min-h-[38px] px-3 py-2 text-xs rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] placeholder:text-[var(--text-tertiary)] focus:outline-none focus:ring-2 focus:ring-blue-500/40';
-  const runtimeCallbackUri =
-    typeof window !== 'undefined' ? `${window.location.origin}/auth/microsoft/callback` : '';
 
   return (
     <section className="tg-group p-4 sm:p-5 space-y-5">
@@ -385,8 +383,8 @@ export const EmailOAuthConnectionsCard: React.FC<EmailOAuthConnectionsCardProps>
                 <span className="text-[11px] text-[var(--text-tertiary)]">
                   {outlookStatus?.configured === false
                     ? isEn
-                      ? 'Pending server config'
-                      : 'Configuration requise'
+                      ? 'Available soon'
+                      : 'Bientôt disponible'
                     : isEn
                       ? 'Not connected'
                       : 'Non connecté'}
@@ -398,17 +396,12 @@ export const EmailOAuthConnectionsCard: React.FC<EmailOAuthConnectionsCardProps>
                 ? outlookStatus.email || outlookStatus.displayName || (isEn ? 'Connected account' : 'Compte connecté')
                 : outlookStatus?.configured === false
                   ? isEn
-                    ? 'Add MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET on the server to activate Outlook sign-in.'
-                    : 'Renseignez MICROSOFT_CLIENT_ID et MICROSOFT_CLIENT_SECRET côté serveur pour activer Outlook.'
+                    ? 'Outlook connection will appear here automatically once activated by the administrator.'
+                    : 'La connexion Outlook s’activera automatiquement dès sa validation par l’administrateur.'
                   : isEn
                     ? 'Connect your Microsoft account to create Outlook drafts and send confirmed applications.'
                     : 'Connectez votre compte Microsoft pour créer des brouillons et envoyer vos candidatures après confirmation.'}
             </p>
-            {outlookStatus?.configured === false && runtimeCallbackUri && (
-              <p className="text-[11px] text-[var(--text-tertiary)] font-mono break-all">
-                Callback : {runtimeCallbackUri}
-              </p>
-            )}
             {outlookError && (
               <p role="alert" className="text-xs text-rose-700 dark:text-rose-300">
                 {outlookError}
