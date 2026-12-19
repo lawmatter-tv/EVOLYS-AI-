@@ -1079,4 +1079,250 @@ export interface OnlineFreelanceJobItem {
   source: string;
 }
 
+// ---------------------------------------------------------------------------
+// Module M1 — Dual-Account, Company Organizations, RBAC & ATS Foundations
+// (Strictly additive types; zero impact on legacy candidate models)
+// ---------------------------------------------------------------------------
+
+export type AccountCategory = 'candidate' | 'business';
+
+export type OrgMemberRole =
+  | 'owner'
+  | 'admin'
+  | 'hr_manager'
+  | 'recruiter'
+  | 'collaborator';
+
+export type OrgPermission =
+  | 'org:read'
+  | 'org:update'
+  | 'org:delete'
+  | 'org:verify_submit'
+  | 'org:billing_read'
+  | 'org:billing_manage'
+  | 'org:audit_read'
+  | 'members:read'
+  | 'members:invite'
+  | 'members:manage_roles'
+  | 'members:remove'
+  | 'jobs:read'
+  | 'jobs:create'
+  | 'jobs:update'
+  | 'jobs:manage_status'
+  | 'jobs:duplicate'
+  | 'applications:read_basic'
+  | 'applications:read_full'
+  | 'applications:manage_stage'
+  | 'applications:notes_read'
+  | 'applications:notes_write'
+  | 'applications:interviews_manage'
+  | 'ats:analytics_read'
+  | 'ats:export'
+  | 'integrations:manage';
+
+export type OrgVerificationStatus =
+  | 'pending'
+  | 'under_review'
+  | 'verified'
+  | 'rejected'
+  | 'suspended';
+
+export type OrgAtsFeature =
+  | 'job:create'
+  | 'job:edit'
+  | 'job:suspend'
+  | 'job:close'
+  | 'job:duplicate'
+  | 'application:receive'
+  | 'application:list_basic'
+  | 'application:view_basic'
+  | 'ats:cv_parsing'
+  | 'ats:explainable_matching'
+  | 'ats:ranking'
+  | 'ats:custom_pipeline'
+  | 'ats:team_collaboration'
+  | 'ats:internal_notes'
+  | 'ats:interviews'
+  | 'ats:analytics'
+  | 'ats:exports'
+  | 'integrations:api'
+  | 'integrations:webhooks';
+
+export type OrgSubscriptionStatus =
+  | 'none'
+  | 'active'
+  | 'past_due'
+  | 'grace'
+  | 'expired'
+  | 'canceled';
+
+export interface OrganizationRecord {
+  id: string;
+  slug: string;
+  ownerUid: string;
+  legalName: string;
+  tradeName?: string;
+  sector: string;
+  description?: string;
+  address?: string;
+  country: string;
+  website?: string;
+  businessEmail: string;
+  businessPhone?: string;
+  logoUrl?: string;
+  representativeName: string;
+  representativeTitle?: string;
+  verificationStatus: OrgVerificationStatus;
+  verificationNote?: string;
+  status: 'active' | 'suspended' | 'archived';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrgMemberRecord {
+  id: string;
+  orgId: string;
+  uid?: string;
+  email?: string;
+  role: OrgMemberRole;
+  permissions?: Partial<Record<OrgPermission, boolean>>;
+  status: 'invited' | 'active' | 'suspended' | 'removed';
+  invitedByUid?: string;
+  inviteTokenHash?: string;
+  joinedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type JobPostingStatus = 'draft' | 'published' | 'suspended' | 'closed';
+
+export interface JobPostingRecord {
+  id: string;
+  orgId: string;
+  createdByUid: string;
+  title: string;
+  opportunityType: 'job' | 'internship' | 'scholarship' | 'training' | 'program' | 'contest';
+  sector: string;
+  description: string;
+  location: string;
+  country: string;
+  remoteMode: 'onsite' | 'hybrid' | 'remote';
+  contractType?: string;
+  experienceLevel?: string;
+  requiredSkills: string[];
+  preferredSkills: string[];
+  languages: string[];
+  deadlineAt?: string;
+  status: JobPostingStatus;
+  publishedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type AtsPipelineStage =
+  | 'new'
+  | 'screening'
+  | 'shortlisted'
+  | 'interview'
+  | 'offer'
+  | 'hired'
+  | 'rejected';
+
+export interface AtsScoreCriterion {
+  criterion: string;
+  score: number;
+  weight: number;
+  explanation: string;
+}
+
+export interface AtsScoreBreakdown {
+  overallScore: number;
+  criteria: AtsScoreCriterion[];
+  matchedSkills: string[];
+  missingSkills: string[];
+  generatedAt: string;
+  humanDecisionRequired: true;
+}
+
+export interface AtsApplicationRecord {
+  id: string;
+  orgId: string;
+  jobId: string;
+  candidateUid?: string;
+  candidateName: string;
+  candidateEmail: string;
+  candidatePhone?: string;
+  coverLetterText?: string;
+  parsedCvSummary?: string;
+  stage: AtsPipelineStage;
+  scoreBreakdown?: AtsScoreBreakdown;
+  source: 'native_evolys' | 'relay_import' | 'manual_entry';
+  assignedRecruiterUid?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AtsInternalNoteRecord {
+  id: string;
+  orgId: string;
+  applicationId: string;
+  authorUid: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface AtsInterviewRecord {
+  id: string;
+  orgId: string;
+  applicationId: string;
+  jobId: string;
+  scheduledAt: string;
+  durationMinutes: number;
+  mode: 'video' | 'onsite' | 'phone';
+  locationOrLink?: string;
+  interviewerUids: string[];
+  status: 'scheduled' | 'completed' | 'canceled';
+  feedbackSummary?: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OrgSubscriptionRecord {
+  id: string;
+  orgId: string;
+  provider: 'paystack';
+  planCode?: string;
+  planLabel?: string;
+  status: OrgSubscriptionStatus;
+  enabledFeatures?: OrgAtsFeature[];
+  currentPeriodStart?: string;
+  currentPeriodEnd?: string;
+  gracePeriodEnd?: string;
+  paystackCustomerCode?: string;
+  paystackSubscriptionCode?: string;
+  paystackReference?: string;
+  updatedAt: string;
+}
+
+export interface OrgAuditLogRecord {
+  id: string;
+  orgId: string;
+  actorUid: string;
+  action: string;
+  resourceType:
+    | 'organization'
+    | 'member'
+    | 'job'
+    | 'application'
+    | 'note'
+    | 'interview'
+    | 'subscription'
+    | 'integration';
+  resourceId?: string;
+  meta?: Record<string, unknown>;
+  createdAt: string;
+}
+
+
 

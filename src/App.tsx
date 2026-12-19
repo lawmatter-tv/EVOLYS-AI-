@@ -98,6 +98,7 @@ import { NotificationsCenter } from './components/NotificationsCenter';
 import { ProfileEditorModal } from './components/ProfileEditorModal';
 import { AdminDashboard } from './components/AdminDashboard';
 import { BusinessWorkspaceView } from './components/BusinessWorkspaceView';
+import { CompanyWorkspaceView } from './components/org/CompanyWorkspaceView';
 import { RecruiterFeedbackView } from './components/RecruiterFeedbackView';
 import { SkillAcademyView } from './components/SkillAcademyView';
 import { PromoTasksHub } from './components/PromoTasksHub';
@@ -148,6 +149,7 @@ type MainView =
   | 'freelance'
   | 'missions'
   | 'boutique'
+  | 'company'
   | 'business'
   | 'settings'
   | 'admin';
@@ -1044,6 +1046,7 @@ export default function App() {
         'freelance',
         'missions',
         'boutique',
+        'company',
         'business',
         'settings',
         'admin',
@@ -3001,6 +3004,7 @@ export default function App() {
                   }}
                   aria-expanded={openNavDropdown === 'more'}
                   className={`min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeView === 'company' ||
                     activeView === 'business' ||
                     activeView === 'boutique' ||
                     activeView === 'missions' ||
@@ -3018,6 +3022,7 @@ export default function App() {
                     <Ani1NavGlyph
                       kind="menu"
                       active={
+                        activeView === 'company' ||
                         activeView === 'business' ||
                         activeView === 'boutique' ||
                         activeView === 'missions' ||
@@ -3087,13 +3092,24 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
+                        navigateToView('company');
+                        setOpenNavDropdown(null);
+                      }}
+                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                    >
+                      <EvolysSquircleIcon variant="building" tone="blue" size="xs" />
+                      {isEn ? 'Company Workspace' : 'Espace Entreprise'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         navigateToView('business');
                         setOpenNavDropdown(null);
                       }}
                       className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
                     >
                       <EvolysSquircleIcon variant="building" tone="purple" size="xs" />
-                      {isEn ? 'Business Workspace' : 'Espace Business'}
+                      {isEn ? 'Business Agency (CV)' : 'Espace Business (CV)'}
                     </button>
                     <button
                       type="button"
@@ -3332,6 +3348,7 @@ export default function App() {
                         academy: 'Training',
                         scholarships: 'Scholarships',
                         freelance: 'Freelance',
+                        company: 'Company',
                         business: 'Business',
                         boutique: 'Boutique',
                         missions: 'Missions',
@@ -3348,6 +3365,7 @@ export default function App() {
                         academy: 'Formation',
                         scholarships: 'Bourses',
                         freelance: 'Freelance',
+                        company: 'Entreprise',
                         business: 'Business',
                         boutique: 'Boutique',
                         missions: 'Missions',
@@ -3372,7 +3390,8 @@ export default function App() {
                       academy: 'Training & Languages',
                       scholarships: 'Scholarships Directory',
                       freelance: 'Freelance & Missions',
-                      business: 'Business Workspace',
+                      company: 'Company Workspace',
+                      business: 'Business Agency (CV)',
                       boutique: 'EVOLYS Boutique',
                       missions: 'Promo Missions',
                       settings: 'Settings & Profile',
@@ -3388,7 +3407,8 @@ export default function App() {
                       academy: 'Formation & Langues',
                       scholarships: 'Bourses d’études',
                       freelance: 'Freelance & Missions',
-                      business: 'Espace Business',
+                      company: 'Espace Entreprise',
+                      business: 'Espace Business (CV)',
                       boutique: 'Boutique EVOLYS',
                       missions: 'Missions EVOLYS',
                       settings: 'Paramètres',
@@ -3839,6 +3859,16 @@ export default function App() {
                   />
                 )}
 
+                {activeView === 'company' && (
+                  <CompanyWorkspaceView
+                    key={`company-${currentUser.uid}`}
+                    language={language}
+                    currentUser={currentUser}
+                    bearerToken={otpBearerToken}
+                    onBackToCandidate={() => navigateToView('import')}
+                  />
+                )}
+
                 {activeView === 'business' && (
                   <BusinessWorkspaceView
                     key={`business-${currentUser.uid}`}
@@ -4052,6 +4082,7 @@ export default function App() {
                   activeView === 'drafts' ||
                   activeView === 'missions' ||
                   activeView === 'boutique' ||
+                  activeView === 'company' ||
                   activeView === 'business' ||
                   activeView === 'settings' ||
                   activeView === 'admin',
@@ -4255,8 +4286,15 @@ export default function App() {
                       run: () => navigateToView('boutique'),
                     },
                     {
+                      id: 'company' as const,
+                      label: isEn ? 'Company Workspace' : 'Espace Entreprise',
+                      variant: 'building' as const,
+                      tone: 'blue' as const,
+                      run: () => navigateToView('company'),
+                    },
+                    {
                       id: 'business' as const,
-                      label: isEn ? 'Business Agency' : 'Espace Business',
+                      label: isEn ? 'Business Agency (CV)' : 'Espace Business (CV)',
                       variant: 'building' as const,
                       tone: 'purple' as const,
                       run: () => navigateToView('business'),

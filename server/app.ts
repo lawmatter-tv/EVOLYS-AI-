@@ -70,6 +70,10 @@ import {
   CLIENT_SUPPORT_EMAIL,
   computeOptimisticRadarScores,
 } from './dossierBuilder.js';
+import { ensureB2BIndexes } from './db/mongo.js';
+import { createPlatformCoreRouter } from './modules/core/router.js';
+import { createOrganizationsRouter } from './modules/orgs/router.js';
+import { createJobsRouter } from './modules/jobs/router.js';
 import {
   generateVapidKeys,
   PushSubscriptionRecord,
@@ -1310,6 +1314,7 @@ async function ensureMongoIndexes(db: Db): Promise<void> {
       db.collection('evolys_workspaces').createIndex({ updated_at: -1 }, { background: true }),
       db.collection('evolys_activity_logs').createIndex({ uid: 1, createdAt: -1 }, { background: true }),
     ]);
+    await ensureB2BIndexes(db);
   } catch {
     // Non-fatal: existing Atlas tiers or legacy indexes may already exist
   }
@@ -6405,7 +6410,9 @@ export function createApiApp() {
       message: 'Trop de requêtes envoyées en peu de temps. Veuillez patienter quelques secondes.',
       skip: (req) =>
         req.path === '/health' ||
+        req.path === '/platform/health' ||
         req.path === '/events/stream' ||
+        req.path === '/billing/paystack-webhook' ||
         req.path === '/paystack/webhook',
     })
   );
@@ -17088,6 +17095,32 @@ ${previousSubject ? `Ne répète surtout pas ce titre précédent et propose une
       launchLabel: 'Dimanche 29 Mai',
     });
   });
+
+  // Module M1 — Modular B2B/ATS core router (additive, non-destructive)
+  app.use(
+    '/api',
+    createPlatformCoreRouter({
+      requireBearerAuth: requireBearerAuth as express.RequestHandler,
+      appVersion: APP_VERSION,
+    })
+  );
+
+  // Module M2 — Company organizations, verification & multi-role RBAC router
+  app.use(
+    '/api',
+    createOrganizationsRouter({
+      requireBearerAuth: requireBearerAuth as express.RequestHandler,
+      requireAdminAuth: requireAdminAuth as express.RequestHandler,
+    })
+  );
+
+  // Module M3 — Free company job postings & candidate native discovery/apply router
+  app.use(
+    '/api',
+    createJobsRouter({
+      requireBearerAuth: requireBearerAuth as express.RequestHandler,
+    })
+  );
 
   // Start background 10-minute auto-dispatch sweep & 06:00 AM daily auto-apply scheduler on long-lived Node servers
   if (!process.env.VERCEL) {

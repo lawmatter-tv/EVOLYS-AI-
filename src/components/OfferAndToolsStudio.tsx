@@ -64,6 +64,7 @@ import {
 import { createDraftViaGmail, sendApplicationViaGmail } from '../utils/gmail';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { CollapsibleSection } from './CollapsibleSection';
+import { NativeJobsSection } from './NativeJobsSection';
 import {
   auth,
   isFirestoreWriteQuotaExhausted,
@@ -1199,6 +1200,15 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
               </button>
             )}
           </div>
+          <NativeJobsSection
+            query={feedQuery}
+            country={userLocality}
+            language={language}
+            structuredCv={resolvedStructuredCv}
+            cvTextForTools={resolvedCvText}
+            bearerToken={bearerToken}
+            onSaveApplication={onSaveApplication}
+          />
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-4 sm:p-6 space-y-5">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
               <div>
