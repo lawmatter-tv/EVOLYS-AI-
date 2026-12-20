@@ -2728,9 +2728,6 @@ export default function App() {
             }}
             className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
           >
-            {activeSeasonalEvent && (
-              <EvolysEmblem size={28} mood="happy" />
-            )}
             {!logoLoadError ? (
               <img
                 src="/assets/aistudio/image_74900d68.png"

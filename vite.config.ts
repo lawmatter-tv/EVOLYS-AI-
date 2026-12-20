@@ -36,19 +36,19 @@ export default defineConfig(() => {
           categories: ['productivity', 'business', 'education'],
           icons: [
             {
-              src: '/pwa-192x192.png?v=20261214',
+              src: '/pwa-192x192.png?v=20261219noel',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png?v=20261214',
+              src: '/pwa-512x512.png?v=20261219noel',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-maskable-512x512.png?v=20261214',
+              src: '/pwa-maskable-512x512.png?v=20261219noel',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

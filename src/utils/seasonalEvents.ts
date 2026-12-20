@@ -40,8 +40,8 @@ export interface SeasonalEventInfo {
 
 export const SEASONAL_FX_STORAGE_KEY = 'evolys_seasonal_fx_enabled_v1';
 export const SEASONAL_VARIANT_STORAGE_KEY = 'evolys_seasonal_variant_v1';
-export const DEFAULT_FAVICON_HREF = '/favicon.png?v=20261214';
-export const DEFAULT_APPLE_TOUCH_ICON_HREF = '/apple-touch-icon.png?v=20261214';
+export const DEFAULT_FAVICON_HREF = '/favicon.png?v=20261219noel';
+export const DEFAULT_APPLE_TOUCH_ICON_HREF = '/apple-touch-icon.png?v=20261219noel';
 
 export type SeasonalVariantMotion = 'fall' | 'rise' | 'drift' | 'twinkle';
 export type SeasonalParticleShape = 'flake' | 'dot' | 'star' | 'heart' | 'petal' | 'ribbon';
@@ -399,8 +399,8 @@ export function getActiveSeasonalEvent(now: Date = new Date()): SeasonalEventInf
         en: 'Merry Christmas · Holiday Edition',
       },
       subtitle: {
-        fr: 'L’esprit des fêtes illumine votre espace carrière avec notre icône et neige interactive.',
-        en: 'Holiday cheer lights up your workspace with our festive emblem and interactive snowfall.',
+        fr: 'L’esprit des fêtes accompagne votre espace carrière avec notre icône de Noël.',
+        en: 'Holiday spirit accompanies your career workspace with our Christmas emblem.',
       },
       cheerMessages: {
         fr: [

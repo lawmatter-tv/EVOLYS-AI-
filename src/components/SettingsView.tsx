@@ -617,7 +617,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {onToggleSeasonalAnimations && (
+          {onToggleSeasonalAnimations && activeSeasonalEvent?.id !== 'noel' && (
             <div className="p-4 space-y-3">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">

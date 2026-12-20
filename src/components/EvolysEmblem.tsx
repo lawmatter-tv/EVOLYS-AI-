@@ -126,7 +126,7 @@ export const EvolysEmblem: React.FC<EvolysEmblemProps> = ({
 
         {/* Noël (Christmas): tilted red Santa hat with white fur brim & pom-pom directly on the EVOLYS icon */}
         {activeEvent === 'noel' && (
-          <g className="evolys-doodle-bob">
+          <g>
             <path
               d="M14.5 17 C19.5 1.5, 39.5 1.5, 49.5 12.5 L40 19 L16 18.5 Z"
               fill="#D62828"

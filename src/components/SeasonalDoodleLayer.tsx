@@ -229,7 +229,7 @@ export const SeasonalAmbientOverlay: React.FC<SeasonalAmbientOverlayProps> = ({
     [activeVariant]
   );
 
-  if (!event || !enabled || !activeVariant || reducedMotion) return null;
+  if (!event || event.id === 'noel' || !enabled || !activeVariant || reducedMotion) return null;
 
   const motionClass =
     activeVariant.motion === 'rise'
@@ -310,7 +310,7 @@ export const SeasonalDoodleCard: React.FC<SeasonalDoodleCardProps> = ({
   const [dismissedBanner, setDismissedBanner] = useState(false);
   const [variantPref, setVariantPref] = useSeasonalVariantPreference();
 
-  if (!event || dismissedBanner) return null;
+  if (!event || event.id === 'noel' || dismissedBanner) return null;
 
   const isEn = language === 'en';
   const cheers = event.cheerMessages[isEn ? 'en' : 'fr'];
