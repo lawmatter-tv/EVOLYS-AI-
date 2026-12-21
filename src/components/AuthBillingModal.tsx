@@ -173,6 +173,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     googleOAuthConfigured: boolean;
     appleOAuthConfigured: boolean;
     supabaseConfigured: boolean;
+    persistentStorageReady: boolean;
     passwordResetEmailConfigured: boolean;
   }>({
     clerkConfigured: false,
@@ -180,6 +181,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     googleOAuthConfigured: false,
     appleOAuthConfigured: false,
     supabaseConfigured: false,
+    persistentStorageReady: true,
     passwordResetEmailConfigured: false,
   });
 
@@ -211,6 +213,7 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
             googleOAuthConfigured: Boolean(res.googleOAuthConfigured),
             appleOAuthConfigured: Boolean(res.appleOAuthConfigured),
             supabaseConfigured: Boolean(res.supabaseConfigured),
+            persistentStorageReady: res.persistentStorageReady !== false,
             passwordResetEmailConfigured: Boolean(res.passwordResetEmailConfigured),
           })
         )
@@ -248,9 +251,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
       );
       await onOtpLoginSuccess(res.user, res.token, true);
       setNotice(
-        isEn
-          ? 'Account created! Your full 100% free EVOLYS access is active.'
-          : 'Compte créé ! Votre accès complet et 100 % gratuit à EVOLYS est actif.'
+        res.storageWarning
+          ? res.storageWarning
+          : isEn
+            ? 'Account created! Your full EVOLYS access is active.'
+            : 'Compte créé ! Votre accès EVOLYS est actif.'
       );
     } catch (err) {
       const status = (err as { status?: number })?.status;
@@ -1117,6 +1122,17 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     </p>
                   </div>
                 </div>
+
+                {!authProviders.persistentStorageReady && (
+                  <div
+                    role="status"
+                    className="rounded-xl border border-amber-300/70 bg-amber-50/90 dark:border-amber-700/60 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed"
+                  >
+                    {isEn
+                      ? 'Temporary preview storage: the permanent database is not yet connected here, so accounts created in this preview may be cleared after a restart or reinstall.'
+                      : 'Stockage temporaire : la base de données permanente n’est pas encore connectée ici. Les comptes créés sur cet aperçu peuvent être effacés après redémarrage ou réinstallation.'}
+                  </div>
+                )}
 
                 {/* Connexion rapide Google & Apple via Clerk (synchronisée avec MongoDB) */}
                 {authMode !== 'forgot' && (

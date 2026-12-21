@@ -244,12 +244,32 @@ function resolveSessionSecrets(): {
     }
   }
 
+  // Stable key anchored strictly to persistence/master secrets so adding Clerk, Paystack, or Gemini keys
+  // NEVER rotates SESSION_SECRET or breaks existing cookies / encrypted vaults!
+  const stableCoreAnchor = (
+    process.env.EVOLYS_CLOUD_MASTER_KEY ||
+    process.env.AUTH_SESSION_SECRET ||
+    process.env.MONGODB_URI ||
+    process.env.MONGO_URL ||
+    ''
+  ).trim();
+  const stableCoreSessionKey =
+    stableCoreAnchor.length >= 16
+      ? crypto
+          .createHmac('sha256', 'evolys-core-session-v4')
+          .update(stableCoreAnchor)
+          .digest('hex')
+      : '';
+
   const primary =
     envSecret.length >= 16
       ? envSecret
-      : derivedPrivateServerKey || fileSecret || crypto.randomBytes(32).toString('hex');
+      : stableCoreSessionKey || derivedPrivateServerKey || fileSecret || crypto.randomBytes(32).toString('hex');
 
   sessionAccepted.add(primary);
+  if (stableCoreSessionKey) {
+    sessionAccepted.add(stableCoreSessionKey);
+  }
   if (derivedPrivateServerKey) {
     sessionAccepted.add(derivedPrivateServerKey);
   }
@@ -1367,6 +1387,57 @@ function getCloudPersistenceDriverStatus(): CloudPersistenceDriverName {
   return (parts.length > 0 ? parts.join('+') : 'disk_only') as CloudPersistenceDriverName;
 }
 
+function isProductionRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+}
+
+async function persistSingleUserToMongoDirect(user: ServerUserRecord): Promise<{ ok: boolean; error?: string }> {
+  const mongo = getMongoConfig();
+  if (!mongo.configured) return { ok: false, error: 'MONGODB_NOT_CONFIGURED' };
+  try {
+    const db = await getMongoDb();
+    if (!db) return { ok: false, error: 'MONGODB_UNAVAILABLE' };
+    const nowIso = new Date().toISOString();
+    const cleanU: ServerUserRecord = {
+      ...user,
+      email: (user.email || '').trim().toLowerCase(),
+      identifierKey: (user.identifierKey || user.email || user.phone || user.uid).trim().toLowerCase(),
+      photoDataUrl: user.photoDataUrl && user.photoDataUrl.length <= 24000 ? user.photoDataUrl : '',
+    };
+    const phoneDigits = String(cleanU.phone || '').replace(/\D/g, '');
+    const lastDigits = phoneDigits.length >= 8 ? phoneDigits.slice(-8) : phoneDigits;
+    await db.collection<{ _id: string }>('evolys_users').updateOne(
+      { _id: cleanU.uid },
+      {
+        $set: {
+          uid: cleanU.uid,
+          email: cleanU.email,
+          phone: cleanU.phone || '',
+          identifier_key: cleanU.identifierKey,
+          last_digits: lastDigits,
+          first_name: cleanU.firstName || '',
+          last_name: cleanU.lastName || '',
+          locality: cleanU.locality || "Côte d'Ivoire",
+          auth_source: cleanU.authSource || (cleanU.passwordHash ? 'password' : 'oauth'),
+          verified: Boolean(cleanU.verified),
+          clerk_user_id: cleanU.clerkUserId || undefined,
+          password_hash: cleanU.passwordHash || undefined,
+          salt: cleanU.salt || undefined,
+          plan: cleanU.plan || 'free',
+          subscription_status: cleanU.subscriptionStatus || 'active',
+          created_at: cleanU.createdAt || nowIso,
+          payload_encrypted: encryptCloudRecord(cleanU),
+          updated_at: nowIso,
+        },
+      },
+      { upsert: true }
+    );
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'MONGODB_WRITE_FAILED' };
+  }
+}
+
 function encryptCloudRecord(data: unknown): string {
   const compressed = zlib.deflateRawSync(Buffer.from(JSON.stringify(data), 'utf8'));
   const iv = crypto.randomBytes(12);
@@ -2118,6 +2189,8 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
         locality?: string;
         auth_source?: string;
         clerk_user_id?: string;
+        password_hash?: string;
+        salt?: string;
         plan?: string;
         subscription_status?: string;
         legacy_plan?: string;
@@ -2136,6 +2209,15 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
       let rec: ServerUserRecord | null = null;
       if (doc.payload_encrypted) {
         rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
+      }
+      if (rec) {
+        // Recover scrypt password hash/salt from direct columns if missing inside decrypted payload
+        if (!rec.passwordHash && doc.password_hash) {
+          rec.passwordHash = String(doc.password_hash);
+        }
+        if (!rec.salt && doc.salt) {
+          rec.salt = String(doc.salt);
+        }
       }
       if (!rec && (doc.uid || doc._id)) {
         // Non-destructive metadata fallback if encryption secret rotated
@@ -2162,8 +2244,8 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
           email: String(doc.email || '').trim().toLowerCase(),
           phone: String(doc.phone || '').trim(),
           identifierKey: String(doc.identifier_key || doc.email || doc.phone || fallbackUid).toLowerCase(),
-          passwordHash: '',
-          salt: '',
+          passwordHash: String(doc.password_hash || ''),
+          salt: String(doc.salt || ''),
           verified: doc.verified !== false,
           locality: String(doc.locality || "Côte d'Ivoire").slice(0, 120),
           plan: safePlan,
@@ -2328,17 +2410,65 @@ async function hydrateMissingUserFromCloudByIdentifier(
           orFilters.push({ phone: norm.canonicalKey });
         }
         const docs = await db
-          .collection<{ payload_encrypted?: string }>('evolys_users')
+          .collection<{
+            _id: string;
+            uid?: string;
+            email?: string;
+            phone?: string;
+            identifier_key?: string;
+            first_name?: string;
+            last_name?: string;
+            locality?: string;
+            auth_source?: string;
+            clerk_user_id?: string;
+            password_hash?: string;
+            salt?: string;
+            plan?: string;
+            subscription_status?: string;
+            legacy_plan?: string;
+            legacy_subscription_status?: string;
+            verified?: boolean;
+            created_at?: string;
+            payload_encrypted?: string;
+          }>('evolys_users')
           .find({ $or: orFilters })
           .limit(10)
           .toArray();
         let mergedMongo = false;
         for (const doc of docs) {
+          let rec: ServerUserRecord | null = null;
           if (doc.payload_encrypted) {
-            const rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
-            if (rec && mergeSingleUserIntoStore(store, rec)) {
-              mergedMongo = true;
-            }
+            rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
+          }
+          if (rec) {
+            if (!rec.passwordHash && doc.password_hash) rec.passwordHash = String(doc.password_hash);
+            if (!rec.salt && doc.salt) rec.salt = String(doc.salt);
+          }
+          if (!rec && (doc.uid || doc._id)) {
+            const fallbackUid = String(doc.uid || doc._id).trim();
+            const nowIso = new Date().toISOString();
+            rec = {
+              uid: fallbackUid,
+              firstName: String(doc.first_name || 'Membre').slice(0, 100),
+              lastName: String(doc.last_name || 'EVOLYS').slice(0, 100),
+              email: String(doc.email || '').trim().toLowerCase(),
+              phone: String(doc.phone || '').trim(),
+              identifierKey: String(doc.identifier_key || doc.email || doc.phone || fallbackUid).toLowerCase(),
+              passwordHash: String(doc.password_hash || ''),
+              salt: String(doc.salt || ''),
+              verified: doc.verified !== false,
+              locality: String(doc.locality || "Côte d'Ivoire").slice(0, 120),
+              plan: 'free',
+              subscriptionStatus: 'active',
+              clerkUserId: doc.clerk_user_id ? String(doc.clerk_user_id) : undefined,
+              authSource: doc.auth_source ? String(doc.auth_source) : undefined,
+              trialStartedAt: String(doc.created_at || nowIso),
+              trialEndsAt: String(doc.created_at || nowIso),
+              createdAt: String(doc.created_at || nowIso),
+            };
+          }
+          if (rec && mergeSingleUserIntoStore(store, rec)) {
+            mergedMongo = true;
           }
         }
         if (mergedMongo) {
@@ -2739,18 +2869,7 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
         if (!db) return;
         const nowIso = new Date().toISOString();
 
-        await db.collection<{ _id: string }>('evolys_store_snapshots').updateOne(
-          { _id: 'main' },
-          {
-            $set: {
-              payload_encrypted: encrypted,
-              users_count: Object.keys(store.users || {}).length,
-              updated_at: nowIso,
-            },
-          },
-          { upsert: true }
-        );
-
+        // CRITICAL: Write individual users FIRST so a >16MB snapshot or snapshot failure NEVER drops user accounts!
         const prioritySet = new Set(priorityUserUids || []);
         const allCleanUsers = Object.values(store.users || {}).filter((u) => !isAutomatedTestUserRecord(u));
         const sortByRecency = (a: ServerUserRecord, b: ServerUserRecord) =>
@@ -2764,33 +2883,37 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
           const userOps = prioritizedUsers.map((u) => {
             const cleanU: ServerUserRecord = {
               ...u,
+              email: (u.email || '').trim().toLowerCase(),
+              identifierKey: (u.identifierKey || u.email || u.phone || u.uid).trim().toLowerCase(),
               photoDataUrl: u.photoDataUrl && u.photoDataUrl.length <= 24000 ? u.photoDataUrl : '',
             };
-            const phoneDigits = String(u.phone || '').replace(/\D/g, '');
+            const phoneDigits = String(cleanU.phone || '').replace(/\D/g, '');
             const lastDigits = phoneDigits.length >= 8 ? phoneDigits.slice(-8) : phoneDigits;
             return {
               updateOne: {
-                filter: { _id: u.uid },
+                filter: { _id: cleanU.uid },
                 update: {
                   $set: {
-                    uid: u.uid,
-                    email: (u.email || '').toLowerCase(),
-                    phone: u.phone || '',
-                    identifier_key: (u.identifierKey || u.email || u.phone || u.uid).toLowerCase(),
+                    uid: cleanU.uid,
+                    email: cleanU.email,
+                    phone: cleanU.phone || '',
+                    identifier_key: cleanU.identifierKey,
                     last_digits: lastDigits,
-                    first_name: u.firstName || '',
-                    last_name: u.lastName || '',
-                    locality: u.locality || "Côte d'Ivoire",
-                    auth_source: u.authSource || (u.passwordHash ? 'password' : 'oauth'),
-                    verified: Boolean(u.verified),
-                    clerk_user_id: u.clerkUserId || undefined,
-                    plan: u.plan || 'free',
-                    subscription_status: u.subscriptionStatus || 'active',
-                    legacy_plan: u.plan || 'free',
-                    legacy_subscription_status: u.subscriptionStatus || 'active',
-                    archived_paystack_ref: u.paystackReference || undefined,
-                    archived_stripe_id: u.stripeCustomerId || undefined,
-                    created_at: u.createdAt || nowIso,
+                    first_name: cleanU.firstName || '',
+                    last_name: cleanU.lastName || '',
+                    locality: cleanU.locality || "Côte d'Ivoire",
+                    auth_source: cleanU.authSource || (cleanU.passwordHash ? 'password' : 'oauth'),
+                    verified: Boolean(cleanU.verified),
+                    clerk_user_id: cleanU.clerkUserId || undefined,
+                    password_hash: cleanU.passwordHash || undefined,
+                    salt: cleanU.salt || undefined,
+                    plan: cleanU.plan || 'free',
+                    subscription_status: cleanU.subscriptionStatus || 'active',
+                    legacy_plan: cleanU.plan || 'free',
+                    legacy_subscription_status: cleanU.subscriptionStatus || 'active',
+                    archived_paystack_ref: cleanU.paystackReference || undefined,
+                    archived_stripe_id: cleanU.stripeCustomerId || undefined,
+                    created_at: cleanU.createdAt || nowIso,
                     payload_encrypted: encryptCloudRecord(cleanU),
                     updated_at: nowIso,
                   },
@@ -2804,6 +2927,23 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
               .collection<{ _id: string }>('evolys_users')
               .bulkWrite(userOps.slice(i, i + 500), { ordered: false });
           }
+        }
+
+        // Isolate monolithic snapshot write so BSON 16MB limit never blocks evolys_users / workspaces!
+        try {
+          await db.collection<{ _id: string }>('evolys_store_snapshots').updateOne(
+            { _id: 'main' },
+            {
+              $set: {
+                payload_encrypted: encrypted,
+                users_count: Object.keys(store.users || {}).length,
+                updated_at: nowIso,
+              },
+            },
+            { upsert: true }
+          );
+        } catch (snapErr) {
+          errors.push(`MongoDB snapshot: ${snapErr instanceof Error ? snapErr.message : 'snapshot error'}`);
         }
 
         const wsEntries = Object.entries(store.workspaces || {})
@@ -6578,11 +6718,22 @@ export function createApiApp() {
       const now = new Date();
       const nowIso = now.toISOString();
 
+      const driver = getCloudPersistenceDriverStatus();
+      const persistentStorageReady = driver !== 'disk_only';
+      if (!persistentStorageReady && isProductionRuntime()) {
+        res.status(503).json({
+          error:
+            'La base de données permanente n’est pas encore connectée sur ce serveur. Ajoutez votre adresse MongoDB (MONGODB_URI) dans les paramètres d’hébergement pour enregistrer les comptes définitivement.',
+          code: 'DATABASE_NOT_CONFIGURED',
+        });
+        return;
+      }
+
       const newUser: ServerUserRecord = {
         uid,
         firstName: cleanFirst.slice(0, 100),
         lastName: cleanLast.slice(0, 100),
-        email: isEmail ? cleanId.slice(0, 200) : '',
+        email: isEmail ? cleanId.toLowerCase().slice(0, 200) : '',
         phone: isEmail ? '' : cleanId.slice(0, 40),
         identifierKey,
         passwordHash,
@@ -6612,7 +6763,23 @@ export function createApiApp() {
         'import'
       );
       writeStore(store);
+
+      const directMongoWrite = getMongoConfig().configured
+        ? await persistSingleUserToMongoDirect(newUser)
+        : { ok: false as const };
       await flushStoreToCloud(store, [uid]);
+
+      if (getMongoConfig().configured && !directMongoWrite.ok && lastCloudSyncError) {
+        console.error('[EVOLYS Auth] Échec sauvegarde compte MongoDB:', directMongoWrite.error || lastCloudSyncError);
+        if (isProductionRuntime()) {
+          res.status(503).json({
+            error:
+              'Impossible d’enregistrer votre compte dans la base permanente pour le moment. Vérifiez la connexion MongoDB puis réessayez.',
+            code: 'DATABASE_WRITE_FAILED',
+          });
+          return;
+        }
+      }
 
       emitAdminEvent('admin_user_registered', {
         uid,
@@ -6627,6 +6794,11 @@ export function createApiApp() {
         verified: true,
         token,
         accountVaultToken,
+        persistentStorageReady,
+        cloudPersistenceDriver: driver,
+        storageWarning: !persistentStorageReady
+          ? 'Mode aperçu temporaire : la base de données permanente n’est pas encore connectée ici. Ce compte pourra être effacé au redémarrage.'
+          : undefined,
         user: sanitizeUserResponse(newUser),
       });
     } catch (err) {
@@ -6812,6 +6984,9 @@ export function createApiApp() {
               store.workspaces[restored.uid] = { cvs: [], applications: [] };
             }
             writeStore(store);
+            if (getMongoConfig().configured) {
+              await persistSingleUserToMongoDirect(restored);
+            }
             await flushStoreToCloud(store, [restored.uid]);
             emitAdminEvent('admin_users_update', { uid: restored.uid });
             user = restored;
@@ -6932,6 +7107,7 @@ export function createApiApp() {
     const clerkCfg = getClerkServerConfig();
     const resendKey = (process.env.RESEND_API_KEY || '').trim();
     const resendReady = Boolean(resendKey && !resendKey.startsWith('MY_'));
+    const driver = getCloudPersistenceDriverStatus();
     res.json({
       instantBackend: true,
       clerkConfigured: clerkCfg.fullyConfigured,
@@ -6941,12 +7117,49 @@ export function createApiApp() {
       googleOAuthConfigured: gOAuth.configured,
       appleOAuthConfigured: aOAuth.configured,
       supabaseConfigured: sb.configured,
-      cloudPersistenceDriver: getCloudPersistenceDriverStatus(),
+      mongoConfigured: getMongoConfig().configured,
+      persistentStorageReady: driver !== 'disk_only',
+      cloudPersistenceDriver: driver,
       emailOtpConfigured: resendReady,
       passwordResetEmailConfigured: resendReady,
       passwordResetEnabled: true,
       twoFactorResetAvailable: true,
       registeredUsersCount: getRegisteredUsersCount(store),
+    });
+  });
+
+  app.get('/api/auth/storage-health', async (_req: Request, res: Response) => {
+    const driver = getCloudPersistenceDriverStatus();
+    const mongoCfg = getMongoConfig();
+    let mongoPingOk = false;
+    let mongoUsersCount = 0;
+    let mongoError: string | undefined;
+
+    if (mongoCfg.configured) {
+      try {
+        const db = await getMongoDb();
+        if (db) {
+          await db.command({ ping: 1 });
+          mongoPingOk = true;
+          mongoUsersCount = await db.collection('evolys_users').countDocuments();
+        } else {
+          mongoError = 'Connexion MongoDB indisponible';
+        }
+      } catch {
+        mongoError = 'Connexion MongoDB refusée ou délai dépassé';
+      }
+    }
+
+    res.json({
+      ok: driver !== 'disk_only' && (!mongoCfg.configured || mongoPingOk),
+      driver,
+      persistentStorageReady: driver !== 'disk_only',
+      mongoConfigured: mongoCfg.configured,
+      mongoPingOk,
+      mongoUsersCount,
+      mongoError,
+      hasSyncError: Boolean(lastCloudSyncError),
+      lastCloudFlushedAt: lastCloudFlushedAt || undefined,
     });
   });
 
@@ -7028,7 +7241,10 @@ export function createApiApp() {
       emitWelcomeNotificationOnce(store, userRecord);
     }
     writeStore(store);
-    await flushStoreToCloud(store);
+    if (getMongoConfig().configured) {
+      await persistSingleUserToMongoDirect(userRecord);
+    }
+    await flushStoreToCloud(store, [uid]);
 
     emitAdminEvent(isNewUser ? 'admin_user_registered' : 'admin_users_update', {
       uid,
@@ -8091,6 +8307,9 @@ export function createApiApp() {
         'settings'
       );
       writeStore(store);
+      if (getMongoConfig().configured) {
+        await persistSingleUserToMongoDirect(user);
+      }
       await flushStoreToCloud(store, [user.uid]);
 
       const token = signAuthToken(user);
@@ -8304,6 +8523,9 @@ export function createApiApp() {
         'import'
       );
       writeStore(store);
+      if (getMongoConfig().configured) {
+        await persistSingleUserToMongoDirect(userRecord);
+      }
       await flushStoreToCloud(store, [safeUid]);
 
       emitAdminEvent(isNewUser ? 'admin_user_registered' : 'admin_users_update', {
@@ -8740,7 +8962,10 @@ export function createApiApp() {
         store.workspaces[uid] = { cvs: [], applications: [] };
         emitWelcomeNotificationOnce(store, user);
         writeStore(store);
-        await flushStoreToCloud(store);
+        if (getMongoConfig().configured) {
+          await persistSingleUserToMongoDirect(user);
+        }
+        await flushStoreToCloud(store, [uid]);
         emitAdminEvent('admin_user_registered', {
           uid,
           name: `${user.firstName} ${user.lastName}`.trim(),
@@ -8750,7 +8975,10 @@ export function createApiApp() {
         user.lastSeenAt = now.toISOString();
         syncUserSubscriptionExpiration(store, user);
         writeStore(store);
-        await flushStoreToCloud(store);
+        if (getMongoConfig().configured) {
+          await persistSingleUserToMongoDirect(user);
+        }
+        await flushStoreToCloud(store, [user.uid]);
       }
 
       const token = signAuthToken(user);

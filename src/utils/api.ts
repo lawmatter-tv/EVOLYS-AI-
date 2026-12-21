@@ -481,6 +481,9 @@ export function registerAccountRequest(payload: {
   user: UserAccountProfile;
   pendingUid?: string;
   devOtpPreview?: string;
+  persistentStorageReady?: boolean;
+  cloudPersistenceDriver?: CloudPersistenceDriver;
+  storageWarning?: string;
 }> {
   return requestJson('/api/auth/register', { body: payload });
 }
@@ -682,6 +685,8 @@ export function fetchAuthProvidersStatusRequest(): Promise<{
   googleOAuthConfigured?: boolean;
   appleOAuthConfigured?: boolean;
   supabaseConfigured: boolean;
+  mongoConfigured?: boolean;
+  persistentStorageReady?: boolean;
   cloudPersistenceDriver?: CloudPersistenceDriver;
   emailOtpConfigured: boolean;
   passwordResetEmailConfigured?: boolean;
