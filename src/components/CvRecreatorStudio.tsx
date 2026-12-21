@@ -621,17 +621,6 @@ export const CvRecreatorStudio: React.FC<CvRecreatorStudioProps> = ({
                 }}
               >
                 <p>{error}</p>
-                {businessUpgradeRequired && onOpenBusinessUpgrade && (
-                  <button
-                    type="button"
-                    onClick={onOpenBusinessUpgrade}
-                    className="min-h-[36px] inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
-                  >
-                    {isEn
-                      ? 'Open Business Workspace (Free)'
-                      : 'Ouvrir l’Espace Business (Gratuit)'}
-                  </button>
-                )}
               </div>
             )}
 

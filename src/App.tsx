@@ -19,6 +19,7 @@ import {
   bridgeClerkSessionRequest,
   bridgeSupabaseSessionRequest,
   clearNotificationsRequest,
+  clearPendingAccountType,
   confirmCheckoutSessionRequest,
   createCvFromScratchRequest,
   createCvFromVoiceRequest,
@@ -37,6 +38,7 @@ import {
   markNotificationsReadRequest,
   readAccountVaultToken,
   readAllAccountVaultTokens,
+  readPendingAccountType,
   redeemLinkedInTokenRequest,
   resolveApiUrl,
   saveAccountVaultTokens,
@@ -476,19 +478,43 @@ export default function App() {
     setNavAnimTick((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
   };
 
+  const isViewAllowedForUser = (view: MainView, user: UserAccountProfile | null): boolean => {
+    if (!user) return true;
+    if (user.isAdmin) return true;
+    if (user.accountType === 'company') {
+      return view === 'company' || view === 'settings';
+    }
+    return view !== 'company' && view !== 'business' && view !== 'admin';
+  };
+
+  const getDefaultHomeView = (user: UserAccountProfile | null): MainView => {
+    if (user && !user.isAdmin && user.accountType === 'company') {
+      return 'company';
+    }
+    return currentAnalysis ? 'analysis' : 'import';
+  };
+
+  const resolveAllowedView = (nextView: MainView, user: UserAccountProfile | null): MainView => {
+    return isViewAllowedForUser(nextView, user) ? nextView : getDefaultHomeView(user);
+  };
+
   const navigateToView = (nextView: MainView) => {
+    const allowedNext = resolveAllowedView(nextView, currentUser);
     setActiveView((prev) => {
-      if (prev !== nextView) {
+      if (prev !== allowedNext) {
         setViewHistory((hist) => {
           const trimmed = hist[hist.length - 1] === prev ? hist : [...hist, prev];
           return trimmed.slice(-15);
         });
       }
-      return nextView;
+      return allowedNext;
     });
   };
 
   const getFallbackParentView = (cur: MainView): MainView => {
+    if (currentUser && !currentUser.isAdmin && currentUser.accountType === 'company') {
+      return 'company';
+    }
     if (cur === 'recreate' || cur === 'tools') {
       return currentAnalysis ? 'analysis' : 'import';
     }
@@ -500,7 +526,7 @@ export default function App() {
     setOpenNavDropdown(null);
     setMobileDrawerOpen(false);
     setViewHistory((hist) => {
-      const cleaned = hist.filter((v) => v !== activeView);
+      const cleaned = hist.filter((v) => v !== activeView && isViewAllowedForUser(v, currentUser));
       const prev = cleaned[cleaned.length - 1];
       if (prev) {
         setActiveView(prev);
@@ -532,6 +558,16 @@ export default function App() {
     }
   });
   const [currentUser, setCurrentUser] = useState<UserAccountProfile | null>(() => initialCachedUser);
+
+  // Enforce strict view separation across session restores, deep links, and account switches
+  useEffect(() => {
+    if (!currentUser) return;
+    if (!isViewAllowedForUser(activeView, currentUser)) {
+      const target = getDefaultHomeView(currentUser);
+      setActiveView(target);
+      setViewHistory([]);
+    }
+  }, [currentUser?.uid, currentUser?.accountType, currentUser?.isAdmin, activeView]);
   const [authChecking, setAuthChecking] = useState<boolean>(() => {
     try {
       if (localStorage.getItem(STORAGE_EXPLICIT_LOGOUT_KEY) === '1') return false;
@@ -1258,11 +1294,19 @@ export default function App() {
       try {
         const clerkToken = await getClerkSessionToken();
         if (!clerkToken || cancelled) return;
+        const pendingAccount = readPendingAccountType();
         const bridged = await bridgeClerkSessionRequest({
           clerkToken,
           locality: userLocality,
+          ...(pendingAccount
+            ? {
+                accountType: pendingAccount.accountType,
+                companyName: pendingAccount.companyName,
+              }
+            : {}),
         });
         if (cancelled || !bridged?.user) return;
+        clearPendingAccountType();
         if (bridged.accountVaultToken) {
           saveAccountVaultTokens(
             [bridged.user.email, bridged.user.phone],
@@ -1277,12 +1321,12 @@ export default function App() {
       } catch (err) {
         if (cancelled) return;
         const code = (err as { code?: string })?.code;
+        setAccountStatusNotice(
+          err instanceof Error
+            ? err.message
+            : 'La connexion sociale (Clerk) n’a pas pu être finalisée. Vérifiez vos clés Clerk puis réessayez.'
+        );
         if (code === 'ACCOUNT_BANNED') {
-          setAccountStatusNotice(
-            err instanceof Error
-              ? err.message
-              : 'Ce compte a été suspendu ou supprimé par l’administration EVOLYS.'
-          );
           await signOutClerk().catch(() => {});
         }
       } finally {
@@ -1346,11 +1390,10 @@ export default function App() {
             if (res.ok) {
               await handlePlanActivated(res.plan, res.stripeCustomerId);
               setAuthModalOpen(false);
-              const isBiz = res.plan === 'business' || res.plan === 'premium';
-              setActiveView(isBiz ? 'business' : currentAnalysis ? 'analysis' : 'import');
+              setActiveView(currentAnalysis ? 'analysis' : 'import');
               setPaymentReturnNotice(
                 isEn
-                  ? 'All Personal & Business tools are active on your dashboard!'
+                  ? 'All your tools are active on your dashboard!'
                   : 'Tous vos outils sont actifs sur votre tableau de bord !'
               );
             }
@@ -2010,7 +2053,9 @@ export default function App() {
       setUnreadCount(0);
       deletedAppIdsRef.current.clear();
       deletedNotifIdsRef.current.clear();
-      setActiveView('import');
+      setActiveView(user.accountType === 'company' && !user.isAdmin ? 'company' : 'import');
+    } else if (user.accountType === 'company' && !user.isAdmin) {
+      setActiveView('company');
     }
 
     const localCvs = readScopedHistory(user.uid);
@@ -2029,7 +2074,7 @@ export default function App() {
 
     setAuthModalOpen(false);
     const seenKey = `evolys_onboarding_seen_${user.uid}`;
-    if (isNewAccount || !localStorage.getItem(seenKey)) {
+    if (user.accountType !== 'company' && (isNewAccount || !localStorage.getItem(seenKey))) {
       setOnboardingOpen(true);
     }
 
@@ -2724,7 +2769,13 @@ export default function App() {
                 setSharedError(null);
                 window.history.replaceState({}, document.title, window.location.pathname);
               }
-              setActiveView(currentAnalysis ? 'analysis' : 'import');
+              setActiveView(
+                currentUser && !currentUser.isAdmin && currentUser.accountType === 'company'
+                  ? 'company'
+                  : currentAnalysis
+                    ? 'analysis'
+                    : 'import'
+              );
             }}
             className="flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer rounded-xl px-1 py-1 hover:opacity-85 transition-opacity"
           >
@@ -2742,8 +2793,46 @@ export default function App() {
             )}
           </button>
 
-          {/* Zone 2: Clean Desktop Navigation (ani1 interactive animations + ani2 squircle menu rows) */}
-          {currentUser && (
+          {/* Zone 2: Clean Desktop Navigation (strictly separated by accountType; Admin sees both) */}
+          {currentUser && !currentUser.isAdmin && currentUser.accountType === 'company' && (
+            <nav
+              ref={navRef}
+              aria-label={isEn ? 'Company Navigation' : 'Navigation Entreprise'}
+              className="hidden md:flex flex-1 items-center justify-center gap-1.5 text-[13px] font-medium text-[var(--text-secondary)] min-w-0"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  navigateToView('company');
+                }}
+                className={`min-h-[36px] inline-flex items-center gap-2 px-4 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'company'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
+                }`}
+              >
+                <EvolysSquircleIcon variant="building" tone="blue" size="xs" />
+                <span>{isEn ? 'Company Workspace' : 'Espace Entreprise'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenNavDropdown(null);
+                  navigateToView('settings');
+                }}
+                className={`min-h-[36px] inline-flex items-center gap-2 px-4 py-1.5 rounded-full transition-all active:scale-[0.96] whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeView === 'settings'
+                    ? 'text-[var(--accent-text)] bg-[var(--accent-soft)] font-semibold shadow-2xs'
+                    : 'hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/70'
+                }`}
+              >
+                <EvolysSquircleIcon variant="settings" tone="slate" size="xs" />
+                <span>{isEn ? 'Settings' : 'Paramètres'}</span>
+              </button>
+            </nav>
+          )}
+          {currentUser && (currentUser.isAdmin || currentUser.accountType !== 'company') && (
             <nav
               ref={navRef}
               aria-label={isEn ? 'Primary Navigation' : 'Navigation principale'}
@@ -3085,29 +3174,22 @@ export default function App() {
                       <EvolysSquircleIcon variant="laptop" tone="cyan" size="xs" />
                       {isEn ? 'Freelance & Missions' : 'Freelance & Missions'}
                     </button>
-                    <div className="xl:hidden my-1 border-t border-[var(--border-hairline)]" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigateToView('company');
-                        setOpenNavDropdown(null);
-                      }}
-                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
-                    >
-                      <EvolysSquircleIcon variant="building" tone="blue" size="xs" />
-                      {isEn ? 'Company Workspace' : 'Espace Entreprise'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigateToView('business');
-                        setOpenNavDropdown(null);
-                      }}
-                      className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
-                    >
-                      <EvolysSquircleIcon variant="building" tone="purple" size="xs" />
-                      {isEn ? 'Business Agency (CV)' : 'Espace Business (CV)'}
-                    </button>
+                    {currentUser.isAdmin && (
+                      <>
+                        <div className="xl:hidden my-1 border-t border-[var(--border-hairline)]" />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigateToView('company');
+                            setOpenNavDropdown(null);
+                          }}
+                          className="w-full min-h-[42px] flex items-center gap-2.5 px-2.5 py-2 text-xs font-medium rounded-xl text-left text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/80 cursor-pointer"
+                        >
+                          <EvolysSquircleIcon variant="building" tone="blue" size="xs" />
+                          {isEn ? 'Company Workspace' : 'Espace Entreprise'}
+                        </button>
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
@@ -3304,15 +3386,17 @@ export default function App() {
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => navigateToView('import')}
-                  className="min-h-[34px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">CV</span>
-                  <span className="hidden sm:inline">{isEn ? 'Import CV' : 'Nouveau CV'}</span>
-                </button>
+                {!(!currentUser.isAdmin && currentUser.accountType === 'company') && (
+                  <button
+                    type="button"
+                    onClick={() => navigateToView('import')}
+                    className="min-h-[34px] inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.97] rounded-full transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <FilePlus2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="sm:hidden">CV</span>
+                    <span className="hidden sm:inline">{isEn ? 'Import CV' : 'Nouveau CV'}</span>
+                  </button>
+                )}
               </>
             )}
           </div>
@@ -3323,7 +3407,17 @@ export default function App() {
 
       {/* Main Content Layer */}
       <main className="flex-1 w-full min-w-0">
-        {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && activeView !== 'import' && (
+        {currentUser &&
+          !recruiterFeedbackToken &&
+          !sharedReport &&
+          !sharedLoading &&
+          !sharedError &&
+          activeView !== 'import' &&
+          !(
+            !currentUser.isAdmin &&
+            currentUser.accountType === 'company' &&
+            activeView === 'company'
+          ) && (
           <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-3 -mb-1 flex items-center justify-between gap-3">
             <button
               type="button"
@@ -3346,7 +3440,7 @@ export default function App() {
                         scholarships: 'Scholarships',
                         freelance: 'Freelance',
                         company: 'Company',
-                        business: 'Business',
+                        business: 'Portfolio',
                         boutique: 'Boutique',
                         missions: 'Missions',
                         settings: 'Settings',
@@ -3363,7 +3457,7 @@ export default function App() {
                         scholarships: 'Bourses',
                         freelance: 'Freelance',
                         company: 'Entreprise',
-                        business: 'Business',
+                        business: 'Portefeuille',
                         boutique: 'Boutique',
                         missions: 'Missions',
                         settings: 'Paramètres',
@@ -3388,7 +3482,7 @@ export default function App() {
                       scholarships: 'Scholarships Directory',
                       freelance: 'Freelance & Missions',
                       company: 'Company Workspace',
-                      business: 'Business Agency (CV)',
+                      business: 'CV Portfolio',
                       boutique: 'EVOLYS Boutique',
                       missions: 'Promo Missions',
                       settings: 'Settings & Profile',
@@ -3405,7 +3499,7 @@ export default function App() {
                       scholarships: 'Bourses d’études',
                       freelance: 'Freelance & Missions',
                       company: 'Espace Entreprise',
-                      business: 'Espace Business (CV)',
+                      business: 'Portefeuille CV',
                       boutique: 'Boutique EVOLYS',
                       missions: 'Missions EVOLYS',
                       settings: 'Paramètres',
@@ -3635,13 +3729,6 @@ export default function App() {
                     <AlertTriangle className="w-4 h-4 shrink-0" />
                     {currentUser.lastWarningMessage}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => navigateToView('business')}
-                    className="min-h-[34px] px-3.5 py-1.5 rounded-full bg-[var(--accent)] hover:bg-[var(--accent-hover)] active:scale-[0.98] text-white font-semibold cursor-pointer whitespace-nowrap transition-all"
-                  >
-                    {isEn ? 'Open Business Workspace' : 'Espace Business'}
-                  </button>
                 </div>
               </div>
             )}
@@ -3699,7 +3786,7 @@ export default function App() {
 
             {false ? null : (
               <>
-                {activeView === 'import' && (
+                {activeView === 'import' && (currentUser.isAdmin || currentUser.accountType !== 'company') && (
                   <div className="space-y-4">
                     {activeSeasonalEvent && (
                       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-4">
@@ -3856,17 +3943,17 @@ export default function App() {
                   />
                 )}
 
-                {activeView === 'company' && (
+                {activeView === 'company' && (currentUser.isAdmin || currentUser.accountType === 'company') && (
                   <CompanyWorkspaceView
                     key={`company-${currentUser.uid}`}
                     language={language}
                     currentUser={currentUser}
                     bearerToken={otpBearerToken}
-                    onBackToCandidate={() => navigateToView('import')}
+                    onBackToCandidate={currentUser.isAdmin ? () => navigateToView('import') : undefined}
                   />
                 )}
 
-                {activeView === 'business' && (
+                {activeView === 'business' && currentUser.isAdmin && (
                   <BusinessWorkspaceView
                     key={`business-${currentUser.uid}`}
                     language={language}
@@ -3988,12 +4075,33 @@ export default function App() {
                 onProfileUpdated={(updated) => handleProfileUpdated(updated)}
                 onOpenAccountModal={(tab) => openAccountModal(tab)}
                 onOpenProfileModal={() => setProfileModalOpen(true)}
-                onOpenBusiness={() => navigateToView('business')}
-                onOpenBoutique={() => navigateToView('boutique')}
-                onOpenMissions={() => navigateToView('missions')}
+                onOpenBusiness={currentUser.isAdmin ? () => navigateToView('business') : undefined}
+                onOpenCompany={
+                  currentUser.isAdmin || currentUser.accountType === 'company'
+                    ? () => navigateToView('company')
+                    : undefined
+                }
+                onOpenBoutique={
+                  currentUser.isAdmin || currentUser.accountType !== 'company'
+                    ? () => navigateToView('boutique')
+                    : undefined
+                }
+                onOpenMissions={
+                  currentUser.isAdmin || currentUser.accountType !== 'company'
+                    ? () => navigateToView('missions')
+                    : undefined
+                }
                 onOpenAdmin={currentUser.isAdmin ? () => navigateToView('admin') : undefined}
-                onOpenApplications={() => navigateToView('applications')}
-                onOpenGuide={() => setOnboardingOpen(true)}
+                onOpenApplications={
+                  currentUser.isAdmin || currentUser.accountType !== 'company'
+                    ? () => navigateToView('applications')
+                    : undefined
+                }
+                onOpenGuide={
+                  currentUser.isAdmin || currentUser.accountType !== 'company'
+                    ? () => setOnboardingOpen(true)
+                    : undefined
+                }
                 applicationsCount={applications.length}
                 historyCount={history.length}
                 onClearLocalData={handleClearLocalData}
@@ -4023,6 +4131,66 @@ export default function App() {
       {currentUser && !recruiterFeedbackToken && !sharedReport && !sharedLoading && !sharedError && (
         <>
           {(() => {
+            const isCompanyOnlyDock = !currentUser.isAdmin && currentUser.accountType === 'company';
+            if (isCompanyOnlyDock) {
+              const companyTabs = [
+                {
+                  id: 'company' as const,
+                  label: isEn ? 'Company' : 'Entreprise',
+                  active: activeView === 'company',
+                  onClick: () => {
+                    setMobileDrawerOpen(false);
+                    navigateToView('company');
+                  },
+                },
+                {
+                  id: 'settings' as const,
+                  label: isEn ? 'Settings' : 'Paramètres',
+                  active: activeView === 'settings',
+                  onClick: () => {
+                    setMobileDrawerOpen(false);
+                    navigateToView('settings');
+                  },
+                },
+              ];
+              const activeCompanyIdx = Math.max(
+                0,
+                companyTabs.findIndex((t) => t.active)
+              );
+              return (
+                <nav
+                  aria-label={isEn ? 'Company Tab Bar' : 'Navigation Entreprise'}
+                  className="md:hidden fixed bottom-3 left-3 right-3 z-40 mx-auto max-w-xs tg-dock rounded-full p-1 safe-bottom-nav"
+                >
+                  <div className="relative grid grid-cols-2 items-center">
+                    <div
+                      aria-hidden="true"
+                      className="ani1-dock-pill absolute top-0 bottom-0 left-0 w-1/2 rounded-full pointer-events-none"
+                      style={{ transform: `translate3d(${activeCompanyIdx * 100}%, 0, 0)` }}
+                    />
+                    {companyTabs.map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={tab.onClick}
+                        className={`relative z-10 min-w-0 min-h-[48px] flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-full text-[10.5px] font-semibold transition-all active:scale-[0.94] whitespace-nowrap cursor-pointer select-none ${
+                          tab.active
+                            ? 'text-[var(--accent-text)]'
+                            : 'text-[var(--text-primary)]/85 hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <EvolysSquircleIcon
+                          variant={tab.id === 'company' ? 'building' : 'settings'}
+                          tone={tab.id === 'company' ? 'blue' : 'slate'}
+                          size="xs"
+                        />
+                        <span className="truncate max-w-full tracking-tight">{tab.label}</span>
+                      </button>
+                    ))}
+                  </div>
+                </nav>
+              );
+            }
             const dockTabs = [
               {
                 id: 'analysis' as const,
@@ -4288,20 +4456,17 @@ export default function App() {
                       tone: 'azure' as const,
                       run: () => navigateToView('boutique'),
                     },
-                    {
-                      id: 'company' as const,
-                      label: isEn ? 'Company Workspace' : 'Espace Entreprise',
-                      variant: 'building' as const,
-                      tone: 'blue' as const,
-                      run: () => navigateToView('company'),
-                    },
-                    {
-                      id: 'business' as const,
-                      label: isEn ? 'Business Agency (CV)' : 'Espace Business (CV)',
-                      variant: 'building' as const,
-                      tone: 'purple' as const,
-                      run: () => navigateToView('business'),
-                    },
+                    ...(currentUser.isAdmin
+                      ? [
+                          {
+                            id: 'company' as const,
+                            label: isEn ? 'Company Workspace' : 'Espace Entreprise',
+                            variant: 'building' as const,
+                            tone: 'blue' as const,
+                            run: () => navigateToView('company'),
+                          },
+                        ]
+                      : []),
                     {
                       id: 'settings' as const,
                       label: isEn ? 'Settings & Account' : 'Paramètres & Compte',
@@ -4393,8 +4558,8 @@ export default function App() {
           </p>
           <p>
             {isEn
-              ? 'EVOLYS Employability Suite — Candidates & Agencies'
-              : 'EVOLYS Employabilité — Candidats & Agences'}
+              ? 'EVOLYS — Candidates & Companies'
+              : 'EVOLYS — Candidats & Entreprises'}
           </p>
         </div>
       </footer>

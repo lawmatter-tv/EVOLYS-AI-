@@ -298,19 +298,19 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[22px] p-6 sm:p-10 space-y-6">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <Building2 className="w-4 h-4" />
-            {isEn ? 'EVOLYS Business & Agency' : 'EVOLYS Business & Agence'}
+            {isEn ? 'CV Portfolio' : 'Portefeuille CV'}
           </div>
 
           <div className="space-y-2">
             <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
               {isEn
-                ? 'Manage & recreate CVs for your clients professionally'
-                : 'Créez et gérez les CV de vos clients'}
+                ? 'Manage & organize multiple CVs'
+                : 'Créez et gérez plusieurs dossiers CV'}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] max-w-2xl leading-relaxed">
               {isEn
-                ? 'EVOLYS Business & Agency multi-client workspace is ready for every signed-in member.'
-                : 'L’espace Business & Agence multi-clients EVOLYS est prêt pour tous les membres connectés.'}
+                ? 'This multi-profile CV portfolio is available for signed-in members.'
+                : 'Ce portefeuille multi-profils est disponible pour les membres connectés.'}
             </p>
           </div>
 
@@ -336,10 +336,10 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
         <div className="space-y-1">
           <div className="inline-flex items-center gap-2.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-text)]">
             <EvolysSquircleIcon variant="building" tone="indigo" size="sm" />
-            <span>{isEn ? 'EVOLYS Business Agency Portal' : 'Espace Business & Agence EVOLYS'}</span>
+            <span>{isEn ? 'EVOLYS CV Portfolio' : 'Portefeuille CV EVOLYS'}</span>
           </div>
           <h1 className="text-xl sm:text-2xl font-bold text-[var(--text-primary)]">
-            {isEn ? 'Client CV Portfolio & Multi-Profile Studio' : 'Portefeuille CV Clients & Studio Agence'}
+            {isEn ? 'Multi-Profile CV Portfolio' : 'Portefeuille CV multi-profils'}
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
             {isEn
@@ -390,14 +390,14 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
         </div>
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] shadow-[var(--shadow-soft)] rounded-[20px] p-4 space-y-1">
           <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
-            {isEn ? 'Agency License' : 'Licence Business'}
+            {isEn ? 'Workspace Status' : 'Statut'}
           </p>
           <p className="text-sm font-bold text-[var(--accent-text)] pt-1">
             {currentUser.isAdmin
               ? 'Admin Illimité'
               : isEn
-                ? 'Agency Workspace Active'
-                : 'Espace Agence actif'}
+                ? 'Active'
+                : 'Actif'}
           </p>
         </div>
       </div>
@@ -537,7 +537,7 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
                 type="text"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder={isEn ? 'Private agency notes...' : 'Notes privées agence (tarif, livraison...)...'}
+                placeholder={isEn ? 'Private notes...' : 'Notes privées...'}
                 className="w-full min-h-[40px] px-3 py-2 text-xs bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
               />
             </div>
@@ -595,8 +595,8 @@ export const BusinessWorkspaceView: React.FC<BusinessWorkspaceViewProps> = ({
             </p>
             <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
               {isEn
-                ? 'Create a new client dossier or import any client CV from the Audit tab — all multi-client operations are unlocked on your Business account.'
-                : 'Créez votre premier dossier client ci-dessus ou importez un CV client depuis l’onglet Analyse : votre compte Business vous autorise un nombre illimité de clients.'}
+                ? 'Create a new dossier or import a CV from the Audit tab to organize profiles here.'
+                : 'Créez un dossier ci-dessus ou importez un CV depuis l’onglet Analyse pour l’organiser ici.'}
             </p>
           </div>
         ) : (

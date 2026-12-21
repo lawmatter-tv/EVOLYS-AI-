@@ -58,10 +58,11 @@ interface SettingsViewProps {
   onOpenAccountModal: (tab: 'account' | 'billing') => void;
   onOpenProfileModal?: () => void;
   onOpenBusiness?: () => void;
+  onOpenCompany?: () => void;
   onOpenBoutique?: () => void;
   onOpenMissions?: () => void;
   onOpenAdmin?: () => void;
-  onOpenApplications: () => void;
+  onOpenApplications?: () => void;
   onOpenGuide?: () => void;
   applicationsCount: number;
   historyCount: number;
@@ -89,6 +90,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onOpenAccountModal,
   onOpenProfileModal,
   onOpenBusiness,
+  onOpenCompany,
   onOpenBoutique,
   onOpenMissions,
   onOpenAdmin,
@@ -130,19 +132,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const hasLegacyPaidPlan =
-    currentUser?.plan === 'business' ||
-    currentUser?.plan === 'premium' ||
-    currentUser?.plan === 'standard';
-
   const planLabel = currentUser
-    ? hasLegacyPaidPlan
+    ? currentUser.accountType === 'company'
       ? isEn
-        ? 'EVOLYS Member (Legacy)'
-        : 'Membre EVOLYS (Ancien abonné)'
+        ? 'Company Account'
+        : 'Compte Entreprise'
       : isEn
-        ? 'EVOLYS Member'
-        : 'Membre EVOLYS'
+        ? 'Personal Account'
+        : 'Compte Personnel'
     : isEn
       ? 'Guest Mode'
       : 'Session invitée';
@@ -258,18 +255,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           )}
 
-          {currentUser && onOpenBusiness && (
-            <button type="button" onClick={onOpenBusiness} className="tg-row-btn">
+          {currentUser && onOpenCompany && (
+            <button type="button" onClick={onOpenCompany} className="tg-row-btn">
               <div className="flex items-center gap-3.5 min-w-0">
-                <EvolysSquircleIcon variant="building" tone="indigo" size="sm" />
+                <EvolysSquircleIcon variant="building" tone="blue" size="sm" />
                 <div className="min-w-0">
                   <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
-                    {isEn ? 'EVOLYS Business' : 'Espace Business & Agence'}
+                    {isEn ? 'Company Workspace' : 'Espace Entreprise'}
                   </p>
                   <p className="text-[12px] text-[var(--text-secondary)] truncate">
                     {isEn
-                      ? 'Multi-client dossiers & agency workspace'
-                      : 'Dossiers multi-clients et espace agence'}
+                      ? 'Job postings, applicants & recruitment'
+                      : 'Offres, candidatures et recrutement'}
                   </p>
                 </div>
               </div>
@@ -330,22 +327,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           )}
 
-          <button type="button" onClick={onOpenApplications} className="tg-row-btn">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <EvolysSquircleIcon variant="bookmark" tone="teal" size="sm" />
-              <div className="min-w-0">
-                <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
-                  {isEn ? 'Saved CVs & Applications' : 'Historique CV & Candidatures'}
-                </p>
+          {onOpenApplications && (
+            <button type="button" onClick={onOpenApplications} className="tg-row-btn">
+              <div className="flex items-center gap-3.5 min-w-0">
+                <EvolysSquircleIcon variant="bookmark" tone="teal" size="sm" />
+                <div className="min-w-0">
+                  <p className="text-[14px] font-medium text-[var(--text-primary)] truncate">
+                    {isEn ? 'Saved CVs & Applications' : 'Historique CV & Candidatures'}
+                  </p>
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="text-[13px] font-mono-tabular text-[var(--text-secondary)]">
-                {historyCount} CV · {applicationsCount}
-              </span>
-              <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
-            </div>
-          </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-[13px] font-mono-tabular text-[var(--text-secondary)]">
+                  {historyCount} CV · {applicationsCount}
+                </span>
+                <ChevronRight className="w-4 h-4 text-[var(--text-tertiary)]" />
+              </div>
+            </button>
+          )}
 
           {onOpenGuide && (
             <button type="button" onClick={onOpenGuide} className="tg-row-btn">

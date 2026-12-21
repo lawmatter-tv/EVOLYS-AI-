@@ -337,6 +337,7 @@ export interface SavedCvHistoryItem {
 export type AuthMethod = 'password' | 'google' | 'apple' | 'email_otp';
 export type SubscriptionPlan = 'trial' | 'standard' | 'business' | 'premium' | 'free';
 export type SubscriptionStatus = 'trialing' | 'active' | 'expired' | 'canceled';
+export type AccountType = 'personal' | 'company';
 export type AccountModerationStatus = 'active' | 'warned' | 'suspended' | 'deleted';
 
 export interface UserAccountProfile {
@@ -346,6 +347,8 @@ export interface UserAccountProfile {
   email: string;
   phone: string;
   authMethod: AuthMethod;
+  accountType?: AccountType;
+  companyName?: string;
   locality: string;
   plan: SubscriptionPlan;
   subscriptionStatus: SubscriptionStatus;

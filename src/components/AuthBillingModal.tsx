@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Building2,
   Check,
   CheckCircle2,
   Copy,
@@ -13,12 +14,14 @@ import {
   ShieldCheck,
   ShieldOff,
   Smartphone,
+  User,
   UserCheck,
   X,
 } from 'lucide-react';
-import { AppLanguage, SubscriptionPlan, UserAccountProfile } from '../types';
+import { AccountType, AppLanguage, SubscriptionPlan, UserAccountProfile } from '../types';
 import {
   bridgeClerkSessionRequest,
+  clearPendingAccountType,
   disableTwoFactorRequest,
   exchangeOAuthTicketRequest,
   fetchAuthProvidersStatusRequest,
@@ -31,6 +34,7 @@ import {
   resetPasswordRequest,
   resolveApiUrl,
   saveAccountVaultTokens,
+  savePendingAccountType,
   setupTwoFactorRequest,
   verifyTwoFactorSetupRequest,
 } from '../utils/api';
@@ -139,6 +143,8 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [accountType, setAccountType] = useState<AccountType>('personal');
+  const [companyName, setCompanyName] = useState('');
   const [identifier, setIdentifier] = useState(() => readAuthHint().lastIdentifier);
   const [password, setPassword] = useState('');
   const [resetIdentifier, setResetIdentifier] = useState('');
@@ -235,13 +241,26 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setNotice(null);
     try {
       const cleanId = identifier.trim();
+      const cleanCompany = accountType === 'company' ? companyName.trim() : '';
+      if (accountType === 'company' && cleanCompany.length < 2) {
+        setError(
+          isEn
+            ? 'Please enter your company name (at least 2 characters).'
+            : 'Veuillez indiquer le nom de votre entreprise (2 caractères min.).'
+        );
+        setLoading(false);
+        return;
+      }
       const res = await registerAccountRequest({
         firstName,
         lastName,
         identifier: cleanId,
         password,
         locality,
+        accountType,
+        companyName: cleanCompany || undefined,
       });
+      clearPendingAccountType();
       saveAuthHint('login', cleanId);
       saveAccountVaultTokens([cleanId, res.user.email, res.user.phone], res.accountVaultToken);
       void storeBrowserPasswordCredential(
@@ -254,8 +273,12 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         res.storageWarning
           ? res.storageWarning
           : isEn
-            ? 'Account created! Your full EVOLYS access is active.'
-            : 'Compte créé ! Votre accès EVOLYS est actif.'
+            ? accountType === 'company'
+              ? 'Company account created! Your EVOLYS recruiter space is active.'
+              : 'Personal account created! Your EVOLYS access is active.'
+            : accountType === 'company'
+              ? 'Compte entreprise créé ! Votre espace EVOLYS recruteur est actif.'
+              : 'Compte personnel créé ! Votre accès EVOLYS est actif.'
       );
     } catch (err) {
       const status = (err as { status?: number })?.status;
@@ -509,11 +532,19 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
   const openDirectOAuthFlow = async (provider: 'google' | 'apple', targetLocality: string) => {
     const origin = window.location.origin;
+    const typeParams =
+      authMode === 'register'
+        ? `&accountType=${encodeURIComponent(accountType)}${
+            accountType === 'company' && companyName.trim()
+              ? `&companyName=${encodeURIComponent(companyName.trim())}`
+              : ''
+          }`
+        : '';
     const popupUrl = resolveApiUrl(
-      `/api/auth/${provider}/start?origin=${encodeURIComponent(origin)}&locality=${encodeURIComponent(targetLocality)}&mode=popup`
+      `/api/auth/${provider}/start?origin=${encodeURIComponent(origin)}&locality=${encodeURIComponent(targetLocality)}&mode=popup${typeParams}`
     );
     const redirectUrl = resolveApiUrl(
-      `/api/auth/${provider}/start?origin=${encodeURIComponent(origin)}&locality=${encodeURIComponent(targetLocality)}&mode=redirect`
+      `/api/auth/${provider}/start?origin=${encodeURIComponent(origin)}&locality=${encodeURIComponent(targetLocality)}&mode=redirect${typeParams}`
     );
 
     const popup = window.open(
@@ -630,6 +661,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
     setError(null);
     setNotice(null);
     const targetLocality = locality.trim() || defaultLocality || "Côte d'Ivoire";
+    const pendingCompany = accountType === 'company' ? companyName.trim() : '';
+    if (authMode === 'register') {
+      savePendingAccountType(accountType, pendingCompany || undefined);
+    }
 
     try {
       // Priority 1: Clerk Authentication (Google & Apple) linked to MongoDB
@@ -640,7 +675,11 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
             const bridged = await bridgeClerkSessionRequest({
               clerkToken,
               locality: targetLocality,
+              ...(authMode === 'register'
+                ? { accountType, companyName: pendingCompany || undefined }
+                : {}),
             });
+            clearPendingAccountType();
             const idHint = bridged.user.email || bridged.user.phone || '';
             if (idHint) saveAuthHint('login', idHint);
             saveAccountVaultTokens(
@@ -725,18 +764,18 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
         'Offres ciblées, candidature en 1 clic & coach entretien',
       ];
 
-  const businessFeatures = isEn
+  const companyFeatures = isEn
     ? [
-        'Unlimited client profiles, audits & tailored CV creations',
-        'Dedicated multi-client workspace with dossiers & notes',
-        'Full PDF & custom cover letter packs per candidate',
-        'Built for HR agencies, career coaches & typing centers',
+        'Create and manage your company profile & team',
+        'Publish job offers and receive candidate applications',
+        'Track applicants in a dedicated recruitment pipeline',
+        'Monitor hiring activity and manage recruiter roles',
       ]
     : [
-        'Création, audit et refonte illimitée de CV multi-clients',
-        'Espace professionnel dédié avec dossiers clients & suivi',
-        'Exports PDF & lettres de motivation sur mesure par client',
-        'Conçu pour prestataires CV, cabinets RH & centres pro',
+        'Créer et gérer la fiche de votre entreprise et votre équipe',
+        'Publier des offres d’emploi et recevoir des candidatures',
+        'Suivre chaque candidat dans un pipeline de recrutement dédié',
+        'Piloter l’activité de recrutement et les rôles collaborateurs',
       ];
 
   const cardInner = (
@@ -864,10 +903,28 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       <UserCheck className="w-5 h-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
-                        {currentUser.firstName} {currentUser.lastName}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-[15px] font-semibold text-[var(--text-primary)] truncate">
+                          {currentUser.firstName} {currentUser.lastName}
+                        </p>
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide bg-[var(--accent-soft)] text-[var(--accent-text)]">
+                          {currentUser.accountType === 'company' ? (
+                            <>
+                              <Building2 className="w-3 h-3" />
+                              {isEn ? 'Company' : 'Entreprise'}
+                            </>
+                          ) : (
+                            <>
+                              <User className="w-3 h-3" />
+                              {isEn ? 'Personal' : 'Personnel'}
+                            </>
+                          )}
+                        </span>
+                      </div>
                       <p className="text-xs text-[var(--text-secondary)] truncate">
+                        {currentUser.accountType === 'company' && currentUser.companyName
+                          ? `${currentUser.companyName} · `
+                          : ''}
                         {currentUser.email || currentUser.phone} ·{' '}
                         {isEn ? 'Verified Account' : 'Compte vérifié'}
                       </p>
@@ -888,13 +945,13 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                       {isEn ? 'Active Access' : 'Statut d’accès'}
                     </p>
                     <p className="text-sm font-semibold mt-1 text-[var(--accent-text)]">
-                      {hasLegacyPaidPlan
+                      {currentUser.accountType === 'company'
                         ? isEn
-                          ? 'Active Member · Legacy Supporter'
-                          : 'Membre actif (Ancien abonné)'
+                          ? 'Company Account Active'
+                          : 'Compte Entreprise actif'
                         : isEn
-                          ? 'EVOLYS Active Member'
-                          : 'Membre EVOLYS actif'}
+                          ? 'Personal Account Active'
+                          : 'Compte Personnel actif'}
                     </p>
                   </div>
                   <div className="p-4 bg-[var(--bg-grouped)] border border-[var(--border-hairline)] rounded-[16px]">
@@ -1134,6 +1191,83 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   </div>
                 )}
 
+                {authMode === 'register' && (
+                  <div className="space-y-2">
+                    <p className="text-xs font-semibold text-[var(--text-primary)]">
+                      {isEn ? 'Choose your account type' : 'Quel type de compte souhaitez-vous créer ?'}
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountType('personal');
+                          setError(null);
+                        }}
+                        aria-pressed={accountType === 'personal'}
+                        className={`text-left p-3.5 rounded-[16px] border transition-all cursor-pointer flex items-start gap-3 ${
+                          accountType === 'personal'
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            accountType === 'personal'
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
+                          }`}
+                        >
+                          <User className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                            {isEn ? 'Personal Account' : 'Compte Personnel'}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                            {isEn
+                              ? 'Create CVs, apply to jobs, and track your career.'
+                              : 'Créer mon CV, postuler et suivre mes candidatures.'}
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAccountType('company');
+                          setError(null);
+                        }}
+                        aria-pressed={accountType === 'company'}
+                        className={`text-left p-3.5 rounded-[16px] border transition-all cursor-pointer flex items-start gap-3 ${
+                          accountType === 'company'
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)]/50 ring-1 ring-[var(--accent)]'
+                            : 'border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            accountType === 'company'
+                              ? 'bg-[var(--accent)] text-white'
+                              : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] border border-[var(--border-hairline)]'
+                          }`}
+                        >
+                          <Building2 className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-bold text-[var(--text-primary)]">
+                            {isEn ? 'Company Account' : 'Compte Entreprise'}
+                          </p>
+                          <p className="text-[11px] text-[var(--text-secondary)] leading-snug mt-0.5">
+                            {isEn
+                              ? 'Publish jobs, review applicants, and manage hiring.'
+                              : 'Publier des offres, gérer les candidats et recruter.'}
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {/* Connexion rapide Google & Apple via Clerk (synchronisée avec MongoDB) */}
                 {authMode !== 'forgot' && (
                   <div className="space-y-2.5">
@@ -1226,6 +1360,22 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
 
                 {authMode === 'register' && (
                   <form onSubmit={handleRegisterSubmit} autoComplete="on" className="space-y-3">
+                    {accountType === 'company' && (
+                      <div className="relative">
+                        <Building2 className="w-4 h-4 text-[var(--text-tertiary)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          name="organization"
+                          autoComplete="organization"
+                          required
+                          minLength={2}
+                          value={companyName}
+                          onChange={(e) => setCompanyName(e.target.value)}
+                          placeholder={isEn ? 'Company name *' : 'Nom de l’entreprise *'}
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2 text-sm bg-[var(--bg-grouped)] border border-[var(--border-strong)] focus:border-[var(--accent)] outline-none rounded-[12px]"
+                        />
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       <input
                         type="text"
@@ -1299,8 +1449,12 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                     >
                       {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
                       {isEn
-                        ? 'Create my free EVOLYS account'
-                        : 'Créer mon compte gratuitement'}
+                        ? accountType === 'company'
+                          ? 'Create my company account'
+                          : 'Create my personal account'
+                        : accountType === 'company'
+                          ? 'Créer mon compte entreprise'
+                          : 'Créer mon compte personnel'}
                     </button>
                   </form>
                 )}
@@ -1521,13 +1675,9 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   {isEn ? 'All EVOLYS Workspaces Included' : 'Tous les espaces EVOLYS inclus'}
                 </p>
                 <p className="text-xs text-[var(--text-primary)] mt-1 leading-relaxed">
-                  {hasLegacyPaidPlan
-                    ? isEn
-                      ? 'Thank you for your past support — your account history is preserved and all EVOLYS workspaces remain unlocked.'
-                      : 'Merci pour votre soutien passé : votre historique d’abonné est conservé et tous vos espaces EVOLYS restent actifs.'
-                    : isEn
-                      ? 'Personal, Business Multi-Client & Boutique resources are included in your EVOLYS account.'
-                      : 'Les espaces Personnel, Business Multi-Clients et Boutique EVOLYS sont directement inclus dans votre compte.'}
+                  {isEn
+                    ? 'EVOLYS offers two dedicated experiences tailored to your profile: Personal (candidates) and Company (recruiters).'
+                    : 'EVOLYS propose deux espaces dédiés selon votre profil : Compte Personnel (candidats) et Compte Entreprise (recruteurs).'}
                 </p>
               </div>
               <ShieldCheck className="w-6 h-6 text-[var(--accent-text)] shrink-0" />
@@ -1538,10 +1688,10 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <span className="text-sm font-bold text-[var(--text-primary)]">
-                      {isEn ? 'Personal Suite' : 'Espace Personnel'}
+                      {isEn ? 'Personal Account' : 'Compte Personnel'}
                     </span>
                     <p className="text-[11px] text-[var(--text-secondary)]">
-                      {isEn ? 'Full individual career suite' : 'Parcours individuel complet'}
+                      {isEn ? 'Full candidate career suite' : 'Parcours candidat complet'}
                     </p>
                   </div>
                 </div>
@@ -1560,16 +1710,16 @@ export const AuthBillingModal: React.FC<AuthBillingModalProps> = ({
                   <div>
                     <div className="flex items-center gap-1.5">
                       <span className="text-sm font-bold text-[var(--text-primary)]">
-                        {isEn ? 'Business Agency' : 'Business & Agence'}
+                        {isEn ? 'Company Account' : 'Compte Entreprise'}
                       </span>
                     </div>
                     <p className="text-[11px] text-[var(--text-secondary)]">
-                      {isEn ? 'Multi-client CVs & dossiers' : 'Service CV multi-clients'}
+                      {isEn ? 'Recruitment & applicant tracking' : 'Recrutement & suivi des candidats'}
                     </p>
                   </div>
                 </div>
                 <ul className="space-y-1.5 text-[11px] text-[var(--text-primary)]">
-                  {businessFeatures.map((feat) => (
+                  {companyFeatures.map((feat) => (
                     <li key={feat} className="flex items-start gap-1.5">
                       <Check className="w-3.5 h-3.5 text-[var(--accent-text)] shrink-0 mt-0.5" />
                       <span>{feat}</span>

@@ -556,6 +556,8 @@ interface ServerUserRecord {
   loginFailedAttempts?: number;
   loginLockedUntil?: number;
   locality: string;
+  accountType?: 'personal' | 'company';
+  companyName?: string;
   plan: 'trial' | 'standard' | 'business' | 'premium' | 'free';
   subscriptionStatus: 'trialing' | 'active' | 'expired' | 'canceled';
   freeAccessSince?: string;
@@ -1391,6 +1393,14 @@ function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
 }
 
+function normalizeAccountType(raw: unknown): 'personal' | 'company' {
+  return String(raw || '').trim().toLowerCase() === 'company' ? 'company' : 'personal';
+}
+
+function normalizeCompanyName(raw: unknown): string {
+  return String(raw || '').trim().slice(0, 120);
+}
+
 async function persistSingleUserToMongoDirect(user: ServerUserRecord): Promise<{ ok: boolean; error?: string }> {
   const mongo = getMongoConfig();
   if (!mongo.configured) return { ok: false, error: 'MONGODB_NOT_CONFIGURED' };
@@ -1398,8 +1408,12 @@ async function persistSingleUserToMongoDirect(user: ServerUserRecord): Promise<{
     const db = await getMongoDb();
     if (!db) return { ok: false, error: 'MONGODB_UNAVAILABLE' };
     const nowIso = new Date().toISOString();
+    const cleanAccountType = normalizeAccountType(user.accountType);
+    const cleanCompanyName = cleanAccountType === 'company' ? normalizeCompanyName(user.companyName) : '';
     const cleanU: ServerUserRecord = {
       ...user,
+      accountType: cleanAccountType,
+      companyName: cleanCompanyName || undefined,
       email: (user.email || '').trim().toLowerCase(),
       identifierKey: (user.identifierKey || user.email || user.phone || user.uid).trim().toLowerCase(),
       photoDataUrl: user.photoDataUrl && user.photoDataUrl.length <= 24000 ? user.photoDataUrl : '',
@@ -1417,6 +1431,8 @@ async function persistSingleUserToMongoDirect(user: ServerUserRecord): Promise<{
           last_digits: lastDigits,
           first_name: cleanU.firstName || '',
           last_name: cleanU.lastName || '',
+          account_type: cleanAccountType,
+          company_name: cleanCompanyName || undefined,
           locality: cleanU.locality || "Côte d'Ivoire",
           auth_source: cleanU.authSource || (cleanU.passwordHash ? 'password' : 'oauth'),
           verified: Boolean(cleanU.verified),
@@ -1517,10 +1533,15 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
     Math.max(existing.totpLastUsedStep || 0, rec.totpLastUsedStep || 0) || undefined;
   const mergedTotpLockedUntil =
     Math.max(existing.totpLockedUntil || 0, rec.totpLockedUntil || 0) || undefined;
+  const mergedAccountType: 'personal' | 'company' =
+    existing.accountType === 'company' || rec.accountType === 'company' ? 'company' : 'personal';
+  const mergedCompanyName = existing.companyName || rec.companyName || undefined;
   const changed =
     (!existing.passwordHash && Boolean(rec.passwordHash)) ||
     (!existing.totpEnabled && Boolean(rec.totpEnabled)) ||
     (!existing.clerkUserId && Boolean(rec.clerkUserId)) ||
+    (existing.accountType !== 'company' && rec.accountType === 'company') ||
+    (!existing.companyName && Boolean(rec.companyName)) ||
     (existing.plan === 'trial' && rec.plan !== 'trial') ||
     (existing.subscriptionStatus === 'trialing' && rec.subscriptionStatus !== 'trialing');
   store.users[rec.uid] = {
@@ -1528,6 +1549,8 @@ function mergeSingleUserIntoStore(store: StoreShape, rec: ServerUserRecord): boo
     ...existing,
     email: existing.email || rec.email || '',
     phone: existing.phone || rec.phone || '',
+    accountType: mergedAccountType,
+    companyName: mergedCompanyName,
     clerkUserId: existing.clerkUserId || rec.clerkUserId,
     freeAccessSince: existing.freeAccessSince || rec.freeAccessSince,
     passwordHash: mergedPasswordHash,
@@ -2186,6 +2209,8 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
         identifier_key?: string;
         first_name?: string;
         last_name?: string;
+        account_type?: string;
+        company_name?: string;
         locality?: string;
         auth_source?: string;
         clerk_user_id?: string;
@@ -2211,12 +2236,18 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
         rec = decryptCloudRecord<ServerUserRecord>(doc.payload_encrypted);
       }
       if (rec) {
-        // Recover scrypt password hash/salt from direct columns if missing inside decrypted payload
+        // Recover scrypt password hash/salt and account type from direct columns if missing inside decrypted payload
         if (!rec.passwordHash && doc.password_hash) {
           rec.passwordHash = String(doc.password_hash);
         }
         if (!rec.salt && doc.salt) {
           rec.salt = String(doc.salt);
+        }
+        if (!rec.accountType && doc.account_type) {
+          rec.accountType = normalizeAccountType(doc.account_type);
+        }
+        if (!rec.companyName && doc.company_name) {
+          rec.companyName = normalizeCompanyName(doc.company_name) || undefined;
         }
       }
       if (!rec && (doc.uid || doc._id)) {
@@ -2247,6 +2278,8 @@ async function hydrateFromMongoStore(store: StoreShape): Promise<{ changed: bool
           passwordHash: String(doc.password_hash || ''),
           salt: String(doc.salt || ''),
           verified: doc.verified !== false,
+          accountType: normalizeAccountType(doc.account_type),
+          companyName: doc.company_name ? normalizeCompanyName(doc.company_name) || undefined : undefined,
           locality: String(doc.locality || "Côte d'Ivoire").slice(0, 120),
           plan: safePlan,
           subscriptionStatus: safeSub,
@@ -2418,6 +2451,8 @@ async function hydrateMissingUserFromCloudByIdentifier(
             identifier_key?: string;
             first_name?: string;
             last_name?: string;
+            account_type?: string;
+            company_name?: string;
             locality?: string;
             auth_source?: string;
             clerk_user_id?: string;
@@ -2443,6 +2478,8 @@ async function hydrateMissingUserFromCloudByIdentifier(
           if (rec) {
             if (!rec.passwordHash && doc.password_hash) rec.passwordHash = String(doc.password_hash);
             if (!rec.salt && doc.salt) rec.salt = String(doc.salt);
+            if (!rec.accountType && doc.account_type) rec.accountType = normalizeAccountType(doc.account_type);
+            if (!rec.companyName && doc.company_name) rec.companyName = normalizeCompanyName(doc.company_name) || undefined;
           }
           if (!rec && (doc.uid || doc._id)) {
             const fallbackUid = String(doc.uid || doc._id).trim();
@@ -2457,6 +2494,8 @@ async function hydrateMissingUserFromCloudByIdentifier(
               passwordHash: String(doc.password_hash || ''),
               salt: String(doc.salt || ''),
               verified: doc.verified !== false,
+              accountType: normalizeAccountType(doc.account_type),
+              companyName: doc.company_name ? normalizeCompanyName(doc.company_name) || undefined : undefined,
               locality: String(doc.locality || "Côte d'Ivoire").slice(0, 120),
               plan: 'free',
               subscriptionStatus: 'active',
@@ -2883,6 +2922,11 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
           const userOps = prioritizedUsers.map((u) => {
             const cleanU: ServerUserRecord = {
               ...u,
+              accountType: normalizeAccountType(u.accountType),
+              companyName:
+                normalizeAccountType(u.accountType) === 'company'
+                  ? normalizeCompanyName(u.companyName) || undefined
+                  : undefined,
               email: (u.email || '').trim().toLowerCase(),
               identifierKey: (u.identifierKey || u.email || u.phone || u.uid).trim().toLowerCase(),
               photoDataUrl: u.photoDataUrl && u.photoDataUrl.length <= 24000 ? u.photoDataUrl : '',
@@ -2901,6 +2945,8 @@ async function flushStoreToCloud(store: StoreShape, priorityUserUids?: string[])
                     last_digits: lastDigits,
                     first_name: cleanU.firstName || '',
                     last_name: cleanU.lastName || '',
+                    account_type: cleanU.accountType || 'personal',
+                    company_name: cleanU.companyName || undefined,
                     locality: cleanU.locality || "Côte d'Ivoire",
                     auth_source: cleanU.authSource || (cleanU.passwordHash ? 'password' : 'oauth'),
                     verified: Boolean(cleanU.verified),
@@ -3753,6 +3799,11 @@ function sanitizeUserResponse(user: ServerUserRecord) {
     email: user.email,
     phone: user.phone,
     authMethod: 'password' as const,
+    accountType: normalizeAccountType(user.accountType),
+    companyName:
+      normalizeAccountType(user.accountType) === 'company' && user.companyName
+        ? user.companyName
+        : undefined,
     locality: user.locality,
     plan: user.plan,
     subscriptionStatus: EVOLYS_FREE_MODE
@@ -5494,6 +5545,7 @@ function getClerkServerConfig() {
   const publishableKey = (
     process.env.CLERK_PUBLISHABLE_KEY ||
     process.env.VITE_CLERK_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ||
     ''
   ).trim();
   const validSecret = Boolean(
@@ -5502,13 +5554,29 @@ function getClerkServerConfig() {
   const validPublishable = Boolean(
     publishableKey && publishableKey.startsWith('pk_') && !publishableKey.startsWith('MY_')
   );
+  const secretMode: 'live' | 'test' | null = validSecret
+    ? secretKey.startsWith('sk_live_')
+      ? 'live'
+      : 'test'
+    : null;
+  const pubMode: 'live' | 'test' | null = validPublishable
+    ? publishableKey.startsWith('pk_live_')
+      ? 'live'
+      : 'test'
+    : null;
+  const modeMismatch = Boolean(secretMode && pubMode && secretMode !== pubMode);
+  const clerkMode: 'live' | 'test' | 'mismatch' | 'none' = modeMismatch
+    ? 'mismatch'
+    : secretMode || pubMode || 'none';
   return {
     appId: EVOLYS_CLERK_APP_ID,
     secretKey,
     publishableKey: validPublishable ? publishableKey : '',
     configured: validSecret,
     frontendConfigured: validPublishable,
-    fullyConfigured: validSecret && validPublishable,
+    fullyConfigured: validSecret && validPublishable && !modeMismatch,
+    modeMismatch,
+    clerkMode,
   };
 }
 
@@ -5692,6 +5760,8 @@ function signSocialOAuthState(payloadObj: {
   nonce: string;
   locality: string;
   mode?: 'popup' | 'redirect';
+  accountType?: 'personal' | 'company';
+  companyName?: string;
 }): string {
   const exp = Date.now() + 10 * 60 * 1000;
   const payload = Buffer.from(JSON.stringify({ ...payloadObj, exp })).toString('base64url');
@@ -5709,6 +5779,8 @@ function verifySocialOAuthState(stateToken: string): {
   nonce: string;
   locality: string;
   mode: 'popup' | 'redirect';
+  accountType: 'personal' | 'company';
+  companyName?: string;
 } | null {
   const parts = String(stateToken || '').trim().split('.');
   if (parts.length !== 2) return null;
@@ -5731,6 +5803,8 @@ function verifySocialOAuthState(stateToken: string): {
       nonce?: string;
       locality?: string;
       mode?: 'popup' | 'redirect';
+      accountType?: string;
+      companyName?: string;
       exp?: number;
     };
     if (
@@ -5742,6 +5816,7 @@ function verifySocialOAuthState(stateToken: string): {
     ) {
       return null;
     }
+    const accountType = normalizeAccountType(parsed.accountType);
     return {
       provider: parsed.provider,
       origin: parsed.origin,
@@ -5749,6 +5824,11 @@ function verifySocialOAuthState(stateToken: string): {
       nonce: String(parsed.nonce || ''),
       locality: String(parsed.locality || "Côte d'Ivoire").slice(0, 120),
       mode: parsed.mode === 'redirect' ? 'redirect' : 'popup',
+      accountType,
+      companyName:
+        accountType === 'company' && parsed.companyName
+          ? normalizeCompanyName(parsed.companyName) || undefined
+          : undefined,
     };
   } catch {
     return null;
@@ -6665,17 +6745,28 @@ export function createApiApp() {
         identifier = '',
         password = '',
         locality = "Côte d'Ivoire",
+        accountType: rawAccountType = 'personal',
+        companyName: rawCompanyName = '',
       } = req.body || {};
 
       const cleanFirst = String(firstName).trim();
       const cleanLast = String(lastName).trim();
       const cleanId = String(identifier).trim();
       const cleanPassword = String(password);
+      const accountType = normalizeAccountType(rawAccountType);
+      const companyName = accountType === 'company' ? normalizeCompanyName(rawCompanyName) : '';
 
       if (!cleanFirst || !cleanLast || !cleanId || cleanPassword.length < 6) {
         res.status(400).json({
           error:
             'Veuillez renseigner prénom, nom, e-mail ou téléphone et un mot de passe (6 caractères min.).',
+        });
+        return;
+      }
+
+      if (accountType === 'company' && companyName.length < 2) {
+        res.status(400).json({
+          error: 'Veuillez indiquer le nom de votre entreprise (2 caractères min.).',
         });
         return;
       }
@@ -6740,6 +6831,8 @@ export function createApiApp() {
         salt,
         verified: true,
         locality: String(locality || "Côte d'Ivoire").slice(0, 120),
+        accountType,
+        companyName: companyName || undefined,
         plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
         subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
         freeAccessSince: EVOLYS_FREE_MODE ? nowIso : undefined,
@@ -6758,8 +6851,8 @@ export function createApiApp() {
         store,
         uid,
         'register',
-        'Nouveau compte créé',
-        `${newUser.email || newUser.phone || uid} (${newUser.locality})`,
+        accountType === 'company' ? 'Nouveau compte entreprise créé' : 'Nouveau compte personnel créé',
+        `${companyName ? `${companyName} · ` : ''}${newUser.email || newUser.phone || uid} (${newUser.locality})`,
         'import'
       );
       writeStore(store);
@@ -7112,6 +7205,9 @@ export function createApiApp() {
       instantBackend: true,
       clerkConfigured: clerkCfg.fullyConfigured,
       clerkSecretConfigured: clerkCfg.configured,
+      clerkFrontendConfigured: clerkCfg.frontendConfigured,
+      clerkMode: clerkCfg.clerkMode,
+      clerkModeMismatch: clerkCfg.modeMismatch,
       clerkPublishableKey: clerkCfg.publishableKey || undefined,
       clerkAppId: clerkCfg.appId,
       googleOAuthConfigured: gOAuth.configured,
@@ -7172,6 +7268,8 @@ export function createApiApp() {
     fullName?: string;
     picture?: string;
     locality?: string;
+    accountType?: 'personal' | 'company';
+    companyName?: string;
   }): Promise<{ user: ServerUserRecord; isNewUser: boolean }> {
     await ensureStoreHydrated();
     const store = readStore();
@@ -7204,6 +7302,8 @@ export function createApiApp() {
     const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
     const uid = existing?.uid || providerUid;
     const isNewUser = !existing;
+    const accountType = normalizeAccountType(params.accountType);
+    const companyName = accountType === 'company' ? normalizeCompanyName(params.companyName) : '';
 
     const userRecord: ServerUserRecord = existing || {
       uid,
@@ -7216,6 +7316,8 @@ export function createApiApp() {
       salt: '',
       verified: true,
       locality: String(params.locality || "Côte d'Ivoire").slice(0, 120),
+      accountType,
+      companyName: companyName || undefined,
       plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
       subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
       freeAccessSince: EVOLYS_FREE_MODE ? nowIso : undefined,
@@ -7260,6 +7362,8 @@ export function createApiApp() {
     const g = getGoogleOAuthConfig();
     const clientOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
     const locality = typeof req.query.locality === 'string' ? req.query.locality : "Côte d'Ivoire";
+    const accountType = normalizeAccountType(req.query.accountType);
+    const companyName = accountType === 'company' ? normalizeCompanyName(req.query.companyName) : '';
     const mode: 'popup' | 'redirect' = req.query.mode === 'redirect' ? 'redirect' : 'popup';
     const appOrigin = resolveAppOrigin(req, clientOrigin);
     const redirectUri = `${appOrigin}/api/auth/google/callback`;
@@ -7290,6 +7394,8 @@ export function createApiApp() {
       nonce,
       locality,
       mode,
+      accountType,
+      companyName: companyName || undefined,
     });
 
     const authParams = new URLSearchParams({
@@ -7402,6 +7508,8 @@ export function createApiApp() {
         fullName: info.name,
         picture: info.picture,
         locality: parsedState.locality,
+        accountType: parsedState.accountType,
+        companyName: parsedState.companyName,
       });
 
       const ticket = signOAuthExchangeTicket(user.uid, 'google');
@@ -7446,6 +7554,8 @@ export function createApiApp() {
     const a = getAppleOAuthConfig();
     const clientOrigin = typeof req.query.origin === 'string' ? req.query.origin : undefined;
     const locality = typeof req.query.locality === 'string' ? req.query.locality : "Côte d'Ivoire";
+    const accountType = normalizeAccountType(req.query.accountType);
+    const companyName = accountType === 'company' ? normalizeCompanyName(req.query.companyName) : '';
     const mode: 'popup' | 'redirect' = req.query.mode === 'redirect' ? 'redirect' : 'popup';
     const appOrigin = resolveAppOrigin(req, clientOrigin);
     const redirectUri = `${appOrigin}/api/auth/apple/callback`;
@@ -7476,6 +7586,8 @@ export function createApiApp() {
       nonce,
       locality,
       mode,
+      accountType,
+      companyName: companyName || undefined,
     });
 
     const authParams = new URLSearchParams({
@@ -7594,6 +7706,8 @@ export function createApiApp() {
           firstName: appleFirst,
           lastName: appleLast,
           locality: parsedState.locality,
+          accountType: parsedState.accountType,
+          companyName: parsedState.companyName,
         });
 
         const ticket = signOAuthExchangeTicket(user.uid, 'apple');
@@ -8332,7 +8446,16 @@ export function createApiApp() {
       const clerkCfg = getClerkServerConfig();
       if (!clerkCfg.configured) {
         res.status(503).json({
-          error: 'Clerk Auth non configuré sur le serveur (CLERK_SECRET_KEY manquant).',
+          error: 'La connexion sociale (Clerk) n’est pas encore active côté serveur.',
+          code: 'CLERK_SECRET_MISSING',
+        });
+        return;
+      }
+      if (clerkCfg.modeMismatch) {
+        res.status(503).json({
+          error:
+            'Les clés Clerk ne correspondent pas au même mode (une clé Test et une clé Production sont mélangées). Alignez les deux clés dans votre hébergement puis redéployez.',
+          code: 'CLERK_MODE_MISMATCH',
         });
         return;
       }
@@ -8354,7 +8477,10 @@ export function createApiApp() {
           secretKey: clerkCfg.secretKey,
         })) as { sub?: string };
       } catch {
-        res.status(401).json({ error: 'Session Clerk invalide ou expirée.' });
+        res.status(401).json({
+          error: 'Session Clerk invalide ou expirée. Vérifiez que vos clés Test/Production Clerk correspondent bien au même projet.',
+          code: 'CLERK_TOKEN_INVALID',
+        });
         return;
       }
 
@@ -8370,7 +8496,10 @@ export function createApiApp() {
       });
       const clerkUser = await clerk.users.getUser(clerkUserId).catch(() => null);
       if (!clerkUser) {
-        res.status(401).json({ error: 'Compte Clerk introuvable ou révoqué.' });
+        res.status(401).json({
+          error: 'Compte Clerk introuvable ou clé secrète Clerk associée à une autre instance.',
+          code: 'CLERK_USER_FETCH_FAILED',
+        });
         return;
       }
 
@@ -8457,6 +8586,9 @@ export function createApiApp() {
         typeof req.body?.locality === 'string' && req.body.locality.trim()
           ? req.body.locality.trim()
           : "Côte d'Ivoire";
+      const requestedAccountType = normalizeAccountType(req.body?.accountType);
+      const requestedCompanyName =
+        requestedAccountType === 'company' ? normalizeCompanyName(req.body?.companyName) : '';
       const now = new Date();
       const nowIso = now.toISOString();
       const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
@@ -8479,6 +8611,8 @@ export function createApiApp() {
         salt: '',
         verified: true,
         locality: localityInput.slice(0, 120),
+        accountType: requestedAccountType,
+        companyName: requestedCompanyName || undefined,
         plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
         subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
         freeAccessSince: EVOLYS_FREE_MODE ? nowIso : undefined,
@@ -8562,7 +8696,12 @@ export function createApiApp() {
         res.status(503).json({ error: 'Supabase Auth non configuré sur le serveur.' });
         return;
       }
-      const { accessToken = '', locality = "Côte d'Ivoire" } = req.body || {};
+      const {
+        accessToken = '',
+        locality = "Côte d'Ivoire",
+        accountType: rawSbAccountType = 'personal',
+        companyName: rawSbCompanyName = '',
+      } = req.body || {};
       if (!accessToken || typeof accessToken !== 'string') {
         res.status(400).json({ error: 'Jeton Supabase manquant.' });
         return;
@@ -8625,6 +8764,8 @@ export function createApiApp() {
       const trialEnds = new Date(now.getTime() + TRIAL_DAYS * 24 * 60 * 60 * 1000);
       const isNewSbUser = !existing;
 
+      const sbAccountType = normalizeAccountType(rawSbAccountType);
+      const sbCompanyName = sbAccountType === 'company' ? normalizeCompanyName(rawSbCompanyName) : '';
       const userRecord: ServerUserRecord = existing || {
         uid: resolvedUid,
         firstName: firstName.slice(0, 100),
@@ -8636,6 +8777,8 @@ export function createApiApp() {
         salt: crypto.randomBytes(16).toString('hex'),
         verified: true,
         locality: String(locality || "Côte d'Ivoire").slice(0, 120),
+        accountType: sbAccountType,
+        companyName: sbCompanyName || undefined,
         plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
         subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
         freeAccessSince: EVOLYS_FREE_MODE ? now.toISOString() : undefined,
@@ -8859,8 +9002,15 @@ export function createApiApp() {
   app.post('/api/auth/email-otp/verify', async (req: Request, res: Response) => {
     try {
       await ensureStoreHydrated();
-      const { otpToken = '', otpCode = '', firstName = '', lastName = '', locality = "Côte d'Ivoire" } =
-        req.body || {};
+      const {
+        otpToken = '',
+        otpCode = '',
+        firstName = '',
+        lastName = '',
+        locality = "Côte d'Ivoire",
+        accountType: rawOtpAccountType = 'personal',
+        companyName: rawOtpCompanyName = '',
+      } = req.body || {};
       const parts = String(otpToken).split('.');
       if (parts.length !== 2) {
         res.status(400).json({ error: 'Jeton OTP invalide.' });
@@ -8938,6 +9088,8 @@ export function createApiApp() {
       if (!user) {
         const uid = `usr_${crypto.randomBytes(10).toString('hex')}`;
         const salt = crypto.randomBytes(16).toString('hex');
+        const otpAccountType = normalizeAccountType(rawOtpAccountType);
+        const otpCompanyName = otpAccountType === 'company' ? normalizeCompanyName(rawOtpCompanyName) : '';
         user = {
           uid,
           firstName: String(firstName || parsed.email.split('@')[0] || 'Candidat').slice(0, 100),
@@ -8949,6 +9101,8 @@ export function createApiApp() {
           salt,
           verified: true,
           locality: String(locality || "Côte d'Ivoire").slice(0, 120),
+          accountType: otpAccountType,
+          companyName: otpCompanyName || undefined,
           plan: EVOLYS_FREE_MODE ? 'free' : 'trial',
           subscriptionStatus: EVOLYS_FREE_MODE ? 'active' : 'trialing',
           freeAccessSince: EVOLYS_FREE_MODE ? now.toISOString() : undefined,

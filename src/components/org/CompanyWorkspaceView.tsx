@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowLeft,
+  ArrowUpRight,
+  Briefcase,
   Building2,
   Check,
   Copy,
+  CreditCard,
   History,
+  KanbanSquare,
   KeyRound,
+  LayoutDashboard,
   Loader2,
+  Plug,
   Plus,
   ShieldCheck,
   Trash2,
@@ -14,6 +21,8 @@ import {
 } from 'lucide-react';
 import type {
   AppLanguage,
+  AtsPipelineStage,
+  JobPostingStatus,
   OrgAuditLogRecord,
   OrgMemberRecord,
   OrgMemberRole,
@@ -37,6 +46,8 @@ import {
   type OrgDetailPayload,
   type OrgMembershipSummary,
 } from '../../utils/orgApi';
+import { fetchOrgJobsRequest, type OrgJobPostingView } from '../../utils/jobsApi';
+import { fetchAtsAnalyticsRequest, type AtsAnalyticsPayload } from '../../utils/atsApi';
 import { JobPostingsManager } from './JobPostingsManager';
 import { AtsPipelineView } from './AtsPipelineView';
 import { OrgBillingView } from './OrgBillingView';
@@ -49,7 +60,15 @@ interface CompanyWorkspaceViewProps {
   onBackToCandidate?: () => void;
 }
 
-type WorkspaceTab = 'profile' | 'team' | 'audit' | 'offers' | 'ats' | 'billing' | 'integrations';
+type WorkspaceTab =
+  | 'overview'
+  | 'offers'
+  | 'ats'
+  | 'team'
+  | 'profile'
+  | 'billing'
+  | 'integrations'
+  | 'audit';
 
 const ROLE_LABELS: Record<OrgMemberRole, { fr: string; en: string }> = {
   owner: { fr: 'Propriétaire', en: 'Owner' },
@@ -65,6 +84,23 @@ const VERIFICATION_LABELS: Record<OrgVerificationStatus, { fr: string; en: strin
   verified: { fr: 'Entreprise vérifiée', en: 'Verified organization', tone: 'text-emerald-700 dark:text-emerald-300' },
   rejected: { fr: 'Informations complémentaires requises', en: 'Additional details required', tone: 'text-rose-700 dark:text-rose-300' },
   suspended: { fr: 'Espace suspendu', en: 'Suspended workspace', tone: 'text-rose-700 dark:text-rose-300' },
+};
+
+const JOB_STATUS_LABELS: Record<JobPostingStatus, { fr: string; en: string; tone: string }> = {
+  draft: { fr: 'Brouillon', en: 'Draft', tone: 'text-[var(--text-secondary)]' },
+  published: { fr: 'Publiée', en: 'Published', tone: 'text-emerald-700 dark:text-emerald-300' },
+  suspended: { fr: 'Suspendue', en: 'Suspended', tone: 'text-amber-700 dark:text-amber-300' },
+  closed: { fr: 'Fermée', en: 'Closed', tone: 'text-rose-700 dark:text-rose-300' },
+};
+
+const ATS_STAGE_LABELS: Record<AtsPipelineStage, { fr: string; en: string }> = {
+  new: { fr: 'Nouvelles', en: 'New' },
+  screening: { fr: 'Pré-sélection', en: 'Screening' },
+  shortlisted: { fr: 'Shortlist', en: 'Shortlisted' },
+  interview: { fr: 'Entretien', en: 'Interview' },
+  offer: { fr: 'Proposition', en: 'Offer' },
+  hired: { fr: 'Recrutées', en: 'Hired' },
+  rejected: { fr: 'Non retenues', en: 'Not selected' },
 };
 
 const EMPTY_FORM: CreateOrgInput = {
@@ -115,7 +151,10 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
   const [detail, setDetail] = useState<OrgDetailPayload | null>(null);
   const [members, setMembers] = useState<Array<Omit<OrgMemberRecord, 'inviteTokenHash'>>>([]);
   const [auditLogs, setAuditLogs] = useState<OrgAuditLogRecord[]>([]);
-  const [activeTab, setActiveTab] = useState<WorkspaceTab>('profile');
+  const [orgJobs, setOrgJobs] = useState<OrgJobPostingView[]>([]);
+  const [atsAnalytics, setAtsAnalytics] = useState<AtsAnalyticsPayload | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState(false);
+  const [activeTab, setActiveTab] = useState<WorkspaceTab>('overview');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -124,6 +163,7 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
   const [onboardingTab, setOnboardingTab] = useState<'create' | 'join'>('create');
   const [createForm, setCreateForm] = useState<CreateOrgInput>(() => ({
     ...EMPTY_FORM,
+    legalName: currentUser.companyName || '',
     businessEmail: currentUser.email || '',
     country: currentUser.locality || '',
     representativeName: [currentUser.firstName, currentUser.lastName].filter(Boolean).join(' '),
@@ -168,6 +208,8 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           setDetail(null);
           setMembers([]);
           setAuditLogs([]);
+          setOrgJobs([]);
+          setAtsAnalytics(null);
         }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Erreur de chargement.');
@@ -181,6 +223,7 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
   const loadOrgWorkspace = useCallback(
     async (orgId: string) => {
       setError(null);
+      setOverviewLoading(true);
       try {
         const d = await fetchOrgDetailRequest(orgId, bearerToken);
         setDetail(d);
@@ -198,20 +241,30 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           representativeTitle: d.organization.representativeTitle || '',
         });
         const perms = new Set<OrgPermission>(d.permissions);
-        if (perms.has('members:read')) {
-          const m = await fetchOrgMembersRequest(orgId, bearerToken);
-          setMembers(m.members);
-        } else {
-          setMembers([]);
-        }
-        if (perms.has('org:audit_read')) {
-          const logs = await fetchOrgAuditLogsRequest(orgId, bearerToken);
-          setAuditLogs(logs.logs);
-        } else {
-          setAuditLogs([]);
-        }
+        const [membersRes, logsRes, jobsRes, analyticsRes] = await Promise.allSettled([
+          perms.has('members:read') ? fetchOrgMembersRequest(orgId, bearerToken) : Promise.resolve({ members: [] }),
+          perms.has('org:audit_read') ? fetchOrgAuditLogsRequest(orgId, bearerToken) : Promise.resolve({ logs: [] }),
+          fetchOrgJobsRequest(orgId, 'all', bearerToken),
+          perms.has('applications:read_full') && d.entitlements.atsSubscriptionStatus === 'active'
+            ? fetchAtsAnalyticsRequest(orgId, bearerToken)
+            : Promise.resolve(null),
+        ]);
+        setMembers(membersRes.status === 'fulfilled' ? membersRes.value.members : []);
+        setAuditLogs(logsRes.status === 'fulfilled' ? logsRes.value.logs : []);
+        setOrgJobs(jobsRes.status === 'fulfilled' ? jobsRes.value.jobs : []);
+        setAtsAnalytics(analyticsRes.status === 'fulfilled' ? analyticsRes.value : null);
+        setActiveTab((prev) => {
+          if (prev === 'team' && !perms.has('members:read')) return 'overview';
+          if (prev === 'ats' && !perms.has('applications:read_full') && !perms.has('applications:read_basic')) return 'overview';
+          if (prev === 'billing' && !perms.has('org:billing_read')) return 'overview';
+          if (prev === 'integrations' && !perms.has('integrations:manage')) return 'overview';
+          if (prev === 'audit' && !perms.has('org:audit_read')) return 'overview';
+          return prev;
+        });
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Impossible de charger cet espace.');
+      } finally {
+        setOverviewLoading(false);
       }
     },
     [bearerToken]
@@ -236,11 +289,11 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
       const res = await createOrganizationRequest(createForm, bearerToken);
       setNotice(
         isEn
-          ? 'Your company workspace has been created. You can now submit verification details and invite your team.'
-          : 'Votre espace entreprise a été créé. Vous pouvez maintenant soumettre votre vérification et inviter votre équipe.'
+          ? 'Your company workspace has been created. You can now publish jobs, submit verification details, and invite your team.'
+          : 'Votre espace entreprise a été créé. Vous pouvez maintenant publier vos offres, soumettre votre vérification et inviter votre équipe.'
       );
       await loadMemberships(res.organization.id);
-      setActiveTab('profile');
+      setActiveTab('overview');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Création impossible.');
     } finally {
@@ -416,19 +469,23 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
     return (
       <div className="max-w-4xl mx-auto px-4 py-8 space-y-6">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--border-hairline)] pb-5">
-          <div className="space-y-1 max-w-2xl">
+          <div className="space-y-1.5 max-w-2xl">
             <p className="text-xs font-medium text-[var(--text-secondary)]">
-              {isEn ? 'EVOLYS · Dual Account Architecture' : 'EVOLYS · Double environnement'}
+              {isEn ? 'EVOLYS · Company Workspace' : 'EVOLYS · Espace Entreprise'}
             </p>
             <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] text-balance">
               {isEn
-                ? 'Create or join a Company Workspace'
-                : 'Créer ou rejoindre un Espace Entreprise'}
+                ? 'Set up your Company Workspace'
+                : 'Configurer votre Espace Entreprise'}
             </h1>
             <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-              {isEn
-                ? 'Your personal Candidate account remains untouched. You can hold both profiles under the same sign-in and switch between them at any time.'
-                : 'Votre espace Candidat personnel reste intact. Vous pouvez cumuler les deux environnements avec le même identifiant et collaborer avec votre équipe RH en toute sécurité.'}
+              {onBackToCandidate
+                ? isEn
+                  ? 'Administrator access: your Candidate workspace remains accessible. Create or join an organization to manage postings, teams, and recruitment.'
+                  : 'Accès administrateur : votre espace Candidat reste accessible. Créez ou rejoignez une organisation pour gérer les offres, l’équipe et le recrutement.'
+                : isEn
+                  ? 'Create your organization profile or join your team using an invitation code to publish jobs and manage candidates.'
+                  : 'Créez la fiche de votre organisation ou rejoignez votre équipe grâce à un code d’invitation pour publier vos offres et suivre vos candidatures.'}
             </p>
           </div>
           {memberships.length > 0 && (
@@ -442,26 +499,36 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           )}
         </div>
 
-        {/* Side-by-side account comparison without card clutter */}
-        <div className="grid sm:grid-cols-2 gap-6 py-2">
+        {/* Highlights without card clutter */}
+        <div className="grid sm:grid-cols-3 gap-6 py-1 border-b border-[var(--border-hairline)] pb-6">
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              {isEn ? 'Candidate Account (kept active)' : 'Compte Utilisateur — Espace Candidat (actif)'}
+              {isEn ? 'Free job postings' : 'Offres publiées gratuitement'}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
               {isEn
-                ? 'CV creation & ATS tailoring, cover letters, local and international job search, scholarships, training, and application tracking.'
-                : 'Gestion et adaptation de CV, lettres de motivation, recherche locale et internationale, bourses, formations et suivi des candidatures.'}
+                ? 'Publish jobs, internships, and programs and receive applications directly on EVOLYS.'
+                : 'Publiez vos emplois, stages et programmes et centralisez les candidatures sur EVOLYS.'}
             </p>
           </div>
           <div className="space-y-1">
             <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-              {isEn ? 'Company Account (recruiting & ATS)' : 'Compte Entreprise — Recrutement & ATS'}
+              {isEn ? 'Structured team roles' : 'Équipe & permissions'}
             </h2>
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
               {isEn
-                ? 'Free job posting management, organization verification, multi-role team permissions, and upcoming explainable ATS powered by Paystack.'
-                : 'Publication gratuite des offres, vérification de l’organisation, rôles d’équipe (RH, recruteur, collaborateur) et accès au futur ATS explicable via Paystack.'}
+                ? 'Invite HR managers, recruiters, and collaborators with scoped permissions and full audit logs.'
+                : 'Invitez vos RH, recruteurs et collaborateurs avec des droits adaptés et un journal d’activité.'}
+            </p>
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+              {isEn ? 'ATS & HR tools' : 'Pipeline ATS & outils RH'}
+            </h2>
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+              {isEn
+                ? 'Track candidates by stage, schedule interviews, and manage billing via Paystack.'
+                : 'Suivez les candidats par étape, planifiez vos entretiens et gérez l’abonnement via Paystack.'}
             </p>
           </div>
         </div>
@@ -706,112 +773,602 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
     ? VERIFICATION_LABELS[currentOrg.verificationStatus]
     : VERIFICATION_LABELS.pending;
   const allowedInviteRoles = currentRole ? assignableRolesFor(currentRole) : [];
+  const canAccessAts =
+    permissionsSet.has('applications:read_full') || permissionsSet.has('applications:read_basic');
+
+  const publishedJobsCount = orgJobs.filter((j) => j.status === 'published' && !j.expired).length;
+  const draftJobsCount = orgJobs.filter((j) => j.status === 'draft').length;
+  const totalApplicationsCount =
+    atsAnalytics?.totalApplications ??
+    orgJobs.reduce((acc, j) => acc + (j.applicationsCount || 0), 0);
+  const activeMembersCount = members.filter((m) => m.status === 'active').length;
+  const invitedMembersCount = members.filter((m) => m.status === 'invited').length;
+  const orgDisplayName =
+    currentOrg?.tradeName || currentOrg?.legalName || (isEn ? 'Company Workspace' : 'Espace Entreprise');
+  const orgInitials = orgDisplayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase() || '')
+    .join('');
+
+  const navItems: Array<{
+    id: WorkspaceTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+    count?: number;
+    show: boolean;
+  }> = [
+    {
+      id: 'overview',
+      label: isEn ? 'Overview' : 'Tableau de bord',
+      shortLabel: isEn ? 'Overview' : 'Aperçu',
+      icon: LayoutDashboard,
+      show: true,
+    },
+    {
+      id: 'offers',
+      label: isEn ? 'Job postings' : 'Offres d’emploi',
+      shortLabel: isEn ? 'Jobs' : 'Offres',
+      icon: Briefcase,
+      count: orgJobs.length > 0 ? orgJobs.length : undefined,
+      show: true,
+    },
+    {
+      id: 'ats',
+      label: isEn ? 'ATS Pipeline' : 'Candidatures (ATS)',
+      shortLabel: 'ATS',
+      icon: KanbanSquare,
+      count: totalApplicationsCount > 0 ? totalApplicationsCount : undefined,
+      show: canAccessAts,
+    },
+    {
+      id: 'team',
+      label: isEn ? 'Team & Roles' : 'Équipe & Rôles',
+      shortLabel: isEn ? 'Team' : 'Équipe',
+      icon: Users,
+      count: members.length > 0 ? members.length : undefined,
+      show: permissionsSet.has('members:read'),
+    },
+    {
+      id: 'profile',
+      label: isEn ? 'Profile & Verification' : 'Profil & Vérification',
+      shortLabel: isEn ? 'Profile' : 'Profil',
+      icon: Building2,
+      show: true,
+    },
+    {
+      id: 'billing',
+      label: isEn ? 'ATS Billing' : 'Abonnement ATS',
+      shortLabel: isEn ? 'Billing' : 'Abonnement',
+      icon: CreditCard,
+      show: permissionsSet.has('org:billing_read'),
+    },
+    {
+      id: 'integrations',
+      label: isEn ? 'HR Integrations' : 'Intégrations RH',
+      shortLabel: isEn ? 'API' : 'API RH',
+      icon: Plug,
+      show: permissionsSet.has('integrations:manage'),
+    },
+    {
+      id: 'audit',
+      label: isEn ? 'Activity Log' : 'Journal d’activité',
+      shortLabel: isEn ? 'Activity' : 'Activité',
+      icon: History,
+      show: permissionsSet.has('org:audit_read'),
+    },
+  ];
+  const visibleNavItems = navItems.filter((item) => item.show);
+  const activeTabMeta = visibleNavItems.find((i) => i.id === activeTab) || visibleNavItems[0];
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8 space-y-6">
-      {/* Header row with organization switcher */}
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-5">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-            <span>{currentOrg?.sector || '—'}</span>
-            <span aria-hidden="true">·</span>
-            <span>{currentOrg?.country || '—'}</span>
-            <span aria-hidden="true">·</span>
-            <span className={`font-medium ${verificationMeta.tone}`}>
-              {isEn ? verificationMeta.en : verificationMeta.fr}
-            </span>
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 lg:py-8">
+      <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start">
+        {/* Desktop Sidebar Rail */}
+        <aside className="hidden lg:flex flex-col w-60 shrink-0 sticky top-20 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+          <div className="p-4 border-b border-[var(--border-hairline)] space-y-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-hairline)] flex items-center justify-center text-sm font-semibold text-[var(--text-primary)] shrink-0">
+                {orgInitials || <Building2 className="w-4 h-4" />}
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                  {orgDisplayName}
+                </p>
+                <p className="text-xs text-[var(--text-secondary)] truncate">
+                  {currentRole ? (isEn ? ROLE_LABELS[currentRole].en : ROLE_LABELS[currentRole].fr) : '—'}
+                </p>
+              </div>
+            </div>
+            {memberships.length > 1 && (
+              <select
+                aria-label={isEn ? 'Switch organization' : 'Changer d’entreprise'}
+                value={selectedOrgId || ''}
+                onChange={(e) => setSelectedOrgId(e.target.value)}
+                className="w-full min-h-[36px] px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+              >
+                {memberships.map((m) => (
+                  <option key={m.orgId} value={m.orgId}>
+                    {m.organization?.tradeName || m.organization?.legalName || m.orgId}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] truncate">
-            {currentOrg?.tradeName || currentOrg?.legalName || (isEn ? 'Company Workspace' : 'Espace Entreprise')}
-          </h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            {isEn ? 'Your role:' : 'Votre rôle :'}{' '}
-            <span className="font-medium text-[var(--text-primary)]">
-              {currentRole ? (isEn ? ROLE_LABELS[currentRole].en : ROLE_LABELS[currentRole].fr) : '—'}
-            </span>
-            <span aria-hidden="true" className="mx-2">·</span>
-            {isEn ? 'Job posting:' : 'Publication d’offres :'}{' '}
-            <span className="font-medium text-emerald-700 dark:text-emerald-300">
-              {isEn ? 'Free' : 'Gratuite'}
-            </span>
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {memberships.length > 1 && (
-            <select
-              aria-label={isEn ? 'Switch organization' : 'Changer d’entreprise'}
-              value={selectedOrgId || ''}
-              onChange={(e) => setSelectedOrgId(e.target.value)}
-              className="min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
-            >
-              {memberships.map((m) => (
-                <option key={m.orgId} value={m.orgId}>
-                  {m.organization?.tradeName || m.organization?.legalName || m.orgId}
-                </option>
-              ))}
-            </select>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setShowCreateForm(true);
-              setOnboardingTab('create');
-            }}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {isEn ? 'New organization' : 'Nouvelle entreprise'}
-          </button>
-        </div>
-      </div>
+          <nav aria-label={isEn ? 'Company workspace navigation' : 'Navigation entreprise'} className="p-2 space-y-0.5">
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`w-full flex items-center justify-between gap-2 min-h-[40px] px-3 py-2 text-xs font-medium rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
+                    isActive
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {typeof item.count === 'number' && (
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)] tabular-nums shrink-0">
+                      {item.count}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
 
-      {/* Navigation tabs */}
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-[var(--bg-elevated)] rounded-lg w-fit">
-        {(
-          [
-            { id: 'profile', label: isEn ? 'Profile & Verification' : 'Profil & Vérification', show: true },
-            { id: 'team', label: isEn ? 'Team & Roles' : 'Équipe & Rôles', show: permissionsSet.has('members:read') },
-            { id: 'offers', label: isEn ? 'Free Jobs' : 'Offres gratuites', show: true },
-            { id: 'ats', label: 'ATS', show: permissionsSet.has('applications:read_full') || permissionsSet.has('applications:read_basic') },
-            { id: 'billing', label: isEn ? 'ATS Billing' : 'Abonnement ATS', show: permissionsSet.has('org:billing_read') },
-            { id: 'integrations', label: isEn ? 'HR API & Webhooks' : 'Intégrations RH', show: permissionsSet.has('integrations:manage') },
-            { id: 'audit', label: isEn ? 'Activity Log' : 'Journal d’activité', show: permissionsSet.has('org:audit_read') },
-          ] as Array<{ id: WorkspaceTab; label: string; show: boolean }>
-        )
-          .filter((t) => t.show)
-          .map((t) => (
+          <div className="p-2 border-t border-[var(--border-hairline)] space-y-1">
             <button
-              key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`px-3.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === t.id
-                  ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+              onClick={() => {
+                setShowCreateForm(true);
+                setOnboardingTab('create');
+              }}
+              className="w-full flex items-center gap-2 min-h-[38px] px-3 py-2 text-xs font-medium rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60 transition-colors whitespace-nowrap cursor-pointer"
             >
-              {t.label}
+              <Plus className="w-3.5 h-3.5 shrink-0" />
+              <span>{isEn ? 'New organization' : 'Nouvelle entreprise'}</span>
             </button>
-          ))}
-      </div>
+            {onBackToCandidate && (
+              <button
+                type="button"
+                onClick={onBackToCandidate}
+                className="w-full flex items-center gap-2 min-h-[38px] px-3 py-2 text-xs font-medium rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]/60 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
+                <span>{isEn ? 'Candidate view' : 'Espace Candidat'}</span>
+              </button>
+            )}
+          </div>
+        </aside>
 
-      {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-800 dark:text-rose-200"
-        >
-          {error}
-        </div>
-      )}
-      {notice && (
-        <div className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
-          {notice}
-        </div>
-      )}
+        {/* Main Workspace Content */}
+        <div className="flex-1 min-w-0 w-full space-y-6">
+          {/* Top Context Header */}
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--border-hairline)] pb-4">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <span className="truncate">{currentOrg?.sector || '—'}</span>
+                <span aria-hidden="true">·</span>
+                <span>{currentOrg?.country || '—'}</span>
+                <span aria-hidden="true">·</span>
+                <span className={`font-medium ${verificationMeta.tone}`}>
+                  {isEn ? verificationMeta.en : verificationMeta.fr}
+                </span>
+              </div>
+              <h1 className="text-2xl font-semibold tracking-tight text-[var(--text-primary)] truncate">
+                {activeTab === 'overview' ? orgDisplayName : activeTabMeta.label}
+              </h1>
+            </div>
 
-      {/* TAB: PROFILE & VERIFICATION */}
-      {activeTab === 'profile' && currentOrg && (
+            <div className="flex items-center gap-2 shrink-0">
+              {memberships.length > 1 && (
+                <select
+                  aria-label={isEn ? 'Switch organization' : 'Changer d’entreprise'}
+                  value={selectedOrgId || ''}
+                  onChange={(e) => setSelectedOrgId(e.target.value)}
+                  className="lg:hidden min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                >
+                  {memberships.map((m) => (
+                    <option key={m.orgId} value={m.orgId}>
+                      {m.organization?.tradeName || m.organization?.legalName || m.orgId}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveTab('offers')}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {isEn ? 'Manage jobs' : 'Gérer les offres'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCreateForm(true);
+                  setOnboardingTab('create');
+                }}
+                className="lg:hidden inline-flex items-center gap-1.5 min-h-[38px] px-3 py-1.5 text-xs font-medium rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label={isEn ? 'New organization' : 'Nouvelle entreprise'}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile / Tablet Navigation Strip */}
+          <nav
+            aria-label={isEn ? 'Company sections' : 'Sections entreprise'}
+            className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+          >
+            {visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                    isActive
+                      ? 'border-[var(--text-primary)]/20 bg-[var(--bg-elevated)] text-[var(--text-primary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span>{item.shortLabel}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {error && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-4 py-3 text-sm text-rose-800 dark:text-rose-200"
+            >
+              {error}
+            </div>
+          )}
+          {notice && (
+            <div className="rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-4 py-3 text-sm text-emerald-800 dark:text-emerald-200">
+              {notice}
+            </div>
+          )}
+
+          {/* TAB: OVERVIEW DASHBOARD */}
+          {activeTab === 'overview' && currentOrg && (
+            <div className="space-y-6">
+              {/* Live KPI strip — single hairline depth, tabular figures */}
+              <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-1">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    {isEn ? 'Published jobs' : 'Offres publiées'}
+                  </p>
+                  <p className="text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
+                    {overviewLoading ? '—' : publishedJobsCount}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    {isEn
+                      ? `${orgJobs.length} total · ${draftJobsCount} draft`
+                      : `${orgJobs.length} au total · ${draftJobsCount} brouillon${draftJobsCount > 1 ? 's' : ''}`}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-1">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    {isEn ? 'Applications' : 'Candidatures reçues'}
+                  </p>
+                  <p className="text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
+                    {overviewLoading ? '—' : totalApplicationsCount}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    {atsAnalytics
+                      ? isEn
+                        ? `${atsAnalytics.upcomingInterviews} upcoming interview${atsAnalytics.upcomingInterviews > 1 ? 's' : ''}`
+                        : `${atsAnalytics.upcomingInterviews} entretien${atsAnalytics.upcomingInterviews > 1 ? 's' : ''} prévu${atsAnalytics.upcomingInterviews > 1 ? 's' : ''}`
+                      : isEn
+                        ? 'Across all postings'
+                        : 'Sur toutes vos offres'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-1">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    {isEn ? 'Team members' : 'Membres d’équipe'}
+                  </p>
+                  <p className="text-2xl font-semibold text-[var(--text-primary)] tabular-nums">
+                    {overviewLoading ? '—' : permissionsSet.has('members:read') ? members.length : '—'}
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)] tabular-nums">
+                    {permissionsSet.has('members:read')
+                      ? isEn
+                        ? `${activeMembersCount} active · ${invitedMembersCount} invited`
+                        : `${activeMembersCount} actif${activeMembersCount > 1 ? 's' : ''} · ${invitedMembersCount} invité${invitedMembersCount > 1 ? 's' : ''}`
+                      : isEn
+                        ? 'Restricted access'
+                        : 'Accès restreint'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-4 sm:p-5 space-y-1">
+                  <p className="text-xs font-medium text-[var(--text-secondary)]">
+                    {isEn ? 'Verification' : 'Vérification'}
+                  </p>
+                  <p className={`text-sm font-semibold leading-snug pt-1 ${verificationMeta.tone}`}>
+                    {isEn ? verificationMeta.en : verificationMeta.fr}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline pt-0.5 cursor-pointer"
+                  >
+                    {currentOrg.verificationStatus === 'verified'
+                      ? isEn ? 'View details' : 'Voir la fiche'
+                      : isEn ? 'Complete verification' : 'Finaliser la vérification'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Optional real ATS stage distribution */}
+              {atsAnalytics && atsAnalytics.totalApplications > 0 && (
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                      {isEn ? 'ATS Pipeline Breakdown' : 'Répartition du pipeline ATS'}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('ats')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                    >
+                      {isEn ? 'Open pipeline' : 'Ouvrir l’ATS'}
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {atsAnalytics.stages
+                      .filter((s) => s.count > 0)
+                      .map((s) => {
+                        const pct = Math.round((s.count / Math.max(atsAnalytics.totalApplications, 1)) * 100);
+                        return (
+                          <div key={s.stage} className="space-y-1.5">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="text-[var(--text-secondary)]">
+                                {isEn ? ATS_STAGE_LABELS[s.stage].en : ATS_STAGE_LABELS[s.stage].fr}
+                              </span>
+                              <span className="font-semibold text-[var(--text-primary)] tabular-nums">
+                                {s.count}
+                              </span>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                              <div
+                                className="h-full rounded-full bg-blue-600 dark:bg-blue-500 transition-all"
+                                style={{ width: `${Math.max(pct, 4)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              {/* Primary 2-column grid: Recent Jobs + Quick Actions / Activity */}
+              <div className="grid lg:grid-cols-12 gap-6 items-start">
+                {/* Recent job postings */}
+                <div className="lg:col-span-7 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+                    <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                      {isEn ? 'Recent job postings' : 'Offres récentes'}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('offers')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {isEn ? 'View all' : 'Tout voir'}
+                      <ArrowUpRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  {overviewLoading ? (
+                    <div className="p-5 space-y-3">
+                      <div className="h-10 rounded-lg bg-[var(--bg-elevated)] animate-pulse" />
+                      <div className="h-10 rounded-lg bg-[var(--bg-elevated)] animate-pulse" />
+                      <div className="h-10 rounded-lg bg-[var(--bg-elevated)] animate-pulse" />
+                    </div>
+                  ) : orgJobs.length === 0 ? (
+                    <div className="p-8 text-center space-y-3">
+                      <Briefcase className="w-6 h-6 mx-auto text-[var(--text-secondary)]" />
+                      <div className="space-y-1">
+                        <p className="text-sm font-medium text-[var(--text-primary)]">
+                          {isEn ? 'No job postings yet' : 'Aucune offre publiée pour le moment'}
+                        </p>
+                        <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
+                          {isEn
+                            ? 'Publish your first position for free to start receiving candidate applications.'
+                            : 'Publiez votre première offre gratuitement pour commencer à recevoir des candidatures.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('offers')}
+                        className="inline-flex items-center gap-1.5 min-h-[38px] px-4 py-2 text-xs font-medium rounded-lg bg-blue-600 hover:bg-blue-700 text-white transition-colors cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        {isEn ? 'Create first posting' : 'Créer une première offre'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-sm">
+                        <thead>
+                          <tr className="border-b border-[var(--border-hairline)] text-xs text-[var(--text-secondary)]">
+                            <th className="px-5 py-2.5 font-medium">{isEn ? 'Position' : 'Poste'}</th>
+                            <th className="px-3 py-2.5 font-medium">{isEn ? 'Status' : 'Statut'}</th>
+                            <th className="px-5 py-2.5 font-medium text-right">{isEn ? 'Applicants' : 'Candidats'}</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[var(--border-hairline)]">
+                          {orgJobs.slice(0, 6).map((job) => {
+                            const statusMeta = JOB_STATUS_LABELS[job.status];
+                            return (
+                              <tr
+                                key={job.id}
+                                onClick={() => setActiveTab('offers')}
+                                className="hover:bg-[var(--bg-elevated)]/50 transition-colors cursor-pointer"
+                              >
+                                <td className="px-5 py-3">
+                                  <p className="font-medium text-[var(--text-primary)] truncate max-w-[260px]">
+                                    {job.title}
+                                  </p>
+                                  <p className="text-xs text-[var(--text-secondary)] truncate">
+                                    {job.location} · {job.country}
+                                  </p>
+                                </td>
+                                <td className="px-3 py-3 text-xs whitespace-nowrap">
+                                  <span className={`font-medium ${statusMeta.tone}`}>
+                                    {isEn ? statusMeta.en : statusMeta.fr}
+                                  </span>
+                                </td>
+                                <td className="px-5 py-3 text-right text-xs font-semibold text-[var(--text-primary)] tabular-nums">
+                                  {job.applicationsCount ?? 0}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right rail: Quick actions + Recent activity */}
+                <div className="lg:col-span-5 space-y-6">
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+                    <div className="px-5 py-4 border-b border-[var(--border-hairline)]">
+                      <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                        {isEn ? 'Quick actions' : 'Actions rapides'}
+                      </h2>
+                    </div>
+                    <div className="divide-y divide-[var(--border-hairline)]">
+                      {[
+                        {
+                          label: isEn ? 'Publish or edit job postings' : 'Publier ou modifier une offre',
+                          sub: isEn ? 'Free visibility on EVOLYS' : 'Diffusion gratuite sur EVOLYS',
+                          tab: 'offers' as WorkspaceTab,
+                          icon: Briefcase,
+                          show: true,
+                        },
+                        {
+                          label: isEn ? 'Review applications in ATS' : 'Traiter les candidatures (ATS)',
+                          sub: isEn ? 'Stages, scores & interviews' : 'Étapes, évaluations et entretiens',
+                          tab: 'ats' as WorkspaceTab,
+                          icon: KanbanSquare,
+                          show: canAccessAts,
+                        },
+                        {
+                          label: isEn ? 'Invite team members' : 'Inviter un collaborateur',
+                          sub: isEn ? 'Assign HR or recruiter roles' : 'Attribuer les rôles RH ou recruteur',
+                          tab: 'team' as WorkspaceTab,
+                          icon: UserPlus,
+                          show: permissionsSet.has('members:read'),
+                        },
+                        {
+                          label: isEn ? 'Company profile & verification' : 'Profil & vérification entreprise',
+                          sub: isEn ? 'Keep official info up to date' : 'Mettre à jour vos coordonnées officielles',
+                          tab: 'profile' as WorkspaceTab,
+                          icon: ShieldCheck,
+                          show: true,
+                        },
+                      ]
+                        .filter((action) => action.show)
+                        .map((action) => {
+                          const Icon = action.icon;
+                          return (
+                            <button
+                              key={action.tab}
+                              type="button"
+                              onClick={() => setActiveTab(action.tab)}
+                              className="w-full px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-elevated)]/50 transition-colors cursor-pointer"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <Icon className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                                <div className="min-w-0">
+                                  <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                                    {action.label}
+                                  </p>
+                                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                                    {action.sub}
+                                  </p>
+                                </div>
+                              </div>
+                              <ArrowUpRight className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {permissionsSet.has('org:audit_read') && (
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] overflow-hidden">
+                      <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+                        <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                          {isEn ? 'Recent activity' : 'Activité récente'}
+                        </h2>
+                        {auditLogs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('audit')}
+                            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                          >
+                            {isEn ? 'History' : 'Historique'}
+                          </button>
+                        )}
+                      </div>
+                      {auditLogs.length === 0 ? (
+                        <p className="px-5 py-6 text-xs text-[var(--text-secondary)]">
+                          {isEn ? 'No activity recorded yet.' : 'Aucune action enregistrée pour le moment.'}
+                        </p>
+                      ) : (
+                        <div className="divide-y divide-[var(--border-hairline)]">
+                          {auditLogs.slice(0, 5).map((log) => (
+                            <div key={log.id} className="px-5 py-3 flex items-start justify-between gap-3 text-xs">
+                              <div className="min-w-0">
+                                <p className="font-medium text-[var(--text-primary)] truncate">{log.action}</p>
+                                <p className="text-[var(--text-secondary)] truncate">{log.resourceType}</p>
+                              </div>
+                              <span className="text-[11px] text-[var(--text-secondary)] tabular-nums shrink-0">
+                                {formatDateTime(log.createdAt, isEn)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: PROFILE & VERIFICATION */}
+          {activeTab === 'profile' && currentOrg && (
         <div className="space-y-6">
           <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-6 space-y-5">
             <div className="flex items-center justify-between gap-4">
@@ -1291,6 +1848,8 @@ export const CompanyWorkspaceView: React.FC<CompanyWorkspaceViewProps> = ({
           bearerToken={bearerToken}
         />
       )}
+        </div>
+      </div>
     </div>
   );
 };

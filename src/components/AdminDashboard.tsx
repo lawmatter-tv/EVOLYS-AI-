@@ -1553,10 +1553,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
       setNotice(
         plan === 'trial'
-          ? 'Compte basculé sur l’accès gratuit standard.'
+          ? 'Compte basculé sur l’accès standard.'
           : plan === 'business'
-            ? 'Accès Business / Agence activé (Gratuit).'
-            : 'Accès Personnel activé (Gratuit).'
+            ? 'Accès étendu activé.'
+            : 'Accès Personnel activé.'
       );
       await loadOverview(true);
     } catch (err) {
@@ -2253,10 +2253,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </p>
             <p className="text-[11px] text-[var(--text-secondary)]">
               <span className="font-semibold text-[var(--accent-text)]">
-                {overview.stats.standardUsers ?? overview.stats.subscribedUsers} perso ·{' '}
-                {overview.stats.businessUsers ?? 0} business
-              </span>{' '}
-              · {overview.stats.nonSubscribedUsers} accès gratuit
+                {overview.stats.totalUsers} compte{overview.stats.totalUsers > 1 ? 's' : ''} actifs
+              </span>
             </p>
           </div>
 
@@ -3184,12 +3182,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               {(
                 [
                   { id: 'all', label: `Tous (${overview.stats.totalUsers})` },
-                  { id: 'subscribed', label: `Anciens abonnés (${overview.stats.subscribedUsers})` },
-                  { id: 'business', label: `Business / Agence (${overview.stats.businessUsers ?? 0})` },
+                  { id: 'subscribed', label: `Comptes actifs (${overview.stats.subscribedUsers})` },
                   { id: 'warned', label: `Avertis (${overview.stats.warnedUsersCount ?? 0})` },
                   {
                     id: 'non_subscribed',
-                    label: `Accès gratuit (${overview.stats.nonSubscribedUsers})`,
+                    label: `Standard (${overview.stats.nonSubscribedUsers})`,
                   },
                 ] as const
               ).map((f) => (
@@ -3298,11 +3295,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 }
                           }
                         >
-                          {isBiz
-                            ? 'Ancien Business · 100% Gratuit'
-                            : isPerso
-                              ? 'Ancien Abonné · 100% Gratuit'
-                              : 'Accès 100% Gratuit'}
+                          {isBiz || isPerso ? 'Compte actif' : 'Accès standard'}
                         </span>
                         {isWarned && (
                           <span
@@ -3380,16 +3373,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         className="min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-full border border-[var(--border-hairline)] bg-[var(--bg-grouped)] hover:border-[var(--accent)] cursor-pointer"
                       >
                         Statut Perso
-                      </button>
-                    )}
-                    {!isBiz && (
-                      <button
-                        type="button"
-                        disabled={busyUserUid === u.uid}
-                        onClick={() => void handleSetUserPlan(u.uid, 'business')}
-                        className="min-h-[32px] px-3 py-1 text-[11px] font-semibold rounded-full bg-[var(--accent-soft)] text-[var(--accent-text)] cursor-pointer"
-                      >
-                        Statut Business
                       </button>
                     )}
                     {(isPerso || isBiz) && !u.isAdmin && (
@@ -3807,8 +3790,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
               {isEn
-                ? 'EVOLYS is now 100% free (Personal & Business unlocked). Historical alerts remain visible here for moderation.'
-                : 'EVOLYS est désormais 100 % gratuit (Personnel et Business débloqués). Les signalements historiques restent consultables ici pour la modération.'}
+                ? 'Moderation alerts and account safety logs remain accessible here.'
+                : 'Les alertes de modération et l’historique de sécurité des comptes restent consultables ici.'}
             </p>
           </div>
 
@@ -3819,7 +3802,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 Aucun incident détecté pour le moment
               </p>
               <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto">
-                L’espace multi-clients Business étant désormais gratuit, tous les utilisateurs disposent d’un accès complet sans restriction commerciale.
+                La plateforme fonctionne normalement sans alerte de modération active.
               </p>
             </div>
           ) : (
@@ -3915,14 +3898,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             >
                               <AlertTriangle className="w-3.5 h-3.5" />
                               Avertir
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handleSetUserPlan(inc.uid, 'business')}
-                              className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] bg-[var(--accent-soft)] rounded-full cursor-pointer"
-                            >
-                              Activer Statut Business
                             </button>
                             {confirmDeleteUid === inc.uid ? (
                               <button

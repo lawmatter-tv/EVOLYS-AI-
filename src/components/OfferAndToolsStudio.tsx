@@ -1135,17 +1135,6 @@ export const OfferAndToolsStudio: React.FC<OfferAndToolsStudioProps> = ({
           }}
         >
           <p>{error}</p>
-          {businessUpgradeRequired && onOpenBusinessUpgrade && (
-            <button
-              type="button"
-              onClick={onOpenBusinessUpgrade}
-              className="min-h-[38px] inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[var(--accent)] hover:bg-[var(--accent-hover)] rounded-xl transition-colors cursor-pointer"
-            >
-              {isEn
-                ? 'Open Business Workspace (Free)'
-                : 'Ouvrir l’Espace Business (Gratuit)'}
-            </button>
-          )}
         </div>
       )}
 

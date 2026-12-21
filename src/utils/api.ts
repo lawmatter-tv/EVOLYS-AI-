@@ -467,6 +467,61 @@ export function parseExternalOfferUrlRequest(payload: {
   });
 }
 
+// --- Pending Account Type across OAuth / Clerk Redirects ---
+const PENDING_ACCOUNT_TYPE_KEY = 'evolys_pending_account_type_v1';
+
+export function savePendingAccountType(
+  accountType: 'personal' | 'company',
+  companyName?: string
+): void {
+  try {
+    localStorage.setItem(
+      PENDING_ACCOUNT_TYPE_KEY,
+      JSON.stringify({
+        accountType: accountType === 'company' ? 'company' : 'personal',
+        companyName: companyName ? companyName.trim().slice(0, 120) : '',
+        savedAt: Date.now(),
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function readPendingAccountType(): {
+  accountType: 'personal' | 'company';
+  companyName?: string;
+} | null {
+  try {
+    const raw = localStorage.getItem(PENDING_ACCOUNT_TYPE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      accountType?: string;
+      companyName?: string;
+      savedAt?: number;
+    };
+    if (parsed.savedAt && Date.now() - parsed.savedAt > 30 * 60 * 1000) {
+      localStorage.removeItem(PENDING_ACCOUNT_TYPE_KEY);
+      return null;
+    }
+    const accountType = parsed.accountType === 'company' ? 'company' : 'personal';
+    return {
+      accountType,
+      companyName: parsed.companyName ? String(parsed.companyName).trim().slice(0, 120) : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingAccountType(): void {
+  try {
+    localStorage.removeItem(PENDING_ACCOUNT_TYPE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 // --- Instant Account & Workspace Sync ---
 export function registerAccountRequest(payload: {
   firstName: string;
@@ -474,6 +529,8 @@ export function registerAccountRequest(payload: {
   identifier: string;
   password: string;
   locality: string;
+  accountType?: 'personal' | 'company';
+  companyName?: string;
 }): Promise<{
   verified: boolean;
   token: string;
@@ -680,6 +737,9 @@ export function fetchAuthProvidersStatusRequest(): Promise<{
   instantBackend: boolean;
   clerkConfigured?: boolean;
   clerkSecretConfigured?: boolean;
+  clerkFrontendConfigured?: boolean;
+  clerkMode?: 'live' | 'test' | 'mismatch' | 'none';
+  clerkModeMismatch?: boolean;
   clerkPublishableKey?: string;
   clerkAppId?: string;
   googleOAuthConfigured?: boolean;
@@ -920,6 +980,8 @@ export function getAuthProvidersStatusRequest(): Promise<AuthProvidersStatus> {
 export function bridgeClerkSessionRequest(payload: {
   clerkToken: string;
   locality?: string;
+  accountType?: 'personal' | 'company';
+  companyName?: string;
 }): Promise<{
   token: string;
   accountVaultToken?: string;
@@ -933,6 +995,8 @@ export function bridgeClerkSessionRequest(payload: {
 export function bridgeSupabaseSessionRequest(payload: {
   accessToken: string;
   locality?: string;
+  accountType?: 'personal' | 'company';
+  companyName?: string;
 }): Promise<{ token: string; accountVaultToken?: string; user: UserAccountProfile }> {
   return requestJson('/api/auth/supabase-bridge', { body: payload });
 }
@@ -950,6 +1014,8 @@ export function verifyResendEmailOtpRequest(payload: {
   firstName?: string;
   lastName?: string;
   locality?: string;
+  accountType?: 'personal' | 'company';
+  companyName?: string;
 }): Promise<{ token: string; user: UserAccountProfile }> {
   return requestJson('/api/auth/email-otp/verify', { body: payload });
 }

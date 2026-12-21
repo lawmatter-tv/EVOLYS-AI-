@@ -37,12 +37,12 @@ const DEFAULT_CONTEXT: EvolysClerkContextValue = {
   isSsoCallbackRoute: false,
   signInWithGoogle: async () => {
     throw new Error(
-      'Clerk n’est pas encore détecté sur cet environnement (VITE_CLERK_PUBLISHABLE_KEY manquant ou redéploiement requis).'
+      'La connexion Google (Clerk) n’est pas encore active sur cet environnement. Vérifiez vos clés dans les paramètres d’hébergement puis redéployez.'
     );
   },
   signInWithApple: async () => {
     throw new Error(
-      'Clerk n’est pas encore détecté sur cet environnement (VITE_CLERK_PUBLISHABLE_KEY manquant ou redéploiement requis).'
+      'La connexion Apple (Clerk) n’est pas encore active sur cet environnement. Vérifiez vos clés dans les paramètres d’hébergement puis redéployez.'
     );
   },
   openClerkSignInModal: () => {},
@@ -215,14 +215,14 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (clerkFailedRef.current) {
         throw new Error(
-          `Impossible de charger le module Clerk sur ce domaine (${window.location.origin}). Vérifiez votre clé VITE_CLERK_PUBLISHABLE_KEY (Test vs Production), la configuration DNS/domaines dans Clerk, ou désactivez temporairement un bloqueur de scripts.`
+          `Impossible de charger la connexion ${providerLabel} sur ce domaine (${window.location.origin}). Vérifiez que ce domaine est bien autorisé dans Clerk et qu’aucun bloqueur de scripts n’est actif.`
         );
       }
 
-      const ready = clerkRef.current?.loaded ? true : await waitForClerkReady(5000);
+      const ready = clerkRef.current?.loaded ? true : await waitForClerkReady(6500);
       if (!ready) {
         throw new Error(
-          `Clerk met trop de temps à s’initialiser sur ${window.location.origin}. Vérifiez que VITE_CLERK_PUBLISHABLE_KEY est valide pour ce domaine (Test vs Production), puis rechargez la page.`
+          `La connexion ${providerLabel} met trop de temps à démarrer sur ${window.location.origin}. Vérifiez votre clé publique Clerk (Test vs Production) puis rechargez la page.`
         );
       }
 
@@ -283,20 +283,7 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
               )
             );
           }
-          // When not in iframe, if Clerk hasn't started navigating shortly, open the Clerk modal cleanly
-          if (!inIframe) {
-            window.setTimeout(() => {
-              if (document.visibilityState === 'visible' && !activeClerk.session?.id) {
-                try {
-                  activeClerk.openSignIn({
-                    forceRedirectUrl: redirectUrl,
-                  });
-                } catch {
-                  // Ignore if already navigating
-                }
-              }
-            }, 1200);
-          }
+          // When not inside an iframe, let Clerk finish the OAuth redirect naturally without aborting it.
           return;
         } catch (err) {
           closePopupSafely();
@@ -449,16 +436,25 @@ const ClerkContextBridge: React.FC<{ children: React.ReactNode }> = ({ children 
 
 export const ClerkRootProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [publishableKey, setPublishableKey] = useState<string>(() => readEnvPublishableKey());
+  const [modeMismatchError, setModeMismatchError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (publishableKey) return;
     let cancelled = false;
     fetchAuthProvidersStatusRequest()
       .then((res) => {
         if (cancelled) return;
-        const serverPk = String(res?.clerkPublishableKey || '').trim();
-        if (serverPk && serverPk.startsWith('pk_') && !serverPk.startsWith('MY_')) {
-          setPublishableKey(serverPk);
+        if (res?.clerkModeMismatch) {
+          setModeMismatchError(
+            'Les clés Clerk ne correspondent pas au même mode (Test vs Production mélangées).'
+          );
+        } else {
+          setModeMismatchError(null);
+        }
+        if (!publishableKey) {
+          const serverPk = String(res?.clerkPublishableKey || '').trim();
+          if (serverPk && serverPk.startsWith('pk_') && !serverPk.startsWith('MY_')) {
+            setPublishableKey(serverPk);
+          }
         }
       })
       .catch(() => {});
@@ -467,9 +463,23 @@ export const ClerkRootProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     };
   }, [publishableKey]);
 
-  if (!publishableKey) {
+  const missingContext = useMemo<EvolysClerkContextValue>(() => {
+    if (!modeMismatchError) return DEFAULT_CONTEXT;
+    return {
+      ...DEFAULT_CONTEXT,
+      clerkFailed: true,
+      signInWithGoogle: async () => {
+        throw new Error(modeMismatchError);
+      },
+      signInWithApple: async () => {
+        throw new Error(modeMismatchError);
+      },
+    };
+  }, [modeMismatchError]);
+
+  if (!publishableKey || modeMismatchError) {
     return (
-      <EvolysClerkContext.Provider value={DEFAULT_CONTEXT}>
+      <EvolysClerkContext.Provider value={missingContext}>
         {children}
       </EvolysClerkContext.Provider>
     );
